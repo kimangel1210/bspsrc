@@ -78,7 +78,7 @@ public class MainActivity extends Activity {
                 i.addCategory(Intent.CATEGORY_OPENABLE);
                 i.setType("*/*");
                 try {
-                    startActivityForResult(Intent.createChooser(i, "VMF 파일 선택"), PICK_FILE);
+                    startActivityForResult(Intent.createChooser(i, "맵 파일 선택"), PICK_FILE);
                 } catch (ActivityNotFoundException e) {
                     pending = null;
                     Toast.makeText(MainActivity.this, "파일 선택기를 열 수 없습니다", Toast.LENGTH_SHORT).show();

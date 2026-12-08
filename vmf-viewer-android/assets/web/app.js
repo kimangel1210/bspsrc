@@ -85,6 +85,71 @@ function makeMesh(buf, translucent) {
   return mesh;
 }
 
+// BSP: real textures + baked lightmaps
+const bspVertex = `
+  attribute vec2 uv2;
+  varying vec2 vUv; varying vec2 vUv2; varying float vDepth;
+  void main() {
+    vUv = uv; vUv2 = uv2;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vDepth = -mv.z;
+    gl_Position = projectionMatrix * mv;
+  }`;
+const bspFragment = `
+  uniform sampler2D map; uniform sampler2D lightmap; uniform bool hasMap; uniform vec3 color;
+  uniform bool alphaTest; uniform float alpha; uniform vec3 fogColor; uniform float fogDist;
+  varying vec2 vUv; varying vec2 vUv2; varying float vDepth;
+  void main() {
+    vec4 t = hasMap ? texture2D(map, vUv) : vec4(1.0);
+    if (alphaTest && t.a < 0.5) discard;
+    vec3 albedo = hasMap ? pow(t.rgb, vec3(2.2)) : color;          // texdata reflectivity is already linear
+    vec3 light = pow(texture2D(lightmap, vUv2).rgb, vec3(2.2)) * 4.0;
+    vec3 c = albedo * light * 1.6;
+    c = c / (1.0 + c * 0.25);
+    c = pow(c, vec3(1.0 / 2.2));
+    float f = 1.0 - exp(-vDepth / fogDist);
+    c = mix(c, fogColor, clamp(f * f, 0.0, 0.85));
+    gl_FragColor = vec4(c, alpha * (hasMap ? t.a : 1.0));
+  }`;
+
+function makeBspMeshes(map) {
+  const meshes = [];
+  const lm = new THREE.DataTexture(map.lightmap.data, map.lightmap.w, map.lightmap.h, THREE.RGBAFormat);
+  lm.minFilter = lm.magFilter = THREE.LinearFilter; lm.generateMipmaps = false; lm.needsUpdate = true;
+  const aniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  const texs = map.textures.map((t) => {
+    const tex = new THREE.DataTexture(t.data, t.w, t.h, THREE.RGBAFormat);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true; tex.anisotropy = aniso; tex.needsUpdate = true;
+    return tex;
+  });
+  for (const g of map.groups) {
+    if (!g.positions.length) continue;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(g.positions, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(g.normals, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(g.uvs, 2));
+    geo.setAttribute('uv2', new THREE.BufferAttribute(g.uv2s, 2));
+    geo.computeBoundingSphere();
+    const m = g.mat;
+    const translucent = !!m.translucent;
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: bspVertex, fragmentShader: bspFragment, side: THREE.DoubleSide,
+      transparent: translucent, depthWrite: !translucent,
+      uniforms: {
+        map: { value: m.tex >= 0 ? texs[m.tex] : null }, hasMap: { value: m.tex >= 0 }, lightmap: { value: lm },
+        color: { value: new THREE.Vector3(...m.color) }, alphaTest: { value: !!m.alphatest },
+        alpha: { value: translucent && m.tex < 0 ? 0.6 : 1 }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist,
+      },
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    if (translucent) mesh.renderOrder = 1;
+    meshes.push(mesh);
+  }
+  return meshes;
+}
+
 // spawn markers
 function spawnMarker(team) {
   const col = team === 'RED' ? 0xd04a3a : team === 'BLU' ? 0x3f6fb0 : 0xe8a23a;
@@ -119,11 +184,7 @@ async function bytesToText(buf, name) {
   return new TextDecoder('utf-8').decode(u8);
 }
 
-function loadText(text, name) {
-  if (!/\b(world|versioninfo)\s*\{/.test(text.slice(0, 20000))) {
-    status('VMF 파일이 아닌 것 같습니다: ' + name);
-    return;
-  }
+function runWorker(msg, transfer, name) {
   status(`${name} 처리 중…`);
   progress(0);
   const worker = new Worker('./worker.js', { type: 'module' });
@@ -134,7 +195,22 @@ function loadText(text, name) {
     else if (d.type === 'done') { worker.terminate(); progress(null); enterMap(d.map, name); }
   };
   worker.onerror = (e) => { status('오류: ' + e.message); progress(null); };
-  worker.postMessage({ text });
+  worker.postMessage(msg, transfer);
+}
+function loadText(text, name) {
+  if (!/\b(world|versioninfo)\s*\{/.test(text.slice(0, 20000))) {
+    status('VMF/BSP 파일이 아닌 것 같습니다: ' + name);
+    return;
+  }
+  runWorker({ text }, [], name);
+}
+async function loadBuffer(buf, name) {
+  const u8 = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
+  if (u8[0] === 0x56 && u8[1] === 0x42 && u8[2] === 0x53 && u8[3] === 0x50) { // VBSP
+    runWorker({ buffer: buf }, [buf], name);
+    return;
+  }
+  loadText(await bytesToText(buf, name), name);
 }
 
 $('openBtn').onclick = () => $('file').click();
@@ -142,7 +218,7 @@ $('file').onchange = async () => {
   const f = $('file').files[0];
   if (!f) return;
   status(`${f.name} 읽는 중… (${(f.size / 1048576).toFixed(1)} MB)`);
-  try { loadText(await bytesToText(await f.arrayBuffer(), f.name), f.name); }
+  try { await loadBuffer(await f.arrayBuffer(), f.name); }
   catch (err) { status('파일을 읽지 못했습니다: ' + err.message); }
   $('file').value = '';
 };
@@ -154,13 +230,20 @@ $('demoBtn').onclick = async () => {
 
 function enterMap(map, name) {
   if (S.group) {
-    S.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+    S.group.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) {
+        for (const u of Object.values(o.material.uniforms || {})) if (u.value && u.value.isTexture) u.value.dispose();
+        o.material.dispose();
+      }
+    });
     scene.remove(S.group);
   }
   S.map = map;
   S.world = new CollisionWorld(map.brushes);
   S.group = new THREE.Group();
-  for (const [buf, tr] of [[map.opaque, false], [map.translucent, true]]) {
+  if (map.kind === 'bsp') for (const m of makeBspMeshes(map)) S.group.add(m);
+  else for (const [buf, tr] of [[map.opaque, false], [map.translucent, true]]) {
     const m = makeMesh(buf, tr);
     if (m) S.group.add(m);
   }
@@ -194,7 +277,9 @@ function enterMap(map, name) {
   $('hud').style.display = 'block';
   status('');
   const st = map.stats;
-  toast(`${name} · 브러시 ${st.solids} · 면 ${st.faces}${st.displacements ? ' · 지형 ' + st.displacements : ''}`, 3500);
+  toast(map.kind === 'bsp'
+    ? `${name} · 면 ${st.faces} · 텍스처 ${st.textures}${st.displacements ? ' · 지형 ' + st.displacements : ''}`
+    : `${name} · 브러시 ${st.solids} · 면 ${st.faces}${st.displacements ? ' · 지형 ' + st.displacements : ''}`, 3500);
   setTimeout(() => { $('hint').style.opacity = 0; }, 6000);
 }
 
@@ -452,4 +537,4 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // for automated checks
-window.__viewer = { S, loadText, goSpawn, camera, renderer, scene };
+window.__viewer = { S, loadText, loadBuffer, goSpawn, camera, renderer, scene };

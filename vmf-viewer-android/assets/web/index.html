@@ -2,7 +2,7 @@
 <html lang="ko"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>VMF 뷰어</title>
+<title>Source 맵 뷰어</title>
 <style>
   :root { --panel: rgba(18,20,24,.72); --line: rgba(255,255,255,.14); --text: #eef1f4; --dim: #9aa3ad; --accent: #e8a23a; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
@@ -49,15 +49,15 @@
 </head>
 <body>
 <div id="start">
-  <h1>VMF 맵 뷰어</h1>
-  <p>Hammer 맵 소스(.vmf) 파일을 열어 맵 안을 돌아다녀 보세요. BSPSource로 디컴파일한 TF2 맵도 열 수 있습니다.</p>
+  <h1>Source 맵 뷰어</h1>
+  <p>TF2 등 Source 엔진 맵(.bsp)이나 Hammer 맵 소스(.vmf)를 열어 맵 안을 돌아다녀 보세요. BSP는 맵에 들어 있는 텍스처와 조명까지 보여줍니다.</p>
   <div class="row">
-    <button class="big primary" id="openBtn">VMF 파일 열기</button>
+    <button class="big primary" id="openBtn">맵 파일 열기 (BSP·VMF)</button>
     <button class="big" id="demoBtn">예제 맵 (jump_sketchy2)</button>
   </div>
   <div id="bar"><i></i></div>
   <div id="status"></div>
-  <input type="file" id="file" accept=".vmf,.gz,text/plain,application/octet-stream,*/*" hidden>
+  <input type="file" id="file" accept=".bsp,.vmf,.gz,text/plain,application/octet-stream,*/*" hidden>
 </div>
 
 <div id="hud">
