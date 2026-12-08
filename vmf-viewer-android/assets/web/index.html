@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ko"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>VMF 뷰어</title>
+<style>
+  :root { --panel: rgba(18,20,24,.72); --line: rgba(255,255,255,.14); --text: #eef1f4; --dim: #9aa3ad; --accent: #e8a23a; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+  html, body { margin: 0; height: 100%; background: #101215; color: var(--text); overflow: hidden; touch-action: none;
+    font: 15px/1.4 system-ui, -apple-system, "Noto Sans KR", sans-serif; }
+  canvas { display: block; position: fixed; inset: 0; }
+  button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 10px 14px; backdrop-filter: blur(6px); }
+  button:active { background: rgba(232,162,58,.35); }
+  button.on { border-color: var(--accent); color: var(--accent); }
+  #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    background: radial-gradient(circle at 50% 35%, #24303c, #0f1114 70%); z-index: 20; text-align: center; padding: 24px; }
+  #start h1 { margin: 0; font-size: 28px; letter-spacing: .5px; }
+  #start p { margin: 0; color: var(--dim); max-width: 440px; }
+  #start .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  #start .big { font-size: 17px; padding: 14px 22px; }
+  #start .primary { background: var(--accent); color: #1a1205; border: none; font-weight: 600; }
+  #status { color: var(--dim); min-height: 1.4em; }
+  #bar { width: 260px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.1); overflow: hidden; visibility: hidden; }
+  #bar i { display: block; height: 100%; width: 0; background: var(--accent); }
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; display: none; }
+  #hud .top { position: absolute; top: max(10px, env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; gap: 8px;
+    align-items: center; pointer-events: auto; }
+  #hud .top .grow { flex: 1; }
+  #info { color: var(--dim); font-size: 12px; text-shadow: 0 1px 2px #000; pointer-events: none; }
+  #cross { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; }
+  #cross:before, #cross:after { content: ""; position: absolute; background: rgba(255,255,255,.8); box-shadow: 0 0 2px #000; }
+  #cross:before { left: 6px; top: 0; width: 2px; height: 14px; }
+  #cross:after { top: 6px; left: 0; height: 2px; width: 14px; }
+  #stick { position: absolute; left: 0; bottom: 0; width: 45%; height: 70%; pointer-events: auto; }
+  #look { position: absolute; right: 0; bottom: 0; width: 55%; height: 82%; pointer-events: auto; }
+  .ring { position: absolute; width: 130px; height: 130px; margin: -65px 0 0 -65px; border-radius: 50%; border: 2px solid rgba(255,255,255,.25);
+    background: rgba(0,0,0,.18); display: none; }
+  .knob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%;
+    background: rgba(255,255,255,.35); }
+  #actions { position: absolute; right: max(16px, env(safe-area-inset-right)); bottom: 22px; display: flex; flex-direction: column; gap: 12px; pointer-events: auto; }
+  #actions button { width: 68px; height: 68px; border-radius: 50%; padding: 0; font-size: 13px; }
+  #hint { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); color: var(--dim); font-size: 12px; text-shadow: 0 1px 2px #000;
+    transition: opacity 1s; }
+  #toast { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line);
+    padding: 8px 14px; border-radius: 10px; opacity: 0; transition: opacity .3s; }
+</style>
+<script type="importmap">{ "imports": { "three": "./three.module.min.js" } }</script>
+</head>
+<body>
+<div id="start">
+  <h1>VMF 맵 뷰어</h1>
+  <p>Hammer 맵 소스(.vmf) 파일을 열어 맵 안을 돌아다녀 보세요. BSPSource로 디컴파일한 TF2 맵도 열 수 있습니다.</p>
+  <div class="row">
+    <button class="big primary" id="openBtn">VMF 파일 열기</button>
+    <button class="big" id="demoBtn">예제 맵 (jump_sketchy2)</button>
+  </div>
+  <div id="bar"><i></i></div>
+  <div id="status"></div>
+  <input type="file" id="file" accept=".vmf,.gz,text/plain,application/octet-stream,*/*" hidden>
+</div>
+
+<div id="hud">
+  <div id="stick"><div class="ring"><div class="knob"></div></div></div>
+  <div id="look"></div>
+  <div id="cross"></div>
+  <div class="top">
+    <button id="menuBtn">☰ 파일</button>
+    <button id="modeBtn">걷기</button>
+    <button id="gyroBtn">자이로</button>
+    <button id="spawnBtn">스폰</button>
+    <span class="grow"></span>
+    <span id="info"></span>
+  </div>
+  <div id="actions">
+    <button id="upBtn">점프</button>
+    <button id="downBtn">앉기</button>
+  </div>
+  <div id="hint">왼쪽: 이동 · 오른쪽: 드래그로 둘러보기</div>
+  <div id="toast"></div>
+</div>
+<script type="module" src="./app.js"></script>
+</body></html>

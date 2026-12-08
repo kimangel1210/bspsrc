@@ -1,0 +1,376 @@
+// VMF (Hammer map source) parser, brush/displacement mesh builder and collision world.
+// Pure JavaScript with no dependencies, so it also runs in Node for tests.
+
+// ---------------------------------------------------------------- KeyValues
+export function parseKeyValues(text) {
+  const root = { name: 'root', kv: {}, children: [] };
+  const stack = [root];
+  let i = 0, pending = null;
+  const n = text.length;
+  while (i < n) {
+    const c = text.charCodeAt(i);
+    if (c <= 32) { i++; continue; }
+    if (c === 47 && text.charCodeAt(i + 1) === 47) { // comment
+      while (i < n && text.charCodeAt(i) !== 10) i++;
+      continue;
+    }
+    if (c === 123) { // {
+      const node = { name: (pending || '').toLowerCase(), kv: {}, children: [] };
+      stack[stack.length - 1].children.push(node);
+      stack.push(node);
+      pending = null; i++; continue;
+    }
+    if (c === 125) { // }
+      if (stack.length > 1) stack.pop();
+      pending = null; i++; continue;
+    }
+    let tok;
+    if (c === 34) { // quoted
+      const end = text.indexOf('"', i + 1);
+      tok = text.slice(i + 1, end < 0 ? n : end);
+      i = end < 0 ? n : end + 1;
+    } else {
+      const s = i;
+      while (i < n) {
+        const d = text.charCodeAt(i);
+        if (d <= 32 || d === 123 || d === 125 || d === 34) break;
+        i++;
+      }
+      tok = text.slice(s, i);
+    }
+    if (pending === null) pending = tok;
+    else {
+      const top = stack[stack.length - 1];
+      const k = pending.toLowerCase();
+      if (!(k in top.kv)) top.kv[k] = tok;
+      pending = null;
+    }
+  }
+  return root;
+}
+
+const nums = (s) => (s.match(/-?[\d.]+(?:e[-+]?\d+)?/gi) || []).map(Number);
+
+// ---------------------------------------------------------------- vector helpers
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+// Hammer plane: three points, normal points out of the brush (same as VBSP's PlaneFromPoints).
+function planeFromPoints(p0, p1, p2) {
+  const n = norm(cross(sub(p0, p1), sub(p2, p1)));
+  return { n, d: dot(n, p0) };
+}
+
+const BIG = 65536;
+function baseWinding(pl) {
+  const { n, d } = pl;
+  const ax = Math.abs(n[0]), ay = Math.abs(n[1]), az = Math.abs(n[2]);
+  let up = az >= ax && az >= ay ? [1, 0, 0] : [0, 0, 1];
+  up = norm(sub(up, mul(n, dot(up, n))));
+  const right = cross(up, n);
+  const org = mul(n, d);
+  const u = mul(up, BIG), r = mul(right, BIG);
+  // Clockwise when seen from the front (Quake/Source convention)
+  return [add(sub(org, r), u), add(add(org, r), u), sub(add(org, r), u), sub(sub(org, r), u)];
+}
+
+// Keep the part of the winding behind the plane (n.p <= d)
+function clipWinding(w, pl, eps = 0.01) {
+  const out = [];
+  const dists = w.map((p) => dot(p, pl.n) - pl.d);
+  for (let i = 0; i < w.length; i++) {
+    const p = w[i], q = w[(i + 1) % w.length];
+    const dp = dists[i], dq = dists[(i + 1) % w.length];
+    if (dp <= eps) out.push(p);
+    if ((dp < -eps && dq > eps) || (dp > eps && dq < -eps)) {
+      const t = dp / (dp - dq);
+      out.push(lerp(p, q, t));
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- materials
+const TOOL_VISIBLE = new Set(['tools/toolsblack', 'tools/toolsblack_noportal', 'tools/toolswhite']);
+export function isToolHidden(mat) {
+  return mat.startsWith('tools/') && !TOOL_VISIBLE.has(mat);
+}
+const NONSOLID_TOOLS = /tools\/tools(trigger|hint|skip|areaportal|occluder|fog|light|invisibleladder|nodraw_trigger|cubemap)/;
+
+function hash(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+function hsl(h, s, l) {
+  const k = (n) => (n + h * 12) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  return [f(0), f(8), f(4)];
+}
+const KEYWORD_COLORS = [
+  [/toolsblack|black/, [0.04, 0.04, 0.04]],
+  [/water|slime/, [0.18, 0.42, 0.55]],
+  [/glass|window/, [0.6, 0.78, 0.85]],
+  [/grass|foliage|leaf|hedge/, [0.36, 0.5, 0.24]],
+  [/dirt|mud|ground|sand/, [0.52, 0.42, 0.3]],
+  [/rock|cliff|stone|blendrock/, [0.5, 0.47, 0.42]],
+  [/brick/, [0.62, 0.42, 0.34]],
+  [/wood|plank|crate|barn/, [0.58, 0.43, 0.28]],
+  [/concrete|cement/, [0.62, 0.62, 0.6]],
+  [/metal|steel|grate|pipe|vent/, [0.5, 0.54, 0.58]],
+  [/roof|shingle/, [0.45, 0.32, 0.28]],
+  [/tile/, [0.75, 0.75, 0.72]],
+  [/snow|ice/, [0.88, 0.9, 0.95]],
+  [/red/, [0.62, 0.28, 0.24]],
+  [/blu/, [0.3, 0.42, 0.6]],
+  [/orange/, [0.85, 0.5, 0.2]],
+  [/dev/, [0.62, 0.6, 0.56]],
+];
+export function materialStyle(mat) {
+  const h = hash(mat);
+  let base = null;
+  for (const [re, c] of KEYWORD_COLORS) if (re.test(mat)) { base = c; break; }
+  if (!base) base = hsl((h % 360) / 360, 0.22 + ((h >> 9) % 20) / 100, 0.5 + ((h >> 17) % 18) / 100);
+  else { // small per-material variation so different materials stay distinguishable
+    const v = (((h >> 5) % 21) - 10) / 100;
+    base = base.map((x) => Math.min(1, Math.max(0, x + v)));
+  }
+  const translucent = /water|slime|glass|window/.test(mat);
+  return { color: base, translucent };
+}
+
+// ---------------------------------------------------------------- entities
+const RENDER_SKIP_CLASS = /^(trigger_|func_areaportal|func_occluder|func_viscluster|func_respawnroom$|func_regenerate|func_nobuild|func_clip_vphysics|func_capturezone|func_flagdetectionzone|func_upgradestation|func_bomb_target|func_ladder|func_nogrenades|func_forcefield|func_croc|func_suggested_build|func_dustmotes|func_smokevolume|func_precipitation|env_)/;
+const NONSOLID_CLASS = /^(trigger_|func_illusionary|func_areaportal|func_occluder|func_viscluster|func_respawnroom$|func_regenerate|func_nobuild|func_capturezone|func_flagdetectionzone|func_upgradestation|func_ladder|func_nogrenades|func_dustmotes|func_smokevolume|func_precipitation|func_respawnroomvisualizer|func_suggested_build|env_|func_bomb_target)/;
+
+// ---------------------------------------------------------------- build
+/**
+ * Build geometry and collision data from VMF text.
+ * Returns { opaque, translucent: {positions, normals, colors, uvs}, brushes, spawns, teleports, bounds, stats }
+ */
+export function buildMap(text, onProgress) {
+  const root = parseKeyValues(text);
+  const out = {
+    opaque: { positions: [], normals: [], colors: [], uvs: [] },
+    translucent: { positions: [], normals: [], colors: [], uvs: [] },
+    brushes: [], spawns: [], teleports: [], destinations: {}, sun: null,
+    stats: { solids: 0, faces: 0, displacements: 0, entities: 0, failed: 0 },
+  };
+  const bmin = [Infinity, Infinity, Infinity], bmax = [-Infinity, -Infinity, -Infinity];
+  const styleCache = new Map();
+  const style = (m) => { let s = styleCache.get(m); if (!s) { s = materialStyle(m); styleCache.set(m, s); } return s; };
+
+  const solidJobs = []; // [solidNode, classname, ent]
+  const collectSolids = (node, cls, ent) => {
+    for (const ch of node.children) {
+      if (ch.name === 'solid') solidJobs.push([ch, cls, ent]);
+      if (ch.name === 'hidden') collectSolids(ch, cls, ent);
+    }
+  };
+  for (const top of root.children) {
+    if (top.name === 'world') collectSolids(top, 'worldspawn', top);
+    else if (top.name === 'entity') {
+      out.stats.entities++;
+      const cls = (top.kv.classname || '').toLowerCase();
+      const kv = top.kv;
+      if (cls === 'info_player_teamspawn' || cls === 'info_player_start' || cls === 'info_player_deathmatch'
+          || cls === 'info_player_terrorist' || cls === 'info_player_counterterrorist') {
+        out.spawns.push({ origin: nums(kv.origin || '0 0 0'), yaw: nums(kv.angles || '0 0 0')[1] || 0,
+          team: kv.teamnum === '2' ? 'RED' : kv.teamnum === '3' ? 'BLU' : '', name: kv.targetname || '' });
+      } else if (cls === 'info_teleport_destination' || cls === 'info_target') {
+        if (kv.targetname) out.destinations[kv.targetname.toLowerCase()] = { origin: nums(kv.origin || '0 0 0'), yaw: nums(kv.angles || '0 0 0')[1] || 0 };
+      } else if (cls === 'light_environment' && !out.sun) {
+        const a = nums(kv.angles || '0 0 0');
+        const pitch = kv.pitch !== undefined ? Number(kv.pitch) : a[0];
+        out.sun = { pitch, yaw: a[1], color: nums(kv._light || '255 255 255 200'), ambient: nums(kv._ambient || '150 150 180 80') };
+      }
+      collectSolids(top, cls, top);
+    }
+  }
+
+  const total = solidJobs.length;
+  for (let si = 0; si < total; si++) {
+    const [solid, cls, ent] = solidJobs[si];
+    if (onProgress && si % 500 === 0) onProgress(si / total);
+    const sides = solid.children.filter((c) => c.name === 'side');
+    const planes = [];
+    let ok = true;
+    for (const s of sides) {
+      const m = (s.kv.plane || '').match(/\(([^)]*)\)\s*\(([^)]*)\)\s*\(([^)]*)\)/);
+      if (!m) { ok = false; break; }
+      planes.push(planeFromPoints(nums(m[1]), nums(m[2]), nums(m[3])));
+    }
+    if (!ok || planes.length < 4) { out.stats.failed++; continue; }
+    out.stats.solids++;
+    const windings = planes.map((pl, i) => {
+      let w = baseWinding(pl);
+      for (let j = 0; j < planes.length && w.length >= 3; j++) {
+        if (j === i) continue;
+        // identical planes: keep the first one only
+        if (dot(planes[j].n, pl.n) > 0.99999 && Math.abs(planes[j].d - pl.d) < 0.01) { if (j < i) { w = []; break; } continue; }
+        w = clipWinding(w, planes[j]);
+      }
+      return w;
+    });
+    const mats = sides.map((s) => (s.kv.material || '').toLowerCase().replace(/\\/g, '/'));
+    const hasDisp = sides.some((s) => s.children.some((c) => c.name === 'dispinfo'));
+    const renderEnt = !RENDER_SKIP_CLASS.test(cls);
+
+    // collision brush
+    const solidEnt = !NONSOLID_CLASS.test(cls) && !(cls === 'func_brush' && ent.kv.solidity === '1');
+    const allNonSolid = mats.every((m) => NONSOLID_TOOLS.test(m) || /water|slime/.test(m));
+    const pts = windings.flat();
+    if (pts.length) {
+      const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+      for (const p of pts) for (let k = 0; k < 3; k++) { if (p[k] < mn[k]) mn[k] = p[k]; if (p[k] > mx[k]) mx[k] = p[k]; }
+      if (cls === 'trigger_teleport' && ent.kv.target && ent.kv.startdisabled !== '1') {
+        out.teleports.push({ planes, min: mn, max: mx, target: ent.kv.target.toLowerCase() });
+      } else if (solidEnt && !allNonSolid && !hasDisp) {
+        out.brushes.push({ planes, min: mn, max: mx });
+      }
+    }
+    if (!renderEnt) continue;
+
+    for (let i = 0; i < sides.length; i++) {
+      const w = windings[i];
+      const mat = mats[i];
+      const disp = sides[i].children.find((c) => c.name === 'dispinfo');
+      if (hasDisp && !disp) continue; // brushes with displacements only draw the displacement faces
+      if (!disp && (w.length < 3 || isToolHidden(mat))) continue;
+      if (disp && w.length !== 4) continue;
+      const st = style(mat);
+      const tgt = st.translucent ? out.translucent : out.opaque;
+      const ua = (sides[i].kv.uaxis || '[1 0 0 0] 0.25');
+      const va = (sides[i].kv.vaxis || '[0 -1 0 0] 0.25');
+      const un = nums(ua), vn = nums(va);
+      const uaxis = un.slice(0, 3), ushift = un[3] || 0, uscale = un[4] || 0.25;
+      const vaxis = vn.slice(0, 3), vshift = vn[3] || 0, vscale = vn[4] || 0.25;
+      const uvOf = (p) => [dot(p, uaxis) / uscale + ushift, dot(p, vaxis) / vscale + vshift];
+      const tri = (a, b, c) => {
+        const n = norm(cross(sub(b, a), sub(c, a)));
+        if (!isFinite(n[0])) return;
+        for (const p of [a, b, c]) {
+          tgt.positions.push(p[0], p[1], p[2]);
+          tgt.normals.push(n[0], n[1], n[2]);
+          tgt.colors.push(st.color[0], st.color[1], st.color[2]);
+          const uv = uvOf(p); tgt.uvs.push(uv[0], uv[1]);
+          for (let k = 0; k < 3; k++) { if (p[k] < bmin[k]) bmin[k] = p[k]; if (p[k] > bmax[k]) bmax[k] = p[k]; }
+        }
+      };
+      if (!disp) {
+        out.stats.faces++;
+        // winding is clockwise from the front; emit counter-clockwise triangles for three.js
+        for (let k = 1; k < w.length - 1; k++) tri(w[0], w[k + 1], w[k]);
+      } else {
+        out.stats.displacements++;
+        for (const t of buildDisplacement(w, planes[i], disp)) tri(t[0], t[1], t[2]);
+      }
+    }
+  }
+  out.bounds = { min: bmin, max: bmax };
+  for (const k of ['opaque', 'translucent']) for (const a of ['positions', 'normals', 'colors', 'uvs']) out[k][a] = new Float32Array(out[k][a]);
+  if (onProgress) onProgress(1);
+  return out;
+}
+
+function buildDisplacement(w, plane, disp) {
+  const kv = disp.kv;
+  const power = Number(kv.power || 2);
+  const size = (1 << power) + 1;
+  const start = nums(kv.startposition || '0 0 0');
+  const elevation = Number(kv.elevation || 0);
+  // rotate the winding so that it starts at the corner closest to startposition
+  let best = 0, bd = Infinity;
+  w.forEach((p, i) => { const d = Math.hypot(...sub(p, start)); if (d < bd) { bd = d; best = i; } });
+  const c = [0, 1, 2, 3].map((k) => w[(best + k) % 4]);
+  const grid = (name) => {
+    const node = disp.children.find((ch) => ch.name === name);
+    return node ? Array.from({ length: size }, (_, r) => nums(node.kv['row' + r] || '')) : null;
+  };
+  const normals = grid('normals'), dists = grid('distances'), offsets = grid('offsets');
+  const pts = [];
+  for (let r = 0; r < size; r++) {
+    const t = r / (size - 1);
+    const left = lerp(c[0], c[1], t), right = lerp(c[3], c[2], t);
+    for (let col = 0; col < size; col++) {
+      let p = lerp(left, right, col / (size - 1));
+      if (offsets && offsets[r].length >= col * 3 + 3) p = add(p, offsets[r].slice(col * 3, col * 3 + 3));
+      if (normals && dists && normals[r].length >= col * 3 + 3) p = add(p, mul(normals[r].slice(col * 3, col * 3 + 3), dists[r][col] || 0));
+      p = add(p, mul(plane.n, elevation));
+      pts.push(p);
+    }
+  }
+  const tris = [];
+  const at = (r, col) => pts[r * size + col];
+  for (let r = 0; r < size - 1; r++) {
+    for (let col = 0; col < size - 1; col++) {
+      const a = at(r, col), b = at(r + 1, col), cc = at(r + 1, col + 1), d = at(r, col + 1);
+      // alternate the diagonal like Source does, emit both windings consistently
+      if ((r + col) % 2 === 0) { tris.push([a, cc, b], [a, d, cc]); } else { tris.push([a, d, b], [b, d, cc]); }
+    }
+  }
+  // make triangles face the same way as the brush face
+  const fix = [];
+  for (const t of tris) {
+    const n = cross(sub(t[1], t[0]), sub(t[2], t[0]));
+    fix.push(dot(n, plane.n) >= 0 ? t : [t[0], t[2], t[1]]);
+  }
+  return fix;
+}
+
+// ---------------------------------------------------------------- collision
+export class CollisionWorld {
+  constructor(brushes, cell = 256) {
+    this.brushes = brushes;
+    this.cell = cell;
+    this.grid = new Map();
+    brushes.forEach((b, idx) => this._insert(b, idx));
+    this.stamp = new Uint32Array(brushes.length);
+    this.tick = 0;
+  }
+  _key(x, y) { return x * 73856093 ^ y * 19349663; }
+  _insert(b, idx) {
+    const c = this.cell;
+    for (let x = Math.floor(b.min[0] / c); x <= Math.floor(b.max[0] / c); x++)
+      for (let y = Math.floor(b.min[1] / c); y <= Math.floor(b.max[1] / c); y++) {
+        const k = this._key(x, y);
+        let a = this.grid.get(k); if (!a) { a = []; this.grid.set(k, a); }
+        a.push(idx);
+      }
+  }
+  // does an axis-aligned box (center c, half extents h) overlap any solid brush?
+  boxHits(c, h) {
+    const cs = this.cell;
+    this.tick++;
+    const x0 = Math.floor((c[0] - h[0]) / cs), x1 = Math.floor((c[0] + h[0]) / cs);
+    const y0 = Math.floor((c[1] - h[1]) / cs), y1 = Math.floor((c[1] + h[1]) / cs);
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+      const a = this.grid.get(this._key(x, y));
+      if (!a) continue;
+      for (const i of a) {
+        if (this.stamp[i] === this.tick) continue;
+        this.stamp[i] = this.tick;
+        if (boxInBrush(this.brushes[i], c, h)) return true;
+      }
+    }
+    return false;
+  }
+}
+
+export function boxInBrush(b, c, h, eps = 0.03) {
+  if (c[0] + h[0] <= b.min[0] + eps || c[0] - h[0] >= b.max[0] - eps) return false;
+  if (c[1] + h[1] <= b.min[1] + eps || c[1] - h[1] >= b.max[1] - eps) return false;
+  if (c[2] + h[2] <= b.min[2] + eps || c[2] - h[2] >= b.max[2] - eps) return false;
+  for (const p of b.planes) {
+    const n = p.n;
+    const r = Math.abs(n[0]) * h[0] + Math.abs(n[1]) * h[1] + Math.abs(n[2]) * h[2];
+    if (dot(n, c) - r >= p.d - eps) return false;
+  }
+  return true;
+}
