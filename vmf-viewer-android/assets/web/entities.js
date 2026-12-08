@@ -1,0 +1,590 @@
+// Source-style entity I/O and the behaviour of the common map entities:
+// doors, buttons, movelinear, rotating, toggleable brushes, triggers (multiple/once/teleport/push/hurt),
+// logic_relay/auto/timer/case/compare/branch, math_counter, game_text and prop visibility.
+// Pure JavaScript; the app passes callbacks for anything that touches rendering or the player.
+import { boxInBrush } from './vmf.js';
+
+const DEG = Math.PI / 180;
+const sf = (e) => Number(e.kv.spawnflags) || 0;
+const num = (v, d) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
+const vec = (s) => String(s || '0 0 0').trim().split(/\s+/).map(Number);
+function angleDir(a) { // Source angles (pitch yaw roll) -> forward vector
+  const p = (a[0] || 0) * DEG, y = (a[1] || 0) * DEG;
+  return [Math.cos(p) * Math.cos(y), Math.cos(p) * Math.sin(y), -Math.sin(p)];
+}
+function axisAngleMatrix(ax, ang) {
+  const c = Math.cos(ang), s = Math.sin(ang), t = 1 - c, [x, y, z] = ax;
+  return [t * x * x + c, t * x * y - s * z, t * x * z + s * y,
+    t * x * y + s * z, t * y * y + c, t * y * z - s * x,
+    t * x * z - s * y, t * y * z + s * x, t * z * z + c];
+}
+const IDENT = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+
+export class EntitySystem {
+  /**
+   * @param map    loader output (entities, bodies, props, destinations)
+   * @param hooks  { teleport(origin, yaw), push(vec, speed), kill(reason), message(text), bodyChanged(i), propChanged(i) }
+   */
+  constructor(map, hooks) {
+    this.map = map;
+    this.hooks = hooks;
+    this.time = 0;
+    this.queue = [];
+    this.ents = map.entities.map((e) => ({ ...e, alive: true, outputs: e.outputs.map((o) => ({ ...o })), st: {} }));
+    this.byName = new Map();
+    for (const e of this.ents) if (e.name) { if (!this.byName.has(e.name)) this.byName.set(e.name, []); this.byName.get(e.name).push(e); }
+    this.bodies = map.bodies.map((b) => ({
+      ...b, active: true, visible: true, offset: [0, 0, 0], rot: IDENT, pivot: map.entities[b.ent].origin,
+      wmin: b.min, wmax: b.max, moved: false,
+    }));
+    this.props = map.props.map((p) => ({ ...p, visible: !p.hidden }));
+    this.touching = new Set();
+    for (const e of this.ents) this._spawn(e);
+  }
+
+  // ------------------------------------------------------------ setup
+  _spawn(e) {
+    const st = e.st, kv = e.kv;
+    const body = e.body >= 0 ? this.bodies[e.body] : null;
+    switch (e.cls) {
+      case 'func_door': case 'func_button': case 'func_water_analog': {
+        const dir = kv.movedir ? angleDir(vec(kv.movedir)) : [0, 0, 1];
+        const size = body ? [body.max[0] - body.min[0], body.max[1] - body.min[1], body.max[2] - body.min[2]] : [0, 0, 0];
+        const lip = num(kv.lip, 0);
+        st.dir = dir;
+        st.dist = e.cls === 'func_button' && (sf(e) & 1) ? 0
+          : Math.max(0, Math.abs(dir[0]) * size[0] + Math.abs(dir[1]) * size[1] + Math.abs(dir[2]) * size[2] - lip);
+        st.speed = num(kv.speed, e.cls === 'func_button' ? 5 : 100) || 100;
+        st.wait = num(kv.wait, e.cls === 'func_button' ? 3 : 4);
+        st.pos = 0; st.target = 0; st.kind = 'linear';
+        st.locked = (sf(e) & 2048) !== 0 || kv.locked === '1';
+        if (e.cls === 'func_door' && (sf(e) & 1)) { st.pos = st.target = 1; } // starts open
+        break;
+      }
+      case 'func_door_rotating': case 'func_rot_button': {
+        const f = sf(e);
+        st.axis = f & 64 ? [1, 0, 0] : f & 128 ? [0, 1, 0] : [0, 0, 1];
+        st.sign = f & 2 ? -1 : 1;
+        st.dist = num(kv.distance, 90);
+        st.speed = num(kv.speed, 100) || 100;
+        st.wait = num(kv.wait, 4);
+        st.pos = 0; st.target = 0; st.kind = 'rotate';
+        st.locked = (f & 2048) !== 0;
+        break;
+      }
+      case 'func_movelinear': {
+        st.dir = angleDir(vec(kv.movedir));
+        st.dist = num(kv.movedistance, 100);
+        st.speed = num(kv.speed, 100) || 100;
+        st.pos = st.target = Math.min(1, Math.max(0, num(kv.startposition, 0)));
+        st.kind = 'linear';
+        break;
+      }
+      case 'func_rotating': {
+        const f = sf(e);
+        st.axis = f & 4 ? [1, 0, 0] : f & 8 ? [0, 1, 0] : [0, 0, 1];
+        st.max = num(kv.maxspeed, 100) * (f & 2 ? -1 : 1);
+        st.on = (f & 1) !== 0; st.angle = 0; st.kind = 'spin';
+        break;
+      }
+      case 'func_brush': case 'func_illusionary': case 'func_breakable': case 'func_wall': case 'func_physbox':
+      case 'func_reflective_glass': case 'func_lod':
+        if (body && kv.startdisabled === '1') this._setBody(body, false);
+        break;
+      case 'func_wall_toggle':
+        if (body && (sf(e) & 1)) this._setBody(body, false);
+        break;
+      case 'logic_timer':
+        st.enabled = kv.startdisabled !== '1';
+        st.next = this._timerDelay(e);
+        break;
+      case 'math_counter':
+        st.min = num(kv.min, 0); st.max = num(kv.max, 0); st.value = num(kv.startvalue, 0);
+        st.enabled = kv.startdisabled !== '1';
+        break;
+      case 'logic_compare':
+        st.value = num(kv.initialvalue, 0); st.compare = num(kv.comparevalue, 0);
+        break;
+      case 'logic_branch':
+        st.value = num(kv.initialvalue, 0) !== 0;
+        break;
+      default:
+        if (/^trigger_/.test(e.cls)) st.enabled = kv.startdisabled !== '1';
+        if (e.cls === 'logic_relay') st.enabled = kv.startdisabled !== '1';
+    }
+    if (st.kind === 'linear' || st.kind === 'rotate') this._applyMover(e);
+  }
+
+  start() {
+    for (const e of this.ents) {
+      if (e.cls === 'logic_auto') {
+        for (const ev of ['onmapspawn', 'onnewgame', 'onmultinewmap', 'onmultinewround']) this.fire(e, ev, null);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ I/O
+  fire(e, event, activator, value) {
+    for (const o of e.outputs) {
+      if (o.event !== event || o.times === 0) continue;
+      if (o.times > 0) o.times--;
+      const param = o.param !== '' ? o.param : (value !== undefined ? String(value) : '');
+      this.queue.push({ at: this.time + o.delay, target: o.target, input: o.input, param, caller: e, activator });
+    }
+  }
+
+  _targets(name, caller, activator) {
+    if (name === '!self' || name === '!caller') return caller ? [caller] : [];
+    if (name === '!activator' || name === '!player' || name === '!pvsplayer') return []; // the viewer's player takes no inputs
+    if (name.endsWith('*')) {
+      const pre = name.slice(0, -1);
+      return this.ents.filter((e) => e.alive && (e.name.startsWith(pre) || e.cls.startsWith(pre)));
+    }
+    const list = this.byName.get(name);
+    if (list) return list.filter((e) => e.alive);
+    return this.ents.filter((e) => e.alive && e.cls === name);
+  }
+
+  input(e, input, param, caller, activator) {
+    const st = e.st, body = e.body >= 0 ? this.bodies[e.body] : null;
+    switch (input) {
+      case 'kill': case 'killhierarchy': case 'break':
+        e.alive = false;
+        if (body) this._setBody(body, false);
+        if (e.prop >= 0) this._setProp(e.prop, false);
+        if (input === 'break') this.fire(e, 'onbreak', activator);
+        return;
+      case 'fireuser1': case 'fireuser2': case 'fireuser3': case 'fireuser4':
+        this.fire(e, 'onuser' + input.slice(-1), activator); return;
+      case 'addoutput': this._addOutput(e, param); return;
+    }
+    if (st.kind === 'linear' || st.kind === 'rotate') return this._moverInput(e, input, param, activator);
+    if (st.kind === 'spin') {
+      if (input === 'start') st.on = true;
+      else if (input === 'stop') st.on = false;
+      else if (input === 'toggle') st.on = !st.on;
+      else if (input === 'reverse') st.max = -st.max;
+      else if (input === 'setspeed') { st.on = num(param, 1) !== 0; st.scale = num(param, 1); }
+      return;
+    }
+    if (/^trigger_/.test(e.cls)) {
+      if (input === 'enable') st.enabled = true;
+      else if (input === 'disable') st.enabled = false;
+      else if (input === 'toggle') st.enabled = !st.enabled;
+      if (!st.enabled) this.touching.delete(e.id);
+      return;
+    }
+    if (body && body.kind === 'toggle') {
+      if (input === 'enable' || input === 'turnon') this._setBody(body, true);
+      else if (input === 'disable' || input === 'turnoff') this._setBody(body, false);
+      else if (input === 'toggle') this._setBody(body, !body.active);
+      return;
+    }
+    if (e.prop >= 0) {
+      if (input === 'enable' || input === 'turnon' || input === 'enablecollision') this._setProp(e.prop, true);
+      else if (input === 'disable' || input === 'turnoff') this._setProp(e.prop, false);
+      return;
+    }
+    switch (e.cls) {
+      case 'logic_relay':
+        if (input === 'trigger' && st.enabled) {
+          this.fire(e, 'ontrigger', activator);
+          if (sf(e) & 1) st.enabled = false;
+        } else if (input === 'enable') st.enabled = true;
+        else if (input === 'disable') st.enabled = false;
+        else if (input === 'toggle') st.enabled = !st.enabled;
+        else if (input === 'enablerefire') st.enabled = true;
+        else if (input === 'cancelpending') this.queue = this.queue.filter((q) => q.caller !== e);
+        break;
+      case 'logic_timer':
+        if (input === 'enable') { st.enabled = true; st.next = this._timerDelay(e); }
+        else if (input === 'disable') st.enabled = false;
+        else if (input === 'toggle') { st.enabled = !st.enabled; st.next = this._timerDelay(e); }
+        else if (input === 'refiretime') { e.kv.refiretime = param; st.next = this._timerDelay(e); }
+        else if (input === 'resettimer') st.next = this._timerDelay(e);
+        else if (input === 'firetimer') this.fire(e, 'ontimer', activator);
+        break;
+      case 'logic_case': {
+        if (input === 'invalue') {
+          for (let i = 1; i <= 16; i++) {
+            const k = 'case' + String(i).padStart(2, '0');
+            if (e.kv[k] !== undefined && e.kv[k] === param) { this.fire(e, 'on' + k, activator, param); return; }
+          }
+          this.fire(e, 'ondefault', activator, param);
+        } else if (input === 'pickrandom' || input === 'pickrandomshuffle') {
+          const cases = [];
+          for (let i = 1; i <= 16; i++) { const k = 'case' + String(i).padStart(2, '0'); if (e.kv[k] !== undefined) cases.push(k); }
+          if (cases.length) this.fire(e, 'on' + cases[Math.floor(Math.random() * cases.length)], activator);
+        }
+        break;
+      }
+      case 'math_counter': {
+        if (!st.enabled && input !== 'enable') break;
+        const v = num(param, 0), old = st.value;
+        if (input === 'add') st.value += v;
+        else if (input === 'subtract') st.value -= v;
+        else if (input === 'multiply') st.value *= v;
+        else if (input === 'divide') st.value = v ? st.value / v : st.value;
+        else if (input === 'setvalue' || input === 'setvaluenofire') st.value = v;
+        else if (input === 'getvalue') { this.fire(e, 'ongetvalue', activator, st.value); break; }
+        else if (input === 'sethitmax' || input === 'setmaxvalue') { st.max = v; break; }
+        else if (input === 'sethitmin' || input === 'setminvalue') { st.min = v; break; }
+        else if (input === 'enable') { st.enabled = true; break; }
+        else if (input === 'disable') { st.enabled = false; break; }
+        else break;
+        if (st.min !== st.max) st.value = Math.min(st.max, Math.max(st.min, st.value));
+        if (input !== 'setvaluenofire') {
+          this.fire(e, 'outvalue', activator, st.value);
+          if (st.min !== st.max) {
+            if (st.value >= st.max && old < st.max) this.fire(e, 'onhitmax', activator);
+            if (st.value <= st.min && old > st.min) this.fire(e, 'onhitmin', activator);
+          }
+        }
+        break;
+      }
+      case 'logic_compare': {
+        if (input === 'setvalue') st.value = num(param, 0);
+        else if (input === 'setvaluecompare') { st.value = num(param, 0); this._compare(e, activator); }
+        else if (input === 'setcomparevalue') st.compare = num(param, 0);
+        else if (input === 'compare') this._compare(e, activator);
+        break;
+      }
+      case 'logic_branch': {
+        if (input === 'setvalue') st.value = num(param, 0) !== 0;
+        else if (input === 'setvaluetest') { st.value = num(param, 0) !== 0; this.fire(e, st.value ? 'ontrue' : 'onfalse', activator); }
+        else if (input === 'toggle') st.value = !st.value;
+        else if (input === 'toggletest') { st.value = !st.value; this.fire(e, st.value ? 'ontrue' : 'onfalse', activator); }
+        else if (input === 'test') this.fire(e, st.value ? 'ontrue' : 'onfalse', activator);
+        break;
+      }
+      case 'game_text': case 'env_message': case 'game_text_tf':
+        if (input === 'display' || input === 'showmessage') {
+          const msg = e.kv.message || e.kv.text || '';
+          if (msg) this.hooks.message(msg.replace(/\\n/g, '\n'));
+        }
+        if (input === 'settext') e.kv.message = param;
+        break;
+    }
+  }
+
+  _compare(e, activator) {
+    const { value, compare } = e.st;
+    this.fire(e, value === compare ? 'onequalto' : 'onnotequalto', activator, value);
+    if (value < compare) this.fire(e, 'onlessthan', activator, value);
+    if (value > compare) this.fire(e, 'ongreaterthan', activator, value);
+  }
+
+  _timerDelay(e) {
+    if (e.kv.userandomtime === '1') {
+      const lo = num(e.kv.lowerrandombound, 1), hi = num(e.kv.upperrandombound, 2);
+      return lo + Math.random() * (hi - lo);
+    }
+    return Math.max(0.01, num(e.kv.refiretime, 1));
+  }
+
+  _addOutput(e, param) {
+    const p = param.trim();
+    const m = p.match(/^(\S+)\s+(.*)$/);
+    if (!m) return;
+    const key = m[1].toLowerCase(), val = m[2];
+    if (/^(on|out)/.test(key) && val.includes(':')) {
+      const parts = val.split(':');
+      e.outputs.push({ event: key, target: (parts[0] || '').toLowerCase(), input: (parts[1] || '').toLowerCase(),
+        param: parts[2] || '', delay: num(parts[3], 0), times: parts[4] === undefined ? -1 : num(parts[4], -1) });
+    } else {
+      e.kv[key] = val;
+      if (key === 'targetname') {
+        e.name = val.toLowerCase();
+        if (!this.byName.has(e.name)) this.byName.set(e.name, []);
+        this.byName.get(e.name).push(e);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ movers
+  _moverInput(e, input, param, activator) {
+    const st = e.st;
+    const isButton = e.cls === 'func_button' || e.cls === 'func_rot_button';
+    if (input === 'lock') { st.locked = true; return; }
+    if (input === 'unlock') { st.locked = false; return; }
+    if (input === 'setspeed') { st.speed = num(param, st.speed); return; }
+    if (e.cls === 'func_movelinear') {
+      if (input === 'open') this._moveTo(e, 1, activator);
+      else if (input === 'close') this._moveTo(e, 0, activator);
+      else if (input === 'setposition') this._moveTo(e, Math.min(1, Math.max(0, num(param, 0))), activator);
+      return;
+    }
+    if (isButton) {
+      if (input === 'press' || input === 'pressin') this.press(e, activator, true);
+      else if (input === 'pressout') this._moveTo(e, 0, activator);
+      return;
+    }
+    if (input === 'open') this._moveTo(e, 1, activator);
+    else if (input === 'close') this._moveTo(e, 0, activator);
+    else if (input === 'toggle') this._moveTo(e, st.target > 0.5 ? 0 : 1, activator);
+  }
+
+  _moveTo(e, target, activator) {
+    const st = e.st;
+    if (st.target === target && st.pos === target) return;
+    if (e.cls === 'func_door' || e.cls === 'func_door_rotating') {
+      if (target === 1 && st.target !== 1) this.fire(e, 'onopen', activator);
+      if (target === 0 && st.target !== 0) this.fire(e, 'onclose', activator);
+    }
+    st.target = target; st.activator = activator; st.returnAt = null;
+  }
+
+  /** player pressed a button or door ("use" / shot it / touched it) */
+  press(e, activator, forced = false) {
+    const st = e.st;
+    if (e.cls === 'func_button' || e.cls === 'func_rot_button') {
+      if (st.locked && !forced) { this.fire(e, 'onuselocked', activator); return; }
+      if (st.target === 1 && !(sf(e) & 32)) return; // already pressed
+      if (sf(e) & 32 && st.target === 1) { this._moveTo(e, 0, activator); this.fire(e, 'onpressed', activator); return; }
+      this.fire(e, 'onpressed', activator);
+      this.fire(e, 'ondamaged', activator);
+      this._moveTo(e, 1, activator);
+      return;
+    }
+    if (e.cls === 'func_door' || e.cls === 'func_door_rotating') {
+      if (st.locked) { this.fire(e, 'onlockeduse', activator); return; }
+      if (sf(e) & 32 || (st.wait === -1 && st.target === 1)) this._moveTo(e, st.target > 0.5 ? 0 : 1, activator);
+      else this._moveTo(e, 1, activator);
+    }
+  }
+
+  _applyMover(e) {
+    const st = e.st, b = this.bodies[e.body];
+    if (!b) return;
+    if (st.kind === 'linear') { b.offset = [st.dir[0] * st.dist * st.pos, st.dir[1] * st.dist * st.pos, st.dir[2] * st.dist * st.pos]; b.rot = IDENT; }
+    else if (st.kind === 'rotate') { b.rot = axisAngleMatrix(st.axis, st.sign * st.dist * st.pos * DEG); }
+    else if (st.kind === 'spin') { b.rot = axisAngleMatrix(st.axis, st.angle * DEG); }
+    this._updateBounds(b);
+    this.hooks.bodyChanged(e.body, this);
+  }
+
+  _updateBounds(b) {
+    const corners = [];
+    for (let i = 0; i < 8; i++) corners.push(this.toWorld(b, [i & 1 ? b.max[0] : b.min[0], i & 2 ? b.max[1] : b.min[1], i & 4 ? b.max[2] : b.min[2]]));
+    b.wmin = [0, 1, 2].map((k) => Math.min(...corners.map((c) => c[k])));
+    b.wmax = [0, 1, 2].map((k) => Math.max(...corners.map((c) => c[k])));
+  }
+
+  toWorld(b, p) {
+    const r = b.rot, q = [p[0] - b.pivot[0], p[1] - b.pivot[1], p[2] - b.pivot[2]];
+    return [r[0] * q[0] + r[1] * q[1] + r[2] * q[2] + b.pivot[0] + b.offset[0],
+      r[3] * q[0] + r[4] * q[1] + r[5] * q[2] + b.pivot[1] + b.offset[1],
+      r[6] * q[0] + r[7] * q[1] + r[8] * q[2] + b.pivot[2] + b.offset[2]];
+  }
+  toLocal(b, p) {
+    const r = b.rot, q = [p[0] - b.pivot[0] - b.offset[0], p[1] - b.pivot[1] - b.offset[1], p[2] - b.pivot[2] - b.offset[2]];
+    return [r[0] * q[0] + r[3] * q[1] + r[6] * q[2] + b.pivot[0],
+      r[1] * q[0] + r[4] * q[1] + r[7] * q[2] + b.pivot[1],
+      r[2] * q[0] + r[5] * q[1] + r[8] * q[2] + b.pivot[2]];
+  }
+  dirToLocal(b, d) {
+    const r = b.rot;
+    return [r[0] * d[0] + r[3] * d[1] + r[6] * d[2], r[1] * d[0] + r[4] * d[1] + r[7] * d[2], r[2] * d[0] + r[5] * d[1] + r[8] * d[2]];
+  }
+
+  /** does the box overlap body b (in its current pose)? */
+  bodyHit(b, c, h, eps) {
+    if (c[0] + h[0] <= b.wmin[0] || c[0] - h[0] >= b.wmax[0] || c[1] + h[1] <= b.wmin[1] || c[1] - h[1] >= b.wmax[1]
+      || c[2] + h[2] <= b.wmin[2] || c[2] - h[2] >= b.wmax[2]) return false;
+    let lc = c, lh = h;
+    if (b.rot !== IDENT) {
+      lc = this.toLocal(b, c);
+      const r = b.rot;
+      lh = [Math.abs(r[0]) * h[0] + Math.abs(r[3]) * h[1] + Math.abs(r[6]) * h[2],
+        Math.abs(r[1]) * h[0] + Math.abs(r[4]) * h[1] + Math.abs(r[7]) * h[2],
+        Math.abs(r[2]) * h[0] + Math.abs(r[5]) * h[1] + Math.abs(r[8]) * h[2]];
+    } else if (b.offset[0] || b.offset[1] || b.offset[2]) {
+      lc = [c[0] - b.offset[0], c[1] - b.offset[1], c[2] - b.offset[2]];
+    }
+    for (const br of b.brushes) if (boxInBrush(br, lc, lh, eps)) return true;
+    return false;
+  }
+
+  /** collision against moving/toggleable solid bodies */
+  boxHits(c, h, skip = -1) {
+    for (let i = 0; i < this.bodies.length; i++) {
+      const b = this.bodies[i];
+      if (i === skip || !b.active || !b.solid) continue;
+      if (this.bodyHit(b, c, h)) return true;
+    }
+    return false;
+  }
+
+  _setBody(b, on) {
+    b.active = on; b.visible = on;
+    this.hooks.bodyChanged(this.bodies.indexOf(b), this);
+  }
+  _setProp(i, on) {
+    this.props[i].visible = on;
+    this.hooks.propChanged(i, this);
+  }
+
+  // ------------------------------------------------------------ use / ray picking
+  /** first usable entity (button/door) hit by the ray within maxDist, ignoring world geometry in between */
+  pick(origin, dir, maxDist = 160) {
+    let best = null, bestT = maxDist;
+    for (let i = 0; i < this.bodies.length; i++) {
+      const b = this.bodies[i];
+      if (!b.active || b.kind !== 'mover') continue;
+      const e = this.ents[b.ent];
+      if (!/^func_(button|rot_button|door|door_rotating)$/.test(e.cls)) continue;
+      const lo = this.toLocal(b, origin), ld = this.dirToLocal(b, dir);
+      for (const br of b.brushes) {
+        const t = rayBrush(br, lo, ld, bestT);
+        if (t !== null && t < bestT) { bestT = t; best = e; }
+      }
+    }
+    return best;
+  }
+  use(origin, dir) {
+    const e = this.pick(origin, dir);
+    if (!e) return null;
+    this.press(e, null);
+    return e;
+  }
+
+  // ------------------------------------------------------------ simulation
+  /**
+   * Advance the world. player = { center, half, move(dx,dy,dz) -> bool, onBody(i) -> bool }
+   */
+  update(dt, player) {
+    this.time += dt;
+    // event queue (allow chains with zero delay to resolve within one update)
+    for (let guard = 0; guard < 8 && this.queue.length; guard++) {
+      const due = this.queue.filter((q) => q.at <= this.time + 1e-6);
+      if (!due.length) break;
+      this.queue = this.queue.filter((q) => q.at > this.time + 1e-6);
+      for (const q of due) for (const t of this._targets(q.target, q.caller, q.activator)) this.input(t, q.input, q.param, q.caller, q.activator);
+    }
+    // timers
+    for (const e of this.ents) {
+      if (e.cls === 'logic_timer' && e.alive && e.st.enabled) {
+        e.st.next -= dt;
+        if (e.st.next <= 0) { this.fire(e, 'ontimer', null); e.st.next = this._timerDelay(e); }
+      }
+    }
+    // movers
+    for (const e of this.ents) {
+      const st = e.st;
+      if (!e.alive || e.body < 0) continue;
+      const b = this.bodies[e.body];
+      if (st.kind === 'spin') {
+        if (!st.on) continue;
+        const prev = st.angle;
+        st.angle = (st.angle + st.max * (st.scale ?? 1) * dt) % 360;
+        this._applyMover(e);
+        if (player && b.solid && this.bodyHit(b, player.center(), player.half())) { st.angle = prev; this._applyMover(e); }
+        continue;
+      }
+      if (st.kind !== 'linear' && st.kind !== 'rotate') continue;
+      if (st.returnAt !== null && st.returnAt !== undefined && this.time >= st.returnAt) {
+        st.returnAt = null;
+        this._moveTo(e, 0, st.activator);
+      }
+      if (st.pos === st.target) continue;
+      const span = st.kind === 'rotate' ? st.dist : st.dist;
+      const step = span > 0 ? (st.speed * dt) / span : 1;
+      const prevPos = st.pos, prevOff = b.offset.slice();
+      const riding = player && b.solid && b.active && player.onBody(e.body);
+      st.pos = st.pos < st.target ? Math.min(st.target, st.pos + step) : Math.max(st.target, st.pos - step);
+      this._applyMover(e);
+      if (player && b.solid && b.active) {
+        const d = [b.offset[0] - prevOff[0], b.offset[1] - prevOff[1], b.offset[2] - prevOff[2]];
+        const hits = this.bodyHit(b, player.center(), player.half());
+        if ((riding || hits) && st.kind === 'linear') {
+          // carry or push the player; if the player can't move, the mover is blocked
+          if (!player.carry(d, e.body)) { st.pos = prevPos; this._applyMover(e); }
+        } else if (hits) { st.pos = prevPos; this._applyMover(e); }
+      }
+      if (st.pos === st.target) this._arrived(e);
+    }
+    // triggers and touch-activated movers
+    if (player) this._touch(player);
+  }
+
+  _arrived(e) {
+    const st = e.st, a = st.activator;
+    const isButton = e.cls === 'func_button' || e.cls === 'func_rot_button';
+    if (st.target === 1) {
+      if (isButton) this.fire(e, 'onin', a);
+      else if (e.cls === 'func_movelinear') this.fire(e, 'onfullyopen', a);
+      else this.fire(e, 'onfullyopen', a);
+      const wait = st.wait;
+      if (e.cls !== 'func_movelinear' && wait !== undefined && wait >= 0 && !(sf(e) & 32)) st.returnAt = this.time + wait;
+    } else if (st.target === 0) {
+      if (isButton) this.fire(e, 'onout', a);
+      else this.fire(e, 'onfullyclosed', a);
+    }
+  }
+
+  _touch(player) {
+    const c = player.center(), h = player.half();
+    const now = new Set();
+    for (const e of this.ents) {
+      if (!e.alive || e.body < 0) continue;
+      const b = this.bodies[e.body];
+      const isTrigger = b.kind === 'trigger';
+      const touchMover = (e.cls === 'func_door' && (sf(e) & 1024)) || (e.cls === 'func_button' && (sf(e) & 256));
+      if (!isTrigger && !touchMover) continue;
+      if (isTrigger && (!e.st.enabled || !b.active)) continue;
+      if (isTrigger && !(sf(e) & (1 | 4096 | 64)) && sf(e) !== 0) continue; // not triggered by clients
+      if (!this.bodyHit(b, c, isTrigger ? h : [h[0] + 2, h[1] + 2, h[2] + 2], isTrigger ? -1 : 0.03)) continue;
+      now.add(e.id);
+      if (touchMover) { if (!this.touching.has(e.id)) this.press(e, null); continue; }
+      const first = !this.touching.has(e.id);
+      if (first) this.fire(e, 'onstarttouch', null);
+      switch (e.cls) {
+        case 'trigger_teleport': {
+          const d = this.map.destinations[(e.kv.target || '').toLowerCase()];
+          if (d && first) { this.hooks.teleport(d.origin, d.yaw); this.fire(e, 'ontrigger', null); }
+          break;
+        }
+        case 'trigger_push': {
+          const dir = angleDir(vec(e.kv.pushdir));
+          this.hooks.push(dir, num(e.kv.speed, 40));
+          break;
+        }
+        case 'trigger_hurt':
+          if (num(e.kv.damage, 10) >= 100 && first) this.hooks.kill('trigger_hurt');
+          break;
+        case 'trigger_once':
+          if (first) { this.fire(e, 'ontrigger', null); e.st.enabled = false; }
+          break;
+        case 'trigger_multiple': {
+          const wait = num(e.kv.wait, 1);
+          if (first || (wait >= 0 && this.time >= (e.st.nextTrigger || 0))) {
+            if (this.time >= (e.st.nextTrigger || 0)) {
+              this.fire(e, 'ontrigger', null);
+              e.st.nextTrigger = wait < 0 ? Infinity : this.time + Math.max(wait, 0.1);
+            }
+          }
+          break;
+        }
+      }
+    }
+    for (const id of this.touching) if (!now.has(id)) {
+      const e = this.ents[id];
+      if (this.bodies[e.body] && this.bodies[e.body].kind === 'trigger') this.fire(e, 'onendtouch', null);
+    }
+    this.touching = now;
+  }
+}
+
+/** ray vs convex brush: returns entry distance or null */
+function rayBrush(br, o, d, maxT) {
+  let t0 = 0, t1 = maxT;
+  for (const p of br.planes) {
+    const dn = p.n[0] * d[0] + p.n[1] * d[1] + p.n[2] * d[2];
+    const dist = p.n[0] * o[0] + p.n[1] * o[1] + p.n[2] * o[2] - p.d;
+    if (Math.abs(dn) < 1e-9) { if (dist > 0) return null; continue; }
+    const t = -dist / dn;
+    if (dn < 0) { if (t > t0) t0 = t; } else if (t < t1) t1 = t;
+    if (t0 > t1) return null;
+  }
+  return t0;
+}

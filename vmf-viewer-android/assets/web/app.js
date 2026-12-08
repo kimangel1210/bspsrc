@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { CollisionWorld, boxInBrush } from './vmf.js';
+import { CollisionWorld } from './vmf.js';
+import { EntitySystem } from './entities.js';
 
 const $ = (id) => document.getElementById(id);
 const DEG = Math.PI / 180;
@@ -112,8 +113,7 @@ const bspFragment = `
     gl_FragColor = vec4(c, alpha * (hasMap ? t.a : 1.0));
   }`;
 
-function makeBspMeshes(map) {
-  const meshes = [];
+function bspTextures(map) {
   const lm = new THREE.DataTexture(map.lightmap.data, map.lightmap.w, map.lightmap.h, THREE.RGBAFormat);
   lm.minFilter = lm.magFilter = THREE.LinearFilter; lm.generateMipmaps = false; lm.needsUpdate = true;
   const aniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
@@ -124,7 +124,11 @@ function makeBspMeshes(map) {
     tex.generateMipmaps = true; tex.anisotropy = aniso; tex.needsUpdate = true;
     return tex;
   });
-  for (const g of map.groups) {
+  return { lm, texs };
+}
+function makeBspMeshes(groups, T) {
+  const meshes = [];
+  for (const g of groups) {
     if (!g.positions.length) continue;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(g.positions, 3));
@@ -138,7 +142,7 @@ function makeBspMeshes(map) {
       vertexShader: bspVertex, fragmentShader: bspFragment, side: THREE.DoubleSide,
       transparent: translucent, depthWrite: !translucent,
       uniforms: {
-        map: { value: m.tex >= 0 ? texs[m.tex] : null }, hasMap: { value: m.tex >= 0 }, lightmap: { value: lm },
+        map: { value: m.tex >= 0 ? T.texs[m.tex] : null }, hasMap: { value: m.tex >= 0 }, lightmap: { value: T.lm },
         color: { value: new THREE.Vector3(...m.color) }, alphaTest: { value: !!m.alphatest },
         alpha: { value: translucent && m.tex < 0 ? 0.6 : 1 }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist,
       },
@@ -148,6 +152,84 @@ function makeBspMeshes(map) {
     meshes.push(mesh);
   }
   return meshes;
+}
+
+// props: studio models lit by the map's ambient cube at the prop
+const propVertex = `
+  varying vec3 vN; varying vec2 vUv; varying float vDepth;
+  void main() {
+    vN = normalize(mat3(modelMatrix) * normal); vUv = uv;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vDepth = -mv.z;
+    gl_Position = projectionMatrix * mv;
+  }`;
+const propFragment = `
+  uniform sampler2D map; uniform bool hasMap; uniform vec3 color; uniform vec3 tint; uniform bool alphaTest;
+  uniform vec3 cube[6]; uniform vec3 fogColor; uniform float fogDist;
+  varying vec3 vN; varying vec2 vUv; varying float vDepth;
+  void main() {
+    vec4 t = hasMap ? texture2D(map, vUv) : vec4(1.0);
+    if (alphaTest && t.a < 0.5) discard;
+    vec3 albedo = (hasMap ? pow(t.rgb, vec3(2.2)) : color) * tint;
+    vec3 n = normalize(vN), n2 = n * n;
+    vec3 light = n2.x * (n.x > 0.0 ? cube[0] : cube[1]) + n2.y * (n.y > 0.0 ? cube[2] : cube[3]) + n2.z * (n.z > 0.0 ? cube[4] : cube[5]);
+    vec3 c = albedo * light * 1.6;
+    c = c / (1.0 + c * 0.25);
+    c = pow(c, vec3(1.0 / 2.2));
+    float f = 1.0 - exp(-vDepth / fogDist);
+    gl_FragColor = vec4(mix(c, fogColor, clamp(f * f, 0.0, 0.85)), 1.0);
+  }`;
+const DEFAULT_CUBE = [[0.55, 0.55, 0.55], [0.5, 0.5, 0.5], [0.55, 0.55, 0.55], [0.5, 0.5, 0.5], [0.85, 0.83, 0.8], [0.3, 0.3, 0.3]];
+const placeholderGeo = (() => { const g = new THREE.BoxGeometry(24, 24, 24); g.translate(0, 0, 12); return g; })();
+const placeholderEdges = new THREE.EdgesGeometry(placeholderGeo);
+const placeholderMat = new THREE.MeshBasicMaterial({ color: 0x9aa3ad, transparent: true, opacity: 0.18, depthWrite: false });
+const placeholderLine = new THREE.LineBasicMaterial({ color: 0xb8c0c8 });
+
+function angleMatrix4(a) {
+  const D = DEG, sp = Math.sin(a[0] * D), cp = Math.cos(a[0] * D), sy = Math.sin(a[1] * D), cy = Math.cos(a[1] * D);
+  const sr = Math.sin((a[2] || 0) * D), cr = Math.cos((a[2] || 0) * D);
+  return new THREE.Matrix4().set(
+    cp * cy, sr * sp * cy - cr * sy, cr * sp * cy + sr * sy, 0,
+    cp * sy, sr * sp * sy + cr * cy, cr * sp * sy - sr * cy, 0,
+    -sp, sr * cp, cr * cp, 0, 0, 0, 0, 1);
+}
+
+function makeProp(map, p, T, geoCache) {
+  const obj = new THREE.Group();
+  const m4 = angleMatrix4(p.angles);
+  m4.setPosition(p.origin[0], p.origin[1], p.origin[2]);
+  obj.matrixAutoUpdate = false; obj.matrix.copy(m4);
+  const model = p.modelIndex >= 0 ? map.models[p.modelIndex] : null;
+  if (!model) {
+    obj.add(new THREE.Mesh(placeholderGeo, placeholderMat), new THREE.LineSegments(placeholderEdges, placeholderLine));
+    obj.userData.placeholder = true;
+    return obj;
+  }
+  const cube = p.light ? [0, 1, 2, 3, 4, 5].map((f) => new THREE.Vector3(p.light[f * 3], p.light[f * 3 + 1], p.light[f * 3 + 2]))
+    : DEFAULT_CUBE.map((c) => new THREE.Vector3(...c));
+  const skinRow = model.skins[Math.min(p.skin || 0, model.skins.length - 1)] || [];
+  model.meshes.forEach((me, i) => {
+    let geo = geoCache.get(me);
+    if (!geo) {
+      geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(me.positions, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(me.normals, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(me.uvs, 2));
+      geo.setIndex(new THREE.BufferAttribute(me.index, 1));
+      geo.computeBoundingSphere();
+      geoCache.set(me, geo);
+    }
+    const mat = model.materials[skinRow[me.texture] ?? me.texture] || model.materials[me.texture] || { color: [0.35, 0.35, 0.35], tex: -1 };
+    const tex = mat.tex >= 0 && T ? T.texs[mat.tex] : null;
+    const sm = new THREE.ShaderMaterial({
+      vertexShader: propVertex, fragmentShader: propFragment, side: THREE.DoubleSide,
+      uniforms: { map: { value: tex }, hasMap: { value: !!tex }, color: { value: new THREE.Vector3(...(mat.color || [0.4, 0.4, 0.4])) },
+        tint: { value: new THREE.Vector3(...(p.color || [255, 255, 255]).map((c) => c / 255)) }, alphaTest: { value: !!mat.alphatest },
+        cube: { value: cube }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist },
+    });
+    obj.add(new THREE.Mesh(geo, sm));
+  });
+  return obj;
 }
 
 // spawn markers
@@ -242,11 +324,46 @@ function enterMap(map, name) {
   S.map = map;
   S.world = new CollisionWorld(map.brushes);
   S.group = new THREE.Group();
-  if (map.kind === 'bsp') for (const m of makeBspMeshes(map)) S.group.add(m);
-  else for (const [buf, tr] of [[map.opaque, false], [map.translucent, true]]) {
-    const m = makeMesh(buf, tr);
-    if (m) S.group.add(m);
-  }
+  const T = map.kind === 'bsp' ? bspTextures(map) : null;
+  const vmfMeshes = (r) => [makeMesh(r.opaque, false), makeMesh(r.translucent, true)].filter(Boolean);
+  for (const m of map.kind === 'bsp' ? makeBspMeshes(map.groups, T) : vmfMeshes(map)) S.group.add(m);
+  // brush entities that move or toggle
+  S.bodyObjs = map.bodies.map((b) => {
+    if (b.kind === 'trigger') return null;
+    const g = new THREE.Group();
+    g.matrixAutoUpdate = false;
+    for (const m of map.kind === 'bsp' ? makeBspMeshes(b.groups, T) : (b.render ? vmfMeshes(b.render) : [])) g.add(m);
+    S.group.add(g);
+    return g;
+  });
+  // props
+  const geoCache = new Map();
+  S.propObjs = map.props.map((p) => { const o = makeProp(map, p, T, geoCache); o.visible = !p.hidden; S.group.add(o); return o; });
+  S.ents = new EntitySystem(map, {
+    teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.vel.set(0, 0, 0); S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
+    push: (dir, speed) => {
+      if (S.mode !== 'walk') return;
+      const along = S.vel.x * dir[0] + S.vel.y * dir[1] + S.vel.z * dir[2];
+      if (along < speed) { const k = speed - along; S.vel.x += dir[0] * k; S.vel.y += dir[1] * k; S.vel.z += dir[2] * k; }
+      if (dir[2] > 0.1) S.onGround = false;
+    },
+    kill: () => { goSpawn(S.spawnIdx); toast('죽었어요! 스폰으로 돌아갑니다'); },
+    message: (t) => toast(t, 4000),
+    bodyChanged: (i, es) => {
+      const o = S.bodyObjs[i]; if (!o) return;
+      const b = es.bodies[i];
+      o.visible = b.visible;
+      const r = b.rot, pv = b.pivot, off = b.offset;
+      const m = new THREE.Matrix4().set(r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1);
+      const t1 = new THREE.Matrix4().makeTranslation(pv[0] + off[0], pv[1] + off[1], pv[2] + off[2]);
+      const t0 = new THREE.Matrix4().makeTranslation(-pv[0], -pv[1], -pv[2]);
+      o.matrix.copy(t1.multiply(m).multiply(t0));
+      o.matrixWorldNeedsUpdate = true;
+    },
+    propChanged: (i, es) => { S.propObjs[i].visible = es.props[i].visible; },
+  });
+  S.ents.bodies.forEach((_, i) => S.ents.hooks.bodyChanged(i, S.ents));
+  S.ents.start();
   for (const sp of map.spawns) {
     const mk = spawnMarker(sp.team);
     mk.position.set(...sp.origin);
@@ -277,9 +394,11 @@ function enterMap(map, name) {
   $('hud').style.display = 'block';
   status('');
   const st = map.stats;
+  const movers = map.bodies.filter((b) => b.kind === 'mover').length;
+  const propInfo = map.props.length ? ` · 프롭 ${map.props.length}${st.missingModels ? ` (모델 없음 ${st.missingModels})` : map.kind === 'vmf' ? ' (모델 없음)' : ''}` : '';
   toast(map.kind === 'bsp'
-    ? `${name} · 면 ${st.faces} · 텍스처 ${st.textures}${st.displacements ? ' · 지형 ' + st.displacements : ''}`
-    : `${name} · 브러시 ${st.solids} · 면 ${st.faces}${st.displacements ? ' · 지형 ' + st.displacements : ''}`, 3500);
+    ? `${name} · 면 ${st.faces} · 텍스처 ${st.textures} · 움직이는 엔티티 ${movers}${propInfo}`
+    : `${name} · 브러시 ${st.solids} · 면 ${st.faces} · 움직이는 엔티티 ${movers}${propInfo}`, 4000);
   setTimeout(() => { $('hint').style.opacity = 0; }, 6000);
 }
 
@@ -312,10 +431,9 @@ $('menuBtn').onclick = () => { $('start').style.display = 'flex'; $('hud').style
 $('modeBtn').onclick = () => {
   S.mode = S.mode === 'walk' ? 'fly' : 'walk';
   S.vel.set(0, 0, 0);
-  if (S.mode === 'walk' && S.world.boxHits(hullCenter(), hull())) toast('벽 안에서는 걷기 모드를 켤 수 없어요');
-  if (S.mode === 'walk' && S.world.boxHits(hullCenter(), hull())) S.mode = 'fly';
+  if (S.mode === 'walk' && !free(S.pos.x, S.pos.y, S.pos.z)) { S.mode = 'fly'; updateModeUi(); toast('벽 안에서는 걷기 모드를 켤 수 없어요'); return; }
   updateModeUi();
-  toast(S.mode === 'walk' ? '걷기 모드 (충돌·중력·텔레포트)' : '비행 모드 (벽 통과)');
+  toast(S.mode === 'walk' ? '걷기 모드 (충돌·중력·트리거)' : '비행 모드 (벽 통과, 트리거 무시)');
 };
 $('spawnBtn').onclick = () => {
   if (!S.map.spawns.length) { toast('이 맵에는 스폰 지점이 없어요'); return; }
@@ -339,6 +457,7 @@ function holdButton(el, key) {
 }
 holdButton($('upBtn'), 'up');
 holdButton($('downBtn'), 'down');
+$('useBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); useAction(); });
 
 // ---------------------------------------------------------------- touch: joystick + look
 {
@@ -383,7 +502,7 @@ holdButton($('downBtn'), 'down');
   area.addEventListener('pointerup', end); area.addEventListener('pointercancel', end);
 }
 // desktop: keyboard + mouse drag
-addEventListener('keydown', (e) => { S.keys.add(e.code); if (e.code === 'KeyF') $('modeBtn').click(); if (e.code === 'KeyR') $('spawnBtn').click(); });
+addEventListener('keydown', (e) => { S.keys.add(e.code); if (e.code === 'KeyF') $('modeBtn').click(); if (e.code === 'KeyR') $('spawnBtn').click(); if (e.code === 'KeyE') useAction(); });
 addEventListener('keyup', (e) => S.keys.delete(e.code));
 
 // ---------------------------------------------------------------- gyro
@@ -407,7 +526,26 @@ function yawOfQuat(q) {
 // ---------------------------------------------------------------- movement / physics
 const hull = () => (S.ducking ? HULL.duck : HULL.stand);
 const hullCenter = (p = S.pos) => [p.x, p.y, p.z + hull()[2]];
-const free = (x, y, z) => !S.world.boxHits([x, y, z + hull()[2]], hull());
+const free = (x, y, z, skip = -1) => {
+  const c = [x, y, z + hull()[2]], h = hull();
+  return !S.world.boxHits(c, h) && !S.ents.boxHits(c, h, skip);
+};
+const player = {
+  center: () => hullCenter(), half: () => hull(),
+  onBody: (i) => S.mode === 'walk' && S.ents.bodyHit(S.ents.bodies[i], [S.pos.x, S.pos.y, S.pos.z + hull()[2] - 2], hull()),
+  // move the player with a platform (or out of a door's way); false if blocked
+  carry: (d, skip) => {
+    const nx = S.pos.x + d[0], ny = S.pos.y + d[1], nz = S.pos.z + d[2];
+    if (!free(nx, ny, nz, skip)) return false;
+    S.pos.set(nx, ny, nz);
+    return true;
+  },
+};
+function useAction() {
+  const o = camera.position, d = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  const e = S.ents.use([o.x, o.y, o.z], [d.x, d.y, d.z]);
+  toast(e ? (e.cls.includes('button') ? '버튼을 눌렀어요' : '문을 작동했어요') : '가까이에 누를 수 있는 게 없어요', 1200);
+}
 
 function tryMove(dx, dy, dz) {
   const p = S.pos;
@@ -469,6 +607,7 @@ function step(dt) {
   const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
 
+  S.ents.update(dt, S.mode === 'walk' ? player : null);
   if (S.mode === 'fly') {
     const speed = 900 * (S.keys.has('ShiftLeft') ? 2.5 : 1);
     const v = fwd.clone().multiplyScalar(my).add(right.clone().multiplyScalar(mx));
@@ -502,19 +641,6 @@ function step(dt) {
   S.onGround = landed || !free(S.pos.x, S.pos.y, S.pos.z - 0.5);
   if (S.onGround && S.vel.z < 0) S.vel.z = 0;
 
-  // teleports
-  S.tpCooldown -= dt;
-  if (S.tpCooldown <= 0) {
-    const c = hullCenter(), h = hull();
-    for (const t of S.map.teleports) {
-      if (!boxInBrush(t, c, h, -1)) continue; // triggers fire on touch
-      const d = S.map.destinations[t.target];
-      if (!d) continue;
-      S.pos.set(d.origin[0], d.origin[1], d.origin[2]);
-      S.vel.set(0, 0, 0); S.yaw = d.yaw; S.pitch = 0; S.gyroOffset = null; S.tpCooldown = 0.25;
-      break;
-    }
-  }
   // fell out of the map
   if (S.pos.z < S.map.bounds.min[2] - 2000) { goSpawn(S.spawnIdx); toast('맵 밖으로 떨어져서 스폰으로 돌아왔어요'); }
 
@@ -537,4 +663,4 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // for automated checks
-window.__viewer = { S, loadText, loadBuffer, goSpawn, camera, renderer, scene };
+window.__viewer = { S, loadText, loadBuffer, goSpawn, camera, renderer, scene, useAction };

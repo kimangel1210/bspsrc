@@ -8,12 +8,15 @@ self.onmessage = async (e) => {
     let map;
     if (e.data.buffer) {
       map = await loadBsp(e.data.buffer, progress);
-      for (const g of map.groups) bufs.push(g.positions.buffer, g.normals.buffer, g.uvs.buffer, g.uv2s.buffer);
+      const groups = map.groups.concat(...map.bodies.map((b) => b.groups));
+      for (const g of groups) bufs.push(g.positions.buffer, g.normals.buffer, g.uvs.buffer, g.uv2s.buffer);
+      for (const m of map.models) for (const me of m.meshes) bufs.push(me.positions.buffer, me.normals.buffer, me.uvs.buffer, me.index.buffer);
       for (const t of map.textures) bufs.push(t.data.buffer);
       bufs.push(map.lightmap.data.buffer);
     } else {
       map = buildMap(e.data.text, progress);
-      for (const k of ['opaque', 'translucent']) for (const a of ['positions', 'normals', 'colors', 'uvs']) bufs.push(map[k][a].buffer);
+      const sets = [map, ...map.bodies.filter((b) => b.render).map((b) => b.render)];
+      for (const r of sets) for (const k of ['opaque', 'translucent']) for (const a of ['positions', 'normals', 'colors', 'uvs']) bufs.push(r[k][a].buffer);
     }
     self.postMessage({ type: 'done', map }, bufs);
   } catch (err) {

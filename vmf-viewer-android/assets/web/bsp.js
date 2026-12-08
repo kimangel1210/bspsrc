@@ -1,14 +1,13 @@
 // Source engine BSP (v19-v21) loader: faces with lightmaps and embedded textures,
 // displacements, collision brushes and entities. Pure JavaScript, runs in a worker or Node.
-import { parseKeyValues } from './vmf.js';
+import { parseKeyValues, makeEntity, registerPointEntity, propFromEntity, bodyKind, isSolidEntity, RENDER_SKIP_CLASS } from './vmf.js';
+import { parseModel } from './mdl.js';
 
 const L = { ENT: 0, PLANES: 1, TEXDATA: 2, VERTS: 3, NODES: 5, TEXINFO: 6, FACES: 7, LIGHT: 8, LEAFS: 10,
   EDGES: 12, SURFEDGES: 13, MODELS: 14, LEAFBRUSH: 17, BRUSHES: 18, BRUSHSIDES: 19, DISPINFO: 26,
   DISPVERTS: 33, PAK: 40, TEXSTRDATA: 43, TEXSTRTAB: 44, LIGHT_HDR: 53, FACES_HDR: 58 };
 const SURF_SKIP = 0x4 | 0x2 | 0x80 | 0x40 | 0x100 | 0x200; // sky, sky2d, nodraw, trigger, hint, skip
 const MASK_PLAYERSOLID = 0x1 | 0x2 | 0x8 | 0x4000 | 0x10000 | 0x2000000;
-const NONSOLID_CLASS = /^(trigger_|func_illusionary|func_areaportal|func_occluder|func_viscluster|func_respawnroom|func_regenerate|func_nobuild|func_capturezone|func_flagdetectionzone|func_upgradestation|func_ladder|func_nogrenades|func_dustmotes|func_smokevolume|func_precipitation|func_suggested_build|env_|func_bomb_target|func_croc|func_forcefield)/;
-const RENDER_SKIP_CLASS = /^(trigger_|func_areaportal|func_occluder|func_viscluster|func_respawnroom$|func_regenerate|func_nobuild|func_clip_vphysics|func_capturezone|func_flagdetectionzone|func_upgradestation|func_bomb_target|func_ladder|func_nogrenades|func_precipitation|env_)/;
 
 export function isBsp(buf) {
   const u = new Uint8Array(buf, 0, 4);
@@ -66,25 +65,29 @@ export async function loadBsp(buffer, onProgress = () => {}) {
   // ---- entities
   const entL = lump(L.ENT);
   const entText = new TextDecoder('latin1').decode(u8.subarray(entL.ofs, entL.ofs + entL.len)).replace(/\0+$/, '');
-  const ents = parseKeyValues(entText).children.map((c) => c.kv);
   const out = {
-    kind: 'bsp', version, groups: [], textures: [], lightmap: null, brushes: [], teleports: [], spawns: [], destinations: {}, sun: null,
-    stats: { faces: 0, displacements: 0, entities: ents.length, textures: 0, brushes: 0 },
+    kind: 'bsp', version, groups: [], textures: [], lightmap: null, brushes: [], bodies: [], entities: [], props: [], models: [],
+    spawns: [], destinations: {}, sun: null,
+    stats: { faces: 0, displacements: 0, entities: 0, textures: 0, brushes: 0, props: 0, models: 0, missingModels: 0 },
   };
   const modelEnt = new Map();
-  for (const kv of ents) {
-    const cls = (kv.classname || '').toLowerCase();
-    if (/^info_player_(teamspawn|start|deathmatch|terrorist|counterterrorist)$/.test(cls)) {
-      out.spawns.push({ origin: nums(kv.origin), yaw: nums(kv.angles)[1] || 0,
-        team: kv.teamnum === '2' ? 'RED' : kv.teamnum === '3' ? 'BLU' : '', name: kv.targetname || '' });
-    } else if ((cls === 'info_teleport_destination' || cls === 'info_target') && kv.targetname) {
-      out.destinations[kv.targetname.toLowerCase()] = { origin: nums(kv.origin), yaw: nums(kv.angles)[1] || 0 };
-    } else if (cls === 'light_environment' && !out.sun) {
-      const a = nums(kv.angles);
-      out.sun = { pitch: kv.pitch !== undefined ? Number(kv.pitch) : a[0], yaw: a[1] || 0, color: nums(kv._light || '255 255 255 200'), ambient: nums(kv._ambient || '150 150 180 80') };
+  for (const node of parseKeyValues(entText).children) {
+    const e = makeEntity(out.entities.length, node.kv, node.pairs);
+    out.entities.push(e);
+    registerPointEntity(out, e);
+    const prop = propFromEntity(e);
+    if (prop) { e.prop = out.props.length; out.props.push(prop); }
+    const kv = e.kv;
+    if (kv.model && kv.model[0] === '*') {
+      const kind = bodyKind(e.cls, kv);
+      if (kind) {
+        e.body = out.bodies.length;
+        out.bodies.push({ ent: e.id, kind, solid: isSolidEntity(e.cls, kv) && kind !== 'trigger', groups: [], brushes: [] });
+      }
+      modelEnt.set(Number(kv.model.slice(1)), e);
     }
-    if (kv.model && kv.model[0] === '*') modelEnt.set(Number(kv.model.slice(1)), { cls, kv, origin: kv.origin ? nums(kv.origin) : [0, 0, 0] });
   }
+  out.stats.entities = out.entities.length;
   onProgress(0.05);
 
   // ---- pakfile + materials
@@ -143,7 +146,7 @@ export async function loadBsp(buffer, onProgress = () => {}) {
   // ---- collect visible faces
   const items = [];
   for (let mi = 0; mi < nModels; mi++) {
-    const ent = mi === 0 ? { cls: 'worldspawn', kv: {}, origin: [0, 0, 0] } : modelEnt.get(mi);
+    const ent = mi === 0 ? { cls: 'worldspawn', kv: {}, origin: [0, 0, 0], body: -1 } : modelEnt.get(mi);
     if (!ent || RENDER_SKIP_CLASS.test(ent.cls) || ent.kv.rendermode === '10') continue;
     const m = model(mi);
     for (let fi = m.ff; fi < m.ff + m.nf; fi++) {
@@ -159,7 +162,7 @@ export async function loadBsp(buffer, onProgress = () => {}) {
         const vi = se >= 0 ? edgeV(se, 0) : edgeV(-se, 1);
         poly.push([verts[vi * 3], verts[vi * 3 + 1], verts[vi * 3 + 2]]);
       }
-      items.push({ f, ti, td, poly, origin: ent.origin });
+      items.push({ f, ti, td, poly, origin: ent.origin, body: ent.body });
     }
   }
   onProgress(0.15);
@@ -222,8 +225,9 @@ export async function loadBsp(buffer, onProgress = () => {}) {
     const it = items[i];
     const { f, ti, td, poly, origin } = it;
     const mat = await materialFor(td.name, td.refl);
-    let g = groups.get(td.name);
-    if (!g) { g = { name: td.name, mat, pos: [], uv: [], uv2: [], nrm: [] }; groups.set(td.name, g); }
+    const gkey = it.body + '|' + td.name;
+    let g = groups.get(gkey);
+    if (!g) { g = { name: td.name, body: it.body, mat, pos: [], uv: [], uv2: [], nrm: [] }; groups.set(gkey, g); }
     const tw = Math.max(td.w, 1), th = Math.max(td.h, 1);
     const p = packed.pos[i];
     const uvs = (q) => [(dot3(q, ti.tv[0]) + ti.tv[0][3]) / tw, (dot3(q, ti.tv[1]) + ti.tv[1][3]) / th];
@@ -281,8 +285,9 @@ export async function loadBsp(buffer, onProgress = () => {}) {
     }
   }
   for (const g of groups.values()) {
-    out.groups.push({ name: g.name, mat: g.mat, positions: new Float32Array(g.pos), normals: new Float32Array(g.nrm),
-      uvs: new Float32Array(g.uv), uv2s: new Float32Array(g.uv2) });
+    const done = { name: g.name, mat: g.mat, positions: new Float32Array(g.pos), normals: new Float32Array(g.nrm),
+      uvs: new Float32Array(g.uv), uv2s: new Float32Array(g.uv2) };
+    (g.body >= 0 ? out.bodies[g.body].groups : out.groups).push(done);
   }
   out.stats.textures = out.textures.length;
   out.bounds = { min: bmin, max: bmax };
@@ -327,21 +332,125 @@ export async function loadBsp(buffer, onProgress = () => {}) {
   const contents = (bi) => dv.getInt32(brL.ofs + bi * 12 + 8, true);
   if (brL.len && nodesL.len) {
     for (let mi = 0; mi < nModels; mi++) {
-      const ent = mi === 0 ? { cls: 'worldspawn', kv: {}, origin: [0, 0, 0] } : modelEnt.get(mi);
+      const ent = mi === 0 ? { cls: 'worldspawn', kv: {}, origin: [0, 0, 0], body: -1 } : modelEnt.get(mi);
       if (!ent) continue;
-      const tele = ent.cls === 'trigger_teleport' && ent.kv.target && ent.kv.startdisabled !== '1';
-      const solidEnt = !NONSOLID_CLASS.test(ent.cls) && !(ent.cls === 'func_brush' && ent.kv.solidity === '1');
-      if (!tele && !solidEnt) continue;
+      const body = ent.body >= 0 ? out.bodies[ent.body] : null;
+      const trigger = body && body.kind === 'trigger';
+      if (!body && !isSolidEntity(ent.cls, ent.kv)) continue;
       for (const bi of brushesOfModel(model(mi).head)) {
-        if (!tele && !(contents(bi) & MASK_PLAYERSOLID)) continue;
+        if (!trigger && !(contents(bi) & MASK_PLAYERSOLID)) continue;
         const b = brushPlanes(bi, ent.origin);
         if (!b) continue;
-        if (tele) out.teleports.push({ ...b, target: ent.kv.target.toLowerCase() });
-        else out.brushes.push(b);
+        (body ? body.brushes : out.brushes).push(b);
       }
     }
   }
+  for (const b of out.bodies) {
+    b.min = [Infinity, Infinity, Infinity]; b.max = [-Infinity, -Infinity, -Infinity];
+    for (const br of b.brushes) for (let k = 0; k < 3; k++) { b.min[k] = Math.min(b.min[k], br.min[k]); b.max[k] = Math.max(b.max[k], br.max[k]); }
+    if (!b.brushes.length) { b.min = [0, 0, 0]; b.max = [0, 0, 0]; }
+  }
   out.stats.brushes = out.brushes.length;
+
+  // ---- static props (game lump "sprp")
+  const gl = lump(35);
+  if (gl.len >= 4) {
+    const n = dv.getInt32(gl.ofs, true);
+    for (let k = 0; k < n; k++) {
+      const o = gl.ofs + 4 + k * 16;
+      if (dv.getInt32(o, true) !== 0x73707270) continue; // 'sprp'
+      const ver = dv.getUint16(o + 6, true), fofs = dv.getInt32(o + 8, true), flen = dv.getInt32(o + 12, true);
+      try { readStaticProps(dv, u8, fofs, flen, ver, out); } catch (err) { /* unknown layout */ }
+    }
+  }
+
+  // ---- models from the pakfile
+  const modelCache = new Map();
+  for (const p of out.props) {
+    if (!modelCache.has(p.model)) {
+      let idx = -1;
+      const base = p.model.replace(/\.mdl$/, '');
+      const mdlE = pak.get(base + '.mdl'), vvdE = pak.get(base + '.vvd'), vtxE = pak.get(base + '.dx90.vtx') || pak.get(base + '.vtx') || pak.get(base + '.dx80.vtx');
+      if (mdlE && vvdE && vtxE) {
+        try {
+          const m = parseModel(await mdlE.read(), await vvdE.read(), await vtxE.read());
+          const materials = [];
+          for (const t of m.textures) {
+            let mat = null;
+            for (const cd of m.cdtextures.length ? m.cdtextures : ['']) {
+              const name = (cd + t).replace(/^\/+/, '');
+              if (pak.get(`materials/${name}.vmt`)) { mat = await materialFor(name, [0.5, 0.5, 0.5]); break; }
+            }
+            materials.push(mat || { color: [0.35, 0.35, 0.35], tex: -1, translucent: false, alphatest: false });
+          }
+          idx = out.models.length;
+          out.models.push({ name: p.model, meshes: m.meshes, skins: m.skins, materials, hullMin: m.hullMin, hullMax: m.hullMax });
+        } catch (err) { idx = -1; }
+      }
+      modelCache.set(p.model, idx);
+    }
+    p.modelIndex = modelCache.get(p.model);
+    if (p.modelIndex < 0) out.stats.missingModels++;
+  }
+  // solid static props block the player with their (rotated) hull box
+  for (const p of out.props) {
+    if (!p.isStatic || !p.solid || p.modelIndex < 0) continue;
+    const m = out.models[p.modelIndex];
+    const R = angleMatrix(p.angles);
+    const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < 8; i++) {
+      const q = [i & 1 ? m.hullMax[0] : m.hullMin[0], i & 2 ? m.hullMax[1] : m.hullMin[1], i & 4 ? m.hullMax[2] : m.hullMin[2]];
+      for (let k = 0; k < 3; k++) {
+        const w = R[k * 3] * q[0] + R[k * 3 + 1] * q[1] + R[k * 3 + 2] * q[2] + p.origin[k];
+        mn[k] = Math.min(mn[k], w); mx[k] = Math.max(mx[k], w);
+      }
+    }
+    if (mx[0] - mn[0] < 4 || mx[1] - mn[1] < 4 || mx[2] - mn[2] < 4) continue;
+    out.brushes.push({ min: mn, max: mx, planes: [
+      { n: [1, 0, 0], d: mx[0] }, { n: [-1, 0, 0], d: -mn[0] }, { n: [0, 1, 0], d: mx[1] },
+      { n: [0, -1, 0], d: -mn[1] }, { n: [0, 0, 1], d: mx[2] }, { n: [0, 0, -1], d: -mn[2] }] });
+  }
+  out.stats.props = out.props.length;
+  out.stats.models = out.models.length;
+  out.stats.textures = out.textures.length;
+
+  // ---- prop lighting from the leaf ambient cubes
+  const ambIdx = lump(52).len ? lump(52) : lump(51), ambLight = lump(56).len ? lump(56) : lump(55);
+  const headNode = nModels ? model(0).head : 0;
+  const findLeaf = (p) => {
+    let n = headNode;
+    for (let guard = 0; guard < 4096 && n >= 0; guard++) {
+      const o = nodesL.ofs + n * 32;
+      const pl = dv.getInt32(o, true);
+      const side = dot3(planeN(pl), p) - planeD(pl) >= 0 ? 0 : 1;
+      n = dv.getInt32(o + 4 + side * 4, true);
+    }
+    return -1 - n;
+  };
+  // ambient cubes are stored on a 0..1 scale (no /255 like lightmaps)
+  const rgbe = (o) => { const e = Math.pow(2, (u8[o + 3] << 24 >> 24)); return [u8[o] * e, u8[o + 1] * e, u8[o + 2] * e]; };
+  for (const p of out.props) {
+    p.light = null;
+    if (!ambIdx.len || !ambLight.len || !nodesL.len) continue;
+    const mdl = p.modelIndex >= 0 ? out.models[p.modelIndex] : null;
+    const c = mdl ? [(mdl.hullMin[0] + mdl.hullMax[0]) / 2, (mdl.hullMin[1] + mdl.hullMax[1]) / 2, (mdl.hullMin[2] + mdl.hullMax[2]) / 2] : [0, 0, 8];
+    const at = p.lightingOrigin || [p.origin[0] + c[0], p.origin[1] + c[1], p.origin[2] + Math.max(c[2], 4)];
+    const leaf = findLeaf(at);
+    if (leaf < 0 || (leaf + 1) * 4 > ambIdx.len) continue;
+    const cnt = dv.getUint16(ambIdx.ofs + leaf * 4, true), first = dv.getUint16(ambIdx.ofs + leaf * 4 + 2, true);
+    if (!cnt) continue;
+    const lo = leafsL.ofs + leaf * leafSize;
+    const lmin = [dv.getInt16(lo + 8, true), dv.getInt16(lo + 10, true), dv.getInt16(lo + 12, true)];
+    const lmax = [dv.getInt16(lo + 14, true), dv.getInt16(lo + 16, true), dv.getInt16(lo + 18, true)];
+    let best = -1, bd = Infinity;
+    for (let k = 0; k < cnt; k++) {
+      const so = ambLight.ofs + (first + k) * 28;
+      const sp = [0, 1, 2].map((a) => lmin[a] + (u8[so + 24 + a] / 255) * (lmax[a] - lmin[a]));
+      const d = (sp[0] - at[0]) ** 2 + (sp[1] - at[1]) ** 2 + (sp[2] - at[2]) ** 2;
+      if (d < bd) { bd = d; best = so; }
+    }
+    if (best >= 0) p.light = [0, 1, 2, 3, 4, 5].flatMap((f) => rgbe(best + f * 4));
+  }
   onProgress(1);
   return out;
 }
@@ -503,4 +612,39 @@ function decodeDxt(src, w, h, fmt, out) {
     }
   }
   return hasAlpha;
+}
+
+function readStaticProps(dv, u8, ofs, len, ver, out) {
+  let o = ofs;
+  const nDict = dv.getInt32(o, true); o += 4;
+  const names = [];
+  for (let i = 0; i < nDict; i++) {
+    let e = o; while (e < o + 128 && u8[e]) e++;
+    names.push(new TextDecoder('latin1').decode(u8.subarray(o, e)).toLowerCase().replace(/\\/g, '/'));
+    o += 128;
+  }
+  const nLeaf = dv.getInt32(o, true); o += 4 + nLeaf * 2;
+  const n = dv.getInt32(o, true); o += 4;
+  if (!n) return;
+  const size = Math.floor((ofs + len - o) / n);
+  const f = (k) => dv.getFloat32(k, true);
+  for (let i = 0; i < n; i++, o += size) {
+    const origin = [f(o), f(o + 4), f(o + 8)], angles = [f(o + 12), f(o + 16), f(o + 20)];
+    const type = dv.getUint16(o + 24, true);
+    const solid = u8[o + 30], flags = u8[o + 31];
+    const skin = dv.getInt32(o + 32, true);
+    const lightingOrigin = flags & 2 ? [f(o + 44), f(o + 48), f(o + 52)] : null; // STATIC_PROP_USE_LIGHTING_ORIGIN
+    if (!names[type]) continue;
+    out.props.push({ model: names[type], origin, angles, skin, solid, ent: -1, hidden: false, color: [255, 255, 255], lightingOrigin, isStatic: true });
+  }
+}
+
+/** Source QAngle (pitch, yaw, roll in degrees) -> row-major 3x3 rotation (Rz(yaw) * Ry(pitch) * Rx(roll)) */
+export function angleMatrix(a) {
+  const D = Math.PI / 180;
+  const sp = Math.sin(a[0] * D), cp = Math.cos(a[0] * D), sy = Math.sin(a[1] * D), cy = Math.cos(a[1] * D);
+  const sr = Math.sin((a[2] || 0) * D), cr = Math.cos((a[2] || 0) * D);
+  return [cp * cy, sr * sp * cy - cr * sy, cr * sp * cy + sr * sy,
+    cp * sy, sr * sp * sy + cr * cy, cr * sp * sy - sr * cy,
+    -sp, sr * cp, cr * cp];
 }

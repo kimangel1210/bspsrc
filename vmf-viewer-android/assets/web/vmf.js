@@ -3,7 +3,7 @@
 
 // ---------------------------------------------------------------- KeyValues
 export function parseKeyValues(text) {
-  const root = { name: 'root', kv: {}, children: [] };
+  const root = { name: 'root', kv: {}, pairs: [], children: [] };
   const stack = [root];
   let i = 0, pending = null;
   const n = text.length;
@@ -15,7 +15,7 @@ export function parseKeyValues(text) {
       continue;
     }
     if (c === 123) { // {
-      const node = { name: (pending || '').toLowerCase(), kv: {}, children: [] };
+      const node = { name: (pending || '').toLowerCase(), kv: {}, pairs: [], children: [] };
       stack[stack.length - 1].children.push(node);
       stack.push(node);
       pending = null; i++; continue;
@@ -43,6 +43,7 @@ export function parseKeyValues(text) {
       const top = stack[stack.length - 1];
       const k = pending.toLowerCase();
       if (!(k in top.kv)) top.kv[k] = tok;
+      top.pairs.push([pending, tok]);
       pending = null;
     }
   }
@@ -145,59 +146,106 @@ export function materialStyle(mat) {
   return { color: base, translucent };
 }
 
-// ---------------------------------------------------------------- entities
+// ---------------------------------------------------------------- entities (shared with bsp.js)
 const RENDER_SKIP_CLASS = /^(trigger_|func_areaportal|func_occluder|func_viscluster|func_respawnroom$|func_regenerate|func_nobuild|func_clip_vphysics|func_capturezone|func_flagdetectionzone|func_upgradestation|func_bomb_target|func_ladder|func_nogrenades|func_forcefield|func_croc|func_suggested_build|func_dustmotes|func_smokevolume|func_precipitation|env_)/;
 const NONSOLID_CLASS = /^(trigger_|func_illusionary|func_areaportal|func_occluder|func_viscluster|func_respawnroom$|func_regenerate|func_nobuild|func_capturezone|func_flagdetectionzone|func_upgradestation|func_ladder|func_nogrenades|func_dustmotes|func_smokevolume|func_precipitation|func_respawnroomvisualizer|func_suggested_build|env_|func_bomb_target)/;
+// brush entities that move, toggle or detect the player get their own body
+const MOVER_CLASS = /^(func_door|func_door_rotating|func_button|func_rot_button|func_movelinear|func_rotating|func_water_analog)$/;
+const TOGGLE_CLASS = /^(func_brush|func_wall_toggle|func_illusionary|func_breakable|func_wall|func_physbox|func_reflective_glass|func_lod)$/;
+const TRIGGER_BODY = /^(trigger_teleport|trigger_multiple|trigger_once|trigger_push|trigger_hurt)$/;
+export { RENDER_SKIP_CLASS, NONSOLID_CLASS };
+
+export function bodyKind(cls, kv) {
+  if (TRIGGER_BODY.test(cls)) return 'trigger';
+  if (MOVER_CLASS.test(cls)) return 'mover';
+  if (TOGGLE_CLASS.test(cls) && (kv.targetname || kv.startdisabled === '1' || (cls === 'func_wall_toggle' && (Number(kv.spawnflags) & 1)))) return 'toggle';
+  return null;
+}
+export function isSolidEntity(cls, kv) {
+  return !NONSOLID_CLASS.test(cls) && !(cls === 'func_brush' && kv.solidity === '1');
+}
+// Outputs: "target,input,param,delay,times" (comma or ESC separated)
+export function parseOutput(event, value) {
+  const parts = value.includes('\x1b') ? value.split('\x1b') : value.split(',');
+  if (parts.length < 2) return null;
+  return { event: event.toLowerCase(), target: (parts[0] || '').trim().toLowerCase(), input: (parts[1] || '').trim().toLowerCase(),
+    param: parts[2] || '', delay: Number(parts[3]) || 0, times: parts[4] === undefined ? -1 : Number(parts[4]) };
+}
+export function makeEntity(id, kv, pairs, extraOutputs = []) {
+  const cls = (kv.classname || '').toLowerCase();
+  const outputs = [];
+  for (const [k, v] of pairs) if (/^(on|out)/i.test(k) && /[,\x1b]/.test(v)) { const o = parseOutput(k, v); if (o) outputs.push(o); }
+  for (const [k, v] of extraOutputs) { const o = parseOutput(k, v); if (o) outputs.push(o); }
+  return { id, cls, name: (kv.targetname || '').toLowerCase(), kv, outputs,
+    origin: nums(kv.origin || '0 0 0'), angles: nums(kv.angles || '0 0 0'), body: -1, prop: -1 };
+}
+export function propFromEntity(e) {
+  const model = (e.kv.model || '').toLowerCase().replace(/\\/g, '/');
+  if (!/^prop_/.test(e.cls) || !model.endsWith('.mdl')) return null;
+  if (e.kv.rendermode === '10') return null;
+  return { model, origin: e.origin, angles: e.angles, skin: Number(e.kv.skin) || 0, solid: Number(e.kv.solid ?? 6),
+    ent: e.cls === 'prop_static' ? -1 : e.id, hidden: e.kv.startdisabled === '1', color: nums(e.kv.rendercolor || '255 255 255') };
+}
 
 // ---------------------------------------------------------------- build
+function newBuf() { return { positions: [], normals: [], colors: [], uvs: [] }; }
+function finishBuf(b) { for (const a of ['positions', 'normals', 'colors', 'uvs']) b[a] = new Float32Array(b[a]); return b; }
+function bboxOf(pts) {
+  const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+  for (const p of pts) for (let k = 0; k < 3; k++) { if (p[k] < mn[k]) mn[k] = p[k]; if (p[k] > mx[k]) mx[k] = p[k]; }
+  return [mn, mx];
+}
+
 /**
- * Build geometry and collision data from VMF text.
- * Returns { opaque, translucent: {positions, normals, colors, uvs}, brushes, spawns, teleports, bounds, stats }
+ * Build geometry, collision data and entities from VMF text.
+ * Static geometry is merged into opaque/translucent buffers; brush entities that move, toggle or detect the
+ * player get a "body" with their own render buffers and brushes so the entity system can drive them.
  */
 export function buildMap(text, onProgress) {
   const root = parseKeyValues(text);
   const out = {
-    opaque: { positions: [], normals: [], colors: [], uvs: [] },
-    translucent: { positions: [], normals: [], colors: [], uvs: [] },
-    brushes: [], spawns: [], teleports: [], destinations: {}, sun: null,
-    stats: { solids: 0, faces: 0, displacements: 0, entities: 0, failed: 0 },
+    kind: 'vmf',
+    opaque: newBuf(), translucent: newBuf(),
+    brushes: [], bodies: [], entities: [], props: [], models: [], spawns: [], destinations: {}, sun: null,
+    stats: { solids: 0, faces: 0, displacements: 0, entities: 0, failed: 0, props: 0 },
   };
   const bmin = [Infinity, Infinity, Infinity], bmax = [-Infinity, -Infinity, -Infinity];
   const styleCache = new Map();
   const style = (m) => { let s = styleCache.get(m); if (!s) { s = materialStyle(m); styleCache.set(m, s); } return s; };
 
-  const solidJobs = []; // [solidNode, classname, ent]
-  const collectSolids = (node, cls, ent) => {
+  const solidJobs = []; // [solidNode, entity]
+  const collectSolids = (node, ent) => {
     for (const ch of node.children) {
-      if (ch.name === 'solid') solidJobs.push([ch, cls, ent]);
-      if (ch.name === 'hidden') collectSolids(ch, cls, ent);
+      if (ch.name === 'solid') solidJobs.push([ch, ent]);
+      if (ch.name === 'hidden') collectSolids(ch, ent);
     }
   };
   for (const top of root.children) {
-    if (top.name === 'world') collectSolids(top, 'worldspawn', top);
+    if (top.name === 'world') collectSolids(top, null);
     else if (top.name === 'entity') {
-      out.stats.entities++;
-      const cls = (top.kv.classname || '').toLowerCase();
-      const kv = top.kv;
-      if (cls === 'info_player_teamspawn' || cls === 'info_player_start' || cls === 'info_player_deathmatch'
-          || cls === 'info_player_terrorist' || cls === 'info_player_counterterrorist') {
-        out.spawns.push({ origin: nums(kv.origin || '0 0 0'), yaw: nums(kv.angles || '0 0 0')[1] || 0,
-          team: kv.teamnum === '2' ? 'RED' : kv.teamnum === '3' ? 'BLU' : '', name: kv.targetname || '' });
-      } else if (cls === 'info_teleport_destination' || cls === 'info_target') {
-        if (kv.targetname) out.destinations[kv.targetname.toLowerCase()] = { origin: nums(kv.origin || '0 0 0'), yaw: nums(kv.angles || '0 0 0')[1] || 0 };
-      } else if (cls === 'light_environment' && !out.sun) {
-        const a = nums(kv.angles || '0 0 0');
-        const pitch = kv.pitch !== undefined ? Number(kv.pitch) : a[0];
-        out.sun = { pitch, yaw: a[1], color: nums(kv._light || '255 255 255 200'), ambient: nums(kv._ambient || '150 150 180 80') };
+      const conn = top.children.find((c) => c.name === 'connections');
+      const e = makeEntity(out.entities.length, top.kv, top.pairs, conn ? conn.pairs : []);
+      out.entities.push(e);
+      registerPointEntity(out, e);
+      const prop = propFromEntity(e);
+      if (prop) { e.prop = out.props.length; out.props.push({ ...prop, modelIndex: -1 }); }
+      const kind = bodyKind(e.cls, e.kv);
+      if (kind) {
+        e.body = out.bodies.length;
+        out.bodies.push({ ent: e.id, kind, solid: isSolidEntity(e.cls, e.kv) && kind !== 'trigger', render: kind === 'trigger' ? null : { opaque: newBuf(), translucent: newBuf() }, brushes: [] });
       }
-      collectSolids(top, cls, top);
+      collectSolids(top, e);
     }
   }
+  out.stats.entities = out.entities.length;
+  out.stats.props = out.props.length;
 
   const total = solidJobs.length;
   for (let si = 0; si < total; si++) {
-    const [solid, cls, ent] = solidJobs[si];
+    const [solid, ent] = solidJobs[si];
     if (onProgress && si % 500 === 0) onProgress(si / total);
+    const cls = ent ? ent.cls : 'worldspawn';
+    const body = ent && ent.body >= 0 ? out.bodies[ent.body] : null;
     const sides = solid.children.filter((c) => c.name === 'side');
     const planes = [];
     let ok = true;
@@ -212,7 +260,6 @@ export function buildMap(text, onProgress) {
       let w = baseWinding(pl);
       for (let j = 0; j < planes.length && w.length >= 3; j++) {
         if (j === i) continue;
-        // identical planes: keep the first one only
         if (dot(planes[j].n, pl.n) > 0.99999 && Math.abs(planes[j].d - pl.d) < 0.01) { if (j < i) { w = []; break; } continue; }
         w = clipWinding(w, planes[j]);
       }
@@ -220,22 +267,18 @@ export function buildMap(text, onProgress) {
     });
     const mats = sides.map((s) => (s.kv.material || '').toLowerCase().replace(/\\/g, '/'));
     const hasDisp = sides.some((s) => s.children.some((c) => c.name === 'dispinfo'));
-    const renderEnt = !RENDER_SKIP_CLASS.test(cls);
-
-    // collision brush
-    const solidEnt = !NONSOLID_CLASS.test(cls) && !(cls === 'func_brush' && ent.kv.solidity === '1');
-    const allNonSolid = mats.every((m) => NONSOLID_TOOLS.test(m) || /water|slime/.test(m));
     const pts = windings.flat();
     if (pts.length) {
-      const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
-      for (const p of pts) for (let k = 0; k < 3; k++) { if (p[k] < mn[k]) mn[k] = p[k]; if (p[k] > mx[k]) mx[k] = p[k]; }
-      if (cls === 'trigger_teleport' && ent.kv.target && ent.kv.startdisabled !== '1') {
-        out.teleports.push({ planes, min: mn, max: mx, target: ent.kv.target.toLowerCase() });
-      } else if (solidEnt && !allNonSolid && !hasDisp) {
+      const [mn, mx] = bboxOf(pts);
+      const allNonSolid = mats.every((m) => NONSOLID_TOOLS.test(m) || /water|slime/.test(m));
+      if (body) {
+        if (body.kind === 'trigger' || (!allNonSolid && !hasDisp)) body.brushes.push({ planes, min: mn, max: mx });
+      } else if (isSolidEntity(cls, ent ? ent.kv : {}) && !allNonSolid && !hasDisp) {
         out.brushes.push({ planes, min: mn, max: mx });
       }
     }
-    if (!renderEnt) continue;
+    if (RENDER_SKIP_CLASS.test(cls) || (ent && ent.kv.rendermode === '10')) continue;
+    const sink = body ? body.render : out;
 
     for (let i = 0; i < sides.length; i++) {
       const w = windings[i];
@@ -245,10 +288,8 @@ export function buildMap(text, onProgress) {
       if (!disp && (w.length < 3 || isToolHidden(mat))) continue;
       if (disp && w.length !== 4) continue;
       const st = style(mat);
-      const tgt = st.translucent ? out.translucent : out.opaque;
-      const ua = (sides[i].kv.uaxis || '[1 0 0 0] 0.25');
-      const va = (sides[i].kv.vaxis || '[0 -1 0 0] 0.25');
-      const un = nums(ua), vn = nums(va);
+      const tgt = st.translucent ? sink.translucent : sink.opaque;
+      const un = nums(sides[i].kv.uaxis || '[1 0 0 0] 0.25'), vn = nums(sides[i].kv.vaxis || '[0 -1 0 0] 0.25');
       const uaxis = un.slice(0, 3), ushift = un[3] || 0, uscale = un[4] || 0.25;
       const vaxis = vn.slice(0, 3), vshift = vn[3] || 0, vscale = vn[4] || 0.25;
       const uvOf = (p) => [dot(p, uaxis) / uscale + ushift, dot(p, vaxis) / vscale + vshift];
@@ -265,7 +306,6 @@ export function buildMap(text, onProgress) {
       };
       if (!disp) {
         out.stats.faces++;
-        // winding is clockwise from the front; emit counter-clockwise triangles for three.js
         for (let k = 1; k < w.length - 1; k++) tri(w[0], w[k + 1], w[k]);
       } else {
         out.stats.displacements++;
@@ -274,9 +314,26 @@ export function buildMap(text, onProgress) {
     }
   }
   out.bounds = { min: bmin, max: bmax };
-  for (const k of ['opaque', 'translucent']) for (const a of ['positions', 'normals', 'colors', 'uvs']) out[k][a] = new Float32Array(out[k][a]);
+  finishBuf(out.opaque); finishBuf(out.translucent);
+  for (const b of out.bodies) {
+    if (b.render) { finishBuf(b.render.opaque); finishBuf(b.render.translucent); }
+    const all = b.brushes.flatMap((br) => [br.min, br.max]);
+    [b.min, b.max] = all.length ? bboxOf(all) : [[0, 0, 0], [0, 0, 0]];
+  }
   if (onProgress) onProgress(1);
   return out;
+}
+
+export function registerPointEntity(out, e) {
+  const cls = e.cls, kv = e.kv;
+  if (/^info_player_(teamspawn|start|deathmatch|terrorist|counterterrorist)$/.test(cls)) {
+    out.spawns.push({ origin: e.origin, yaw: e.angles[1] || 0, team: kv.teamnum === '2' ? 'RED' : kv.teamnum === '3' ? 'BLU' : '', name: kv.targetname || '' });
+  } else if ((cls === 'info_teleport_destination' || cls === 'info_target' || cls === 'info_landmark') && kv.targetname) {
+    out.destinations[kv.targetname.toLowerCase()] = { origin: e.origin, yaw: e.angles[1] || 0 };
+  } else if (cls === 'light_environment' && !out.sun) {
+    out.sun = { pitch: kv.pitch !== undefined ? Number(kv.pitch) : e.angles[0], yaw: e.angles[1] || 0,
+      color: nums(kv._light || '255 255 255 200'), ambient: nums(kv._ambient || '150 150 180 80') };
+  }
 }
 
 function buildDisplacement(w, plane, disp) {
