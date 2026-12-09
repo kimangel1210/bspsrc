@@ -1,0 +1,25 @@
+import { buildMap } from './vmf.js';
+import { loadBsp } from './bsp.js';
+
+self.onmessage = async (e) => {
+  const progress = (p) => self.postMessage({ type: 'progress', p });
+  try {
+    const bufs = [];
+    let map;
+    if (e.data.buffer) {
+      map = await loadBsp(e.data.buffer, progress, { maxTex: e.data.maxTex });
+      const groups = map.groups.concat(...map.bodies.map((b) => b.groups));
+      for (const g of groups) bufs.push(g.positions.buffer, g.normals.buffer, g.uvs.buffer, g.uv2s.buffer);
+      for (const m of map.models) for (const me of m.meshes) bufs.push(me.positions.buffer, me.normals.buffer, me.uvs.buffer, me.index.buffer);
+      for (const t of map.textures) bufs.push(t.data.buffer);
+      bufs.push(map.lightmap.data.buffer);
+    } else {
+      map = buildMap(e.data.text, progress);
+      const sets = [map, ...map.bodies.filter((b) => b.render).map((b) => b.render)];
+      for (const r of sets) for (const k of ['opaque', 'translucent']) for (const a of ['positions', 'normals', 'colors', 'uvs']) bufs.push(r[k][a].buffer);
+    }
+    self.postMessage({ type: 'done', map }, bufs);
+  } catch (err) {
+    self.postMessage({ type: 'error', message: String(err && err.stack || err) });
+  }
+};
