@@ -1,6 +1,6 @@
 // Offline cache for the web version. Bump VERSION when any file changes.
-const VERSION = 'v1.2.0';
-const FILES = ['./index.html', './app.js', './vmf.js', './bsp.js', './mdl.js', './entities.js', './worker.js',
+const VERSION = 'v1.2.1';
+const FILES = ['./index.html', './app.js', './vmf.js', './bsp.js', './mdl.js', './lzma.js', './entities.js', './worker.js',
   './three.module.min.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {

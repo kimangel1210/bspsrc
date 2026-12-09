@@ -20,6 +20,7 @@ self.onmessage = async (e) => {
     }
     self.postMessage({ type: 'done', map }, bufs);
   } catch (err) {
-    self.postMessage({ type: 'error', message: String(err && err.stack || err) });
+    const where = String(err && err.stack || '').split('\n').find((l) => /\.js:\d/.test(l)) || '';
+    self.postMessage({ type: 'error', message: String(err && err.message || err) + (where ? ' (' + where.replace(/^.*\//, '').replace(/^\s*at\s*/, '') + ')' : '') });
   }
 };
