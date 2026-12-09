@@ -18,6 +18,7 @@ function axisAngleMatrix(ax, ang) {
     t * x * y + s * z, t * y * y + c, t * y * z - s * x,
     t * x * z - s * y, t * y * z + s * x, t * z * z + c];
 }
+import { clipBoxToBrush } from './movement.js';
 const IDENT = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
 export class EntitySystem {
@@ -37,6 +38,14 @@ export class EntitySystem {
       ...b, active: true, visible: true, offset: [0, 0, 0], rot: IDENT, pivot: map.entities[b.ent].origin,
       wmin: b.min, wmax: b.max, moved: false,
     }));
+    // spawn room doorways: solid only for the other team (team from the linked func_respawnroom)
+    this.playerTeam = 0;
+    for (const e of this.ents) {
+      if (e.cls !== 'func_respawnroomvisualizer' || e.body < 0 || e.kv.solid_to_enemies === '0') continue;
+      const room = (this.byName.get((e.kv.respawnroomname || '').toLowerCase()) || []).find((r) => r.cls === 'func_respawnroom');
+      const team = Number((room && room.kv.teamnum) || e.kv.teamnum || 0);
+      if (team === 2 || team === 3) this.bodies[e.body].teamBlock = team;
+    }
     this.props = map.props.map((p) => ({ ...p, visible: !p.hidden }));
     this.touching = new Set();
     for (const e of this.ents) this._spawn(e);
@@ -415,14 +424,39 @@ export class EntitySystem {
     return false;
   }
 
+  /** does body b block the player? (solid, or a spawn doorway of the other team) */
+  blocks(b) {
+    return b.active && (b.solid || (b.teamBlock && this.playerTeam && b.teamBlock !== this.playerTeam));
+  }
   /** collision against moving/toggleable solid bodies */
   boxHits(c, h, skip = -1) {
     for (let i = 0; i < this.bodies.length; i++) {
       const b = this.bodies[i];
-      if (i === skip || !b.active || !b.solid) continue;
+      if (i === skip || !this.blocks(b)) continue;
       if (this.bodyHit(b, c, h)) return true;
     }
     return false;
+  }
+  /** sweep a box (centers s -> e, half extents h) through the blocking bodies; updates tr */
+  traceBodies(s, e, h, tr) {
+    const mn = [0, 1, 2].map((k) => Math.min(s[k], e[k]) - h[k]), mx = [0, 1, 2].map((k) => Math.max(s[k], e[k]) + h[k]);
+    for (let i = 0; i < this.bodies.length; i++) {
+      const b = this.bodies[i];
+      if (!this.blocks(b)) continue;
+      if (mx[0] <= b.wmin[0] || mn[0] >= b.wmax[0] || mx[1] <= b.wmin[1] || mn[1] >= b.wmax[1] || mx[2] <= b.wmin[2] || mn[2] >= b.wmax[2]) continue;
+      const r = b.rot;
+      const ls = this.toLocal(b, s), le = this.toLocal(b, e);
+      const lh = r === IDENT ? h : [Math.abs(r[0]) * h[0] + Math.abs(r[3]) * h[1] + Math.abs(r[6]) * h[2],
+        Math.abs(r[1]) * h[0] + Math.abs(r[4]) * h[1] + Math.abs(r[7]) * h[2],
+        Math.abs(r[2]) * h[0] + Math.abs(r[5]) * h[1] + Math.abs(r[8]) * h[2]];
+      const before = tr.normal;
+      for (const br of b.brushes) clipBoxToBrush(br, ls, le, lh, tr);
+      if (tr.normal !== before && r !== IDENT) {
+        const n = tr.normal;
+        tr.normal = [r[0] * n[0] + r[1] * n[1] + r[2] * n[2], r[3] * n[0] + r[4] * n[1] + r[5] * n[2], r[6] * n[0] + r[7] * n[1] + r[8] * n[2]];
+      }
+      if (tr.allSolid) return;
+    }
   }
 
   _setBody(b, on) {
@@ -505,10 +539,10 @@ export class EntitySystem {
       const span = st.kind === 'rotate' ? st.dist : st.dist;
       const step = span > 0 ? (st.speed * dt) / span : 1;
       const prevPos = st.pos, prevOff = b.offset.slice();
-      const riding = player && b.solid && b.active && player.onBody(e.body);
+      const riding = player && this.blocks(b) && player.onBody(e.body);
       st.pos = st.pos < st.target ? Math.min(st.target, st.pos + step) : Math.max(st.target, st.pos - step);
       this._applyMover(e);
-      if (player && b.solid && b.active) {
+      if (player && this.blocks(b)) {
         const d = [b.offset[0] - prevOff[0], b.offset[1] - prevOff[1], b.offset[2] - prevOff[2]];
         const hits = this.bodyHit(b, player.center(), player.half());
         if ((riding || hits) && st.kind === 'linear') {
@@ -561,7 +595,9 @@ export class EntitySystem {
         }
         case 'trigger_push': {
           const dir = angleDir(vec(e.kv.pushdir));
-          this.hooks.push(dir, num(e.kv.speed, 40));
+          // spawnflag 128 "once": a single velocity kick, then the trigger is gone; otherwise base velocity while touching
+          if (sf(e) & 128) { if (first) { this.hooks.push(dir, num(e.kv.speed, 40), true); e.st.enabled = false; } }
+          else this.hooks.push(dir, num(e.kv.speed, 40), false);
           break;
         }
         case 'trigger_hurt':
