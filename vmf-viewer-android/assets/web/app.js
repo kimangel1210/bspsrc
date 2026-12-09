@@ -8,6 +8,8 @@ const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platfo
 const IN_ANDROID_APP = location.host === 'appassets.androidplatform.net';
 if (IS_IOS) document.getElementById('file').removeAttribute('accept');
 document.addEventListener('gesturestart', (e) => e.preventDefault()); // no pinch zoom on iOS Safari
+// right-drag looks around on PC: keep the browser's context menu out of the way (except in text fields)
+document.addEventListener('contextmenu', (e) => { if (!/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) e.preventDefault(); });
 // offline support when served from the web (not inside the Android app, which serves files itself)
 if ('serviceWorker' in navigator && !IN_ANDROID_APP && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
