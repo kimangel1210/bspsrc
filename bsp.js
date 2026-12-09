@@ -5,7 +5,7 @@ import { parseModel } from './mdl.js';
 import { parsePhy } from './phy.js';
 import { lzmaDecode, isValveLzma, decodeValveLzma } from './lzma.js';
 
-const L = { ENT: 0, PLANES: 1, TEXDATA: 2, VERTS: 3, NODES: 5, TEXINFO: 6, FACES: 7, LIGHT: 8, LEAFS: 10,
+const L = { ENT: 0, PLANES: 1, TEXDATA: 2, VERTS: 3, NODES: 5, TEXINFO: 6, FACES: 7, LIGHT: 8, LEAFS: 10, AREAS: 20, AREAPORTALS: 21,
   EDGES: 12, SURFEDGES: 13, MODELS: 14, LEAFBRUSH: 17, BRUSHES: 18, BRUSHSIDES: 19, DISPINFO: 26,
   DISPVERTS: 33, PAK: 40, OVERLAYS: 45, LEAFFACES: 16, TEXSTRDATA: 43, TEXSTRTAB: 44, LIGHT_HDR: 53, FACES_HDR: 58 };
 const SURF_SKIP = 0x4 | 0x2 | 0x80 | 0x40 | 0x100 | 0x200; // sky, sky2d, nodraw, trigger, hint, skip
@@ -17,6 +17,17 @@ export function isBsp(buf) {
 }
 
 const nums = (s) => (String(s || '').match(/-?[\d.]+(?:e[-+]?\d+)?/gi) || []).map(Number);
+
+// area of the leaf a point is in (0 = solid or outside the map: no culling there)
+export function pointArea(A, p) {
+  let n = A.head;
+  for (let guard = 0; n >= 0 && guard < 4096; guard++) {
+    const pl = A.nodes[n * 3] * 4;
+    const d = A.planes[pl] * p[0] + A.planes[pl + 1] * p[1] + A.planes[pl + 2] * p[2] - A.planes[pl + 3];
+    n = A.nodes[n * 3 + (d >= 0 ? 1 : 2)];
+  }
+  return n < 0 ? A.leafArea[-1 - n] : 0;
+}
 
 export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const maxTex = opts.maxTex || 1024;
@@ -168,6 +179,40 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   // faces the leaves still list get drawn by the engine even when their material is nodraw (yellow)
   const lfL = lump(L.LEAFFACES), leafFaces = new Set();
   for (let k = 0; k < lfL.len / 2; k++) leafFaces.add(dv.getUint16(lfL.ofs + k * 2, true));
+  // ---- areas: the engine only draws the area the camera is in and areas joined to it by areaportals
+  // (jump maps seal each stage into its own area, so one stage never shows another)
+  const aLeafs = lump(L.LEAFS), aLeafSize = aLeafs.ver === 0 ? 56 : 32, nLeafs = aLeafs.len / aLeafSize;
+  const leafArea = new Int16Array(nLeafs);
+  for (let i = 0; i < nLeafs; i++) leafArea[i] = dv.getInt16(aLeafs.ofs + i * aLeafSize + 6, true) & 0x1ff;
+  const faceArea = new Int16Array(facesL.len / 56).fill(-1);
+  for (let i = 0; i < nLeafs; i++) {
+    const lo = aLeafs.ofs + i * aLeafSize, first = dv.getUint16(lo + 20, true), num = dv.getUint16(lo + 22, true);
+    for (let k = first; k < first + num && k < lfL.len / 2; k++) {
+      const fi = dv.getUint16(lfL.ofs + k * 2, true), a = leafArea[i];
+      faceArea[fi] = faceArea[fi] === -1 || faceArea[fi] === a ? a : 0; // 0: in several areas, always drawn
+    }
+  }
+  const areasL = lump(L.AREAS), apL = lump(L.AREAPORTALS), nAreas = areasL.len / 8;
+  if (nAreas > 2) {
+    const links = [];
+    for (let a = 0; a < nAreas; a++) {
+      const n = dv.getInt32(areasL.ofs + a * 8, true), first = dv.getInt32(areasL.ofs + a * 8 + 4, true), l = [];
+      for (let k = first; k < first + n && k < apL.len / 12; k++) l.push(dv.getUint16(apL.ofs + k * 12 + 2, true));
+      links.push(l);
+    }
+    const nodesA = lump(L.NODES), nn = nodesA.len / 32, nodes = new Int32Array(nn * 3);
+    for (let i = 0; i < nn; i++) for (let k = 0; k < 3; k++) nodes[i * 3 + k] = dv.getInt32(nodesA.ofs + i * 32 + k * 4, true);
+    const np = planesL.len / 20, planes = new Float32Array(np * 4);
+    for (let i = 0; i < np; i++) for (let k = 0; k < 4; k++) planes[i * 4 + k] = dv.getFloat32(planesL.ofs + i * 20 + k * 4, true);
+    out.areas = { links, nodes, planes, leafArea, head: model(0).head };
+  }
+  // area at a point, nudged a little to the front of a surface so walls and floors do not read as solid
+  function areaAt(p, n) {
+    if (!out.areas) return 0;
+    const l = n ? Math.hypot(n[0], n[1], n[2]) : 0;
+    if (l > 1e-6) for (const sg of [2, -2]) { const a = pointArea(out.areas, [0, 1, 2].map((k) => p[k] + n[k] / l * sg)); if (a) return a; }
+    return pointArea(out.areas, p);
+  }
   const NODRAW_MAT = { color: [1, 0.85, 0.1], tex: -1, translucent: false, alphatest: false, nodraw: true };
   for (let mi = 0; mi < nModels; mi++) {
     const ent = mi === 0 ? { cls: 'worldspawn', kv: {}, origin: [0, 0, 0], body: -1 } : modelEnt.get(mi);
@@ -207,7 +252,15 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         poly.push([verts[vi * 3], verts[vi * 3 + 1], verts[vi * 3 + 2]]);
       }
       if (!nodraw) itemOfFace.set(fi, items.length);
-      items.push({ f, ti, td, poly, origin: ent.origin, body: ent.body, nodraw });
+      let area = 0;
+      if (out.areas) {
+        if (mi === 0) area = Math.max(0, faceArea[fi]);
+        else { // brush entities are not in the leaf lists: use the area just in front of the face's middle
+          const c = [0, 1, 2].map((k) => poly.reduce((a, q) => a + q[k], 0) / poly.length + ent.origin[k]);
+          area = areaAt(c, cross3(sub3(poly[1], poly[0]), sub3(poly[2], poly[0])));
+        }
+      }
+      items.push({ f, ti, td, poly, origin: ent.origin, body: ent.body, nodraw, area });
     }
   }
   if (skyTris.length) out.skyFaces = new Float32Array(skyTris);
@@ -273,9 +326,9 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     const { f, ti, td, poly, origin } = it;
     const mat = it.nodraw ? NODRAW_MAT : await materialFor(td.name, td.refl);
     if (it.nodraw) out.stats.nodrawFaces++;
-    const gkey = it.body + '|' + (it.nodraw ? '#nodraw' : td.name);
+    const gkey = it.body + '|' + it.area + '|' + (it.nodraw ? '#nodraw' : td.name);
     let g = groups.get(gkey);
-    if (!g) { g = { name: it.nodraw ? 'NODRAW' : td.name, body: it.body, mat, pos: [], uv: [], uv2: [], nrm: [] }; groups.set(gkey, g); }
+    if (!g) { g = { name: it.nodraw ? 'NODRAW' : td.name, body: it.body, area: it.area, mat, pos: [], uv: [], uv2: [], nrm: [] }; groups.set(gkey, g); }
     const tw = Math.max(td.w, 1), th = Math.max(td.h, 1);
     const p = packed.pos[i];
     const uvs = (q) => [(dot3(q, ti.tv[0]) + ti.tv[0][3]) / tw, (dot3(q, ti.tv[1]) + ti.tv[1][3]) / th];
@@ -340,7 +393,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   try { await loadSky(); } catch (err) { out.stats.warnings.push('sky: ' + err.message); }
   for (const g of groups.values()) {
     const done = { name: g.name, mat: g.mat, positions: new Float32Array(g.pos), normals: new Float32Array(g.nrm),
-      uvs: new Float32Array(g.uv), uv2s: new Float32Array(g.uv2), decal: !!g.decal };
+      uvs: new Float32Array(g.uv), uv2s: new Float32Array(g.uv2), decal: !!g.decal, area: g.area || 0 };
     (g.body >= 0 ? out.bodies[g.body].groups : out.groups).push(done);
   }
   out.stats.textures = out.textures.length;
@@ -528,6 +581,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       { n: [1, 0, 0], d: mx[0] }, { n: [-1, 0, 0], d: -mn[0] }, { n: [0, 1, 0], d: mx[1] },
       { n: [0, -1, 0], d: -mn[1] }, { n: [0, 0, 1], d: mx[2] }, { n: [0, 0, -1], d: -mn[2] }] });
   }
+  if (out.areas) for (const p of out.props) p.area = areaAt(p.origin, [0, 0, 1]);
   out.stats.props = out.props.length;
   out.stats.models = out.models.length;
   out.stats.textures = out.textures.length;
@@ -546,10 +600,10 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     const s = dot3(q, ti.lv[0]) + ti.lv[0][3] - f.lmin[0], t = dot3(q, ti.lv[1]) + ti.lv[1][3] - f.lmin[1];
     return [(p[0] + 1 + Math.min(Math.max(s, 0), f.lsize[0]) + 0.5) / ATW, (p[1] + 1 + Math.min(Math.max(t, 0), f.lsize[1]) + 0.5) / ATH];
   }
-  function decalGroup(name, mat) {
-    const key = 'decal|' + name;
+  function decalGroup(name, mat, area = 0) {
+    const key = 'decal|' + area + '|' + name;
     let g = groups.get(key);
-    if (!g) { g = { name, body: -1, mat: { ...mat, translucent: true }, pos: [], uv: [], uv2: [], nrm: [], decal: true }; groups.set(key, g); }
+    if (!g) { g = { name, body: -1, area, mat: { ...mat, translucent: true }, pos: [], uv: [], uv2: [], nrm: [], decal: true }; groups.set(key, g); }
     return g;
   }
   function pushQuad(g, P, UV, n, faceItem) {
@@ -582,7 +636,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       const UV = [[U[0], V[0]], [U[0], V[1]], [U[1], V[1]], [U[1], V[0]]];
       const td = texdata(texinfo(tiIdx).td);
       const mat = await materialFor(td.name, td.refl);
-      pushQuad(decalGroup(td.name, mat), P, UV, n, faceItem);
+      pushQuad(decalGroup(td.name, mat, faceItem >= 0 ? items[faceItem].area : areaAt(org, n)), P, UV, n, faceItem);
       out.stats.overlays++;
     }
     // infodecal: a texture stamped on the nearest wall or floor
@@ -610,7 +664,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       const sv = cross3(n, su);
       const w = (mat.tw || 64) / 2, h = (mat.th || 64) / 2;
       const P = [[-w, h], [w, h], [w, -h], [-w, -h]].map(([a, b]) => [0, 1, 2].map((k) => c[k] + su[k] * a + sv[k] * b));
-      pushQuad(decalGroup(name, mat), P, [[0, 0], [1, 0], [1, 1], [0, 1]], n, best);
+      pushQuad(decalGroup(name, mat, best >= 0 ? items[best].area : areaAt(o, n)), P, [[0, 0], [1, 0], [1, 1], [0, 1]], n, best);
       out.stats.decals++;
     }
   }
