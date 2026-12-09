@@ -7,7 +7,7 @@ import { lzmaDecode, isValveLzma, decodeValveLzma } from './lzma.js';
 
 const L = { ENT: 0, PLANES: 1, TEXDATA: 2, VERTS: 3, NODES: 5, TEXINFO: 6, FACES: 7, LIGHT: 8, LEAFS: 10,
   EDGES: 12, SURFEDGES: 13, MODELS: 14, LEAFBRUSH: 17, BRUSHES: 18, BRUSHSIDES: 19, DISPINFO: 26,
-  DISPVERTS: 33, PAK: 40, TEXSTRDATA: 43, TEXSTRTAB: 44, LIGHT_HDR: 53, FACES_HDR: 58 };
+  DISPVERTS: 33, PAK: 40, OVERLAYS: 45, LEAFFACES: 16, TEXSTRDATA: 43, TEXSTRTAB: 44, LIGHT_HDR: 53, FACES_HDR: 58 };
 const SURF_SKIP = 0x4 | 0x2 | 0x80 | 0x40 | 0x100 | 0x200; // sky, sky2d, nodraw, trigger, hint, skip
 const MASK_PLAYERSOLID = 0x1 | 0x2 | 0x8 | 0x4000 | 0x10000 | 0x2000000;
 
@@ -72,7 +72,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const out = {
     kind: 'bsp', version, groups: [], textures: [], lightmap: null, brushes: [], bodies: [], entities: [], props: [], models: [],
     spawns: [], destinations: {}, sun: null,
-    stats: { faces: 0, displacements: 0, entities: 0, textures: 0, brushes: 0, props: 0, models: 0, missingModels: 0, extTextures: 0, dispBrushes: 0, phyHulls: 0, warnings: [] },
+    stats: { faces: 0, displacements: 0, entities: 0, textures: 0, brushes: 0, props: 0, models: 0, missingModels: 0, extTextures: 0, dispBrushes: 0, phyHulls: 0, nodrawFaces: 0, overlays: 0, decals: 0, warnings: [] },
+    missing: { models: [], materials: [], textures: [] }, sky: null,
   };
   const modelEnt = new Map();
   for (const node of parseKeyValues(entText).children) {
@@ -123,11 +124,13 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   }
   function norm(t) { return t.toLowerCase().replace(/\\/g, '/').replace(/^materials\//, '').replace(/\.vtf$/, ''); }
   const texIndex = new Map();
+  const missing = { models: new Set(), materials: new Set(), textures: new Set() };
   async function materialFor(name, refl) {
     if (matCache.has(name)) return matCache.get(name);
     let m = { color: refl.map((v) => Math.min(1, Math.max(0, v))), tex: -1, translucent: false, alphatest: false };
     try {
       const r = await resolveMaterial(name);
+      if (!r && !name.startsWith('tools/') && !name.startsWith('maps/')) missing.materials.add(name);
       if (r) {
         m.translucent = r.translucent; m.alphatest = r.alphatest;
         if (r.water) { m.color = [0.16, 0.32, 0.42]; m.translucent = true; }
@@ -143,7 +146,9 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
                 if (img) { idx = out.textures.length; out.textures.push(img); }
               } catch (err) { /* unsupported format: fall back to colour */ }
             }
+            if (!e) missing.textures.add(r.base);
             texIndex.set(r.base, idx);
+            if (idx >= 0 && e) { try { const h = await e.read(); m.tw = h[16] | (h[17] << 8); m.th = h[18] | (h[19] << 8); } catch (err) { /* size unknown */ } }
           }
           m.tex = texIndex.get(r.base);
         }
@@ -154,7 +159,11 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   }
 
   // ---- collect visible faces
-  const items = [];
+  const items = [], itemOfFace = new Map();
+  // faces the leaves still list get drawn by the engine even when their material is nodraw (yellow)
+  const lfL = lump(L.LEAFFACES), leafFaces = new Set();
+  for (let k = 0; k < lfL.len / 2; k++) leafFaces.add(dv.getUint16(lfL.ofs + k * 2, true));
+  const NODRAW_MAT = { color: [1, 0.85, 0.1], tex: -1, translucent: false, alphatest: false, nodraw: true };
   for (let mi = 0; mi < nModels; mi++) {
     const ent = mi === 0 ? { cls: 'worldspawn', kv: {}, origin: [0, 0, 0], body: -1 } : modelEnt.get(mi);
     if (!ent || RENDER_SKIP_CLASS.test(ent.cls) || ent.kv.rendermode === '10') continue;
@@ -163,16 +172,18 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       const f = face(fi);
       if (f.ti < 0) continue;
       const ti = texinfo(f.ti);
-      if (ti.flags & SURF_SKIP) continue;
       const td = texdata(ti.td);
-      if (td.name.startsWith('tools/')) continue;
+      const nodraw = mi === 0 && f.disp < 0 && leafFaces.has(fi) && ((ti.flags & 0x80) || td.name === 'tools/toolsnodraw') && !(ti.flags & 0x6);
+      if (!nodraw && (ti.flags & SURF_SKIP)) continue;
+      if (!nodraw && td.name.startsWith('tools/')) continue;
       const poly = [];
       for (let k = f.fe; k < f.fe + f.ne; k++) {
         const se = surfedge(k);
         const vi = se >= 0 ? edgeV(se, 0) : edgeV(-se, 1);
         poly.push([verts[vi * 3], verts[vi * 3 + 1], verts[vi * 3 + 2]]);
       }
-      items.push({ f, ti, td, poly, origin: ent.origin, body: ent.body });
+      if (!nodraw) itemOfFace.set(fi, items.length);
+      items.push({ f, ti, td, poly, origin: ent.origin, body: ent.body, nodraw });
     }
   }
   onProgress(0.15);
@@ -235,10 +246,11 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     if (i % 400 === 0) onProgress(0.3 + 0.6 * i / items.length);
     const it = items[i];
     const { f, ti, td, poly, origin } = it;
-    const mat = await materialFor(td.name, td.refl);
-    const gkey = it.body + '|' + td.name;
+    const mat = it.nodraw ? NODRAW_MAT : await materialFor(td.name, td.refl);
+    if (it.nodraw) out.stats.nodrawFaces++;
+    const gkey = it.body + '|' + (it.nodraw ? '#nodraw' : td.name);
     let g = groups.get(gkey);
-    if (!g) { g = { name: td.name, body: it.body, mat, pos: [], uv: [], uv2: [], nrm: [] }; groups.set(gkey, g); }
+    if (!g) { g = { name: it.nodraw ? 'NODRAW' : td.name, body: it.body, mat, pos: [], uv: [], uv2: [], nrm: [] }; groups.set(gkey, g); }
     const tw = Math.max(td.w, 1), th = Math.max(td.h, 1);
     const p = packed.pos[i];
     const uvs = (q) => [(dot3(q, ti.tv[0]) + ti.tv[0][3]) / tw, (dot3(q, ti.tv[1]) + ti.tv[1][3]) / th];
@@ -299,9 +311,11 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     }
   }
   out.dispTris = new Float32Array(dispColl);
+  try { await buildDecals(); } catch (err) { out.stats.warnings.push('overlays: ' + err.message); }
+  try { await loadSky(); } catch (err) { out.stats.warnings.push('sky: ' + err.message); }
   for (const g of groups.values()) {
     const done = { name: g.name, mat: g.mat, positions: new Float32Array(g.pos), normals: new Float32Array(g.nrm),
-      uvs: new Float32Array(g.uv), uv2s: new Float32Array(g.uv2) };
+      uvs: new Float32Array(g.uv), uv2s: new Float32Array(g.uv2), decal: !!g.decal };
     (g.body >= 0 ? out.bodies[g.body].groups : out.groups).push(done);
   }
   out.stats.textures = out.textures.length;
@@ -380,6 +394,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         if (!b) continue;
         // like the game: a brush with a displacement face does not collide, its displacement surface does
         if (mi === 0 && carriesDisp(b)) { out.stats.dispBrushes++; continue; }
+        const cb = contents(bi);
+        if (!(cb & 0x1) && (cb & 0x10000)) b.k = 'clip'; // player clip: blocks players, never drawn
         (body ? body.brushes : out.brushes).push(b);
       }
     }
@@ -387,7 +403,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   for (let i = 0; i < out.dispTris.length; i += 9) {
     const t = out.dispTris, a = [t[i], t[i + 1], t[i + 2]], b = [t[i + 3], t[i + 4], t[i + 5]], c = [t[i + 6], t[i + 7], t[i + 8]];
     const pr = triPrism(a, b, c, 12);
-    if (pr) out.brushes.push(pr);
+    if (pr) { pr.k = 'disp'; out.brushes.push(pr); }
   }
   for (const b of out.bodies) {
     b.min = [Infinity, Infinity, Infinity]; b.max = [-Infinity, -Infinity, -Infinity];
@@ -441,7 +457,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       modelCache.set(p.model, idx);
     }
     p.modelIndex = modelCache.get(p.model);
-    if (p.modelIndex < 0) out.stats.missingModels++;
+    if (p.modelIndex < 0) { out.stats.missingModels++; missing.models.add(p.model); }
   }
   // solid static props block the player with their (rotated) hull box
   for (const p of out.props) {
@@ -488,11 +504,104 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   out.stats.props = out.props.length;
   out.stats.models = out.models.length;
   out.stats.textures = out.textures.length;
+  out.missing = { models: [...missing.models].sort(), materials: [...missing.materials].sort(), textures: [...missing.textures].sort() };
 
   // ---- prop lighting from the leaf ambient cubes
   try { lightProps(); } catch (err) { out.stats.warnings.push('prop lighting: ' + err.message); }
   onProgress(1);
   return out;
+
+  // lightmap coords of a point on face item i (clamped to the face), or the fullbright corner
+  function lightmapAt(i, q) {
+    const it = items[i], p = i >= 0 ? packed.pos[i] : null;
+    if (!p) return [(ATW - 3) / ATW, (ATH - 3) / ATH];
+    const { f, ti } = it;
+    const s = dot3(q, ti.lv[0]) + ti.lv[0][3] - f.lmin[0], t = dot3(q, ti.lv[1]) + ti.lv[1][3] - f.lmin[1];
+    return [(p[0] + 1 + Math.min(Math.max(s, 0), f.lsize[0]) + 0.5) / ATW, (p[1] + 1 + Math.min(Math.max(t, 0), f.lsize[1]) + 0.5) / ATH];
+  }
+  function decalGroup(name, mat) {
+    const key = 'decal|' + name;
+    let g = groups.get(key);
+    if (!g) { g = { name, body: -1, mat: { ...mat, translucent: true }, pos: [], uv: [], uv2: [], nrm: [], decal: true }; groups.set(key, g); }
+    return g;
+  }
+  function pushQuad(g, P, UV, n, faceItem) {
+    for (const k of [0, 1, 2, 0, 2, 3]) {
+      const q = P[k];
+      g.pos.push(q[0] + n[0] * 0.15, q[1] + n[1] * 0.15, q[2] + n[2] * 0.15); g.nrm.push(n[0], n[1], n[2]);
+      g.uv.push(UV[k][0], UV[k][1]);
+      const lm = lightmapAt(faceItem, q); g.uv2.push(lm[0], lm[1]);
+    }
+  }
+  async function buildDecals() {
+    // info_overlay: compiled into the overlay lump (quad in its own basis, projected onto faces)
+    const ovL = lump(L.OVERLAYS);
+    for (let i = 0; i < Math.floor(ovL.len / 352); i++) {
+      const o = ovL.ofs + i * 352;
+      const tiIdx = dv.getInt16(o + 4, true), nFaces = dv.getUint16(o + 6, true) & 0x3fff;
+      if (tiIdx < 0) continue;
+      let faceItem = -1;
+      for (let k = 0; k < Math.min(nFaces, 64) && faceItem < 0; k++) { const fi = dv.getInt32(o + 8 + k * 4, true); if (itemOfFace.has(fi)) faceItem = itemOfFace.get(fi); }
+      const r = (b) => dv.getFloat32(b, true);
+      const U = [r(o + 264), r(o + 268)], V = [r(o + 272), r(o + 276)];
+      const uvp = [0, 1, 2, 3].map((k) => [r(o + 280 + k * 12), r(o + 284 + k * 12), r(o + 288 + k * 12)]);
+      const org = [r(o + 328), r(o + 332), r(o + 336)], n = [r(o + 340), r(o + 344), r(o + 348)];
+      let bu = [uvp[0][2], uvp[1][2], uvp[2][2]];
+      const lu = Math.hypot(...bu); if (lu < 1e-6) continue;
+      bu = bu.map((x) => x / lu);
+      let bv = cross3(n, bu);
+      if (uvp[3][2] === 1) bv = bv.map((x) => -x);
+      const P = uvp.map((q) => [0, 1, 2].map((k) => org[k] + bu[k] * q[0] + bv[k] * q[1]));
+      const UV = [[U[0], V[0]], [U[0], V[1]], [U[1], V[1]], [U[1], V[0]]];
+      const td = texdata(texinfo(tiIdx).td);
+      const mat = await materialFor(td.name, td.refl);
+      pushQuad(decalGroup(td.name, mat), P, UV, n, faceItem);
+      out.stats.overlays++;
+    }
+    // infodecal: a texture stamped on the nearest wall or floor
+    for (const e of out.entities) {
+      if (e.cls !== 'infodecal' || !e.kv.texture) continue;
+      const name = e.kv.texture.toLowerCase().replace(/\\/g, '/');
+      const o = e.origin;
+      let best = -1, bd = 8;
+      items.forEach((it, i) => {
+        if (it.body >= 0 || it.nodraw || it.f.disp >= 0) return;
+        const P = it.poly, n = cross3(sub3(P[1], P[0]), sub3(P[2], P[0])), l = Math.hypot(...n);
+        if (l < 1e-6) return;
+        const nn = n.map((x) => x / l), dist = Math.abs(dot3(nn, o) - dot3(nn, P[0]));
+        if (dist >= bd) return;
+        // inside the polygon (all edges on the same side)
+        for (let k = 0; k < P.length; k++) { const a = P[k], b = P[(k + 1) % P.length]; if (dot3(cross3(sub3(b, a), sub3(o, a)), nn) > 0.5) return; }
+        bd = dist; best = i;
+      });
+      const mat = await materialFor(name, [0.5, 0.5, 0.5]);
+      if (best < 0 || mat.tex < 0) continue;
+      const P0 = items[best].poly, nr = cross3(sub3(P0[2], P0[0]), sub3(P0[1], P0[0])), nl = Math.hypot(...nr), n = nr.map((x) => x / nl); // front normal
+      const c = [0, 1, 2].map((k) => o[k] - n[k] * (dot3(n, o) - dot3(n, P0[0])));
+      let su = Math.abs(n[2]) > 0.7 ? [1, 0, 0] : cross3(n, [0, 0, 1]);
+      const sl = Math.hypot(...su); su = su.map((x) => x / sl);
+      const sv = cross3(n, su);
+      const w = (mat.tw || 64) / 2, h = (mat.th || 64) / 2;
+      const P = [[-w, h], [w, h], [w, -h], [-w, -h]].map(([a, b]) => [0, 1, 2].map((k) => c[k] + su[k] * a + sv[k] * b));
+      pushQuad(decalGroup(name, mat), P, [[0, 0], [1, 0], [1, 1], [0, 1]], n, best);
+      out.stats.decals++;
+    }
+  }
+  async function loadSky() {
+    const ws = out.entities.find((e) => e.cls === 'worldspawn');
+    const name = ws && ws.kv.skyname;
+    if (!name) return;
+    const faces = [];
+    for (const sfx of ['rt', 'bk', 'lf', 'ft', 'up', 'dn']) {
+      const r = await resolveMaterial(`skybox/${name.toLowerCase()}${sfx}`);
+      const e = r && r.base ? get(`materials/${r.base}.vtf`) : null;
+      if (!e) return;
+      const img = decodeVtf(await e.read(), extTex);
+      if (!img) return;
+      faces.push(out.textures.length); out.textures.push(img);
+    }
+    out.sky = { name, faces };
+  }
 
   function lightProps() {
   const ambIdx = lump(52).len ? lump(52) : lump(51), ambLight = lump(56).len ? lump(56) : lump(55);
