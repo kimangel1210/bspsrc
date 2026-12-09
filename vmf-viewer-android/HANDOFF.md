@@ -20,7 +20,7 @@
 **APK 갱신 (사용자가 요청할 때만)**
 - `assets/web`의 JS를 `claude/android`로 복사한다. `index.html`은 복사한 뒤 PWA 줄(manifest, apple-* meta, icon link)을 지우고 라벨을 `앱 vX.Y`로 바꾼다.
 - `sw.js`, `manifest.webmanifest`, `icon-*.png`는 APK에 넣지 않는다.
-- `AndroidManifest.xml`의 `versionCode`·`versionName`을 올린 뒤 `./build.sh`를 실행하면 `VmfViewer.apk`가 커밋 대상이 된다.
+- `AndroidManifest.xml`의 `versionCode`·`versionName`을 올린 뒤 `./build.sh`를 실행하면 `VmfViewer.apk`가 생긴다. APK는 .gitignore에 걸려 있어서 저장소에 올리지 않고 사용자에게 파일로 직접 보낸다.
 - 필요한 도구: Ubuntu의 `android-sdk-build-tools`, `android-sdk-platform-23`, `apksigner`, `zipalign`, JDK. Gradle은 안 쓴다.
 
 **APK에 넣지 않는 기능**
