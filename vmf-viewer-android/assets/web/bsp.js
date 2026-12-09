@@ -71,7 +71,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const out = {
     kind: 'bsp', version, groups: [], textures: [], lightmap: null, brushes: [], bodies: [], entities: [], props: [], models: [],
     spawns: [], destinations: {}, sun: null,
-    stats: { faces: 0, displacements: 0, entities: 0, textures: 0, brushes: 0, props: 0, models: 0, missingModels: 0, extTextures: 0, warnings: [] },
+    stats: { faces: 0, displacements: 0, entities: 0, textures: 0, brushes: 0, props: 0, models: 0, missingModels: 0, extTextures: 0, dispBrushes: 0, warnings: [] },
   };
   const modelEnt = new Map();
   for (const node of parseKeyValues(entText).children) {
@@ -228,6 +228,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
 
   // ---- build per-material geometry
   const groups = new Map();
+  const dispColl = [], dispBases = [];
   const bmin = [Infinity, Infinity, Infinity], bmax = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < items.length; i++) {
     if (i % 400 === 0) onProgress(0.3 + 0.6 * i / items.length);
@@ -260,6 +261,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     };
     if (f.disp >= 0 && diL.len && poly.length === 4) {
       out.stats.displacements++;
+      if (it.body < 0) dispBases.push(poly.map((q) => [q[0] + origin[0], q[1] + origin[1], q[2] + origin[2]]));
       const di = dispInfo(f.disp);
       const size = (1 << di.power) + 1;
       let best = 0, bd = Infinity;
@@ -285,6 +287,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         for (const [x, y, z] of tris) {
           const [p1, p2] = flip ? [y, z] : [z, y];
           emit(pts[x], pts[p2], pts[p1], flat[x], flat[p2], flat[p1]);
+          // displacements collide by their own surface (the brush under them does not follow the terrain)
+          if (it.body < 0 && !(ti.flags & 0x80)) for (const q of [pts[x], pts[p2], pts[p1]]) dispColl.push(q[0] + origin[0], q[1] + origin[1], q[2] + origin[2]);
         }
       }
     } else {
@@ -293,6 +297,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       for (let k = 1; k < poly.length - 1; k++) emit(poly[0], poly[k + 1], poly[k], poly[0], poly[k + 1], poly[k]);
     }
   }
+  out.dispTris = new Float32Array(dispColl);
   for (const g of groups.values()) {
     const done = { name: g.name, mat: g.mat, positions: new Float32Array(g.pos), normals: new Float32Array(g.nrm),
       uvs: new Float32Array(g.uv), uv2s: new Float32Array(g.uv2) };
@@ -339,6 +344,28 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     return { planes, min: mn, max: mx };
   };
   const contents = (bi) => dv.getInt32(brL.ofs + bi * 12 + 8, true);
+  // a displacement's flat base quad lies on one side of the brush it was made from
+  const baseIndex = new Map(), BC = 512;
+  dispBases.forEach((q, i) => {
+    const mn = [0, 1, 2].map((k) => Math.min(...q.map((p) => p[k]))), mx = [0, 1, 2].map((k) => Math.max(...q.map((p) => p[k])));
+    for (let x = Math.floor(mn[0] / BC); x <= Math.floor(mx[0] / BC); x++) for (let y = Math.floor(mn[1] / BC); y <= Math.floor(mx[1] / BC); y++) {
+      const k = x + ',' + y; (baseIndex.get(k) || baseIndex.set(k, []).get(k)).push(i);
+    }
+  });
+  const carriesDisp = (b) => {
+    const seen = new Set();
+    for (let x = Math.floor(b.min[0] / BC); x <= Math.floor(b.max[0] / BC); x++) for (let y = Math.floor(b.min[1] / BC); y <= Math.floor(b.max[1] / BC); y++) {
+      for (const i of baseIndex.get(x + ',' + y) || []) {
+        if (seen.has(i)) continue; seen.add(i);
+        const q = dispBases[i];
+        if (!q.every((p) => b.planes.every((pl) => dot3(pl.n, p) <= pl.d + 0.5))) continue; // quad inside the brush
+        const n = cross3(sub3(q[1], q[0]), sub3(q[2], q[0])), l = Math.hypot(...n);
+        if (l < 1e-6) continue;
+        if (b.planes.some((pl) => Math.abs(Math.abs(dot3(pl.n, n) / l) - 1) < 1e-3 && Math.abs(dot3(pl.n, q[0]) - pl.d) < 0.5)) return true; // quad on a side
+      }
+    }
+    return false;
+  };
   if (brL.len && nodesL.len) {
     for (let mi = 0; mi < nModels; mi++) {
       const ent = mi === 0 ? { cls: 'worldspawn', kv: {}, origin: [0, 0, 0], body: -1 } : modelEnt.get(mi);
@@ -350,9 +377,16 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         if (!trigger && !(contents(bi) & MASK_PLAYERSOLID)) continue;
         const b = brushPlanes(bi, ent.origin);
         if (!b) continue;
+        // like the game: a brush with a displacement face does not collide, its displacement surface does
+        if (mi === 0 && carriesDisp(b)) { out.stats.dispBrushes++; continue; }
         (body ? body.brushes : out.brushes).push(b);
       }
     }
+  }
+  for (let i = 0; i < out.dispTris.length; i += 9) {
+    const t = out.dispTris, a = [t[i], t[i + 1], t[i + 2]], b = [t[i + 3], t[i + 4], t[i + 5]], c = [t[i + 6], t[i + 7], t[i + 8]];
+    const pr = triPrism(a, b, c, 12);
+    if (pr) out.brushes.push(pr);
   }
   for (const b of out.bodies) {
     b.min = [Infinity, Infinity, Infinity]; b.max = [-Infinity, -Infinity, -Infinity];
@@ -502,6 +536,23 @@ function unpackLumps(buffer) {
   return nb.buffer;
 }
 
+/** solid slab under a triangle (front = its winding's normal), thickness t; null for slivers */
+function triPrism(a, b, c, t) {
+  const nr = cross3(sub3(b, a), sub3(c, a)), l = Math.hypot(nr[0], nr[1], nr[2]);
+  if (l < 1e-4) return null;
+  const n = [nr[0] / l, nr[1] / l, nr[2] / l];
+  const planes = [{ n, d: dot3(n, a) }, { n: [-n[0], -n[1], -n[2]], d: -dot3(n, a) + t }];
+  for (const [p, q, r] of [[a, b, c], [b, c, a], [c, a, b]]) {
+    let s = cross3(sub3(q, p), n); const sl = Math.hypot(s[0], s[1], s[2]);
+    if (sl < 1e-6) return null;
+    s = [s[0] / sl, s[1] / sl, s[2] / sl];
+    if (dot3(s, r) > dot3(s, p)) s = [-s[0], -s[1], -s[2]];
+    planes.push({ n: s, d: dot3(s, p) });
+  }
+  const pts = [a, b, c].flatMap((p) => [p, [p[0] - n[0] * t, p[1] - n[1] * t, p[2] - n[2] * t]]);
+  const min = [0, 1, 2].map((k) => Math.min(...pts.map((p) => p[k]))), max = [0, 1, 2].map((k) => Math.max(...pts.map((p) => p[k])));
+  return { min, max, planes };
+}
 const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
