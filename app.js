@@ -647,6 +647,14 @@ function enterMap(map, name) {
   uniforms.fogColor.value.set(SKY.r, SKY.g, SKY.b);
   S.sky = map.sky && T ? makeSky(map, T) : null;
   if (S.sky) S.group.add(S.sky);
+  // sky faces: invisible but they hide what lies behind them, as in the game (the skybox shows through)
+  if (map.skyFaces) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(map.skyFaces, 3));
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.FrontSide }));
+    m.renderOrder = -5; m.frustumCulled = false;
+    S.skyMask = m; S.group.add(m);
+  }
   S.collObjs = null; S.collView = false; $('collBtn').classList.remove('on');
   // props
   const geoCache = new Map();

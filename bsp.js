@@ -73,7 +73,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     kind: 'bsp', version, groups: [], textures: [], lightmap: null, brushes: [], bodies: [], entities: [], props: [], models: [],
     spawns: [], destinations: {}, sun: null,
     stats: { faces: 0, displacements: 0, entities: 0, textures: 0, brushes: 0, props: 0, models: 0, missingModels: 0, extTextures: 0, dispBrushes: 0, phyHulls: 0, nodrawFaces: 0, overlays: 0, decals: 0, warnings: [] },
-    missing: { models: [], materials: [], textures: [] }, sky: null,
+    missing: { models: [], materials: [], textures: [] }, sky: null, skyFaces: null,
   };
   const modelEnt = new Map();
   for (const node of parseKeyValues(entText).children) {
@@ -164,7 +164,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   }
 
   // ---- collect visible faces
-  const items = [], itemOfFace = new Map();
+  const items = [], itemOfFace = new Map(), skyTris = [];
   // faces the leaves still list get drawn by the engine even when their material is nodraw (yellow)
   const lfL = lump(L.LEAFFACES), leafFaces = new Set();
   for (let k = 0; k < lfL.len / 2; k++) leafFaces.add(dv.getUint16(lfL.ofs + k * 2, true));
@@ -179,6 +179,25 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       const ti = texinfo(f.ti);
       const td = texdata(ti.td);
       const nodraw = mi === 0 && f.disp < 0 && leafFaces.has(fi) && ((ti.flags & 0x80) || td.name === 'tools/toolsnodraw') && !(ti.flags & 0x6);
+      if (mi === 0 && f.disp < 0 && (ti.flags & 0x6)) {
+        // sky faces show the skybox and hide everything behind them (jump maps box each stage in sky)
+        const p0 = [], ring = [];
+        for (let k = f.fe; k < f.fe + f.ne; k++) {
+          const se = surfedge(k), vi = se >= 0 ? edgeV(se, 0) : edgeV(-se, 1);
+          ring.push(verts[vi * 3], verts[vi * 3 + 1], verts[vi * 3 + 2]);
+        }
+        // wind each triangle to face the open side (the face's plane normal), so the walls only block from inside
+        const fo = facesL.ofs + fi * 56, pn = planeN(dv.getUint16(fo, true)), sg = u8[fo + 2] ? -1 : 1;
+        const P = (k) => ring.slice(k * 3, k * 3 + 3);
+        for (let k = 1; k + 1 < ring.length / 3; k++) {
+          const a = P(0), b = P(k), c = P(k + 1);
+          const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+          const cr = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+          p0.push(...(sg * (cr[0] * pn[0] + cr[1] * pn[1] + cr[2] * pn[2]) >= 0 ? [...a, ...b, ...c] : [...a, ...c, ...b]));
+        }
+        skyTris.push(...p0);
+        continue;
+      }
       if (!nodraw && (ti.flags & SURF_SKIP)) continue;
       if (!nodraw && td.name.startsWith('tools/')) continue;
       const poly = [];
@@ -191,6 +210,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       items.push({ f, ti, td, poly, origin: ent.origin, body: ent.body, nodraw });
     }
   }
+  if (skyTris.length) out.skyFaces = new Float32Array(skyTris);
   onProgress(0.15);
 
   // ---- lightmap atlas (shelf packing with a 1 luxel border)
