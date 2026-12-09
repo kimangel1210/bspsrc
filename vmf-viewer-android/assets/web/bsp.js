@@ -93,6 +93,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     }
   }
   out.stats.entities = out.entities.length;
+  placeTrains(out.entities, out.props);
   onProgress(0.05);
 
   // ---- pakfile + materials
@@ -434,7 +435,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   }
 
   // ---- models from the pakfile
-  const modelCache = new Map(), phyOf = new Map(); // model index → convex hulls of its .phy (collision only, stays in the worker)
+  const modelCache = new Map(), phyOf = new Map(), noPhy = new Set(); // model index → convex hulls of its .phy (collision only, stays in the worker)
   for (const p of out.props) {
     if (!modelCache.has(p.model)) {
       let idx = -1;
@@ -455,6 +456,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           idx = out.models.length;
           const phyE = get(base + '.phy');
           if (phyE) { try { const ph = parsePhy(await phyE.read()); if (ph) phyOf.set(idx, ph.hulls); } catch (err) { /* box fallback */ } }
+          else noPhy.add(idx); // the game gives such a prop no collision at all (rails, decorations)
           out.models.push({ name: p.model, meshes: m.meshes, skins: m.skins, materials, hullMin: m.hullMin, hullMax: m.hullMax });
         } catch (err) { idx = -1; }
       }
@@ -468,6 +470,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     if (!p.isStatic || !p.solid || p.modelIndex < 0) continue;
     const m = out.models[p.modelIndex];
     const R = angleMatrix(p.angles);
+    if (p.solid === 6 && noPhy.has(p.modelIndex)) continue;
     const hulls = p.solid === 6 && phyOf.get(p.modelIndex);
     if (hulls) {
       // the model's own collision hulls, like the game (a doorframe stays open in the middle)
@@ -671,6 +674,37 @@ function unpackLumps(buffer) {
     ndv.setInt32(e.h, e.at, true); ndv.setInt32(e.h + 4, e.data.length, true); ndv.setInt32(e.h + 12, 0, true);
   }
   return nb.buffer;
+}
+
+/**
+ * func_tracktrain spawns at its first path_track (keyvalue "target"), "height" units above it; what is
+ * parented to the train or held to it by a phys_constraint (the payload cart prop) moves with it.
+ */
+function placeTrains(ents, props) {
+  const byName = new Map();
+  for (const e of ents) if (e.name) byName.set(e.name.toLowerCase(), e);
+  for (const t of ents) {
+    if (t.cls !== 'func_tracktrain' || !t.kv.target || !t.name) continue;
+    const path = byName.get(t.kv.target.toLowerCase());
+    if (!path) continue;
+    const h = Number(t.kv.height) || 0;
+    const d = [path.origin[0] - t.origin[0], path.origin[1] - t.origin[1], path.origin[2] + h - t.origin[2]];
+    if (!d[0] && !d[1] && !d[2]) continue;
+    const name = t.name.toLowerCase(), riders = new Set([t]);
+    for (const e of ents) {
+      if ((e.kv.parentname || '').toLowerCase().split(',')[0] === name) riders.add(e);
+      if (e.cls === 'phys_constraint' || e.cls === 'phys_lengthconstraint' || e.cls === 'phys_ballsocket') {
+        const a1 = (e.kv.attach1 || '').toLowerCase(), a2 = (e.kv.attach2 || '').toLowerCase();
+        const other = a1 === name ? a2 : a2 === name ? a1 : '';
+        if (other && byName.has(other)) riders.add(byName.get(other));
+      }
+    }
+    for (const e of riders) {
+      e.origin = [e.origin[0] + d[0], e.origin[1] + d[1], e.origin[2] + d[2]];
+      const p = e.prop >= 0 ? props[e.prop] : null;
+      if (p && p.origin !== e.origin) p.origin = [p.origin[0] + d[0], p.origin[1] + d[1], p.origin[2] + d[2]];
+    }
+  }
 }
 
 /** solid slab under a triangle (front = its winding's normal), thickness t; null for slivers */
