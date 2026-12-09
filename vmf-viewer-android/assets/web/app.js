@@ -363,6 +363,8 @@ $('gameBtn').onclick = () => {
   }
   (folderPicker ? $('vpkDir') : $('vpkFiles')).click();
 };
+// phones and tablets have no TF2 install: the user picks the VPK files themselves
+if (IN_ANDROID_APP || IS_IOS) $('gameBtn').textContent = 'TF2 VPK 파일 연결';
 const pickedList = (input) => [...input.files].map((file) => ({ name: file.name, file }));
 $('vpkDir').onchange = () => {
   const files = [...$('vpkDir').files];
