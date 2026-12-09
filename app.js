@@ -3,6 +3,7 @@ import { CollisionWorld } from './vmf.js';
 import { EntitySystem } from './entities.js';
 import { loosePath } from './vpk.js';
 import { pointArea } from './bsp.js';
+import { TICK, CLASSES, newPlayer, playerTick, clipBoxToBrush } from './movement.js';
 
 const $ = (id) => document.getElementById(id);
 // iOS: web pages get a tighter memory budget, and unknown extensions in accept= grey files out in the picker
@@ -400,6 +401,7 @@ const S = {
   pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0,
   mode: 'walk', ducking: false, onGround: false, viewOff: 0, gyro: false, spawnIdx: 0,
   move: { x: 0, y: 0 }, keys: new Set(), up: false, down: false, tpCooldown: 0,
+  P: newPlayer(), prevPos: new THREE.Vector3(), acc: 0, baseVel: [0, 0, 0], team: 0, picking: false,
 };
 
 // ---------------------------------------------------------------- loading
@@ -632,6 +634,7 @@ function enterMap(map, name) {
   S.map = map;
   S.mapName = name;
   S.world = new CollisionWorld(map.brushes);
+  S.waterWorld = map.water && map.water.length ? new CollisionWorld(map.water) : null;
   S.group = new THREE.Group();
   const T = map.kind === 'bsp' ? bspTextures(map) : null;
   const vmfMeshes = (r) => [makeMesh(r.opaque, false), makeMesh(r.translucent, true)].filter(Boolean);
@@ -662,13 +665,15 @@ function enterMap(map, name) {
   const geoCache = new Map();
   S.propObjs = map.props.map((p) => { const o = makeProp(map, p, T, geoCache); o.visible = !p.hidden; o.userData.area = p.area || 0; S.group.add(o); return o; });
   S.camArea = -1; S.areaObjs = null;
+  S.P = { ...newPlayer(), cls: S.P.cls }; S.acc = 0; S.baseVel = [0, 0, 0];
   S.ents = new EntitySystem(map, {
-    teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.vel.set(0, 0, 0); S.viewOff = 0; S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
-    push: (dir, speed) => {
+    teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.prevPos.copy(S.pos); S.vel.set(0, 0, 0); S.viewOff = 0; S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
+    // trigger_push: base velocity while touching (like the engine), or one kick for "once" pushes
+    push: (dir, speed, once) => {
       if (S.mode !== 'walk') return;
-      const along = S.vel.x * dir[0] + S.vel.y * dir[1] + S.vel.z * dir[2];
-      if (along < speed) { const k = speed - along; S.vel.x += dir[0] * k; S.vel.y += dir[1] * k; S.vel.z += dir[2] * k; }
-      if (dir[2] > 0.1) S.onGround = false;
+      if (once) { S.vel.x += dir[0] * speed; S.vel.y += dir[1] * speed; S.vel.z += dir[2] * speed; }
+      else for (let k = 0; k < 3; k++) S.baseVel[k] += dir[k] * speed;
+      if (dir[2] > 0 && S.P.onGround) { S.P.onGround = false; S.pos.z += 1; }
     },
     kill: () => { goSpawn(S.spawnIdx); toast('죽었어요! 스폰으로 돌아갑니다'); },
     message: (t) => toast(t, 4000),
@@ -716,6 +721,7 @@ function enterMap(map, name) {
   $('start').style.display = 'none';
   $('hud').style.display = 'block';
   status('');
+  openPicker(true);
   const st = map.stats;
   const movers = map.bodies.filter((b) => b.kind === 'mover').length;
   const vpkInfo = st.vpk ? ` · 게임 텍스처 ${st.extTextures}` : '';
@@ -733,10 +739,50 @@ function goSpawn(i) {
   const sp = list[S.spawnIdx];
   S.pos.set(sp.origin[0], sp.origin[1], sp.origin[2] + 1); S.viewOff = 0;
   S.vel.set(0, 0, 0);
-  S.yaw = sp.yaw; S.pitch = 0; S.ducking = false;
+  S.yaw = sp.yaw; S.pitch = 0; S.P.ducking = false; S.P.eye = S.P.cls.eye; S.prevPos.copy(S.pos); S.acc = 0;
   if (S.gyro) S.gyroOffset = null;
   return sp;
 }
+
+// ---------------------------------------------------------------- team and class picker
+// Asked every time a map opens; the last choice is highlighted so Enter (or one tap) starts right away.
+const PICK_KEY = 'tfviewer.pick';
+const savedPick = () => { try { return JSON.parse(localStorage.getItem(PICK_KEY)) || {}; } catch { return {}; } };
+const teamOf = (n) => (n === 2 ? 'RED' : n === 3 ? 'BLU' : '');
+function openPicker(onOpen) {
+  const el = $('picker'), last = savedPick();
+  const hasTeams = S.map.spawns.some((sp) => sp.team);
+  let team = hasTeams ? (S.team || last.team || 2) : 0;
+  let cls = (CLASSES.find((c) => c.id === (onOpen ? last.cls : S.P.cls.id)) || CLASSES[1]).id;
+  el.querySelector('.teams').style.display = hasTeams ? '' : 'none';
+  const box = el.querySelector('.classes');
+  box.innerHTML = CLASSES.map((c) => `<button data-cls="${c.id}">${c.name}<small>속도 ${c.speed}${c.doubleJump ? ' · 2단 점프' : ''}</small></button>`).join('');
+  const mark = () => {
+    for (const b of el.querySelectorAll('[data-team]')) b.classList.toggle('on', Number(b.dataset.team) === team);
+    for (const b of box.querySelectorAll('[data-cls]')) b.classList.toggle('on', b.dataset.cls === cls);
+  };
+  const done = () => {
+    el.style.display = 'none'; S.picking = false; S.pickDone = null;
+    const c = CLASSES.find((x) => x.id === cls);
+    const teamChanged = team !== S.team;
+    S.P.cls = c; S.team = team; S.ents.playerTeam = team;
+    localStorage.setItem(PICK_KEY, JSON.stringify({ team: team || last.team, cls }));
+    if ((onOpen || teamChanged) && S.map.spawns.length) {
+      const i = S.map.spawns.findIndex((sp) => !team || sp.team === teamOf(team));
+      goSpawn(i >= 0 ? i : 0);
+    }
+    S.P.eye = S.P.ducking ? S.P.eye : c.eye;
+    toast(`${teamOf(team) ? teamOf(team) + ' ' : ''}${c.name} (속도 ${c.speed})`);
+  };
+  for (const b of el.querySelectorAll('[data-team]')) b.onclick = () => { team = Number(b.dataset.team); mark(); };
+  for (const b of box.querySelectorAll('[data-cls]')) b.onclick = () => { cls = b.dataset.cls; mark(); done(); };
+  S.pickDone = done;
+  mark();
+  if (document.pointerLockElement) document.exitPointerLock();
+  S.keys.clear(); S.picking = true;
+  el.style.display = 'flex';
+}
+$('classBtn').onclick = () => { if (S.map) openPicker(false); };
 
 // ---------------------------------------------------------------- HUD buttons
 function toast(t, ms = 1600) {
@@ -847,10 +893,16 @@ document.addEventListener('mousemove', (e) => {
 document.addEventListener('pointerlockchange', () => {
   if (locked()) toast('마우스로 둘러보기 · Esc로 해제', 1800);
 });
-if (FINE_POINTER) $('hint').textContent = '클릭: 마우스로 둘러보기 (Esc 해제) · WASD 이동 · Space 점프 · C 앉기 · E 사용 · F 비행 · V 충돌 · Tab 정보';
+if (FINE_POINTER) $('hint').textContent = '클릭: 마우스로 둘러보기 (Esc 해제) · WASD 이동 · Space 점프 · C 앉기 · E 사용 · F 비행 · V 충돌 · Tab 정보 · , 병과';
 // desktop: keyboard
 const inMap = () => S.map && $('hud').style.display !== 'none';
 addEventListener('keydown', (e) => {
+  if (S.picking) {
+    if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') { e.preventDefault(); if (S.pickDone) S.pickDone(); }
+    else if (e.code === 'Escape' && S.pickDone) S.pickDone();
+    return;
+  }
+  if (e.code === 'Comma' && inMap()) { $('classBtn').click(); return; }
   S.keys.add(e.code);
   if (inMap() && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
     // Tab must not move focus between HUD buttons, Space/Enter must not press a focused one
@@ -954,7 +1006,7 @@ function yawOfQuat(q) {
 }
 
 // ---------------------------------------------------------------- movement / physics
-const hull = () => (S.ducking ? HULL.duck : HULL.stand);
+const hull = () => (S.P.ducking ? HULL.duck : HULL.stand);
 const hullCenter = (p = S.pos) => [p.x, p.y, p.z + hull()[2]];
 const free = (x, y, z, skip = -1) => {
   const c = [x, y, z + hull()[2]], h = hull();
@@ -971,58 +1023,26 @@ const player = {
     return true;
   },
 };
+// sweep the player box (feet origins a -> b) through the world and the blocking bodies
+const moveEnv = {
+  trace(a, b, h) {
+    const s = [a[0], a[1], a[2] + h[2]], e = [b[0], b[1], b[2] + h[2]];
+    const tr = { fraction: 1, normal: [0, 0, 1], startSolid: false, allSolid: false };
+    const mn = [0, 1, 2].map((k) => Math.min(s[k], e[k]) - h[k] - 1), mx = [0, 1, 2].map((k) => Math.max(s[k], e[k]) + h[k] + 1);
+    S.world.query(mn, mx, (br) => { if (!tr.allSolid) clipBoxToBrush(br, s, e, h, tr); });
+    if (!tr.allSolid) S.ents.traceBodies(s, e, h, tr);
+    return tr;
+  },
+  inWater(p) { return !!S.waterWorld && S.waterWorld.boxHits(p, [0.05, 0.05, 0.05]); },
+  baseVel: null,
+};
 function useAction() {
   const o = camera.position, d = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
   const e = S.ents.use([o.x, o.y, o.z], [d.x, d.y, d.z]);
   toast(e ? (e.cls.includes('button') ? '버튼을 눌렀어요' : '문을 작동했어요') : '가까이에 누를 수 있는 게 없어요', 1200);
 }
 
-// Lower the player onto the floor below, exactly (binary search). Returns the drop, or -1 if no floor within max.
-function settle(max) {
-  const p = S.pos;
-  if (free(p.x, p.y, p.z - max)) return -1;
-  let lo = 0, hi = max;
-  for (let i = 0; i < 12; i++) { const mid = (lo + hi) / 2; if (free(p.x, p.y, p.z - mid)) lo = mid; else hi = mid; }
-  p.z -= lo;
-  return lo;
-}
 const STEP = 18;
-// A height change counts as a stair (and is smoothed for the eye) when it is much steeper than walkable slopes.
-const isStair = (rise, run) => rise > 1.5 * run + 0.5;
-
-function tryMove(dx, dy, dz, grounded) {
-  const p = S.pos;
-  // small sub-steps so slopes become many tiny step-ups instead of a few big ones
-  const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 2), Math.ceil(Math.abs(dz) / 6));
-  const sx = dx / steps, sy = dy / steps, sz = dz / steps;
-  let hitFloor = false;
-  for (let i = 0; i < steps; i++) {
-    for (const ax of ['x', 'y']) {
-      const d = ax === 'x' ? sx : sy;
-      if (!d) continue;
-      const nx = ax === 'x' ? p.x + d : p.x, ny = ax === 'y' ? p.y + d : p.y;
-      if (free(nx, ny, p.z)) { p[ax] += d; continue; }
-      // step up stairs and slopes (18 units like Source), then land exactly on the new floor
-      if ((grounded || hitFloor) && free(p.x, p.y, p.z + STEP) && free(nx, ny, p.z + STEP)) {
-        const z0 = p.z;
-        p[ax] += d; p.z += STEP;
-        settle(STEP + 0.5);
-        const rise = p.z - z0;
-        if (isStair(rise, Math.abs(d))) S.viewOff -= rise;
-        continue;
-      }
-      S.vel[ax] = 0;
-    }
-    if (sz) {
-      if (free(p.x, p.y, p.z + sz)) p.z += sz;
-      else {
-        if (sz < 0) { hitFloor = true; settle(-sz + 0.5); }
-        S.vel.z = 0;
-      }
-    }
-  }
-  return hitFloor;
-}
 
 function lookQuat() {
   if (S.gyro && gyroHave) {
@@ -1053,47 +1073,34 @@ function step(dt) {
   const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
 
+  S.baseVel = [0, 0, 0];
   S.ents.update(dt, S.mode === 'walk' ? player : null);
   if (S.mode === 'fly') {
     const speed = 900 * (S.keys.has('ShiftLeft') ? 2.5 : 1);
     const v = fwd.clone().multiplyScalar(my).add(right.clone().multiplyScalar(mx));
     if (up) v.z += 1; if (down) v.z -= 1;
     S.pos.addScaledVector(v, speed * dt);
-    S.vel.set(0, 0, 0);
+    S.vel.set(0, 0, 0); S.prevPos.copy(S.pos); S.acc = 0;
     camera.position.set(S.pos.x, S.pos.y, S.pos.z + EYE.stand);
     return;
   }
 
-  // walk
-  const fh = new THREE.Vector2(fwd.x, fwd.y); if (fh.lengthSq() < 1e-6) fh.set(Math.cos(S.yaw * DEG), Math.sin(S.yaw * DEG)); fh.normalize();
-  const rh = new THREE.Vector2(fh.y, -fh.x);
-  const wish = new THREE.Vector2().addScaledVector(fh, my).addScaledVector(rh, mx);
-  if (wish.length() > 1) wish.normalize();
-  // duck
-  if (down && !S.ducking) { S.ducking = true; if (!S.onGround) S.pos.z += 20; }
-  else if (!down && S.ducking) {
-    S.ducking = false;
-    if (!free(S.pos.x, S.pos.y, S.pos.z)) S.ducking = true;
+  // walk: TF2 movement at a fixed 66.67 Hz tick; the camera is drawn between the last two ticks
+  const fl = Math.hypot(fwd.x, fwd.y);
+  const inp = { fwd: Math.max(-1, Math.min(1, my)), side: Math.max(-1, Math.min(1, mx)), jump: up, duck: down,
+    yaw: fl > 1e-4 ? Math.atan2(fwd.y, fwd.x) / DEG : S.yaw, pitch: -Math.asin(Math.max(-1, Math.min(1, fwd.z))) / DEG };
+  moveEnv.baseVel = S.baseVel;
+  S.acc += dt;
+  let ticks = 0;
+  while (S.acc >= TICK && ticks < 10) {
+    S.prevPos.copy(S.pos);
+    const dz = playerTick(S.P, S.pos, S.vel, inp, moveEnv);
+    if (dz) S.viewOff -= dz;
+    S.acc -= TICK; ticks++;
   }
-  const speed = S.ducking ? 100 : 300;
-  const target = wish.multiplyScalar(speed);
-  const k = S.onGround ? Math.min(1, 12 * dt) : Math.min(1, 2.5 * dt);
-  S.vel.x += (target.x - S.vel.x) * k;
-  S.vel.y += (target.y - S.vel.y) * k;
-  S.vel.z -= 800 * dt;
-  if (S.onGround && up && S.vel.z <= 0) { S.vel.z = 289; S.onGround = false; }
-  S.vel.z = Math.max(S.vel.z, -3500);
-  const jumped = S.vel.z > 0;
-  const was = S.onGround && !jumped;
-  const x0 = S.pos.x, y0 = S.pos.y;
-  const landed = tryMove(S.vel.x * dt, S.vel.y * dt, S.vel.z * dt, was);
-  // keep feet on the ground walking down stairs and slopes instead of falling off every step
-  if (was && !landed && free(S.pos.x, S.pos.y, S.pos.z - 0.25)) {
-    const d = settle(STEP);
-    if (d >= 0) { if (isStair(d, Math.hypot(S.pos.x - x0, S.pos.y - y0))) S.viewOff += d; S.vel.z = 0; }
-  }
-  S.onGround = landed || !free(S.pos.x, S.pos.y, S.pos.z - 0.25);
-  if (S.onGround && S.vel.z < 0) S.vel.z = 0;
+  if (ticks === 10) S.acc = 0;
+  S.baseVel = [0, 0, 0];
+  S.onGround = S.P.onGround; S.ducking = S.P.ducking;
   // the eye catches up with step-ups and step-downs over ~0.1 s (Source smooths the view the same way)
   S.viewOff = Math.max(-STEP, Math.min(STEP, S.viewOff)) * Math.exp(-dt / 0.045);
   if (Math.abs(S.viewOff) < 0.01) S.viewOff = 0;
@@ -1101,7 +1108,8 @@ function step(dt) {
   // fell out of the map
   if (S.pos.z < S.map.bounds.min[2] - 2000) { goSpawn(S.spawnIdx); toast('맵 밖으로 떨어져서 스폰으로 돌아왔어요'); }
 
-  camera.position.set(S.pos.x, S.pos.y, S.pos.z + (S.ducking ? EYE.duck : EYE.stand) + S.viewOff);
+  const rp = S.prevPos.clone().lerp(S.pos, Math.min(1, S.acc / TICK));
+  camera.position.set(rp.x, rp.y, rp.z + S.P.eye + S.viewOff);
 }
 
 // area culling like the engine: draw only the camera's area and the areas joined to it by areaportals
@@ -1131,7 +1139,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (!S.map || $('hud').style.display === 'none') return;
-  step(dt);
+  if (!S.picking) step(dt);
   for (const o of S.group.children) if (o.userData.spawn) o.visible = o.position.distanceToSquared(S.pos) > 140 * 140;
   if (S.sky) S.sky.position.copy(camera.position);
   updateAreas();
@@ -1143,4 +1151,4 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // for automated checks
-window.__viewer = { S, loadText, loadBuffer, goSpawn, camera, renderer, scene, useAction, step };
+window.__viewer = { S, loadText, loadBuffer, goSpawn, camera, renderer, scene, useAction, step, moveEnv };

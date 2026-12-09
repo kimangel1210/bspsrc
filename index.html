@@ -62,6 +62,16 @@
   @media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
   #toast { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line);
     padding: 8px 14px; border-radius: 10px; opacity: 0; transition: opacity .3s; }
+  #picker { display: none; position: absolute; inset: 0; background: rgba(8,9,11,.55); pointer-events: auto; align-items: center; justify-content: center; z-index: 20; }
+  #picker .box { background: rgba(16,18,21,.94); border: 1px solid var(--line); border-radius: 14px; padding: 16px 20px; max-width: 94vw; text-align: center; }
+  #picker h2 { margin: 0 0 10px; font-size: 17px; }
+  #picker .teams, #picker .classes { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-bottom: 10px; }
+  #picker .teams button { min-width: 96px; font-weight: 600; }
+  #picker .teams .red.on { border-color: #e2584a; color: #ff7b6d; }
+  #picker .teams .blu.on { border-color: #5a8fe0; color: #86b2ff; }
+  #picker .classes button { min-width: 84px; }
+  #picker .classes small { display: block; font-size: 11px; color: var(--dim); }
+  #picker p { margin: 4px 0 0; font-size: 12px; color: var(--dim); }
   #score { display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); min-width: 360px; max-width: 90vw;
     background: rgba(16,18,21,.88); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; font-size: 14px; }
   #score table { border-collapse: collapse; width: 100%; }
@@ -98,7 +108,7 @@
   </div>
   <div id="bar"><i></i></div>
   <div id="status"></div>
-  <div style="position:absolute;bottom:10px;right:14px;font-size:11px;opacity:.35">v1.5.4</div>
+  <div style="position:absolute;bottom:10px;right:14px;font-size:11px;opacity:.35">v1.6.0</div>
   <input type="file" id="vpkFiles" multiple hidden>
   <input type="file" id="vpkDir" webkitdirectory hidden>
   <input type="file" id="addDir" webkitdirectory hidden>
@@ -116,6 +126,7 @@
     <button id="spawnBtn">스폰</button>
     <button id="collBtn">충돌</button>
     <button id="infoBtn">정보</button>
+    <button id="classBtn">병과</button>
     <span class="grow"></span>
     <span id="info"></span>
   </div>
@@ -127,6 +138,12 @@
   <div id="hint">왼쪽: 이동 · 오른쪽: 드래그로 둘러보기 · 사용: 조준점의 버튼·문 작동</div>
   <div id="toast"></div>
   <div id="score"></div>
+  <div id="picker"><div class="box">
+    <h2>팀과 병과를 고르세요</h2>
+    <div class="teams"><button class="red" data-team="2">RED</button><button class="blu" data-team="3">BLU</button></div>
+    <div class="classes"></div>
+    <p>병과를 누르면 시작 · Enter: 강조된 선택으로 시작 · 맵 안에서는 병과 버튼이나 , 키</p>
+  </div></div>
 </div>
 <script type="module" src="./app.js"></script>
 </body></html>

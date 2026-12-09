@@ -84,7 +84,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     kind: 'bsp', version, groups: [], textures: [], lightmap: null, brushes: [], bodies: [], entities: [], props: [], models: [],
     spawns: [], destinations: {}, sun: null,
     stats: { faces: 0, displacements: 0, entities: 0, textures: 0, brushes: 0, props: 0, models: 0, missingModels: 0, extTextures: 0, dispBrushes: 0, phyHulls: 0, nodrawFaces: 0, overlays: 0, decals: 0, warnings: [] },
-    missing: { models: [], materials: [], textures: [] }, sky: null, skyFaces: null,
+    missing: { models: [], materials: [], textures: [] }, sky: null, skyFaces: null, water: [],
   };
   const modelEnt = new Map();
   for (const node of parseKeyValues(entText).children) {
@@ -464,9 +464,10 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       const ent = mi === 0 ? { cls: 'worldspawn', kv: {}, origin: [0, 0, 0], body: -1 } : modelEnt.get(mi);
       if (!ent) continue;
       const body = ent.body >= 0 ? out.bodies[ent.body] : null;
-      const trigger = body && body.kind === 'trigger';
+      const trigger = body && (body.kind === 'trigger' || body.kind === 'teamwall'); // keep every brush, whatever its contents
       if (!body && !isSolidEntity(ent.cls, ent.kv)) continue;
       for (const bi of brushesOfModel(model(mi).head)) {
+        if (mi === 0 && (contents(bi) & 0x30)) { const wb = brushPlanes(bi, ent.origin); if (wb) out.water.push(wb); } // water / slime
         if (!trigger && !(contents(bi) & MASK_PLAYERSOLID)) continue;
         const b = brushPlanes(bi, ent.origin);
         if (!b) continue;
