@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CollisionWorld } from './vmf.js';
 import { EntitySystem } from './entities.js';
 import { loosePath } from './vpk.js';
+import { pointArea } from './bsp.js';
 
 const $ = (id) => document.getElementById(id);
 // iOS: web pages get a tighter memory budget, and unknown extensions in accept= grey files out in the picker
@@ -152,7 +153,7 @@ function makeBspMeshes(groups, T) {
     geo.computeBoundingSphere();
     const m = g.mat;
     if (m.additive) {
-      if (m.tex >= 0) { const am = new THREE.Mesh(geo, additiveMaterial(T.texs[m.tex])); am.renderOrder = 3; meshes.push(am); }
+      if (m.tex >= 0) { const am = new THREE.Mesh(geo, additiveMaterial(T.texs[m.tex])); am.renderOrder = 3; am.userData.area = g.area || 0; meshes.push(am); }
       continue;
     }
     const translucent = !!m.translucent;
@@ -168,6 +169,7 @@ function makeBspMeshes(groups, T) {
     if (g.decal) { mat.polygonOffset = true; mat.polygonOffsetFactor = -1; mat.polygonOffsetUnits = -4; }
     const mesh = new THREE.Mesh(geo, mat);
     if (translucent) mesh.renderOrder = g.decal ? 2 : 1;
+    mesh.userData.area = g.area || 0;
     meshes.push(mesh);
   }
   return meshes;
@@ -647,10 +649,19 @@ function enterMap(map, name) {
   uniforms.fogColor.value.set(SKY.r, SKY.g, SKY.b);
   S.sky = map.sky && T ? makeSky(map, T) : null;
   if (S.sky) S.group.add(S.sky);
+  // sky faces: invisible but they hide what lies behind them, as in the game (the skybox shows through)
+  if (map.skyFaces) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(map.skyFaces, 3));
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.FrontSide }));
+    m.renderOrder = -5; m.frustumCulled = false;
+    S.skyMask = m; S.group.add(m);
+  }
   S.collObjs = null; S.collView = false; $('collBtn').classList.remove('on');
   // props
   const geoCache = new Map();
-  S.propObjs = map.props.map((p) => { const o = makeProp(map, p, T, geoCache); o.visible = !p.hidden; S.group.add(o); return o; });
+  S.propObjs = map.props.map((p) => { const o = makeProp(map, p, T, geoCache); o.visible = !p.hidden; o.userData.area = p.area || 0; S.group.add(o); return o; });
+  S.camArea = -1; S.areaObjs = null;
   S.ents = new EntitySystem(map, {
     teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.vel.set(0, 0, 0); S.viewOff = 0; S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
     push: (dir, speed) => {
@@ -1093,6 +1104,27 @@ function step(dt) {
   camera.position.set(S.pos.x, S.pos.y, S.pos.z + (S.ducking ? EYE.duck : EYE.stand) + S.viewOff);
 }
 
+// area culling like the engine: draw only the camera's area and the areas joined to it by areaportals
+// (all portals count as open). Outside the map or inside a wall (area 0) everything is drawn.
+function updateAreas() {
+  const A = S.map.areas;
+  if (!A) return;
+  const a = pointArea(A, [camera.position.x, camera.position.y, camera.position.z]);
+  if (a === S.camArea) return;
+  S.camArea = a;
+  let reach = null;
+  if (a > 0) {
+    reach = new Set([a]);
+    const q = [a];
+    while (q.length) for (const b of A.links[q.pop()] || []) if (!reach.has(b)) { reach.add(b); q.push(b); }
+  }
+  if (!S.areaObjs) { S.areaObjs = []; S.group.traverse((o) => { if (o.userData.area) S.areaObjs.push(o); }); }
+  for (const o of S.areaObjs) {
+    const layer = !reach || reach.has(o.userData.area) ? 0 : 1;
+    o.traverse((c) => c.layers.set(layer));
+  }
+}
+
 // ---------------------------------------------------------------- loop
 let last = performance.now(), fpsT = 0, frames = 0, fps = 0;
 function frame(now) {
@@ -1102,6 +1134,7 @@ function frame(now) {
   step(dt);
   for (const o of S.group.children) if (o.userData.spawn) o.visible = o.position.distanceToSquared(S.pos) > 140 * 140;
   if (S.sky) S.sky.position.copy(camera.position);
+  updateAreas();
   renderer.render(scene, camera);
   frames++; fpsT += dt;
   if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0;

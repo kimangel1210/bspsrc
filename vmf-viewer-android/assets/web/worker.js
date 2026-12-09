@@ -19,6 +19,7 @@ self.onmessage = async (e) => {
       for (const m of map.models) for (const me of m.meshes) bufs.push(me.positions.buffer, me.normals.buffer, me.uvs.buffer, me.index.buffer);
       for (const t of map.textures) bufs.push(t.data.buffer);
       bufs.push(map.lightmap.data.buffer);
+      if (map.skyFaces) bufs.push(map.skyFaces.buffer);
     } else {
       map = buildMap(e.data.text, progress);
       const sets = [map, ...map.bodies.filter((b) => b.render).map((b) => b.render)];
