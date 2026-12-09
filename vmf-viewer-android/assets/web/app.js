@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CollisionWorld } from './vmf.js';
 import { EntitySystem } from './entities.js';
+import { loosePath } from './vpk.js';
 
 const $ = (id) => document.getElementById(id);
 // iOS: web pages get a tighter memory budget, and unknown extensions in accept= grey files out in the picker
@@ -150,6 +151,10 @@ function makeBspMeshes(groups, T) {
     geo.setAttribute('uv2', new THREE.BufferAttribute(g.uv2s, 2));
     geo.computeBoundingSphere();
     const m = g.mat;
+    if (m.additive) {
+      if (m.tex >= 0) { const am = new THREE.Mesh(geo, additiveMaterial(T.texs[m.tex])); am.renderOrder = 3; meshes.push(am); }
+      continue;
+    }
     const translucent = !!m.translucent;
     const mat = new THREE.ShaderMaterial({
       vertexShader: bspVertex, fragmentShader: bspFragment, side: THREE.DoubleSide,
@@ -160,11 +165,131 @@ function makeBspMeshes(groups, T) {
         alpha: { value: translucent && m.tex < 0 ? 0.6 : 1 }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist,
       },
     });
+    if (g.decal) { mat.polygonOffset = true; mat.polygonOffsetFactor = -1; mat.polygonOffsetUnits = -4; }
     const mesh = new THREE.Mesh(geo, mat);
-    if (translucent) mesh.renderOrder = 1;
+    if (translucent) mesh.renderOrder = g.decal ? 2 : 1;
     meshes.push(mesh);
   }
   return meshes;
+}
+
+// 2D skybox: six faces in Source's order (rt bk lf ft up dn), each given as
+// [direction, image-right axis, image-up axis]
+const SKY_FACES = [
+  [[1, 0, 0], [0, -1, 0], [0, 0, 1]], [[-1, 0, 0], [0, 1, 0], [0, 0, 1]], [[0, 1, 0], [1, 0, 0], [0, 0, 1]],
+  [[0, -1, 0], [-1, 0, 0], [0, 0, 1]], [[0, 0, 1], [0, -1, 0], [-1, 0, 0]], [[0, 0, -1], [0, -1, 0], [1, 0, 0]]];
+function makeSky(map, T) {
+  const R = 30000, g = new THREE.Group();
+  map.sky.faces.forEach((ti, i) => {
+    const tex = T.texs[ti];
+    tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping; tex.needsUpdate = true;
+    const [d, u, v] = SKY_FACES[i];
+    // TF2 side faces are often half height: the image covers the upper half, its bottom row continues below
+    const img = map.textures[ti], half = i < 4 && img && img.h * 2 <= img.w;
+    const pos = [], uv = [];
+    const corner = (s, t) => { pos.push(...[0, 1, 2].map((k) => (d[k] + u[k] * s + v[k] * t) * R)); uv.push((s + 1) / 2, half ? 1 - t : (1 - t) / 2); };
+    const ts = half ? [-1, 0, 1] : [-1, 1];
+    for (let r = 0; r < ts.length - 1; r++) for (const [s, t] of [[-1, ts[r]], [1, ts[r]], [1, ts[r + 1]], [-1, ts[r]], [1, ts[r + 1]], [-1, ts[r + 1]]]) corner(s, t);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, depthWrite: false, depthTest: false }));
+    m.renderOrder = -10; m.frustumCulled = false;
+    g.add(m);
+  });
+  // fog fades into the horizon colour of the sky
+  const img = map.textures[map.sky.faces[3]];
+  if (img && img.data) {
+    const c = [0, 0, 0], row = Math.floor(img.h * 0.45);
+    for (let x = 0; x < img.w; x++) for (let k = 0; k < 3; k++) c[k] += img.data[(row * img.w + x) * 4 + k];
+    uniforms.fogColor.value.set(c[0] / img.w / 255, c[1] / img.w / 255, c[2] / img.w / 255);
+  }
+  return g;
+}
+
+// collision view: every convex piece the player collides with, coloured by kind
+const COLL_COLORS = { world: [0.29, 0.64, 1], clip: [1, 0.55, 0.19], disp: [0.25, 0.82, 0.75], prop: [0.49, 0.86, 0.29], body: [0.75, 0.45, 1] };
+function brushPolys(br, onlyFirst) {
+  const polys = [];
+  const size = Math.max(64, ...[0, 1, 2].map((k) => br.max[k] - br.min[k])) * 4;
+  const c = [0, 1, 2].map((k) => (br.min[k] + br.max[k]) / 2);
+  const planes = br.planes;
+  for (let i = 0; i < (onlyFirst ? 1 : planes.length); i++) {
+    const { n, d } = planes[i];
+    const a = Math.abs(n[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+    let u = [n[1] * a[2] - n[2] * a[1], n[2] * a[0] - n[0] * a[2], n[0] * a[1] - n[1] * a[0]];
+    const ul = Math.hypot(...u); u = u.map((x) => x / ul);
+    const v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+    const dc = n[0] * c[0] + n[1] * c[1] + n[2] * c[2] - d;
+    const o = c.map((x, k) => x - n[k] * dc);
+    let poly = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([s, t]) => o.map((x, k) => x + (u[k] * s + v[k] * t) * size));
+    for (let j = 0; j < planes.length && poly.length >= 3; j++) {
+      if (j === i) continue;
+      const q = planes[j];
+      if (q.n[0] * n[0] + q.n[1] * n[1] + q.n[2] * n[2] > 0.9999) continue;
+      const next = [];
+      for (let k = 0; k < poly.length; k++) {
+        const P = poly[k], Q = poly[(k + 1) % poly.length];
+        const dp = q.n[0] * P[0] + q.n[1] * P[1] + q.n[2] * P[2] - q.d, dq = q.n[0] * Q[0] + q.n[1] * Q[1] + q.n[2] * Q[2] - q.d;
+        if (dp <= 0.01) next.push(P);
+        if ((dp < -0.01 && dq > 0.01) || (dp > 0.01 && dq < -0.01)) { const t = dp / (dp - dq); next.push(P.map((x, m) => x + (Q[m] - x) * t)); }
+      }
+      poly = next;
+    }
+    if (poly.length < 3) continue;
+    let area = 0;
+    for (let k = 1; k < poly.length - 1; k++) {
+      const e1 = poly[k].map((x, m) => x - poly[0][m]), e2 = poly[k + 1].map((x, m) => x - poly[0][m]);
+      area += Math.hypot(e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]) / 2;
+    }
+    if (area > 0.5) polys.push({ poly, n });
+  }
+  return polys;
+}
+function collisionMesh(brushes, kindOf) {
+  const pos = [], col = [], lines = [];
+  for (const br of brushes) {
+    const kind = kindOf(br), base = COLL_COLORS[kind] || COLL_COLORS.world;
+    for (const { poly, n } of brushPolys(br, kind === 'disp')) {
+      const shade = 0.55 + 0.45 * Math.abs(n[2]) * (n[2] > 0 ? 1 : 0.6) + 0.15 * Math.abs(n[0]);
+      const cc = base.map((x) => Math.min(1, x * shade));
+      for (let k = 1; k < poly.length - 1; k++) for (const P of [poly[0], poly[k], poly[k + 1]]) { pos.push(...P); col.push(...cc); }
+      if (kind !== 'disp') for (let k = 0; k < poly.length; k++) lines.push(...poly[k], ...poly[(k + 1) % poly.length]);
+    }
+  }
+  const g = new THREE.Group();
+  if (!pos.length) return g;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.42, depthWrite: false,
+    side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
+  mesh.renderOrder = 5;
+  g.add(mesh);
+  if (lines.length) {
+    const lg = new THREE.BufferGeometry();
+    lg.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
+    const l = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0x10161c, transparent: true, opacity: 0.55 }));
+    l.renderOrder = 6;
+    g.add(l);
+  }
+  return g;
+}
+function setCollisionView(on) {
+  S.collView = on;
+  $('collBtn').classList.toggle('on', on);
+  if (on && !S.collObjs) {
+    S.collObjs = [];
+    const world = collisionMesh(S.map.brushes, (br) => br.k || (br.prop ? 'prop' : 'world'));
+    S.group.add(world); S.collObjs.push(world);
+    S.map.bodies.forEach((b, i) => {
+      if (!b.solid || !S.bodyObjs[i]) return;
+      const m = collisionMesh(b.brushes, () => 'body');
+      S.bodyObjs[i].add(m); S.collObjs.push(m);
+    });
+  }
+  for (const o of S.collObjs || []) o.visible = on;
+  if (on) toast('충돌 판정 보기 — 파랑: 벽·바닥 · 주황: 플레이어 클립 · 청록: 지형 · 초록: 모델 · 보라: 움직이는 것', 4500);
 }
 
 // props: studio models lit by the map's ambient cube at the prop
@@ -178,7 +303,7 @@ const propVertex = `
   }`;
 const propFragment = `
   uniform sampler2D map; uniform bool hasMap; uniform vec3 color; uniform vec3 tint; uniform bool alphaTest;
-  uniform vec3 cube[6]; uniform vec3 fogColor; uniform float fogDist;
+  uniform vec3 cube[6]; uniform vec3 fogColor; uniform float fogDist; uniform bool translucent;
   varying vec3 vN; varying vec2 vUv; varying float vDepth;
   void main() {
     vec4 t = hasMap ? texture2D(map, vUv) : vec4(1.0);
@@ -190,8 +315,11 @@ const propFragment = `
     c = c / (1.0 + c * 0.25);
     c = pow(c, vec3(1.0 / 2.2));
     float f = 1.0 - exp(-vDepth / fogDist);
-    gl_FragColor = vec4(mix(c, fogColor, clamp(f * f, 0.0, 0.85)), 1.0);
+    gl_FragColor = vec4(mix(c, fogColor, clamp(f * f, 0.0, 0.85)), translucent ? t.a : 1.0);
   }`;
+function additiveMaterial(tex) {
+  return new THREE.MeshBasicMaterial({ map: tex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+}
 const DEFAULT_CUBE = [[0.55, 0.55, 0.55], [0.5, 0.5, 0.5], [0.55, 0.55, 0.55], [0.5, 0.5, 0.5], [0.85, 0.83, 0.8], [0.3, 0.3, 0.3]];
 const placeholderGeo = (() => { const g = new THREE.BoxGeometry(24, 24, 24); g.translate(0, 0, 12); return g; })();
 const placeholderEdges = new THREE.EdgesGeometry(placeholderGeo);
@@ -234,11 +362,17 @@ function makeProp(map, p, T, geoCache) {
     }
     const mat = model.materials[skinRow[me.texture] ?? me.texture] || model.materials[me.texture] || { color: [0.35, 0.35, 0.35], tex: -1 };
     const tex = mat.tex >= 0 && T ? T.texs[mat.tex] : null;
+    if (mat.additive) {
+      // light shafts and glows add light; without their texture they would only be a dark blob
+      if (tex) { const m = new THREE.Mesh(geo, additiveMaterial(tex)); m.renderOrder = 3; obj.add(m); }
+      return;
+    }
     const sm = new THREE.ShaderMaterial({
       vertexShader: propVertex, fragmentShader: propFragment, side: THREE.DoubleSide,
       uniforms: { map: { value: tex }, hasMap: { value: !!tex }, color: { value: new THREE.Vector3(...(mat.color || [0.4, 0.4, 0.4])) },
         tint: { value: new THREE.Vector3(...(p.color || [255, 255, 255]).map((c) => c / 255)) }, alphaTest: { value: !!mat.alphatest },
-        cube: { value: cube }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist },
+        cube: { value: cube }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist, translucent: { value: !!(mat.translucent && tex) } },
+      transparent: !!(mat.translucent && tex), depthWrite: !(mat.translucent && tex),
     });
     obj.add(new THREE.Mesh(geo, sm));
   });
@@ -303,7 +437,7 @@ function loadText(text, name) {
 async function loadBuffer(buf, name) {
   const u8 = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
   if (u8[0] === 0x56 && u8[1] === 0x42 && u8[2] === 0x53 && u8[3] === 0x50) { // VBSP
-    runWorker({ buffer: buf, maxTex: IS_IOS ? 512 : 1024, maxExtTex: IS_IOS ? 256 : 512, vpks: GAME.files }, [buf], name);
+    runWorker({ buffer: buf, maxTex: IS_IOS ? 512 : 1024, maxExtTex: IS_IOS ? 256 : 512, vpks: gameList() }, [buf], name);
     return;
   }
   loadText(await bytesToText(buf, name), name);
@@ -320,24 +454,115 @@ $('file').onchange = async () => {
 };
 // ---------------------------------------------------------------- game content (VPK) the user links
 // Nothing is uploaded: the browser hands us only the files/folder the user picks, and we read them locally.
-const GAME = { files: [] };
+const GAME = { files: [], extra: [], stored: false };
 const VPK_RE = /^(?:tf2|hl2)_(?:textures|misc)_(?:dir|\d{3})\.vpk$/i;
-function setGame(files, label) {
-  GAME.files = files.filter((f) => VPK_RE.test(f.name));
-  const has = (re) => GAME.files.some((f) => re.test(f.name));
+// picked files → VPKs plus loose models/materials (tf/custom, tf/download, loose tf, or an added content folder)
+function gameEntries(files, forcePrio) {
+  const out = [];
+  for (const f of files) {
+    if (VPK_RE.test(f.name)) { if (!forcePrio) out.push({ name: f.name, file: f }); continue; }
+    const lp = f.webkitRelativePath ? loosePath(f.webkitRelativePath) : null;
+    if (lp) out.push({ name: f.name, file: f, path: lp.path, prio: forcePrio || lp.prio });
+  }
+  return out;
+}
+function setGame(entries, label, extra) {
+  if (extra) GAME.extra = GAME.extra.concat(entries); else { GAME.files = entries; GAME.stored = false; }
+  const all = GAME.files.concat(GAME.extra);
+  const vpks = all.filter((f) => !f.path), loose = all.length - vpks.length;
+  const has = (re) => vpks.some((f) => re.test(f.name));
   const el = $('gameStatus');
-  if (!GAME.files.length) {
+  updateRememberUi();
+  if (!all.length) {
     el.className = '';
     el.textContent = `${label ? label + ': ' : ''}TF2 VPK 파일을 찾지 못했습니다. "Team Fortress 2" 폴더나 그 안의 tf 폴더를 골라 주세요.`;
     return;
   }
   const missing = [];
-  if (!has(/^tf2_textures_dir/i)) missing.push('tf2_textures');
-  if (!has(/^hl2_textures_dir/i)) missing.push('hl2 텍스처');
+  if (vpks.length && !has(/^tf2_textures_dir/i)) missing.push('tf2_textures');
+  if (vpks.length && !has(/^hl2_textures_dir/i)) missing.push('hl2 텍스처');
   el.className = 'ok';
-  el.textContent = `${label ? label + ' · ' : ''}VPK ${GAME.files.length}개 연결됨` + (missing.length ? ` (없음: ${missing.join(', ')})` : '');
+  el.textContent = `${label ? label + ' · ' : ''}VPK ${vpks.length}개` + (loose ? ` · 낱개 파일 ${loose}개` : '') + ' 연결됨' +
+    (missing.length ? ` (없음: ${missing.join(', ')})` : '');
   $('gameBtn').textContent = '다른 폴더 연결';
 }
+const gameList = () => GAME.files.concat(GAME.extra);
+
+// ---- remembering the linked content: a copy in the browser's private storage (OPFS).
+// Folder handles cannot be kept for Program Files (Chrome refuses it), a copy works everywhere.
+// not in the Android app: a second multi-GB copy of the VPKs is a poor trade on a phone
+const OPFS_OK = !IN_ANDROID_APP && !!(navigator.storage && navigator.storage.getDirectory) && typeof FileSystemFileHandle !== 'undefined' &&
+  'createWritable' in FileSystemFileHandle.prototype;
+const gb = (n) => n < 1073741824 ? Math.max(1, Math.round(n / 1048576)) + ' MB' : (n / 1073741824).toFixed(n > 1073741824 * 10 ? 0 : 1) + ' GB';
+function updateRememberUi() {
+  const n = gameList().length;
+  $('rememberBtn').style.display = OPFS_OK && n && !GAME.stored ? '' : 'none';
+  $('forgetBtn').style.display = OPFS_OK && GAME.stored ? '' : 'none';
+  if (n && !GAME.stored) $('rememberBtn').textContent = `이 브라우저에 기억 (${gb(gameList().reduce((a, f) => a + f.file.size, 0))} 복사)`;
+}
+async function gameDir(create) {
+  const root = await navigator.storage.getDirectory();
+  return root.getDirectoryHandle('tf2-content', { create });
+}
+$('rememberBtn').onclick = async () => {
+  const list = gameList();
+  const total = list.reduce((a, f) => a + f.file.size, 0);
+  const el = $('gameStatus');
+  try {
+    const est = navigator.storage.estimate ? await navigator.storage.estimate() : null;
+    if (est && est.quota && est.quota - (est.usage || 0) < total * 1.02) {
+      el.className = ''; el.textContent = `저장 공간이 부족합니다 (필요 ${gb(total)}, 남은 공간 ${gb(est.quota - (est.usage || 0))}).`; return;
+    }
+    if (navigator.storage.persist) await navigator.storage.persist().catch(() => false);
+    $('rememberBtn').disabled = true;
+    const root = await navigator.storage.getDirectory();
+    await root.removeEntry('tf2-content', { recursive: true }).catch(() => {});
+    const dir = await gameDir(true);
+    const manifest = { v: 1, savedAt: Date.now(), files: [] };
+    let done = 0;
+    for (const [i, f] of list.entries()) {
+      const store = f.path ? `l${i}` : f.name;
+      const h = await dir.getFileHandle(store, { create: true });
+      const w = await h.createWritable();
+      await f.file.stream().pipeTo(w);
+      done += f.file.size;
+      manifest.files.push({ store, name: f.name, path: f.path || null, prio: f.prio || null });
+      el.className = ''; el.textContent = `브라우저에 저장하는 중… ${Math.floor(done / total * 100)}% (${gb(done)} / ${gb(total)})`;
+    }
+    const mh = await dir.getFileHandle('manifest.json', { create: true });
+    const mw = await mh.createWritable(); await mw.write(JSON.stringify(manifest)); await mw.close();
+    await loadStoredGame();
+  } catch (err) {
+    const root = await navigator.storage.getDirectory().catch(() => null);
+    if (root) await root.removeEntry('tf2-content', { recursive: true }).catch(() => {});
+    el.className = ''; el.textContent = '저장하지 못했습니다: ' + err.message;
+  } finally { $('rememberBtn').disabled = false; }
+};
+$('forgetBtn').onclick = async () => {
+  const root = await navigator.storage.getDirectory();
+  await root.removeEntry('tf2-content', { recursive: true }).catch(() => {});
+  GAME.files = []; GAME.extra = []; GAME.stored = false;
+  $('gameBtn').textContent = 'TF2 폴더 연결';
+  $('gameStatus').className = ''; $('gameStatus').textContent = '저장된 TF2 콘텐츠를 지웠습니다.';
+  updateRememberUi();
+};
+async function loadStoredGame() {
+  if (!OPFS_OK) return;
+  try {
+    const dir = await gameDir(false);
+    const manifest = JSON.parse(await (await (await dir.getFileHandle('manifest.json')).getFile()).text());
+    const entries = [];
+    for (const m of manifest.files) {
+      const file = await (await dir.getFileHandle(m.store)).getFile();
+      entries.push(m.path ? { name: m.name, file, path: m.path, prio: m.prio } : { name: m.name, file });
+    }
+    GAME.extra = [];
+    setGame(entries, '저장된 콘텐츠');
+    GAME.stored = true;
+    updateRememberUi();
+  } catch (err) { /* nothing stored */ }
+}
+loadStoredGame();
 // Browsers cannot open a picker at an arbitrary path (and Chrome's folder-access API refuses
 // Program Files, where Steam installs by default), so we use the plain folder picker and put the
 // usual install path on the clipboard for the dialog's address bar.
@@ -365,14 +590,25 @@ $('gameBtn').onclick = () => {
 };
 // phones and tablets have no TF2 install: the user picks the VPK files themselves
 if (IN_ANDROID_APP || IS_IOS) $('gameBtn').textContent = 'TF2 VPK 파일 연결';
-const pickedList = (input) => [...input.files].map((file) => ({ name: file.name, file }));
 $('vpkDir').onchange = () => {
   const files = [...$('vpkDir').files];
   const top = files.length ? files[0].webkitRelativePath.split('/')[0] : '';
-  setGame(pickedList($('vpkDir')), top);
+  GAME.extra = [];
+  setGame(gameEntries(files), top);
   $('vpkDir').value = '';
 };
-$('vpkFiles').onchange = () => { setGame(pickedList($('vpkFiles')), ''); $('vpkFiles').value = ''; };
+$('vpkFiles').onchange = () => { GAME.extra = []; setGame(gameEntries([...$('vpkFiles').files]), ''); $('vpkFiles').value = ''; };
+// extra loose content (a server's content pack, a custom folder elsewhere): searched first, like tf/custom
+if (IS_IOS || IN_ANDROID_APP || !('webkitdirectory' in $('addDir'))) { $('addDirBtn').style.display = 'none'; $('addDirNote').style.display = 'none'; }
+$('addDirBtn').onclick = () => $('addDir').click();
+$('addDir').onchange = () => {
+  const files = [...$('addDir').files];
+  const entries = gameEntries(files, 'custom');
+  const top = files.length ? files[0].webkitRelativePath.split('/')[0] : '';
+  if (!entries.length) { $('gameStatus').className = ''; $('gameStatus').textContent = `${top}: models나 materials 폴더 안의 파일을 찾지 못했습니다.`; }
+  else { GAME.stored = false; setGame(entries, `+ ${top}`, true); }
+  $('addDir').value = '';
+};
 
 $('demoBtn').onclick = async () => {
   status('예제 맵 불러오는 중…');
@@ -392,6 +628,7 @@ function enterMap(map, name) {
     scene.remove(S.group);
   }
   S.map = map;
+  S.mapName = name;
   S.world = new CollisionWorld(map.brushes);
   S.group = new THREE.Group();
   const T = map.kind === 'bsp' ? bspTextures(map) : null;
@@ -406,6 +643,11 @@ function enterMap(map, name) {
     S.group.add(g);
     return g;
   });
+  // sky (TF2 folder or the map's own files), otherwise the plain colour
+  uniforms.fogColor.value.set(SKY.r, SKY.g, SKY.b);
+  S.sky = map.sky && T ? makeSky(map, T) : null;
+  if (S.sky) S.group.add(S.sky);
+  S.collObjs = null; S.collView = false; $('collBtn').classList.remove('on');
   // props
   const geoCache = new Map();
   S.propObjs = map.props.map((p) => { const o = makeProp(map, p, T, geoCache); o.visible = !p.hidden; S.group.add(o); return o; });
@@ -498,7 +740,9 @@ function updateModeUi() {
   $('downBtn').textContent = S.mode === 'walk' ? '앉기' : '아래로';
   $('gyroBtn').classList.toggle('on', S.gyro);
 }
-$('menuBtn').onclick = () => { $('start').style.display = 'flex'; $('hud').style.display = 'none'; };
+$('menuBtn').onclick = () => { if (document.pointerLockElement) document.exitPointerLock(); $('start').style.display = 'flex'; $('hud').style.display = 'none'; };
+$('collBtn').onclick = () => { if (S.map) setCollisionView(!S.collView); };
+$('infoBtn').onclick = () => { if (S.map) showScore(!S.scorePinned, true); };
 $('modeBtn').onclick = () => {
   S.mode = S.mode === 'walk' ? 'fly' : 'walk';
   S.vel.set(0, 0, 0);
@@ -572,9 +816,113 @@ $('useBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); useActi
   const end = (e) => pts.delete(e.pointerId);
   area.addEventListener('pointerup', end); area.addEventListener('pointercancel', end);
 }
-// desktop: keyboard + mouse drag
-addEventListener('keydown', (e) => { S.keys.add(e.code); if (e.code === 'KeyF') $('modeBtn').click(); if (e.code === 'KeyR') $('spawnBtn').click(); if (e.code === 'KeyE') useAction(); });
-addEventListener('keyup', (e) => S.keys.delete(e.code));
+// desktop: click locks the mouse (FPS-style looking, Esc releases); right-drag still works unlocked
+const FINE_POINTER = matchMedia('(pointer: fine)').matches && !IN_ANDROID_APP;
+const lockTarget = document.body;
+const locked = () => document.pointerLockElement === lockTarget;
+document.addEventListener('pointerdown', (e) => {
+  if (!FINE_POINTER || e.pointerType !== 'mouse' || e.button !== 0 || locked() || !S.map) return;
+  if (!e.target.closest || !e.target.closest('#look, #stick')) return;
+  e.stopPropagation(); e.preventDefault();
+  const req = lockTarget.requestPointerLock({ unadjustedMovement: true });
+  if (req && req.catch) req.catch(() => lockTarget.requestPointerLock()); // unadjustedMovement is not everywhere
+}, true);
+document.addEventListener('mousemove', (e) => {
+  if (!locked()) return;
+  const sens = 0.11 * (camera.fov / 74);
+  S.yaw -= e.movementX * sens;
+  if (!S.gyro) S.pitch = Math.max(-89, Math.min(89, S.pitch + e.movementY * sens));
+});
+document.addEventListener('pointerlockchange', () => {
+  if (locked()) toast('마우스로 둘러보기 · Esc로 해제', 1800);
+});
+if (FINE_POINTER) $('hint').textContent = '클릭: 마우스로 둘러보기 (Esc 해제) · WASD 이동 · Space 점프 · C 앉기 · E 사용 · F 비행 · V 충돌 · Tab 정보';
+// desktop: keyboard
+const inMap = () => S.map && $('hud').style.display !== 'none';
+addEventListener('keydown', (e) => {
+  S.keys.add(e.code);
+  if (inMap() && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
+    // Tab must not move focus between HUD buttons, Space/Enter must not press a focused one
+    if (e.code === 'Tab' || e.code === 'Space' || e.code === 'Enter') e.preventDefault();
+    if (e.code === 'Tab') showScore(true);
+  }
+  if (e.code === 'KeyF') $('modeBtn').click(); if (e.code === 'KeyR') $('spawnBtn').click(); if (e.code === 'KeyE') useAction();
+  if (e.code === 'KeyV' && inMap() && !e.repeat) $('collBtn').click();
+});
+addEventListener('keyup', (e) => { S.keys.delete(e.code); if (e.code === 'Tab') showScore(false); });
+addEventListener('blur', () => { S.keys.clear(); showScore(false); });
+// a clicked HUD button gives focus back, so keys keep driving the player
+document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('#hud button'); if (b) b.blur(); });
+
+// ---------------------------------------------------------------- Tab: map info (like the scoreboard)
+let scoreTimer = 0;
+function showScore(on, pin = false) {
+  const el = $('score');
+  if (!pin && S.scorePinned) return; // Tab does not close the pinned panel
+  if (!on || !S.map) { el.style.display = 'none'; clearInterval(scoreTimer); scoreTimer = 0; S.scorePinned = false; $('infoBtn').classList.remove('on'); return; }
+  S.scorePinned = pin;
+  el.classList.toggle('pinned', pin);
+  $('infoBtn').classList.toggle('on', pin);
+  el.innerHTML = '<div id="scoreTop"></div>' + missingHtml(pin);
+  if (pin) for (const b of el.querySelectorAll("[data-copy]")) b.onclick = (ev) => { ev.preventDefault(); copyMissing(b.dataset.copy); };
+  el.style.display = 'block';
+  renderScore();
+  clearInterval(scoreTimer);
+  scoreTimer = setInterval(renderScore, 200);
+}
+const MISSING_KINDS = [['models', '모델'], ['materials', '머티리얼(.vmt)'], ['textures', '텍스처(.vtf)']];
+function missingHtml(full) {
+  const ms = S.map.missing;
+  if (!ms) return `<div class="foot">${full ? '다시 누르면 닫힙니다' : 'Tab에서 손을 떼면 닫힙니다'}</div>`;
+  const total = MISSING_KINDS.reduce((n, [k]) => n + ms[k].length, 0);
+  if (!full) return `<div class="foot">${total ? `빠진 콘텐츠 ${total}개 · ` : ''}Tab에서 손을 떼면 닫힙니다 · 고정해서 보려면 "정보" 버튼</div>`;
+  if (!total) return '<div class="miss"><b>빠진 콘텐츠 없음</b></div><div class="foot">다시 누르면 닫힙니다</div>';
+  const vpkNote = S.map.stats.vpk ? '' : ' (TF2 폴더를 연결하지 않아서 게임 기본 콘텐츠도 빠진 것으로 나옵니다)';
+  return `<div class="miss"><b>빠진 콘텐츠 ${total}개</b>${vpkNote} <button data-copy="all">전체 복사</button>` +
+    MISSING_KINDS.filter(([k]) => ms[k].length).map(([k, label]) =>
+      `<details><summary>${label} ${ms[k].length} <button data-copy="${k}">복사</button></summary><pre>${ms[k].map(esc).join('\n')}</pre></details>`).join('') +
+    '</div><div class="foot">다시 누르면 닫힙니다</div>';
+}
+function copyMissing(kind) {
+  const ms = S.map.missing;
+  const text = kind === 'all' ? MISSING_KINDS.filter(([k]) => ms[k].length).map(([k, label]) => `# ${label}\n${ms[k].join('\n')}`).join('\n\n') : ms[kind].join('\n');
+  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast('목록을 복사했습니다'), () => toast('복사하지 못했습니다'));
+}
+function renderScore() {
+  const m = S.map, st = m.stats, es = S.ents;
+  const ents = es ? es.ents : m.entities;
+  const count = (f) => ents.filter(f).length;
+  const cls = (c) => count((e) => e.cls === c);
+  const teamName = { 2: '레드', 3: '블루' };
+  const spawns = {};
+  for (const sp of m.spawns) { const t = sp.team || '공용'; spawns[t] = (spawns[t] || 0) + 1; }
+  let timer = '';
+  if (es) for (const e of es.ents) {
+    if (e.cls === 'team_round_timer' && e.st.setupAt !== undefined) {
+      const left = Math.max(0, e.st.setupAt - es.time);
+      timer = `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`;
+    }
+  }
+  const p = S.pos, row = (k, v) => `<tr><td>${k}</td><td>${v}</td></tr>`;
+  const rows = [
+    row('맵', esc(S.mapName || '')),
+    row('형식', m.kind === 'bsp' ? 'BSP (컴파일된 맵)' : 'VMF (원본 맵)'),
+    timer ? row('셋업 남은 시간', `<b>${timer}</b>`) : '',
+    row('위치', `${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)} · ${S.mode === 'walk' ? '걷기' : '비행'}`),
+    row('스폰 지점', Object.entries(spawns).map(([t, n]) => `${esc(teamName[t] || t)} ${n}`).join(' · ') || '없음'),
+    row('거점 · 깃발 · 수레', `${cls('team_control_point')} · ${cls('item_teamflag')} · ${cls('func_tracktrain')}`),
+    row('문 · 움직이는 것', `${m.bodies.filter((b) => b.kind === 'mover').length}`),
+    row('엔티티', `${m.entities.length}`),
+    row('면 · 텍스처', `${st.faces} · 맵 내장 ${st.textures || 0}${st.vpk ? ` · 게임 ${st.extTextures}` : ''}`),
+    row('프롭', `${m.props.length}${st.missingModels ? ` (모델 없음 ${st.missingModels})` : ''}`),
+    m.kind === 'bsp' ? row('오버레이 · 데칼', `${st.overlays || 0} · ${st.decals || 0}`) : '',
+    st.nodrawFaces ? row('<span style="color:#ffd84a">NODRAW 노출 면</span>', `<b style="color:#ffd84a">${st.nodrawFaces}</b> (노란색으로 표시)`) : '',
+    m.kind === 'bsp' ? row('하늘', m.sky ? esc(m.sky.name) : '없음 (TF2 폴더 연결 필요)') : '',
+  ];
+  const top = $('scoreTop');
+  if (top) top.innerHTML = `<table>${rows.join('')}</table>`;
+}
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 // ---------------------------------------------------------------- gyro
 const gyroQ = new THREE.Quaternion();
@@ -687,7 +1035,7 @@ function step(dt) {
   if (S.keys.has('KeyD')) mx += 1; if (S.keys.has('KeyA')) mx -= 1;
   if (S.keys.has('ArrowLeft')) S.yaw += 120 * dt; if (S.keys.has('ArrowRight')) S.yaw -= 120 * dt;
   if (S.keys.has('ArrowUp')) S.pitch = Math.max(-89, S.pitch - 90 * dt); if (S.keys.has('ArrowDown')) S.pitch = Math.min(89, S.pitch + 90 * dt);
-  const up = S.up || S.keys.has('Space'), down = S.down || S.keys.has('ControlLeft') || S.keys.has('KeyC');
+  const up = S.up || S.keys.has('Space'), down = S.down || S.keys.has('KeyC'); // no Ctrl: Ctrl+W/S/D are browser shortcuts
 
   const q = lookQuat();
   camera.quaternion.copy(q);
@@ -753,6 +1101,7 @@ function frame(now) {
   if (!S.map || $('hud').style.display === 'none') return;
   step(dt);
   for (const o of S.group.children) if (o.userData.spawn) o.visible = o.position.distanceToSquared(S.pos) > 140 * 140;
+  if (S.sky) S.sky.position.copy(camera.position);
   renderer.render(scene, camera);
   frames++; fpsT += dt;
   if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0;
