@@ -336,62 +336,38 @@ function setGame(files, label) {
   el.textContent = `${label ? label + ' · ' : ''}VPK ${GAME.files.length}개 연결됨` + (missing.length ? ` (없음: ${missing.join(', ')})` : '');
   $('gameBtn').textContent = '다른 폴더 연결';
 }
-async function filesFromHandle(dir) {
-  const out = [];
-  const scan = async (d, depth) => {
-    for await (const [name, h] of d.entries()) {
-      if (h.kind === 'file' && VPK_RE.test(name)) out.push({ name, file: await h.getFile() });
-      else if (h.kind === 'directory' && depth === 0 && /^(tf|hl2)$/i.test(name)) await scan(h, 1);
-    }
-  };
-  await scan(dir, 0);
-  return out;
+// Browsers cannot open a picker at an arbitrary path (and Chrome's folder-access API refuses
+// Program Files, where Steam installs by default), so we use the plain folder picker and put the
+// usual install path on the clipboard for the dialog's address bar.
+const OS = /Windows/i.test(navigator.userAgent) ? 'win' : /Mac OS X/i.test(navigator.userAgent) && !IS_IOS ? 'mac' : /Linux/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent) ? 'linux' : 'other';
+const TF2_PATH = { win: 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Team Fortress 2',
+  mac: '~/Library/Application Support/Steam/steamapps/common/Team Fortress 2',
+  linux: '~/.local/share/Steam/steamapps/common/Team Fortress 2' }[OS];
+const PASTE_HINT = { win: '창 위쪽 주소창을 클릭하고 Ctrl+V → Enter', mac: 'Cmd+Shift+G를 누르고 Cmd+V → Enter', linux: 'Ctrl+L을 누르고 Ctrl+V → Enter' }[OS];
+if (TF2_PATH) {
+  $('gamePath').textContent = TF2_PATH;
+  $('gamePathRow').style.display = '';
 }
-// remember the picked folder (Chrome/Edge) so it only needs a permission click next time
-const handleDb = () => new Promise((res, rej) => {
-  const r = indexedDB.open('viewer', 1);
-  r.onupgradeneeded = () => r.result.createObjectStore('kv');
-  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
-});
-async function kv(key, value) {
-  const db = await handleDb();
-  return new Promise((res, rej) => {
-    const tx = db.transaction('kv', value === undefined ? 'readonly' : 'readwrite');
-    const q = value === undefined ? tx.objectStore('kv').get(key) : value === null ? tx.objectStore('kv').delete(key) : tx.objectStore('kv').put(value, key);
-    q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error);
-  });
-}
-async function useHandle(h) {
-  setGame(await filesFromHandle(h), h.name);
-}
-let savedHandle = null;
-if (window.showDirectoryPicker && !IN_ANDROID_APP) {
-  kv('game').then(async (h) => {
-    if (!h) return;
-    savedHandle = h;
-    if (await h.queryPermission({ mode: 'read' }) === 'granted') await useHandle(h);
-    else { $('gameBtn').textContent = `"${h.name}" 다시 연결`; $('gameStatus').textContent = '지난번 연결한 폴더입니다. 눌러서 읽기를 허용해 주세요.'; }
-  }).catch(() => {});
-}
-$('gameBtn').onclick = async () => {
-  try {
-    if (savedHandle && !GAME.files.length && await savedHandle.requestPermission({ mode: 'read' }) === 'granted') {
-      await useHandle(savedHandle);
-      return;
-    }
-    if (window.showDirectoryPicker && !IN_ANDROID_APP) {
-      const h = await window.showDirectoryPicker({ id: 'tf2', mode: 'read' });
-      savedHandle = h;
-      kv('game', h).catch(() => {});
-      await useHandle(h);
-    } else if (!IS_IOS && !IN_ANDROID_APP && 'webkitdirectory' in $('vpkDir')) $('vpkDir').click();
-    else $('vpkFiles').click();
-  } catch (err) {
-    if (err.name !== 'AbortError') $('gameStatus').textContent = '폴더를 열지 못했습니다: ' + err.message;
+const copyPath = () => navigator.clipboard && navigator.clipboard.writeText(TF2_PATH).then(() => true, () => false);
+$('copyPath').onclick = async () => { if (await copyPath()) toastStart('경로를 복사했습니다'); };
+function toastStart(t) { $('gameStatus').className = ''; $('gameStatus').textContent = t; }
+$('gameBtn').onclick = () => {
+  const folderPicker = !IS_IOS && !IN_ANDROID_APP && 'webkitdirectory' in $('vpkDir');
+  // start the copy and open the picker in the same click (the picker needs the click's user activation)
+  if (folderPicker && TF2_PATH) {
+    const note = ' 브라우저가 "업로드" 확인을 물어도 파일은 이 기기 밖으로 나가지 않습니다.';
+    const copying = copyPath();
+    (copying || Promise.resolve(false)).then((ok) => toastStart((ok ? `설치 경로를 복사했습니다. ${PASTE_HINT}.` : `위 경로를 열어 주세요.`) + note));
   }
+  (folderPicker ? $('vpkDir') : $('vpkFiles')).click();
 };
 const pickedList = (input) => [...input.files].map((file) => ({ name: file.name, file }));
-$('vpkDir').onchange = () => { setGame(pickedList($('vpkDir')), ''); $('vpkDir').value = ''; };
+$('vpkDir').onchange = () => {
+  const files = [...$('vpkDir').files];
+  const top = files.length ? files[0].webkitRelativePath.split('/')[0] : '';
+  setGame(pickedList($('vpkDir')), top);
+  $('vpkDir').value = '';
+};
 $('vpkFiles').onchange = () => { setGame(pickedList($('vpkFiles')), ''); $('vpkFiles').value = ''; };
 
 $('demoBtn').onclick = async () => {
