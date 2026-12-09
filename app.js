@@ -151,6 +151,10 @@ function makeBspMeshes(groups, T) {
     geo.setAttribute('uv2', new THREE.BufferAttribute(g.uv2s, 2));
     geo.computeBoundingSphere();
     const m = g.mat;
+    if (m.additive) {
+      if (m.tex >= 0) { const am = new THREE.Mesh(geo, additiveMaterial(T.texs[m.tex])); am.renderOrder = 3; meshes.push(am); }
+      continue;
+    }
     const translucent = !!m.translucent;
     const mat = new THREE.ShaderMaterial({
       vertexShader: bspVertex, fragmentShader: bspFragment, side: THREE.DoubleSide,
@@ -299,7 +303,7 @@ const propVertex = `
   }`;
 const propFragment = `
   uniform sampler2D map; uniform bool hasMap; uniform vec3 color; uniform vec3 tint; uniform bool alphaTest;
-  uniform vec3 cube[6]; uniform vec3 fogColor; uniform float fogDist;
+  uniform vec3 cube[6]; uniform vec3 fogColor; uniform float fogDist; uniform bool translucent;
   varying vec3 vN; varying vec2 vUv; varying float vDepth;
   void main() {
     vec4 t = hasMap ? texture2D(map, vUv) : vec4(1.0);
@@ -311,8 +315,11 @@ const propFragment = `
     c = c / (1.0 + c * 0.25);
     c = pow(c, vec3(1.0 / 2.2));
     float f = 1.0 - exp(-vDepth / fogDist);
-    gl_FragColor = vec4(mix(c, fogColor, clamp(f * f, 0.0, 0.85)), 1.0);
+    gl_FragColor = vec4(mix(c, fogColor, clamp(f * f, 0.0, 0.85)), translucent ? t.a : 1.0);
   }`;
+function additiveMaterial(tex) {
+  return new THREE.MeshBasicMaterial({ map: tex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+}
 const DEFAULT_CUBE = [[0.55, 0.55, 0.55], [0.5, 0.5, 0.5], [0.55, 0.55, 0.55], [0.5, 0.5, 0.5], [0.85, 0.83, 0.8], [0.3, 0.3, 0.3]];
 const placeholderGeo = (() => { const g = new THREE.BoxGeometry(24, 24, 24); g.translate(0, 0, 12); return g; })();
 const placeholderEdges = new THREE.EdgesGeometry(placeholderGeo);
@@ -355,11 +362,17 @@ function makeProp(map, p, T, geoCache) {
     }
     const mat = model.materials[skinRow[me.texture] ?? me.texture] || model.materials[me.texture] || { color: [0.35, 0.35, 0.35], tex: -1 };
     const tex = mat.tex >= 0 && T ? T.texs[mat.tex] : null;
+    if (mat.additive) {
+      // light shafts and glows add light; without their texture they would only be a dark blob
+      if (tex) { const m = new THREE.Mesh(geo, additiveMaterial(tex)); m.renderOrder = 3; obj.add(m); }
+      return;
+    }
     const sm = new THREE.ShaderMaterial({
       vertexShader: propVertex, fragmentShader: propFragment, side: THREE.DoubleSide,
       uniforms: { map: { value: tex }, hasMap: { value: !!tex }, color: { value: new THREE.Vector3(...(mat.color || [0.4, 0.4, 0.4])) },
         tint: { value: new THREE.Vector3(...(p.color || [255, 255, 255]).map((c) => c / 255)) }, alphaTest: { value: !!mat.alphatest },
-        cube: { value: cube }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist },
+        cube: { value: cube }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist, translucent: { value: !!(mat.translucent && tex) } },
+      transparent: !!(mat.translucent && tex), depthWrite: !(mat.translucent && tex),
     });
     obj.add(new THREE.Mesh(geo, sm));
   });
@@ -585,7 +598,7 @@ $('vpkDir').onchange = () => {
 };
 $('vpkFiles').onchange = () => { GAME.extra = []; setGame(gameEntries([...$('vpkFiles').files]), ''); $('vpkFiles').value = ''; };
 // extra loose content (a server's content pack, a custom folder elsewhere): searched first, like tf/custom
-if (IS_IOS || IN_ANDROID_APP || !('webkitdirectory' in $('addDir'))) $('addDirBtn').style.display = 'none';
+if (IS_IOS || IN_ANDROID_APP || !('webkitdirectory' in $('addDir'))) { $('addDirBtn').style.display = 'none'; $('addDirNote').style.display = 'none'; }
 $('addDirBtn').onclick = () => $('addDir').click();
 $('addDir').onchange = () => {
   const files = [...$('addDir').files];
