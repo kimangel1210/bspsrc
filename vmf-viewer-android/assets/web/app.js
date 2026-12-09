@@ -490,7 +490,8 @@ const gameList = () => GAME.files.concat(GAME.extra);
 
 // ---- remembering the linked content: a copy in the browser's private storage (OPFS).
 // Folder handles cannot be kept for Program Files (Chrome refuses it), a copy works everywhere.
-const OPFS_OK = !!(navigator.storage && navigator.storage.getDirectory) && typeof FileSystemFileHandle !== 'undefined' &&
+// not in the Android app: a second multi-GB copy of the VPKs is a poor trade on a phone
+const OPFS_OK = !IN_ANDROID_APP && !!(navigator.storage && navigator.storage.getDirectory) && typeof FileSystemFileHandle !== 'undefined' &&
   'createWritable' in FileSystemFileHandle.prototype;
 const gb = (n) => n < 1073741824 ? Math.max(1, Math.round(n / 1048576)) + ' MB' : (n / 1073741824).toFixed(n > 1073741824 * 10 ? 0 : 1) + ' GB';
 function updateRememberUi() {
