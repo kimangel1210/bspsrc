@@ -392,6 +392,7 @@ function enterMap(map, name) {
     scene.remove(S.group);
   }
   S.map = map;
+  S.mapName = name;
   S.world = new CollisionWorld(map.brushes);
   S.group = new THREE.Group();
   const T = map.kind === 'bsp' ? bspTextures(map) : null;
@@ -594,8 +595,62 @@ document.addEventListener('pointerlockchange', () => {
 });
 if (FINE_POINTER) $('hint').textContent = '클릭: 마우스로 둘러보기 (Esc 해제) · WASD 이동 · Space 점프 · C 앉기 · E 사용 · F 비행';
 // desktop: keyboard
-addEventListener('keydown', (e) => { S.keys.add(e.code); if (e.code === 'KeyF') $('modeBtn').click(); if (e.code === 'KeyR') $('spawnBtn').click(); if (e.code === 'KeyE') useAction(); });
-addEventListener('keyup', (e) => S.keys.delete(e.code));
+const inMap = () => S.map && $('hud').style.display !== 'none';
+addEventListener('keydown', (e) => {
+  S.keys.add(e.code);
+  if (inMap() && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
+    // Tab must not move focus between HUD buttons, Space/Enter must not press a focused one
+    if (e.code === 'Tab' || e.code === 'Space' || e.code === 'Enter') e.preventDefault();
+    if (e.code === 'Tab') showScore(true);
+  }
+  if (e.code === 'KeyF') $('modeBtn').click(); if (e.code === 'KeyR') $('spawnBtn').click(); if (e.code === 'KeyE') useAction();
+});
+addEventListener('keyup', (e) => { S.keys.delete(e.code); if (e.code === 'Tab') showScore(false); });
+addEventListener('blur', () => { S.keys.clear(); showScore(false); });
+// a clicked HUD button gives focus back, so keys keep driving the player
+document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('#hud button'); if (b) b.blur(); });
+
+// ---------------------------------------------------------------- Tab: map info (like the scoreboard)
+let scoreTimer = 0;
+function showScore(on) {
+  const el = $('score');
+  if (!on || !S.map) { el.style.display = 'none'; clearInterval(scoreTimer); scoreTimer = 0; return; }
+  if (scoreTimer) return;
+  el.style.display = 'block';
+  renderScore();
+  scoreTimer = setInterval(renderScore, 200);
+}
+function renderScore() {
+  const m = S.map, st = m.stats, es = S.ents;
+  const ents = es ? es.ents : m.entities;
+  const count = (f) => ents.filter(f).length;
+  const cls = (c) => count((e) => e.cls === c);
+  const teamName = { 2: '레드', 3: '블루' };
+  const spawns = {};
+  for (const sp of m.spawns) { const t = sp.team || '공용'; spawns[t] = (spawns[t] || 0) + 1; }
+  let timer = '';
+  if (es) for (const e of es.ents) {
+    if (e.cls === 'team_round_timer' && e.st.setupAt !== undefined) {
+      const left = Math.max(0, e.st.setupAt - es.time);
+      timer = `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`;
+    }
+  }
+  const p = S.pos, row = (k, v) => `<tr><td>${k}</td><td>${v}</td></tr>`;
+  const rows = [
+    row('맵', esc(S.mapName || '')),
+    row('형식', m.kind === 'bsp' ? 'BSP (컴파일된 맵)' : 'VMF (원본 맵)'),
+    timer ? row('셋업 남은 시간', `<b>${timer}</b>`) : '',
+    row('위치', `${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)} · ${S.mode === 'walk' ? '걷기' : '비행'}`),
+    row('스폰 지점', Object.entries(spawns).map(([t, n]) => `${esc(teamName[t] || t)} ${n}`).join(' · ') || '없음'),
+    row('거점 · 깃발 · 수레', `${cls('team_control_point')} · ${cls('item_teamflag')} · ${cls('func_tracktrain')}`),
+    row('문 · 움직이는 것', `${m.bodies.filter((b) => b.kind === 'mover').length}`),
+    row('엔티티', `${m.entities.length}`),
+    row('면 · 텍스처', `${st.faces} · 맵 내장 ${st.textures || 0}${st.vpk ? ` · 게임 ${st.extTextures}` : ''}`),
+    row('프롭', `${m.props.length}${st.missingModels ? ` (모델 없음 ${st.missingModels})` : ''}`),
+  ];
+  $('score').innerHTML = `<table>${rows.join('')}</table><div class="foot">Tab에서 손을 떼면 닫힙니다</div>`;
+}
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 // ---------------------------------------------------------------- gyro
 const gyroQ = new THREE.Quaternion();
