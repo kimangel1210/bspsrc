@@ -121,6 +121,16 @@ export class EntitySystem {
         for (const ev of ['onmapspawn', 'onnewgame', 'onmultinewmap', 'onmultinewround']) this.fire(e, ev, null);
       }
     }
+    // TF2: the round starts right away; a round timer with a setup phase opens the gates when it ends
+    let setup = 0;
+    for (const e of this.ents) {
+      if (e.cls === 'tf_gamerules' || e.cls === 'team_control_point_master') this.fire(e, 'onroundstart', null);
+      if (e.cls !== 'team_round_timer' || !e.alive || e.kv.startdisabled === '1') continue;
+      this.fire(e, 'onroundstart', null);
+      const len = num(e.kv.setup_length, 0);
+      if (len > 0) { this.fire(e, 'onsetupstart', null); e.st.setupAt = this.time + len; setup = Math.max(setup, len); }
+    }
+    if (setup) this.hooks.message(`셋업 시간 ${Math.round(setup)}초 — 끝나면 셋업 문이 열립니다`);
   }
 
   // ------------------------------------------------------------ I/O
@@ -463,6 +473,11 @@ export class EntitySystem {
     }
     // timers
     for (const e of this.ents) {
+      if (e.cls === 'team_round_timer' && e.st.setupAt !== undefined && this.time >= e.st.setupAt) {
+        e.st.setupAt = undefined;
+        this.fire(e, 'onsetupfinished', null);
+        this.hooks.message('셋업 종료 — 문이 열립니다');
+      }
       if (e.cls === 'logic_timer' && e.alive && e.st.enabled) {
         e.st.next -= dt;
         if (e.st.next <= 0) { this.fire(e, 'ontimer', null); e.st.next = this._timerDelay(e); }
@@ -537,7 +552,7 @@ export class EntitySystem {
       now.add(e.id);
       if (touchMover) { if (!this.touching.has(e.id)) this.press(e, null); continue; }
       const first = !this.touching.has(e.id);
-      if (first) this.fire(e, 'onstarttouch', null);
+      if (first) { this.fire(e, 'onstarttouch', null); this.fire(e, 'onstarttouchall', null); }
       switch (e.cls) {
         case 'trigger_teleport': {
           const d = this.map.destinations[(e.kv.target || '').toLowerCase()];
@@ -569,7 +584,7 @@ export class EntitySystem {
     }
     for (const id of this.touching) if (!now.has(id)) {
       const e = this.ents[id];
-      if (this.bodies[e.body] && this.bodies[e.body].kind === 'trigger') this.fire(e, 'onendtouch', null);
+      if (this.bodies[e.body] && this.bodies[e.body].kind === 'trigger') { this.fire(e, 'onendtouch', null); this.fire(e, 'onendtouchall', null); }
     }
     this.touching = now;
   }
