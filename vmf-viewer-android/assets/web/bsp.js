@@ -115,12 +115,16 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       let inc = (kv.include || '').toLowerCase().replace(/\\/g, '/').replace(/^materials\//, '').replace(/\.vmt$/, '');
       const base = inc ? await resolveMaterial(inc, depth + 1) : null;
       const ins = Object.assign({}, ...root.children.filter((c) => c.name === 'insert' || c.name === 'replace').map((c) => c.kv));
-      if (!base) return ins.$basetexture ? { base: norm(ins.$basetexture), translucent: ins.$translucent === '1', alphatest: ins.$alphatest === '1', water: false } : null;
+      if (!base) return ins.$basetexture ? { base: norm(ins.$basetexture), translucent: ins.$translucent === '1', alphatest: ins.$alphatest === '1', additive: ins.$additive === '1', water: false } : null;
       if (ins.$basetexture) base.base = norm(ins.$basetexture);
+      if (ins.$additive !== undefined) base.additive = ins.$additive === '1';
+      if (ins.$translucent !== undefined) base.translucent = ins.$translucent === '1';
       return base;
     }
     return { base: kv.$basetexture ? norm(kv.$basetexture) : null, translucent: kv.$translucent === '1' || shader === 'water',
-      alphatest: kv.$alphatest === '1', water: shader === 'water', shader };
+      alphatest: kv.$alphatest === '1', water: shader === 'water', shader,
+      // light shafts, glows, sprites: added on top of what is behind, never solid black
+      additive: kv.$additive === '1', unlit: /^(unlitgeneric|sprite|spritecard|unlittwotexture)$/.test(shader) };
   }
   function norm(t) { return t.toLowerCase().replace(/\\/g, '/').replace(/^materials\//, '').replace(/\.vtf$/, ''); }
   const texIndex = new Map();
@@ -132,7 +136,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       const r = await resolveMaterial(name);
       if (!r && !name.startsWith('tools/') && !name.startsWith('maps/')) missing.materials.add(name);
       if (r) {
-        m.translucent = r.translucent; m.alphatest = r.alphatest;
+        m.translucent = r.translucent; m.alphatest = r.alphatest; m.additive = !!r.additive; m.unlit = !!r.unlit;
         if (r.water) { m.color = [0.16, 0.32, 0.42]; m.translucent = true; }
         if (r.base) {
           if (!texIndex.has(r.base)) {
