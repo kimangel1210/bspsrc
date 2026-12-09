@@ -71,7 +71,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const out = {
     kind: 'bsp', version, groups: [], textures: [], lightmap: null, brushes: [], bodies: [], entities: [], props: [], models: [],
     spawns: [], destinations: {}, sun: null,
-    stats: { faces: 0, displacements: 0, entities: 0, textures: 0, brushes: 0, props: 0, models: 0, missingModels: 0, warnings: [] },
+    stats: { faces: 0, displacements: 0, entities: 0, textures: 0, brushes: 0, props: 0, models: 0, missingModels: 0, extTextures: 0, warnings: [] },
   };
   const modelEnt = new Map();
   for (const node of parseKeyValues(entText).children) {
@@ -95,7 +95,11 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
 
   // ---- pakfile + materials
   const pak = readZip(buffer, lump(L.PAK));
-  const pakText = async (name) => { const e = pak.get(name); return e ? new TextDecoder('latin1').decode(await e.read()) : null; };
+  // embedded files first, then the game content the user linked (VPKs)
+  const ext = opts.fs || null;
+  const extTex = opts.maxExtTex || maxTex;
+  const get = (name) => pak.get(name) || (ext ? ext.get(name) : undefined);
+  const pakText = async (name) => { const e = get(name); return e ? new TextDecoder('latin1').decode(await e.read()) : null; };
   const matCache = new Map();
   async function resolveMaterial(name, depth = 0) {
     if (depth > 5) return null;
@@ -128,11 +132,13 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         if (r.water) { m.color = [0.16, 0.32, 0.42]; m.translucent = true; }
         if (r.base) {
           if (!texIndex.has(r.base)) {
-            const e = pak.get(`materials/${r.base}.vtf`);
+            const inPak = pak.get(`materials/${r.base}.vtf`);
+            const e = inPak || get(`materials/${r.base}.vtf`);
             let idx = -1;
             if (e) {
               try {
-                const img = decodeVtf(await e.read(), maxTex);
+                const img = decodeVtf(await e.read(), inPak ? maxTex : extTex);
+                if (img && !inPak) out.stats.extTextures++;
                 if (img) { idx = out.textures.length; out.textures.push(img); }
               } catch (err) { /* unsupported format: fall back to colour */ }
             }
@@ -378,7 +384,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     if (!modelCache.has(p.model)) {
       let idx = -1;
       const base = p.model.replace(/\.mdl$/, '');
-      const mdlE = pak.get(base + '.mdl'), vvdE = pak.get(base + '.vvd'), vtxE = pak.get(base + '.dx90.vtx') || pak.get(base + '.vtx') || pak.get(base + '.dx80.vtx');
+      const mdlE = get(base + '.mdl'), vvdE = get(base + '.vvd'), vtxE = get(base + '.dx90.vtx') || get(base + '.vtx') || get(base + '.dx80.vtx');
       if (mdlE && vvdE && vtxE) {
         try {
           const m = parseModel(await mdlE.read(), await vvdE.read(), await vtxE.read());
@@ -387,7 +393,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
             let mat = null;
             for (const cd of m.cdtextures.length ? m.cdtextures : ['']) {
               const name = (cd + t).replace(/^\/+/, '');
-              if (pak.get(`materials/${name}.vmt`)) { mat = await materialFor(name, [0.5, 0.5, 0.5]); break; }
+              if (get(`materials/${name}.vmt`)) { mat = await materialFor(name, [0.5, 0.5, 0.5]); break; }
             }
             materials.push(mat || { color: [0.35, 0.35, 0.35], tex: -1, translucent: false, alphatest: false });
           }

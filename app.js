@@ -284,6 +284,7 @@ function runWorker(msg, transfer, name) {
   worker.onmessage = (e) => {
     const d = e.data;
     if (d.type === 'progress') progress(d.p);
+    else if (d.type === 'warn') console.warn(d.message);
     else if (d.type === 'error') { status('오류: ' + d.message.split('\n')[0]); progress(null); worker.terminate(); }
     else if (d.type === 'done') { worker.terminate(); progress(null); enterMap(d.map, name); }
   };
@@ -300,7 +301,7 @@ function loadText(text, name) {
 async function loadBuffer(buf, name) {
   const u8 = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
   if (u8[0] === 0x56 && u8[1] === 0x42 && u8[2] === 0x53 && u8[3] === 0x50) { // VBSP
-    runWorker({ buffer: buf, maxTex: IS_IOS ? 512 : 1024 }, [buf], name);
+    runWorker({ buffer: buf, maxTex: IS_IOS ? 512 : 1024, maxExtTex: IS_IOS ? 256 : 512, vpks: GAME.files }, [buf], name);
     return;
   }
   loadText(await bytesToText(buf, name), name);
@@ -315,6 +316,84 @@ $('file').onchange = async () => {
   catch (err) { status('파일을 읽지 못했습니다: ' + err.message); }
   $('file').value = '';
 };
+// ---------------------------------------------------------------- game content (VPK) the user links
+// Nothing is uploaded: the browser hands us only the files/folder the user picks, and we read them locally.
+const GAME = { files: [] };
+const VPK_RE = /^(?:tf2|hl2)_(?:textures|misc)_(?:dir|\d{3})\.vpk$/i;
+function setGame(files, label) {
+  GAME.files = files.filter((f) => VPK_RE.test(f.name));
+  const has = (re) => GAME.files.some((f) => re.test(f.name));
+  const el = $('gameStatus');
+  if (!GAME.files.length) {
+    el.className = '';
+    el.textContent = `${label ? label + ': ' : ''}TF2 VPK 파일을 찾지 못했습니다. "Team Fortress 2" 폴더나 그 안의 tf 폴더를 골라 주세요.`;
+    return;
+  }
+  const missing = [];
+  if (!has(/^tf2_textures_dir/i)) missing.push('tf2_textures');
+  if (!has(/^hl2_textures_dir/i)) missing.push('hl2 텍스처');
+  el.className = 'ok';
+  el.textContent = `${label ? label + ' · ' : ''}VPK ${GAME.files.length}개 연결됨` + (missing.length ? ` (없음: ${missing.join(', ')})` : '');
+  $('gameBtn').textContent = '다른 폴더 연결';
+}
+async function filesFromHandle(dir) {
+  const out = [];
+  const scan = async (d, depth) => {
+    for await (const [name, h] of d.entries()) {
+      if (h.kind === 'file' && VPK_RE.test(name)) out.push({ name, file: await h.getFile() });
+      else if (h.kind === 'directory' && depth === 0 && /^(tf|hl2)$/i.test(name)) await scan(h, 1);
+    }
+  };
+  await scan(dir, 0);
+  return out;
+}
+// remember the picked folder (Chrome/Edge) so it only needs a permission click next time
+const handleDb = () => new Promise((res, rej) => {
+  const r = indexedDB.open('viewer', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('kv');
+  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+});
+async function kv(key, value) {
+  const db = await handleDb();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('kv', value === undefined ? 'readonly' : 'readwrite');
+    const q = value === undefined ? tx.objectStore('kv').get(key) : value === null ? tx.objectStore('kv').delete(key) : tx.objectStore('kv').put(value, key);
+    q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error);
+  });
+}
+async function useHandle(h) {
+  setGame(await filesFromHandle(h), h.name);
+}
+let savedHandle = null;
+if (window.showDirectoryPicker && !IN_ANDROID_APP) {
+  kv('game').then(async (h) => {
+    if (!h) return;
+    savedHandle = h;
+    if (await h.queryPermission({ mode: 'read' }) === 'granted') await useHandle(h);
+    else { $('gameBtn').textContent = `"${h.name}" 다시 연결`; $('gameStatus').textContent = '지난번 연결한 폴더입니다. 눌러서 읽기를 허용해 주세요.'; }
+  }).catch(() => {});
+}
+$('gameBtn').onclick = async () => {
+  try {
+    if (savedHandle && !GAME.files.length && await savedHandle.requestPermission({ mode: 'read' }) === 'granted') {
+      await useHandle(savedHandle);
+      return;
+    }
+    if (window.showDirectoryPicker && !IN_ANDROID_APP) {
+      const h = await window.showDirectoryPicker({ id: 'tf2', mode: 'read' });
+      savedHandle = h;
+      kv('game', h).catch(() => {});
+      await useHandle(h);
+    } else if (!IS_IOS && !IN_ANDROID_APP && 'webkitdirectory' in $('vpkDir')) $('vpkDir').click();
+    else $('vpkFiles').click();
+  } catch (err) {
+    if (err.name !== 'AbortError') $('gameStatus').textContent = '폴더를 열지 못했습니다: ' + err.message;
+  }
+};
+const pickedList = (input) => [...input.files].map((file) => ({ name: file.name, file }));
+$('vpkDir').onchange = () => { setGame(pickedList($('vpkDir')), ''); $('vpkDir').value = ''; };
+$('vpkFiles').onchange = () => { setGame(pickedList($('vpkFiles')), ''); $('vpkFiles').value = ''; };
+
 $('demoBtn').onclick = async () => {
   status('예제 맵 불러오는 중…');
   const r = await fetch('./sample.vmfz');
@@ -406,9 +485,10 @@ function enterMap(map, name) {
   status('');
   const st = map.stats;
   const movers = map.bodies.filter((b) => b.kind === 'mover').length;
+  const vpkInfo = st.vpk ? ` · 게임 텍스처 ${st.extTextures}` : '';
   const propInfo = map.props.length ? ` · 프롭 ${map.props.length}${st.missingModels ? ` (모델 없음 ${st.missingModels})` : map.kind === 'vmf' ? ' (모델 없음)' : ''}` : '';
   toast(map.kind === 'bsp'
-    ? `${name} · 면 ${st.faces} · 텍스처 ${st.textures} · 움직이는 엔티티 ${movers}${propInfo}`
+    ? `${name} · 면 ${st.faces} · 텍스처 ${st.textures}${vpkInfo} · 움직이는 엔티티 ${movers}${propInfo}`
     : `${name} · 브러시 ${st.solids} · 면 ${st.faces} · 움직이는 엔티티 ${movers}${propInfo}`, 4000);
   setTimeout(() => { $('hint').style.opacity = 0; }, 6000);
 }
