@@ -2,6 +2,7 @@
 // displacements, collision brushes and entities. Pure JavaScript, runs in a worker or Node.
 import { parseKeyValues, makeEntity, registerPointEntity, propFromEntity, bodyKind, isSolidEntity, RENDER_SKIP_CLASS } from './vmf.js';
 import { parseModel } from './mdl.js';
+import { parsePhy } from './phy.js';
 import { lzmaDecode, isValveLzma, decodeValveLzma } from './lzma.js';
 
 const L = { ENT: 0, PLANES: 1, TEXDATA: 2, VERTS: 3, NODES: 5, TEXINFO: 6, FACES: 7, LIGHT: 8, LEAFS: 10,
@@ -71,7 +72,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const out = {
     kind: 'bsp', version, groups: [], textures: [], lightmap: null, brushes: [], bodies: [], entities: [], props: [], models: [],
     spawns: [], destinations: {}, sun: null,
-    stats: { faces: 0, displacements: 0, entities: 0, textures: 0, brushes: 0, props: 0, models: 0, missingModels: 0, extTextures: 0, dispBrushes: 0, warnings: [] },
+    stats: { faces: 0, displacements: 0, entities: 0, textures: 0, brushes: 0, props: 0, models: 0, missingModels: 0, extTextures: 0, dispBrushes: 0, phyHulls: 0, warnings: [] },
   };
   const modelEnt = new Map();
   for (const node of parseKeyValues(entText).children) {
@@ -413,7 +414,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   }
 
   // ---- models from the pakfile
-  const modelCache = new Map();
+  const modelCache = new Map(), phyOf = new Map(); // model index → convex hulls of its .phy (collision only, stays in the worker)
   for (const p of out.props) {
     if (!modelCache.has(p.model)) {
       let idx = -1;
@@ -432,6 +433,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
             materials.push(mat || { color: [0.35, 0.35, 0.35], tex: -1, translucent: false, alphatest: false });
           }
           idx = out.models.length;
+          const phyE = get(base + '.phy');
+          if (phyE) { try { const ph = parsePhy(await phyE.read()); if (ph) phyOf.set(idx, ph.hulls); } catch (err) { /* box fallback */ } }
           out.models.push({ name: p.model, meshes: m.meshes, skins: m.skins, materials, hullMin: m.hullMin, hullMax: m.hullMax });
         } catch (err) { idx = -1; }
       }
@@ -445,6 +448,27 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     if (!p.isStatic || !p.solid || p.modelIndex < 0) continue;
     const m = out.models[p.modelIndex];
     const R = angleMatrix(p.angles);
+    const hulls = p.solid === 6 && phyOf.get(p.modelIndex);
+    if (hulls) {
+      // the model's own collision hulls, like the game (a doorframe stays open in the middle)
+      const xf = (q) => [0, 1, 2].map((k) => R[k * 3] * q[0] + R[k * 3 + 1] * q[1] + R[k * 3 + 2] * q[2] + p.origin[k]);
+      for (const h of hulls) {
+        const pts = h.points.map(xf);
+        const min = [0, 1, 2].map((k) => Math.min(...pts.map((q) => q[k]))), max = [0, 1, 2].map((k) => Math.max(...pts.map((q) => q[k])));
+        const planes = h.planes.map(({ n, d }) => {
+          const nn = [0, 1, 2].map((k) => R[k * 3] * n[0] + R[k * 3 + 1] * n[1] + R[k * 3 + 2] * n[2]);
+          return { n: nn, d: d + nn[0] * p.origin[0] + nn[1] * p.origin[1] + nn[2] * p.origin[2] };
+        });
+        // axial bevels keep the box test tight on rotated hulls
+        for (let k = 0; k < 3; k++) {
+          const a = [0, 0, 0]; a[k] = 1; planes.push({ n: a, d: max[k] });
+          const b = [0, 0, 0]; b[k] = -1; planes.push({ n: b, d: -min[k] });
+        }
+        out.brushes.push({ min, max, planes, prop: p.model });
+        out.stats.phyHulls++;
+      }
+      continue;
+    }
     const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < 8; i++) {
       const q = [i & 1 ? m.hullMax[0] : m.hullMin[0], i & 2 ? m.hullMax[1] : m.hullMin[1], i & 4 ? m.hullMax[2] : m.hullMin[2]];
@@ -457,7 +481,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     // a box is only a fair stand-in for small, solid props; big architectural models (bridge covers,
     // building shells) are hollow, and maps clip them with their own brushes anyway
     if (Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) > 256) continue;
-    out.brushes.push({ min: mn, max: mx, planes: [
+    out.brushes.push({ prop: p.model, min: mn, max: mx, planes: [
       { n: [1, 0, 0], d: mx[0] }, { n: [-1, 0, 0], d: -mn[0] }, { n: [0, 1, 0], d: mx[1] },
       { n: [0, -1, 0], d: -mn[1] }, { n: [0, 0, 1], d: mx[2] }, { n: [0, 0, -1], d: -mn[2] }] });
   }
