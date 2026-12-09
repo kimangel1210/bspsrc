@@ -420,6 +420,9 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       }
     }
     if (mx[0] - mn[0] < 4 || mx[1] - mn[1] < 4 || mx[2] - mn[2] < 4) continue;
+    // a box is only a fair stand-in for small, solid props; big architectural models (bridge covers,
+    // building shells) are hollow, and maps clip them with their own brushes anyway
+    if (Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) > 256) continue;
     out.brushes.push({ min: mn, max: mx, planes: [
       { n: [1, 0, 0], d: mx[0] }, { n: [-1, 0, 0], d: -mn[0] }, { n: [0, 1, 0], d: mx[1] },
       { n: [0, -1, 0], d: -mn[1] }, { n: [0, 0, 1], d: mx[2] }, { n: [0, 0, -1], d: -mn[2] }] });
