@@ -66,6 +66,11 @@
   #score table { border-collapse: collapse; width: 100%; }
   #score td { padding: 4px 8px; }
   #score td:first-child { color: var(--dim); white-space: nowrap; }
+  #score.pinned { pointer-events: auto; max-height: 86vh; overflow: auto; }
+  #score .miss { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; font-size: 13px; }
+  #score .miss button { font-size: 12px; padding: 2px 8px; border-radius: 8px; margin-left: 6px; }
+  #score details { margin-top: 6px; }
+  #score pre { max-height: 30vh; overflow: auto; font-size: 12px; background: rgba(0,0,0,.3); padding: 6px 8px; border-radius: 6px; margin: 4px 0; user-select: text; }
   #score .foot { margin-top: 8px; font-size: 11px; color: var(--dim); text-align: center; }
 </style>
 <script type="importmap">{ "imports": { "three": "./three.module.min.js" } }</script>
@@ -81,6 +86,9 @@
   </div>
   <div class="row game">
     <button id="gameBtn">TF2 폴더 연결</button>
+    <button id="addDirBtn" title="서버 콘텐츠 팩 등 models·materials 폴더가 든 폴더">콘텐츠 폴더 추가</button>
+    <button id="rememberBtn" style="display:none">이 브라우저에 기억</button>
+    <button id="forgetBtn" style="display:none">기억 지우기</button>
     <span id="gameStatus">TF2 폴더를 연결하지 않으면 공식 맵의 텍스처와 모델이 제대로 나오지 않을 수 있습니다.</span>
   </div>
   <div class="row game path" id="gamePathRow" style="display:none">
@@ -88,9 +96,10 @@
   </div>
   <div id="bar"><i></i></div>
   <div id="status"></div>
-  <div style="position:absolute;bottom:10px;right:14px;font-size:11px;opacity:.35">v1.4.0</div>
+  <div style="position:absolute;bottom:10px;right:14px;font-size:11px;opacity:.35">v1.5.0</div>
   <input type="file" id="vpkFiles" multiple hidden>
   <input type="file" id="vpkDir" webkitdirectory hidden>
+  <input type="file" id="addDir" webkitdirectory hidden>
   <input type="file" id="file" accept=".bsp,.vmf,.gz,text/plain,application/octet-stream,*/*" hidden>
 </div>
 
@@ -103,6 +112,8 @@
     <button id="modeBtn">걷기</button>
     <button id="gyroBtn">자이로</button>
     <button id="spawnBtn">스폰</button>
+    <button id="collBtn">충돌</button>
+    <button id="infoBtn">정보</button>
     <span class="grow"></span>
     <span id="info"></span>
   </div>

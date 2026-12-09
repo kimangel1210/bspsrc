@@ -35,53 +35,73 @@ export function parseVpkDir(buf) {
   return files;
 }
 
+/** Where a loose file lives, from its path inside the picked folder (null: not game content we read). */
+const LOOSE_EXT = /\.(mdl|vvd|vtx|phy|vmt|vtf)$/;
+export function loosePath(relPath) {
+  const parts = relPath.toLowerCase().replace(/\\/g, '/').split('/');
+  const i = parts.findIndex((p) => p === 'models' || p === 'materials');
+  if (i < 0 || !LOOSE_EXT.test(parts[parts.length - 1])) return null;
+  const pre = parts.slice(0, i);
+  return { path: parts.slice(i).join('/'), prio: pre.includes('download') ? 'download' : pre.includes('custom') ? 'custom' : 'tf' };
+}
+
 /**
- * A read-only file system over several VPK sets.
- * @param {{name: string, file: Blob}[]} list  the picked files (any order); unrelated files are ignored
+ * A read-only file system over several VPK sets and loose files, searched like TF2's gameinfo:
+ * tf/custom, tf2 VPKs, loose files in tf, hl2 VPKs, tf/download.
+ * @param {{name: string, file: Blob, path?: string, prio?: string}[]} list  picked files; unrelated ones are ignored
  */
 export async function openVpks(list) {
   const sets = new Map(); // "tf2_textures" -> {dir: Blob, archives: Map(index -> Blob)}
-  for (const { name, file } of list) {
+  const loose = { custom: new Map(), tf: new Map(), download: new Map() };
+  for (const { name, file, path, prio } of list) {
+    if (path) { if (loose[prio] && !loose[prio].has(path)) loose[prio].set(path, file); continue; }
     const m = VPK_NAME.exec(name.split('/').pop());
     if (!m) continue;
     const key = m[1].toLowerCase();
     if (!sets.has(key)) sets.set(key, { dir: null, archives: new Map() });
     if (m[2].toLowerCase() === 'dir') sets.get(key).dir = file; else sets.get(key).archives.set(Number(m[2]), file);
   }
-  // later entries win: tf2 content over hl2 content, like the game's search paths
-  const order = ['hl2_misc', 'hl2_textures', 'tf2_misc', 'tf2_textures'];
-  const index = new Map();
+  const tfIndex = new Map(), hl2Index = new Map();
   const loaded = [];
-  for (const key of order) {
+  // within a group later sets win (textures over misc is irrelevant: paths differ)
+  for (const key of ['hl2_misc', 'hl2_textures', 'tf2_misc', 'tf2_textures']) {
     const s = sets.get(key);
     if (!s || !s.dir) continue;
     const dirBlob = s.dir;
     const tree = parseVpkDir(await dirBlob.arrayBuffer());
+    const index = key.startsWith('tf2') ? tfIndex : hl2Index;
     for (const [path, e] of tree) index.set(path, { e, s, dirBlob });
     loaded.push(key);
   }
+  const looseCount = loose.custom.size + loose.tf.size + loose.download.size;
+  if (looseCount) loaded.push(`낱개 파일 ${looseCount}`);
+  const blobEntry = (blob) => ({ size: blob.size, async read() { return new Uint8Array(await blob.arrayBuffer()); } });
+  const vpkEntry = ({ e, s, dirBlob }) => ({
+    size: (e.preload ? e.preload.length : 0) + e.length,
+    async read() {
+      let body = new Uint8Array(0);
+      if (e.length) {
+        const blob = e.archive === 0x7fff ? dirBlob : s.archives.get(e.archive);
+        if (!blob) throw new Error(`VPK 조각 파일 _${String(e.archive).padStart(3, '0')}.vpk 이 없습니다`);
+        body = new Uint8Array(await blob.slice(e.offset, e.offset + e.length).arrayBuffer());
+      }
+      if (!e.preload) return body;
+      const out = new Uint8Array(e.preload.length + body.length);
+      out.set(e.preload); out.set(body, e.preload.length);
+      return out;
+    },
+  });
   return {
     sets: loaded,
-    files: index.size,
+    files: tfIndex.size + hl2Index.size + looseCount,
     get(path) {
-      const hit = index.get(path);
-      if (!hit) return undefined;
-      const { e, s, dirBlob } = hit;
-      return {
-        size: (e.preload ? e.preload.length : 0) + e.length,
-        async read() {
-          let body = new Uint8Array(0);
-          if (e.length) {
-            const blob = e.archive === 0x7fff ? dirBlob : s.archives.get(e.archive);
-            if (!blob) throw new Error(`VPK 조각 파일 _${String(e.archive).padStart(3, '0')}.vpk 이 없습니다`);
-            body = new Uint8Array(await blob.slice(e.offset, e.offset + e.length).arrayBuffer());
-          }
-          if (!e.preload) return body;
-          const out = new Uint8Array(e.preload.length + body.length);
-          out.set(e.preload); out.set(body, e.preload.length);
-          return out;
-        },
-      };
+      let hit;
+      if ((hit = loose.custom.get(path))) return blobEntry(hit);
+      if ((hit = tfIndex.get(path))) return vpkEntry(hit);
+      if ((hit = loose.tf.get(path))) return blobEntry(hit);
+      if ((hit = hl2Index.get(path))) return vpkEntry(hit);
+      if ((hit = loose.download.get(path))) return blobEntry(hit);
+      return undefined;
     },
   };
 }
