@@ -262,7 +262,7 @@ const EYE = { stand: 68, duck: 45 };
 const S = {
   map: null, world: null, group: null,
   pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0,
-  mode: 'walk', ducking: false, onGround: false, gyro: false, spawnIdx: 0,
+  mode: 'walk', ducking: false, onGround: false, viewOff: 0, gyro: false, spawnIdx: 0,
   move: { x: 0, y: 0 }, keys: new Set(), up: false, down: false, tpCooldown: 0,
 };
 
@@ -410,7 +410,7 @@ function enterMap(map, name) {
   const geoCache = new Map();
   S.propObjs = map.props.map((p) => { const o = makeProp(map, p, T, geoCache); o.visible = !p.hidden; S.group.add(o); return o; });
   S.ents = new EntitySystem(map, {
-    teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.vel.set(0, 0, 0); S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
+    teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.vel.set(0, 0, 0); S.viewOff = 0; S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
     push: (dir, speed) => {
       if (S.mode !== 'walk') return;
       const along = S.vel.x * dir[0] + S.vel.y * dir[1] + S.vel.z * dir[2];
@@ -478,7 +478,7 @@ function goSpawn(i) {
   if (!list.length) return;
   S.spawnIdx = (i + list.length) % list.length;
   const sp = list[S.spawnIdx];
-  S.pos.set(sp.origin[0], sp.origin[1], sp.origin[2] + 1);
+  S.pos.set(sp.origin[0], sp.origin[1], sp.origin[2] + 1); S.viewOff = 0;
   S.vel.set(0, 0, 0);
   S.yaw = sp.yaw; S.pitch = 0; S.ducking = false;
   if (S.gyro) S.gyroOffset = null;
@@ -618,9 +618,23 @@ function useAction() {
   toast(e ? (e.cls.includes('button') ? '버튼을 눌렀어요' : '문을 작동했어요') : '가까이에 누를 수 있는 게 없어요', 1200);
 }
 
-function tryMove(dx, dy, dz) {
+// Lower the player onto the floor below, exactly (binary search). Returns the drop, or -1 if no floor within max.
+function settle(max) {
   const p = S.pos;
-  const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)) / 6));
+  if (free(p.x, p.y, p.z - max)) return -1;
+  let lo = 0, hi = max;
+  for (let i = 0; i < 12; i++) { const mid = (lo + hi) / 2; if (free(p.x, p.y, p.z - mid)) lo = mid; else hi = mid; }
+  p.z -= lo;
+  return lo;
+}
+const STEP = 18;
+// A height change counts as a stair (and is smoothed for the eye) when it is much steeper than walkable slopes.
+const isStair = (rise, run) => rise > 1.5 * run + 0.5;
+
+function tryMove(dx, dy, dz, grounded) {
+  const p = S.pos;
+  // small sub-steps so slopes become many tiny step-ups instead of a few big ones
+  const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 2), Math.ceil(Math.abs(dz) / 6));
   const sx = dx / steps, sy = dy / steps, sz = dz / steps;
   let hitFloor = false;
   for (let i = 0; i < steps; i++) {
@@ -629,11 +643,13 @@ function tryMove(dx, dy, dz) {
       if (!d) continue;
       const nx = ax === 'x' ? p.x + d : p.x, ny = ax === 'y' ? p.y + d : p.y;
       if (free(nx, ny, p.z)) { p[ax] += d; continue; }
-      // step up stairs (18 units like Source)
-      if ((S.onGround || hitFloor) && free(p.x, p.y, p.z + 18) && free(nx, ny, p.z + 18)) {
-        p[ax] += d; p.z += 18;
-        let drop = 0;
-        while (drop < 18 && free(p.x, p.y, p.z - 1)) { p.z -= 1; drop++; }
+      // step up stairs and slopes (18 units like Source), then land exactly on the new floor
+      if ((grounded || hitFloor) && free(p.x, p.y, p.z + STEP) && free(nx, ny, p.z + STEP)) {
+        const z0 = p.z;
+        p[ax] += d; p.z += STEP;
+        settle(STEP + 0.5);
+        const rise = p.z - z0;
+        if (isStair(rise, Math.abs(d))) S.viewOff -= rise;
         continue;
       }
       S.vel[ax] = 0;
@@ -641,7 +657,7 @@ function tryMove(dx, dy, dz) {
     if (sz) {
       if (free(p.x, p.y, p.z + sz)) p.z += sz;
       else {
-        if (sz < 0) { hitFloor = true; let k = 0; while (k < 8 && free(p.x, p.y, p.z - 0.25)) { p.z -= 0.25; k++; } }
+        if (sz < 0) { hitFloor = true; settle(-sz + 0.5); }
         S.vel.z = 0;
       }
     }
@@ -708,14 +724,25 @@ function step(dt) {
   S.vel.z -= 800 * dt;
   if (S.onGround && up && S.vel.z <= 0) { S.vel.z = 289; S.onGround = false; }
   S.vel.z = Math.max(S.vel.z, -3500);
-  const landed = tryMove(S.vel.x * dt, S.vel.y * dt, S.vel.z * dt);
-  S.onGround = landed || !free(S.pos.x, S.pos.y, S.pos.z - 0.5);
+  const jumped = S.vel.z > 0;
+  const was = S.onGround && !jumped;
+  const x0 = S.pos.x, y0 = S.pos.y;
+  const landed = tryMove(S.vel.x * dt, S.vel.y * dt, S.vel.z * dt, was);
+  // keep feet on the ground walking down stairs and slopes instead of falling off every step
+  if (was && !landed && free(S.pos.x, S.pos.y, S.pos.z - 0.25)) {
+    const d = settle(STEP);
+    if (d >= 0) { if (isStair(d, Math.hypot(S.pos.x - x0, S.pos.y - y0))) S.viewOff += d; S.vel.z = 0; }
+  }
+  S.onGround = landed || !free(S.pos.x, S.pos.y, S.pos.z - 0.25);
   if (S.onGround && S.vel.z < 0) S.vel.z = 0;
+  // the eye catches up with step-ups and step-downs over ~0.1 s (Source smooths the view the same way)
+  S.viewOff = Math.max(-STEP, Math.min(STEP, S.viewOff)) * Math.exp(-dt / 0.045);
+  if (Math.abs(S.viewOff) < 0.01) S.viewOff = 0;
 
   // fell out of the map
   if (S.pos.z < S.map.bounds.min[2] - 2000) { goSpawn(S.spawnIdx); toast('맵 밖으로 떨어져서 스폰으로 돌아왔어요'); }
 
-  camera.position.set(S.pos.x, S.pos.y, S.pos.z + (S.ducking ? EYE.duck : EYE.stand));
+  camera.position.set(S.pos.x, S.pos.y, S.pos.z + (S.ducking ? EYE.duck : EYE.stand) + S.viewOff);
 }
 
 // ---------------------------------------------------------------- loop
@@ -734,4 +761,4 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // for automated checks
-window.__viewer = { S, loadText, loadBuffer, goSpawn, camera, renderer, scene, useAction };
+window.__viewer = { S, loadText, loadBuffer, goSpawn, camera, renderer, scene, useAction, step };
