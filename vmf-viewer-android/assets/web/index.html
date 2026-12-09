@@ -28,6 +28,9 @@
   #start .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
   #start .big { font-size: 17px; padding: 14px 22px; }
   #start .primary { background: var(--accent); color: #1a1205; border: none; font-weight: 600; }
+  #start .game { align-items: center; font-size: 13px; color: var(--dim); max-width: 520px; }
+  #start .game button { font-size: 14px; padding: 8px 14px; }
+  #gameStatus.ok { color: #8fd18f; }
   #status { color: var(--dim); min-height: 1.4em; }
   #bar { width: 260px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.1); overflow: hidden; visibility: hidden; }
   #bar i { display: block; height: 100%; width: 0; background: var(--accent); }
@@ -67,9 +70,15 @@
     <button class="big primary" id="openBtn">맵 파일 열기 (BSP·VMF)</button>
     <button class="big" id="demoBtn">예제 맵 (jump_sketchy2)</button>
   </div>
+  <div class="row game">
+    <button id="gameBtn">TF2 폴더 연결</button>
+    <span id="gameStatus">공식 맵의 텍스처·모델은 게임 파일(VPK)에서 읽어 옵니다</span>
+  </div>
   <div id="bar"><i></i></div>
   <div id="status"></div>
-  <div style="position:absolute;bottom:10px;right:14px;font-size:11px;opacity:.35">v1.2.2</div>
+  <div style="position:absolute;bottom:10px;right:14px;font-size:11px;opacity:.35">v1.3.0</div>
+  <input type="file" id="vpkFiles" multiple hidden>
+  <input type="file" id="vpkDir" webkitdirectory hidden>
   <input type="file" id="file" accept=".bsp,.vmf,.gz,text/plain,application/octet-stream,*/*" hidden>
 </div>
 

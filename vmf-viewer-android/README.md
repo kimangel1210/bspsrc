@@ -44,6 +44,16 @@ TF2 등 Source 엔진 맵(.bsp)이나 Hammer 맵 소스(.vmf)를 폰에서 열�
 - iOS에서는 메모리를 아끼려고 텍스처를 최대 512px로 줄여서 불러옵니다.
 - 자이로 버튼을 처음 누르면 iOS가 동작 센서 권한을 묻습니다.
 
+## 공식 맵 텍스처·모델 (TF2 폴더 연결, 웹 버전)
+
+공식 맵은 텍스처와 모델을 맵 파일에 넣지 않고 게임의 VPK 파일에서 가져옵니다.
+시작 화면의 **TF2 폴더 연결**로 게임 폴더를 고르면, 맵에 없는 텍스처·모델을 VPK에서 읽어 옵니다.
+
+- PC(크롬·엣지): `steamapps/common/Team Fortress 2` 폴더(또는 그 안의 `tf`)를 고릅니다. 다음 방문 때는 허용 버튼 한 번이면 다시 연결됩니다.
+- 그 밖의 브라우저·iPad: `tf2_textures_dir.vpk`, `tf2_textures_000.vpk` …, `tf2_misc_*`, `hl2/hl2_textures_*`, `hl2/hl2_misc_*` 파일을 골라 주세요.
+- 파일은 기기 안에서만 읽고, 어디에도 올라가지 않습니다. 사이트에는 게임 데이터가 없습니다.
+- 메모리를 아끼려고 게임 텍스처는 최대 512px(iOS 256px)로 줄여 불러옵니다.
+
 ## 빌드
 ```
 sudo apt install android-sdk-build-tools android-sdk-platform-23 apksigner zipalign dalvik-exchange
