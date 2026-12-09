@@ -2,6 +2,7 @@
 // displacements, collision brushes and entities. Pure JavaScript, runs in a worker or Node.
 import { parseKeyValues, makeEntity, registerPointEntity, propFromEntity, bodyKind, isSolidEntity, RENDER_SKIP_CLASS } from './vmf.js';
 import { parseModel } from './mdl.js';
+import { lzmaDecode, isValveLzma, decodeValveLzma } from './lzma.js';
 
 const L = { ENT: 0, PLANES: 1, TEXDATA: 2, VERTS: 3, NODES: 5, TEXINFO: 6, FACES: 7, LIGHT: 8, LEAFS: 10,
   EDGES: 12, SURFEDGES: 13, MODELS: 14, LEAFBRUSH: 17, BRUSHES: 18, BRUSHSIDES: 19, DISPINFO: 26,
@@ -16,7 +17,9 @@ export function isBsp(buf) {
 
 const nums = (s) => (String(s || '').match(/-?[\d.]+(?:e[-+]?\d+)?/gi) || []).map(Number);
 
-export async function loadBsp(buffer, onProgress = () => {}) {
+export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
+  const maxTex = opts.maxTex || 1024;
+  buffer = unpackLumps(buffer);
   const dv = new DataView(buffer);
   const version = dv.getInt32(4, true);
   const lump = (i) => ({ ofs: dv.getInt32(8 + i * 16, true), len: dv.getInt32(12 + i * 16, true), ver: dv.getInt32(16 + i * 16, true) });
@@ -68,7 +71,7 @@ export async function loadBsp(buffer, onProgress = () => {}) {
   const out = {
     kind: 'bsp', version, groups: [], textures: [], lightmap: null, brushes: [], bodies: [], entities: [], props: [], models: [],
     spawns: [], destinations: {}, sun: null,
-    stats: { faces: 0, displacements: 0, entities: 0, textures: 0, brushes: 0, props: 0, models: 0, missingModels: 0 },
+    stats: { faces: 0, displacements: 0, entities: 0, textures: 0, brushes: 0, props: 0, models: 0, missingModels: 0, warnings: [] },
   };
   const modelEnt = new Map();
   for (const node of parseKeyValues(entText).children) {
@@ -129,7 +132,7 @@ export async function loadBsp(buffer, onProgress = () => {}) {
             let idx = -1;
             if (e) {
               try {
-                const img = decodeVtf(await e.read(), 1024);
+                const img = decodeVtf(await e.read(), maxTex);
                 if (img) { idx = out.textures.length; out.textures.push(img); }
               } catch (err) { /* unsupported format: fall back to colour */ }
             }
@@ -359,8 +362,13 @@ export async function loadBsp(buffer, onProgress = () => {}) {
     for (let k = 0; k < n; k++) {
       const o = gl.ofs + 4 + k * 16;
       if (dv.getInt32(o, true) !== 0x73707270) continue; // 'sprp'
-      const ver = dv.getUint16(o + 6, true), fofs = dv.getInt32(o + 8, true), flen = dv.getInt32(o + 12, true);
-      try { readStaticProps(dv, u8, fofs, flen, ver, out); } catch (err) { /* unknown layout */ }
+      const flags = dv.getUint16(o + 4, true), ver = dv.getUint16(o + 6, true), fofs = dv.getInt32(o + 8, true), flen = dv.getInt32(o + 12, true);
+      try {
+        if ((flags & 1) || isValveLzma(u8, fofs)) {
+          const data = decodeValveLzma(u8, fofs); // compressed game lump: flen is the unpacked size
+          readStaticProps(new DataView(data.buffer, data.byteOffset, data.byteLength), data, 0, data.byteLength, ver, out);
+        } else readStaticProps(dv, u8, fofs, flen, ver, out);
+      } catch (err) { out.props = out.props.filter((p) => !p.isStatic); out.stats.warnings.push('static props: ' + err.message); }
     }
   }
 
@@ -415,6 +423,11 @@ export async function loadBsp(buffer, onProgress = () => {}) {
   out.stats.textures = out.textures.length;
 
   // ---- prop lighting from the leaf ambient cubes
+  try { lightProps(); } catch (err) { out.stats.warnings.push('prop lighting: ' + err.message); }
+  onProgress(1);
+  return out;
+
+  function lightProps() {
   const ambIdx = lump(52).len ? lump(52) : lump(51), ambLight = lump(56).len ? lump(56) : lump(55);
   const headNode = nModels ? model(0).head : 0;
   const findLeaf = (p) => {
@@ -451,8 +464,33 @@ export async function loadBsp(buffer, onProgress = () => {}) {
     }
     if (best >= 0) p.light = [0, 1, 2, 3, 4, 5].flatMap((f) => rgbe(best + f * 4));
   }
-  onProgress(1);
-  return out;
+  }
+}
+
+/** Unpack LZMA-compressed lumps (and drop lumps that point outside the file) into a new buffer. */
+function unpackLumps(buffer) {
+  const size = buffer.byteLength, u8 = new Uint8Array(buffer), dv = new DataView(buffer);
+  const extra = [];
+  let bad = false, end = (size + 3) & ~3;
+  for (let i = 0; i < 64; i++) {
+    const h = 8 + i * 16, ofs = dv.getInt32(h, true), len = dv.getInt32(h + 4, true);
+    if (ofs < 0 || len < 0 || ofs + len > size) { bad = true; extra.push({ h, data: null }); continue; }
+    if (i !== 40 && len > 17 && isValveLzma(u8, ofs)) {
+      const data = decodeValveLzma(u8, ofs);
+      extra.push({ h, data, at: end });
+      end += (data.length + 3) & ~3;
+    }
+  }
+  if (!extra.length && !bad) return buffer;
+  const nb = new Uint8Array(end);
+  nb.set(u8);
+  const ndv = new DataView(nb.buffer);
+  for (const e of extra) {
+    if (!e.data) { ndv.setInt32(e.h, 0, true); ndv.setInt32(e.h + 4, 0, true); continue; }
+    nb.set(e.data, e.at);
+    ndv.setInt32(e.h, e.at, true); ndv.setInt32(e.h + 4, e.data.length, true); ndv.setInt32(e.h + 12, 0, true);
+  }
+  return nb.buffer;
 }
 
 const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -487,6 +525,9 @@ function readZip(buffer, l) {
         const start = local + 30 + ln + lx;
         const data = u8.slice(start, start + csize);
         if (method === 0) return data;
+        if (method === 14) { // LZMA: version(2) propSize(2) props(5) stream
+          return lzmaDecode(data, 9, data[4], usize);
+        }
         if (method === 8) {
           const s = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
           return new Uint8Array(await new Response(s).arrayBuffer());
