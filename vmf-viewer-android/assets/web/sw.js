@@ -1,6 +1,6 @@
 // Offline cache for the web version. Network first (so fixes arrive at once), cache when offline.
-const VERSION = 'v1.3.9';
-const FILES = ['./index.html', './app.js', './vmf.js', './bsp.js', './mdl.js', './lzma.js', './vpk.js', './entities.js', './worker.js',
+const VERSION = 'v1.4.0';
+const FILES = ['./index.html', './app.js', './vmf.js', './bsp.js', './mdl.js', './phy.js', './lzma.js', './vpk.js', './entities.js', './worker.js',
   './three.module.min.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {
