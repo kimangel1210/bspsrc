@@ -78,6 +78,11 @@
 - **카메라**: pitch가 양수면 아래를 본다.
 
 ## TF2 VPK 위치 (테스트에 필요한 것)
+- **비공개 저장소 `kimangel1210/vpkindex`**에 `tf2_misc_dir.vpk`와 `tf2_textures_dir.vpk`, 그리고 "경로 → 번호 VPK" 목록(`tf2_*_index.tsv.gz`)이 있다.
+  - 새 세션에서는 add_repo로 연결해 클론한다.
+  - 빠진 파일이 몇 번 VPK에 있는지 `zgrep`으로 찾아서, 그 번호 VPK만 사용자에게 요청한다.
+  - 번호 VPK는 그 저장소에도 없다(크고 게임 데이터라서).
+  - 게임 데이터이므로 공개 저장소(bspsrc)에는 넣지 않는다.
 - 2fort 확인용: `tf2_misc_dir` + `misc_003/007/012/018`, `tf2_textures_dir` + `textures_062/082/086`.
 - 보르네오 레일과 수레: `tf2_misc_020`.
 - 사용자에게 받은 파일은 세션 업로드 폴더(`/mnt/user-data/uploads/...`)에 있었다. 새 세션에서는 다시 받아야 한다.
