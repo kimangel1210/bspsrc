@@ -1,22 +1,28 @@
-// Offline cache for the web version. Bump VERSION when any file changes.
-const VERSION = 'v1.2.1';
+// Offline cache for the web version. Network first (so fixes arrive at once), cache when offline.
+const VERSION = 'v1.2.2';
 const FILES = ['./index.html', './app.js', './vmf.js', './bsp.js', './mdl.js', './lzma.js', './entities.js', './worker.js',
   './three.module.min.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  // cache: 'reload' skips the HTTP cache, so a new version never precaches stale files
+  e.waitUntil(caches.open(VERSION).then((c) => Promise.all(FILES.map((f) =>
+    fetch(new Request(f, { cache: 'reload' })).then((r) => (r.ok ? c.put(f, r) : null))))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
-// cache first, then network (and remember what the network returned, e.g. the optional sample map)
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   const nav = req.mode === 'navigate';
-  e.respondWith(caches.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(req).then((res) => {
+  const fromCache = () => caches.match(req, { ignoreSearch: true }).then((hit) => hit || (nav ? caches.match('./index.html') : undefined));
+  const net = fetch(req, { cache: 'no-cache' }).then((res) => {
     if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req, copy)); }
     return res;
-  }).catch((err) => (nav ? caches.match('./index.html') : Promise.reject(err)))));
+  });
+  // fall back to the cache when offline, or when the network is slower than 4 s
+  const slow = new Promise((r) => setTimeout(r, 4000)).then(fromCache);
+  e.respondWith(Promise.race([net.catch(fromCache), slow.then((hit) => hit || net)])
+    .then((res) => res || net));
 });
