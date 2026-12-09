@@ -498,7 +498,7 @@ function updateModeUi() {
   $('downBtn').textContent = S.mode === 'walk' ? '앉기' : '아래로';
   $('gyroBtn').classList.toggle('on', S.gyro);
 }
-$('menuBtn').onclick = () => { $('start').style.display = 'flex'; $('hud').style.display = 'none'; };
+$('menuBtn').onclick = () => { if (document.pointerLockElement) document.exitPointerLock(); $('start').style.display = 'flex'; $('hud').style.display = 'none'; };
 $('modeBtn').onclick = () => {
   S.mode = S.mode === 'walk' ? 'fly' : 'walk';
   S.vel.set(0, 0, 0);
@@ -572,7 +572,28 @@ $('useBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); useActi
   const end = (e) => pts.delete(e.pointerId);
   area.addEventListener('pointerup', end); area.addEventListener('pointercancel', end);
 }
-// desktop: keyboard + mouse drag
+// desktop: click locks the mouse (FPS-style looking, Esc releases); right-drag still works unlocked
+const FINE_POINTER = matchMedia('(pointer: fine)').matches && !IN_ANDROID_APP;
+const lockTarget = document.body;
+const locked = () => document.pointerLockElement === lockTarget;
+document.addEventListener('pointerdown', (e) => {
+  if (!FINE_POINTER || e.pointerType !== 'mouse' || e.button !== 0 || locked() || !S.map) return;
+  if (!e.target.closest || !e.target.closest('#look, #stick')) return;
+  e.stopPropagation(); e.preventDefault();
+  const req = lockTarget.requestPointerLock({ unadjustedMovement: true });
+  if (req && req.catch) req.catch(() => lockTarget.requestPointerLock()); // unadjustedMovement is not everywhere
+}, true);
+document.addEventListener('mousemove', (e) => {
+  if (!locked()) return;
+  const sens = 0.11 * (camera.fov / 74);
+  S.yaw -= e.movementX * sens;
+  if (!S.gyro) S.pitch = Math.max(-89, Math.min(89, S.pitch + e.movementY * sens));
+});
+document.addEventListener('pointerlockchange', () => {
+  if (locked()) toast('마우스로 둘러보기 · Esc로 해제', 1800);
+});
+if (FINE_POINTER) $('hint').textContent = '클릭: 마우스로 둘러보기 (Esc 해제) · WASD 이동 · Space 점프 · C 앉기 · E 사용 · F 비행';
+// desktop: keyboard
 addEventListener('keydown', (e) => { S.keys.add(e.code); if (e.code === 'KeyF') $('modeBtn').click(); if (e.code === 'KeyR') $('spawnBtn').click(); if (e.code === 'KeyE') useAction(); });
 addEventListener('keyup', (e) => S.keys.delete(e.code));
 
@@ -687,7 +708,7 @@ function step(dt) {
   if (S.keys.has('KeyD')) mx += 1; if (S.keys.has('KeyA')) mx -= 1;
   if (S.keys.has('ArrowLeft')) S.yaw += 120 * dt; if (S.keys.has('ArrowRight')) S.yaw -= 120 * dt;
   if (S.keys.has('ArrowUp')) S.pitch = Math.max(-89, S.pitch - 90 * dt); if (S.keys.has('ArrowDown')) S.pitch = Math.min(89, S.pitch + 90 * dt);
-  const up = S.up || S.keys.has('Space'), down = S.down || S.keys.has('ControlLeft') || S.keys.has('KeyC');
+  const up = S.up || S.keys.has('Space'), down = S.down || S.keys.has('KeyC'); // no Ctrl: Ctrl+W/S/D are browser shortcuts
 
   const q = lookQuat();
   camera.quaternion.copy(q);

@@ -1,5 +1,5 @@
 // Offline cache for the web version. Network first (so fixes arrive at once), cache when offline.
-const VERSION = 'v1.3.6';
+const VERSION = 'v1.3.7';
 const FILES = ['./index.html', './app.js', './vmf.js', './bsp.js', './mdl.js', './lzma.js', './vpk.js', './entities.js', './worker.js',
   './three.module.min.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
