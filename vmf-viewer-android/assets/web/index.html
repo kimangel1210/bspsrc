@@ -3,6 +3,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Source 맵 뷰어</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<meta name="theme-color" content="#101215">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="맵 뷰어">
+<link rel="apple-touch-icon" href="./icon-180.png">
+<link rel="icon" href="./icon-192.png">
 <style>
   :root { --panel: rgba(18,20,24,.72); --line: rgba(255,255,255,.14); --text: #eef1f4; --dim: #9aa3ad; --accent: #e8a23a; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
@@ -42,12 +50,16 @@
   #actions button { width: 64px; height: 64px; border-radius: 50%; padding: 0; font-size: 13px; }
   #hint { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); color: var(--dim); font-size: 12px; text-shadow: 0 1px 2px #000;
     transition: opacity 1s; }
+  #rotate { display: none; position: fixed; inset: 0; z-index: 50; background: #101215; color: var(--text);
+    align-items: center; justify-content: center; text-align: center; padding: 30px; font-size: 18px; }
+  @media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
   #toast { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line);
     padding: 8px 14px; border-radius: 10px; opacity: 0; transition: opacity .3s; }
 </style>
 <script type="importmap">{ "imports": { "three": "./three.module.min.js" } }</script>
 </head>
 <body>
+<div id="rotate">📱↻<br><br>폰을 가로로 돌려 주세요</div>
 <div id="start">
   <h1>Source 맵 뷰어</h1>
   <p>TF2 등 Source 엔진 맵(.bsp)이나 Hammer 맵 소스(.vmf)를 열어 맵 안을 돌아다녀 보세요. BSP는 맵에 들어 있는 텍스처와 조명까지 보여줍니다.</p>

@@ -31,6 +31,19 @@ TF2 등 Source 엔진 맵(.bsp)이나 Hammer 맵 소스(.vmf)를 폰에서 열�
   - 사용: 조준점에 있는 버튼이나 문을 작동합니다. 총으로 쏴서 누르는 버튼도 이 버튼으로 누릅니다.
 - PC 브라우저에서도 `WASD`·`Space`·`C`·방향키로 동작합니다(F: 모드 전환, R: 다음 스폰, E: 사용).
 
+## iPhone / iPad (웹앱, PWA)
+
+같은 웹 코드(`assets/web`)를 웹앱으로도 쓸 수 있습니다.
+
+1. Safari에서 배포된 주소(GitHub Pages)를 엽니다.
+2. 공유 버튼 → **홈 화면에 추가**.
+3. 홈 화면 아이콘으로 실행하면 전체 화면으로 열리고, 한 번 열고 나면 오프라인에서도 동작합니다.
+4. **파일 열기**로 '파일' 앱이나 iCloud에 있는 `.bsp` / `.vmf`를 고릅니다.
+
+- iOS 16.4 이상이 필요합니다.
+- iOS에서는 메모리를 아끼려고 텍스처를 최대 512px로 줄여서 불러옵니다.
+- 자이로는 첫 터치 때 동작 권한을 묻습니다.
+
 ## 빌드
 ```
 sudo apt install android-sdk-build-tools android-sdk-platform-23 apksigner zipalign dalvik-exchange

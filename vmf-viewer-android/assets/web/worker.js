@@ -7,7 +7,7 @@ self.onmessage = async (e) => {
     const bufs = [];
     let map;
     if (e.data.buffer) {
-      map = await loadBsp(e.data.buffer, progress);
+      map = await loadBsp(e.data.buffer, progress, { maxTex: e.data.maxTex });
       const groups = map.groups.concat(...map.bodies.map((b) => b.groups));
       for (const g of groups) bufs.push(g.positions.buffer, g.normals.buffer, g.uvs.buffer, g.uv2s.buffer);
       for (const m of map.models) for (const me of m.meshes) bufs.push(me.positions.buffer, me.normals.buffer, me.uvs.buffer, me.index.buffer);

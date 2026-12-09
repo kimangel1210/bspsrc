@@ -3,6 +3,17 @@ import { CollisionWorld } from './vmf.js';
 import { EntitySystem } from './entities.js';
 
 const $ = (id) => document.getElementById(id);
+// iOS: web pages get a tighter memory budget, and unknown extensions in accept= grey files out in the picker
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const IN_ANDROID_APP = location.host === 'appassets.androidplatform.net';
+if (IS_IOS) document.getElementById('file').removeAttribute('accept');
+document.addEventListener('gesturestart', (e) => e.preventDefault()); // no pinch zoom on iOS Safari
+// offline support when served from the web (not inside the Android app, which serves files itself)
+if ('serviceWorker' in navigator && !IN_ANDROID_APP && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+// hide the demo button when the sample map is not bundled
+fetch('./sample.vmfz', { method: 'HEAD' }).then((r) => { if (!r.ok) $('demoBtn').style.display = 'none'; }).catch(() => { $('demoBtn').style.display = 'none'; });
 const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- renderer
@@ -289,7 +300,7 @@ function loadText(text, name) {
 async function loadBuffer(buf, name) {
   const u8 = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
   if (u8[0] === 0x56 && u8[1] === 0x42 && u8[2] === 0x53 && u8[3] === 0x50) { // VBSP
-    runWorker({ buffer: buf }, [buf], name);
+    runWorker({ buffer: buf, maxTex: IS_IOS ? 512 : 1024 }, [buf], name);
     return;
   }
   loadText(await bytesToText(buf, name), name);

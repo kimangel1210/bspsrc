@@ -16,7 +16,8 @@ export function isBsp(buf) {
 
 const nums = (s) => (String(s || '').match(/-?[\d.]+(?:e[-+]?\d+)?/gi) || []).map(Number);
 
-export async function loadBsp(buffer, onProgress = () => {}) {
+export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
+  const maxTex = opts.maxTex || 1024;
   const dv = new DataView(buffer);
   const version = dv.getInt32(4, true);
   const lump = (i) => ({ ofs: dv.getInt32(8 + i * 16, true), len: dv.getInt32(12 + i * 16, true), ver: dv.getInt32(16 + i * 16, true) });
@@ -129,7 +130,7 @@ export async function loadBsp(buffer, onProgress = () => {}) {
             let idx = -1;
             if (e) {
               try {
-                const img = decodeVtf(await e.read(), 1024);
+                const img = decodeVtf(await e.read(), maxTex);
                 if (img) { idx = out.textures.length; out.textures.push(img); }
               } catch (err) { /* unsupported format: fall back to colour */ }
             }
