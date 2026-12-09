@@ -65,6 +65,11 @@
   - worldspawn의 `skyname`을 쓴다. 면 순서는 rt, bk, lf, ft, up, dn.
   - TF2의 옆면 4개는 하나의 "side" vtf를 함께 쓰고 `$basetexturetransform scale 1 2`가 걸려 있다. 그래서 이미지가 각 면의 위쪽 절반만 덮는다.
   - 안개색은 수평선 색에서 가져온다.
+- **하늘 면(SURF_SKY 0x4, SKY2D 0x2)**: 게임에서는 스카이박스를 보여 주면서 그 뒤에 있는 것을 가린다.
+  - 점프맵은 단계마다 하늘 브러시로 감싸서 다른 단계가 안 보이게 한다(jump_gaylord).
+  - 뷰어는 월드의 하늘 면을 `out.skyFaces`(삼각형 위치)로 내보낸다.
+  - app.js는 이것을 색 없이 깊이만 쓰는 메시로 하늘 뒤에 그린다. 면 법선 쪽(안쪽)에서만 가리므로, 비행 모드로 바깥에 나가면 안이 보인다.
+  - PVS(VISIBILITY lump)는 아직 쓰지 않는다.
 - **오버레이(lump 45)**
   - 항목 하나가 352바이트다.
   - basisU = (uvp0.z, uvp1.z, uvp2.z), basisV = cross(normal, basisU), uvp3.z == 1이면 basisV를 반전한다.
