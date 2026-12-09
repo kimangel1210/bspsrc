@@ -3,6 +3,19 @@ import { CollisionWorld } from './vmf.js';
 import { EntitySystem } from './entities.js';
 
 const $ = (id) => document.getElementById(id);
+// iOS: web pages get a tighter memory budget, and unknown extensions in accept= grey files out in the picker
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const IN_ANDROID_APP = location.host === 'appassets.androidplatform.net';
+if (IS_IOS) document.getElementById('file').removeAttribute('accept');
+document.addEventListener('gesturestart', (e) => e.preventDefault()); // no pinch zoom on iOS Safari
+// right-drag looks around on PC: keep the browser's context menu out of the way (except in text fields)
+document.addEventListener('contextmenu', (e) => { if (!/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) e.preventDefault(); });
+// offline support when served from the web (not inside the Android app, which serves files itself)
+if ('serviceWorker' in navigator && !IN_ANDROID_APP && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+// hide the demo button when the sample map is not bundled
+fetch('./sample.vmfz', { method: 'HEAD' }).then((r) => { if (!r.ok) $('demoBtn').style.display = 'none'; }).catch(() => { $('demoBtn').style.display = 'none'; });
 const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- renderer
@@ -273,6 +286,7 @@ function runWorker(msg, transfer, name) {
   worker.onmessage = (e) => {
     const d = e.data;
     if (d.type === 'progress') progress(d.p);
+    else if (d.type === 'warn') console.warn(d.message);
     else if (d.type === 'error') { status('오류: ' + d.message.split('\n')[0]); progress(null); worker.terminate(); }
     else if (d.type === 'done') { worker.terminate(); progress(null); enterMap(d.map, name); }
   };
@@ -289,7 +303,7 @@ function loadText(text, name) {
 async function loadBuffer(buf, name) {
   const u8 = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
   if (u8[0] === 0x56 && u8[1] === 0x42 && u8[2] === 0x53 && u8[3] === 0x50) { // VBSP
-    runWorker({ buffer: buf }, [buf], name);
+    runWorker({ buffer: buf, maxTex: IS_IOS ? 512 : 1024, maxExtTex: IS_IOS ? 256 : 512, vpks: GAME.files }, [buf], name);
     return;
   }
   loadText(await bytesToText(buf, name), name);
@@ -304,6 +318,62 @@ $('file').onchange = async () => {
   catch (err) { status('파일을 읽지 못했습니다: ' + err.message); }
   $('file').value = '';
 };
+// ---------------------------------------------------------------- game content (VPK) the user links
+// Nothing is uploaded: the browser hands us only the files/folder the user picks, and we read them locally.
+const GAME = { files: [] };
+const VPK_RE = /^(?:tf2|hl2)_(?:textures|misc)_(?:dir|\d{3})\.vpk$/i;
+function setGame(files, label) {
+  GAME.files = files.filter((f) => VPK_RE.test(f.name));
+  const has = (re) => GAME.files.some((f) => re.test(f.name));
+  const el = $('gameStatus');
+  if (!GAME.files.length) {
+    el.className = '';
+    el.textContent = `${label ? label + ': ' : ''}TF2 VPK 파일을 찾지 못했습니다. "Team Fortress 2" 폴더나 그 안의 tf 폴더를 골라 주세요.`;
+    return;
+  }
+  const missing = [];
+  if (!has(/^tf2_textures_dir/i)) missing.push('tf2_textures');
+  if (!has(/^hl2_textures_dir/i)) missing.push('hl2 텍스처');
+  el.className = 'ok';
+  el.textContent = `${label ? label + ' · ' : ''}VPK ${GAME.files.length}개 연결됨` + (missing.length ? ` (없음: ${missing.join(', ')})` : '');
+  $('gameBtn').textContent = '다른 폴더 연결';
+}
+// Browsers cannot open a picker at an arbitrary path (and Chrome's folder-access API refuses
+// Program Files, where Steam installs by default), so we use the plain folder picker and put the
+// usual install path on the clipboard for the dialog's address bar.
+const OS = /Windows/i.test(navigator.userAgent) ? 'win' : /Mac OS X/i.test(navigator.userAgent) && !IS_IOS ? 'mac' : /Linux/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent) ? 'linux' : 'other';
+const TF2_PATH = { win: 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Team Fortress 2',
+  mac: '~/Library/Application Support/Steam/steamapps/common/Team Fortress 2',
+  linux: '~/.local/share/Steam/steamapps/common/Team Fortress 2' }[OS];
+const PASTE_HINT = { win: '창 위쪽 주소창을 클릭하고 Ctrl+V → Enter', mac: 'Cmd+Shift+G를 누르고 Cmd+V → Enter', linux: 'Ctrl+L을 누르고 Ctrl+V → Enter' }[OS];
+if (TF2_PATH) {
+  $('gamePath').textContent = TF2_PATH;
+  $('gamePathRow').style.display = '';
+}
+const copyPath = () => navigator.clipboard && navigator.clipboard.writeText(TF2_PATH).then(() => true, () => false);
+$('copyPath').onclick = async () => { if (await copyPath()) toastStart('경로를 복사했습니다'); };
+function toastStart(t) { $('gameStatus').className = ''; $('gameStatus').textContent = t; }
+$('gameBtn').onclick = () => {
+  const folderPicker = !IS_IOS && !IN_ANDROID_APP && 'webkitdirectory' in $('vpkDir');
+  // start the copy and open the picker in the same click (the picker needs the click's user activation)
+  if (folderPicker && TF2_PATH) {
+    const note = ' 브라우저가 "업로드" 확인을 물어도 파일은 이 기기 밖으로 나가지 않습니다.';
+    const copying = copyPath();
+    (copying || Promise.resolve(false)).then((ok) => toastStart((ok ? `설치 경로를 복사했습니다. ${PASTE_HINT}.` : `위 경로를 열어 주세요.`) + note));
+  }
+  (folderPicker ? $('vpkDir') : $('vpkFiles')).click();
+};
+// phones and tablets have no TF2 install: the user picks the VPK files themselves
+if (IN_ANDROID_APP || IS_IOS) $('gameBtn').textContent = 'TF2 VPK 파일 연결';
+const pickedList = (input) => [...input.files].map((file) => ({ name: file.name, file }));
+$('vpkDir').onchange = () => {
+  const files = [...$('vpkDir').files];
+  const top = files.length ? files[0].webkitRelativePath.split('/')[0] : '';
+  setGame(pickedList($('vpkDir')), top);
+  $('vpkDir').value = '';
+};
+$('vpkFiles').onchange = () => { setGame(pickedList($('vpkFiles')), ''); $('vpkFiles').value = ''; };
+
 $('demoBtn').onclick = async () => {
   status('예제 맵 불러오는 중…');
   const r = await fetch('./sample.vmfz');
@@ -395,9 +465,10 @@ function enterMap(map, name) {
   status('');
   const st = map.stats;
   const movers = map.bodies.filter((b) => b.kind === 'mover').length;
+  const vpkInfo = st.vpk ? ` · 게임 텍스처 ${st.extTextures}` : '';
   const propInfo = map.props.length ? ` · 프롭 ${map.props.length}${st.missingModels ? ` (모델 없음 ${st.missingModels})` : map.kind === 'vmf' ? ' (모델 없음)' : ''}` : '';
   toast(map.kind === 'bsp'
-    ? `${name} · 면 ${st.faces} · 텍스처 ${st.textures} · 움직이는 엔티티 ${movers}${propInfo}`
+    ? `${name} · 면 ${st.faces} · 텍스처 ${st.textures}${vpkInfo} · 움직이는 엔티티 ${movers}${propInfo}`
     : `${name} · 브러시 ${st.solids} · 면 ${st.faces} · 움직이는 엔티티 ${movers}${propInfo}`, 4000);
   setTimeout(() => { $('hint').style.opacity = 0; }, 6000);
 }

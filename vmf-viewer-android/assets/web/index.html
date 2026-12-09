@@ -20,6 +20,12 @@
   #start .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
   #start .big { font-size: 17px; padding: 14px 22px; }
   #start .primary { background: var(--accent); color: #1a1205; border: none; font-weight: 600; }
+  #start .game { align-items: center; font-size: 13px; color: var(--dim); max-width: 520px; }
+  #start .game button { font-size: 14px; padding: 8px 14px; }
+  #start .path { font-size: 12px; max-width: 820px; gap: 8px; }
+  #start .path code { color: var(--text); background: rgba(255,255,255,.06); padding: 2px 6px; border-radius: 6px; user-select: all; }
+  #start .path button { font-size: 12px; padding: 4px 10px; }
+  #gameStatus.ok { color: #8fd18f; }
   #status { color: var(--dim); min-height: 1.4em; }
   #bar { width: 260px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.1); overflow: hidden; visibility: hidden; }
   #bar i { display: block; height: 100%; width: 0; background: var(--accent); }
@@ -42,12 +48,16 @@
   #actions button { width: 64px; height: 64px; border-radius: 50%; padding: 0; font-size: 13px; }
   #hint { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); color: var(--dim); font-size: 12px; text-shadow: 0 1px 2px #000;
     transition: opacity 1s; }
+  #rotate { display: none; position: fixed; inset: 0; z-index: 50; background: #101215; color: var(--text);
+    align-items: center; justify-content: center; text-align: center; padding: 30px; font-size: 18px; }
+  @media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
   #toast { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line);
     padding: 8px 14px; border-radius: 10px; opacity: 0; transition: opacity .3s; }
 </style>
 <script type="importmap">{ "imports": { "three": "./three.module.min.js" } }</script>
 </head>
 <body>
+<div id="rotate">📱↻<br><br>폰을 가로로 돌려 주세요</div>
 <div id="start">
   <h1>Source 맵 뷰어</h1>
   <p>TF2 등 Source 엔진 맵(.bsp)이나 Hammer 맵 소스(.vmf)를 열어 맵 안을 돌아다녀 보세요. BSP는 맵에 들어 있는 텍스처와 조명까지 보여줍니다.</p>
@@ -55,8 +65,18 @@
     <button class="big primary" id="openBtn">맵 파일 열기 (BSP·VMF)</button>
     <button class="big" id="demoBtn">예제 맵 (jump_sketchy2)</button>
   </div>
+  <div class="row game">
+    <button id="gameBtn">TF2 폴더 연결</button>
+    <span id="gameStatus">TF2 폴더를 연결하지 않으면 공식 맵의 텍스처와 모델이 제대로 나오지 않을 수 있습니다.</span>
+  </div>
+  <div class="row game path" id="gamePathRow" style="display:none">
+    기본 설치 위치: <code id="gamePath"></code> <button id="copyPath">경로 복사</button>
+  </div>
   <div id="bar"><i></i></div>
   <div id="status"></div>
+  <div style="position:absolute;bottom:10px;right:14px;font-size:11px;opacity:.35">앱 v1.4</div>
+  <input type="file" id="vpkFiles" multiple hidden>
+  <input type="file" id="vpkDir" webkitdirectory hidden>
   <input type="file" id="file" accept=".bsp,.vmf,.gz,text/plain,application/octet-stream,*/*" hidden>
 </div>
 

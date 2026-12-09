@@ -77,8 +77,11 @@ public class MainActivity extends Activity {
                 Intent i = new Intent(Intent.ACTION_GET_CONTENT);
                 i.addCategory(Intent.CATEGORY_OPENABLE);
                 i.setType("*/*");
+                // the TF2 VPK picker asks for several files at once
+                boolean multi = params != null && params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
+                if (multi) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                 try {
-                    startActivityForResult(Intent.createChooser(i, "맵 파일 선택"), PICK_FILE);
+                    startActivityForResult(Intent.createChooser(i, multi ? "VPK 파일 선택 (여러 개)" : "맵 파일 선택"), PICK_FILE);
                 } catch (ActivityNotFoundException e) {
                     pending = null;
                     Toast.makeText(MainActivity.this, "파일 선택기를 열 수 없습니다", Toast.LENGTH_SHORT).show();
@@ -97,9 +100,11 @@ public class MainActivity extends Activity {
         if (requestCode == PICK_FILE && pending != null) {
             Uri[] result = null;
             if (resultCode == RESULT_OK && data != null) {
-                if (data.getData() != null) result = new Uri[]{data.getData()};
-                else if (data.getClipData() != null && data.getClipData().getItemCount() > 0)
-                    result = new Uri[]{data.getClipData().getItemAt(0).getUri()};
+                if (data.getClipData() != null && data.getClipData().getItemCount() > 0) {
+                    int n = data.getClipData().getItemCount();
+                    result = new Uri[n];
+                    for (int k = 0; k < n; k++) result[k] = data.getClipData().getItemAt(k).getUri();
+                } else if (data.getData() != null) result = new Uri[]{data.getData()};
             }
             pending.onReceiveValue(result);
             pending = null;
