@@ -164,18 +164,16 @@
   <div class="row game">
     <button id="gameBtn">TF2 폴더 연결</button>
     <button id="addDirBtn" title="서버 콘텐츠 팩 등 models·materials 폴더가 든 폴더">콘텐츠 폴더 추가</button>
-    <button id="rememberBtn" style="display:none">이 브라우저에 기억</button>
-    <button id="forgetBtn" style="display:none">기억 지우기</button>
     <span id="gameStatus">TF2 폴더를 연결하지 않으면 공식 맵의 텍스처와 모델이 제대로 나오지 않을 수 있습니다.</span>
   </div>
-  <div class="row game" id="rememberAsk" style="display:none">다음 접속에도 쓰도록 이 브라우저에 기억할까요? <button id="rememberYes">기억하기</button><button id="rememberNo">이번만</button></div>
+  <div class="row game" id="rememberAsk" style="display:none">앞으로 여는 맵과 그 맵에 쓰인 콘텐츠를 이 브라우저에 저장해서, 다음에 폴더 연결 없이 열 수 있게 할까요? (최대 4GB) <button id="rememberYes">기억하기</button><button id="rememberNo">이번만</button></div>
   <p class="note" id="addDirNote"><b>콘텐츠 폴더 추가</b>: TF2 폴더 밖에 있는 서버 콘텐츠 팩이나 커스텀 모델·텍스처 폴더(안에 models·materials 폴더가 있는 폴더)를 더 연결합니다. 맵 파일 밖에 따로 배포되는 차·무기 같은 모델이 "모델 없음"으로 나오지 않게 됩니다. TF2 폴더의 custom·download 폴더는 TF2 폴더 연결만으로 함께 읽습니다.</p>
   <div class="row game path" id="gamePathRow" style="display:none">
     기본 설치 위치: <code id="gamePath"></code> <button id="copyPath">경로 복사</button>
   </div>
   <div id="bar"><i></i></div>
   <div id="status"></div>
-  <div style="position:absolute;bottom:10px;right:14px;font-size:11px;opacity:.35">v1.6.5</div>
+  <div style="position:absolute;bottom:10px;right:14px;font-size:11px;opacity:.35">v1.6.6</div>
   <input type="file" id="vpkFiles" multiple hidden>
   <input type="file" id="vpkDir" webkitdirectory hidden>
   <input type="file" id="addDir" webkitdirectory hidden>
@@ -210,7 +208,7 @@
   <div id="settings"><div class="vg" role="dialog" aria-label="설정">
     <div class="vg-title"><span class="vg-icon"></span>설정<button class="vg-x" id="setX" aria-label="닫기"></button></div>
     <div class="vg-tabs">
-      <button data-tab="mouse" id="tabMouse">마우스</button><button data-tab="video">화면</button><button data-tab="hud">HUD</button><button data-tab="audio">소리</button><button data-tab="touch">터치</button>
+      <button data-tab="mouse" id="tabMouse">마우스</button><button data-tab="video">화면</button><button data-tab="hud">HUD</button><button data-tab="audio">소리</button><button data-tab="touch">터치</button><button data-tab="store" id="tabStore">저장</button>
     </div>
     <div class="vg-page" data-page="mouse">
       <div class="vg-row"><label for="set_sensN">마우스 감도</label>
@@ -236,6 +234,13 @@
       <div class="vg-row"><label for="set_touchN">터치 감도</label>
         <div class="vg-slide"><input type="range" id="set_touchR"><i class="ticks"></i></div><input type="number" id="set_touchN"></div>
       <p class="vg-note">폰·태블릿에서 화면을 끌어 둘러볼 때의 감도입니다. 1이 기본입니다.</p>
+    </div>
+    <div class="vg-page" data-page="store">
+      <div class="vg-row"><label class="vg-check"><input type="checkbox" id="storeOn"><b></b>연 맵과 그 맵에 쓰인 콘텐츠를 이 브라우저에 저장</label></div>
+      <p class="vg-note">다음 접속 때 TF2 폴더를 연결하지 않아도 저장된 맵이 텍스처까지 그대로 열립니다. 최대 4GB까지 쓰고, 넘으면 오래 안 연 것부터 지웁니다. TF2 폴더 전체를 복사하지는 않습니다.</p>
+      <p class="vg-note" id="storeUse"></p>
+      <div><button id="storeClear">저장된 데이터 지우기</button></div>
+      <p class="vg-note">저장 켜기·끄기와 지우기는 확인·취소와 상관없이 바로 적용됩니다.</p>
     </div>
     <div class="vg-foot">
       <button id="setReset">기본값</button><span class="grow"></span>

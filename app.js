@@ -444,7 +444,7 @@ function runWorker(msg, transfer, name) {
     if (d.type === 'progress') progress(d.p);
     else if (d.type === 'warn') console.warn(d.message);
     else if (d.type === 'error') { status('오류: ' + d.message.split('\n')[0]); progress(null); worker.terminate(); }
-    else if (d.type === 'done') { worker.terminate(); progress(null); enterMap(d.map, name); }
+    else if (d.type === 'done') { worker.terminate(); progress(null); enterMap(d.map, name); if (d.used) keepMapContent(name, d.used); }
   };
   worker.onerror = (e) => { status('오류: ' + e.message); progress(null); };
   worker.postMessage(msg, transfer);
@@ -474,7 +474,8 @@ $('file').onchange = async () => {
 };
 async function openMapFile(blob, name, fromCache = false) {
   status(`${name} 읽는 중… (${(blob.size / 1048576).toFixed(1)} MB)`);
-  if (/\.bsp$/i.test(name)) { touchRecent(name); if (!fromCache) cacheMap(name, blob); }
+  CONTENT.mapBlob = /\.bsp$/i.test(name) && !fromCache ? blob : null;
+  if (/\.bsp$/i.test(name)) touchRecent(name);
   try { await loadBuffer(await blob.arrayBuffer(), name); }
   catch (err) { status('파일을 읽지 못했습니다: ' + err.message); }
 }
@@ -503,7 +504,7 @@ function setGame(entries, label, extra) {
   const vpks = all.filter((f) => !f.path), loose = all.length - vpks.length;
   const has = (re) => vpks.some((f) => re.test(f.name));
   const el = $('gameStatus');
-  updateRememberUi();
+  CONTENT.fs = null;
   if (!all.length) {
     el.className = '';
     el.textContent = `${label ? label + ': ' : ''}TF2 VPK 파일을 찾지 못했습니다. "Team Fortress 2" 폴더나 그 안의 tf 폴더를 골라 주세요.`;
@@ -519,92 +520,142 @@ function setGame(entries, label, extra) {
 }
 const gameList = () => GAME.files.concat(GAME.extra);
 
-// ---- remembering the linked content: a copy in the browser's private storage (OPFS).
-// Folder handles cannot be kept for Program Files (Chrome refuses it), a copy works everywhere.
-// not in the Android app: a second multi-GB copy of the VPKs is a poor trade on a phone
+// ---- keeping what opened maps used, for the next visit without the folder (OPFS, the browser's private storage).
+// The linked folder is never copied whole (that was 15 GB): only the maps that were opened (maps-cache/, see the
+// map list section) and the content files they read (content/). Both share STORE_MAX, least recently used go first.
+// not in the Android app: the content is already on the phone
 const OPFS_OK = !IN_ANDROID_APP && !!(navigator.storage && navigator.storage.getDirectory) && typeof FileSystemFileHandle !== 'undefined' &&
   'createWritable' in FileSystemFileHandle.prototype;
-const gb = (n) => n < 1073741824 ? Math.max(1, Math.round(n / 1048576)) + ' MB' : (n / 1073741824).toFixed(n > 1073741824 * 10 ? 0 : 1) + ' GB';
-function updateRememberUi() {
-  const n = gameList().length;
-  $('rememberBtn').style.display = OPFS_OK && n && !GAME.stored ? '' : 'none';
-  $('forgetBtn').style.display = OPFS_OK && GAME.stored ? '' : 'none';
-  if (n && !GAME.stored) $('rememberBtn').textContent = `이 브라우저에 기억 (${gb(gameList().reduce((a, f) => a + f.file.size, 0))} 복사)`;
+const STORE_MAX = 4 * 1073741824;
+const STORE_KEY = 'vmfviewer.store'; // 'on' | 'off'; unset: ask each time a folder is linked
+const gb = (n) => n < 1073741824 ? Math.max(n ? 1 : 0, Math.round(n / 1048576)) + ' MB' : (n / 1073741824).toFixed(n > 1073741824 * 10 ? 0 : 1) + ' GB';
+const storePref = () => { try { return localStorage.getItem(STORE_KEY); } catch { return null; } };
+const storeOn = () => OPFS_OK && storePref() === 'on';
+function setStorePref(on) {
+  try { localStorage.setItem(STORE_KEY, on ? 'on' : 'off'); } catch {}
+  if (on && navigator.storage.persist) navigator.storage.persist().catch(() => false);
+  updateStoreUi();
 }
-async function gameDir(create) {
-  const root = await navigator.storage.getDirectory();
-  return root.getDirectoryHandle('tf2-content', { create });
-}
-$('rememberYes').onclick = () => { $('rememberAsk').style.display = 'none'; $('rememberBtn').click(); };
-$('rememberNo').onclick = () => { $('rememberAsk').style.display = 'none'; };
-$('rememberBtn').onclick = async () => {
-  const list = gameList();
-  const total = list.reduce((a, f) => a + f.file.size, 0);
-  const el = $('gameStatus');
+// content/index.json: path -> { f: file name in content/, s: size, t: last used }
+const CONTENT = { index: {}, next: 0, fs: null, queue: Promise.resolve(), last: null, mapBlob: null };
+async function contentDir() { const root = await navigator.storage.getDirectory(); return root.getDirectoryHandle('content', { create: true }); }
+async function saveContentIndex() {
   try {
-    const est = navigator.storage.estimate ? await navigator.storage.estimate() : null;
-    if (est && est.quota && est.quota - (est.usage || 0) < total * 1.02) {
-      el.className = ''; el.textContent = `저장 공간이 부족합니다 (필요 ${gb(total)}, 남은 공간 ${gb(est.quota - (est.usage || 0))}).`; return;
-    }
-    if (navigator.storage.persist) await navigator.storage.persist().catch(() => false);
-    $('rememberBtn').disabled = true;
-    const root = await navigator.storage.getDirectory();
-    await root.removeEntry('tf2-content', { recursive: true }).catch(() => {});
-    const dir = await gameDir(true);
-    const manifest = { v: 1, savedAt: Date.now(), files: [] };
-    let done = 0;
-    for (const [i, f] of list.entries()) {
-      const store = f.path ? `l${i}` : f.name;
-      const h = await dir.getFileHandle(store, { create: true });
-      const w = await h.createWritable();
-      await f.file.stream().pipeTo(w);
-      done += f.file.size;
-      manifest.files.push({ store, name: f.name, path: f.path || null, prio: f.prio || null });
-      el.className = ''; el.textContent = `브라우저에 저장하는 중… ${Math.floor(done / total * 100)}% (${gb(done)} / ${gb(total)})`;
-    }
-    // footstep sounds: only the few files used, taken out of the (large) sound VPKs
-    for (const [i, f] of (await footstepEntries()).entries()) {
-      const store = `s${i}`;
-      const w = await (await dir.getFileHandle(store, { create: true })).createWritable();
-      await w.write(f.file); await w.close();
-      manifest.files.push({ store, name: f.name, path: f.path, prio: f.prio });
-    }
-    const mh = await dir.getFileHandle('manifest.json', { create: true });
-    const mw = await mh.createWritable(); await mw.write(JSON.stringify(manifest)); await mw.close();
-    await loadStoredGame();
-  } catch (err) {
-    const root = await navigator.storage.getDirectory().catch(() => null);
-    if (root) await root.removeEntry('tf2-content', { recursive: true }).catch(() => {});
-    el.className = ''; el.textContent = '저장하지 못했습니다: ' + err.message;
-  } finally { $('rememberBtn').disabled = false; }
-};
-$('forgetBtn').onclick = async () => {
+    const w = await (await (await contentDir()).getFileHandle('index.json', { create: true })).createWritable();
+    await w.write(JSON.stringify({ next: CONTENT.next, files: CONTENT.index })); await w.close();
+  } catch (err) { console.warn('content index', err); }
+}
+const storedBytes = () => Object.values(CONTENT.index).reduce((a, c) => a + c.s, 0) +
+  Object.values(MAPS.index.cache).reduce((a, c) => a + c.s, 0);
+// a map was opened: remember it and the content it read (in the background, one map at a time)
+function keepMapContent(name, used, blob = CONTENT.mapBlob) {
+  CONTENT.last = { name, used, blob };
+  CONTENT.queue = CONTENT.queue.then(() => storeContent(name, used, blob)).catch((err) => console.warn('store', err));
+}
+async function storeContent(name, used, blob) {
+  if (!storeOn()) return;
+  const now = Date.now(); // everything this map uses gets t >= now and survives the trim below
+  if (blob) await cacheMap(name, blob);
+  const mc = MAPS.index.cache[mapKey(name)];
+  if (mc) mc.t = now;
+  const dir = await contentDir();
+  const want = [...new Set(used.concat(STEP_FILES.flat()))];
+  let added = 0;
+  for (const p of want) {
+    const have = CONTENT.index[p];
+    if (have) { have.t = now; continue; }
+    if (GAME.stored) continue; // without the folder there is nothing new to copy
+    if (!CONTENT.fs) CONTENT.fs = await openVpks(gameList().concat(GAME.sound)).catch(() => null);
+    const e = CONTENT.fs && CONTENT.fs.get(p);
+    if (!e) continue;
+    const f = 'c' + (CONTENT.next++).toString(36);
+    const w = await (await dir.getFileHandle(f, { create: true })).createWritable();
+    try { await w.write(await e.read()); await w.close(); }
+    catch (err) { await w.abort().catch(() => {}); await dir.removeEntry(f).catch(() => {}); throw err; }
+    CONTENT.index[p] = { f, s: e.size, t: now };
+    if (++added % 200 === 0) await saveContentIndex(); // a closed tab loses at most a few files' bookkeeping
+  }
+  await trimStore(now);
+  await saveContentIndex();
+  updateStoreUi();
+}
+// over STORE_MAX: drop maps and content files used longest ago (never what the current map just used)
+async function trimStore(keepSince) {
+  const items = [
+    ...Object.entries(CONTENT.index).map(([k, c]) => ({ k, c, map: false })),
+    ...Object.entries(MAPS.index.cache).map(([k, c]) => ({ k, c, map: true })),
+  ].sort((a, b) => a.c.t - b.c.t);
+  let total = items.reduce((a, it) => a + it.c.s, 0);
+  if (total <= STORE_MAX) return;
+  const cdir = await contentDir(), mdir = await mapsDir();
+  for (const it of items) {
+    if (total <= STORE_MAX) break;
+    if (it.c.t >= keepSince) continue;
+    if (it.map) { await mdir.removeEntry('m_' + it.k).catch(() => {}); delete MAPS.index.cache[it.k]; }
+    else { await cdir.removeEntry(it.c.f).catch(() => {}); delete CONTENT.index[it.k]; }
+    total -= it.c.s;
+  }
+  await saveMapsIndex(); renderMapList();
+}
+// everything kept goes, whatever state it is in (folders removed whole, not file by file)
+async function clearStore() {
+  await CONTENT.queue;
   const root = await navigator.storage.getDirectory();
-  await root.removeEntry('tf2-content', { recursive: true }).catch(() => {});
-  GAME.files = []; GAME.extra = []; GAME.stored = false;
-  $('gameBtn').textContent = 'TF2 폴더 연결';
-  $('gameStatus').className = ''; $('gameStatus').textContent = '저장된 TF2 콘텐츠를 지웠습니다.';
-  updateRememberUi();
+  for (const d of ['content', 'maps-cache', 'tf2-content']) await root.removeEntry(d, { recursive: true }).catch(() => {});
+  CONTENT.index = {}; CONTENT.next = 0;
+  MAPS.index.cache = {};
+  await saveMapsIndex(); // the names list and recent maps are tiny and stay
+  if (GAME.stored) { GAME.files = []; GAME.extra = []; GAME.stored = false; $('gameBtn').textContent = 'TF2 폴더 연결'; }
+  renderMapList(); updateStoreUi();
+}
+function updateStoreUi() {
+  $('storeOn').checked = storeOn();
+  $('storeUse').textContent = `사용 중: ${gb(storedBytes())} / ${gb(STORE_MAX)}`;
+}
+$('storeOn').onchange = (e) => {
+  setStorePref(e.target.checked);
+  if (e.target.checked && CONTENT.last) keepMapContent(CONTENT.last.name, CONTENT.last.used, CONTENT.last.blob);
 };
+$('storeClear').onclick = async () => {
+  $('storeClear').disabled = true;
+  try { await clearStore(); $('storeUse').textContent += ' · 지웠습니다'; }
+  finally { $('storeClear').disabled = false; }
+};
+$('rememberYes').onclick = () => {
+  $('rememberAsk').style.display = 'none';
+  setStorePref(true);
+  if (CONTENT.last) keepMapContent(CONTENT.last.name, CONTENT.last.used, CONTENT.last.blob);
+};
+$('rememberNo').onclick = () => { $('rememberAsk').style.display = 'none'; };
+// next visit without the folder: the kept content files stand in for it, as loose files
 async function loadStoredGame() {
   if (!OPFS_OK) return;
+  const root = await navigator.storage.getDirectory();
+  // v1.6.5 and before copied whole VPKs (15 GB) into tf2-content/: gone for good, even a copy cut off halfway
+  let old = null;
+  try { old = await root.getDirectoryHandle('tf2-content'); } catch {}
+  if (old) {
+    await root.removeEntry('tf2-content', { recursive: true }).catch(() => {});
+    if (!gameList().length) { $('gameStatus').className = ''; $('gameStatus').textContent = '예전 방식으로 브라우저에 복사해 둔 TF2 VPK를 지웠습니다. 이제는 연 맵과 그 맵에 쓰인 파일만 저장합니다(최대 4GB, 설정 → 저장).'; }
+  }
   try {
-    const dir = await gameDir(false);
-    const manifest = JSON.parse(await (await (await dir.getFileHandle('manifest.json')).getFile()).text());
-    const entries = [];
-    for (const m of manifest.files) {
-      const file = await (await dir.getFileHandle(m.store)).getFile();
-      entries.push(m.path ? { name: m.name, file, path: m.path, prio: m.prio } : { name: m.name, file });
-    }
-    GAME.extra = [];
-    const keepSound = GAME.sound;
-    setGame(entries, '저장된 콘텐츠');
-    if (!GAME.sound.length) GAME.sound = keepSound;
-    GAME.stored = true;
-    updateRememberUi();
-  } catch (err) { /* nothing stored */ }
+    const dir = await contentDir();
+    const ix = JSON.parse(await (await (await dir.getFileHandle('index.json')).getFile()).text());
+    CONTENT.index = ix.files || {}; CONTENT.next = ix.next || 0;
+  } catch { /* nothing kept yet */ }
+  updateStoreUi();
+  const paths = Object.keys(CONTENT.index);
+  if (!paths.length || gameList().length) return; // a folder linked meanwhile wins
+  const dir = await contentDir();
+  const entries = (await Promise.all(paths.map(async (p) => {
+    try { return { name: p.split('/').pop(), file: await (await dir.getFileHandle(CONTENT.index[p].f)).getFile(), path: p, prio: 'tf' }; }
+    catch { delete CONTENT.index[p]; return null; }
+  }))).filter(Boolean);
+  if (gameList().length) return;
+  setGame(entries, '저장된 콘텐츠');
+  GAME.stored = true;
+  $('gameStatus').textContent = `저장된 콘텐츠 ${entries.length}개 (${gb(storedBytes())}) 사용 중 · 처음 여는 맵은 TF2 폴더를 연결해야 텍스처가 나옵니다`;
 }
-loadStoredGame();
 // Browsers cannot open a picker at an arbitrary path (and Chrome's folder-access API refuses
 // Program Files, where Steam installs by default), so we use the plain folder picker and put the
 // usual install path on the clipboard for the dialog's address bar.
@@ -639,8 +690,8 @@ $('vpkDir').onchange = () => {
   setGame(gameEntries(files), top);
   setFolderMaps(files);
   $('vpkDir').value = '';
-  // ask right away whether to keep the content for the next visit
-  $('rememberAsk').style.display = OPFS_OK && !GAME.stored && gameList().length ? '' : 'none';
+  // ask right away whether to keep what opened maps use, for the next visit (until the user decides for good)
+  $('rememberAsk').style.display = OPFS_OK && storePref() === null && gameList().length ? '' : 'none';
 };
 $('vpkFiles').onchange = () => { GAME.extra = []; setGame(gameEntries([...$('vpkFiles').files]), ''); $('vpkFiles').value = ''; };
 // extra loose content (a server's content pack, a custom folder elsewhere): searched first, like tf/custom
@@ -1199,9 +1250,9 @@ function updateAreas() {
 
 // ---------------------------------------------------------------- map list and recent maps
 // The linked TF2 folder hands us every file in it, maps included: list tf/maps and tf/download/maps on the title
-// screen. Maps that were opened are copied into the browser (up to MAP_CACHE_MAX, least recently opened go first),
+// screen. With storing on, maps that were opened are copied into the browser (sharing STORE_MAX with their content),
 // and the list of names is kept, so after a reload they open without linking the folder again.
-const MAP_CACHE_MAX = 2 * 1073741824, RECENT_MAX = 5;
+const RECENT_MAX = 5;
 const MAPS = { folder: new Map(), index: { list: [], cache: {}, recent: [] } };
 const mapKey = (name) => name.toLowerCase().split(/[\\/]/).pop();
 async function mapsDir() { const root = await navigator.storage.getDirectory(); return root.getDirectoryHandle('maps-cache', { create: true }); }
@@ -1241,20 +1292,13 @@ function touchRecent(name) {
 }
 async function cacheMap(name, blob) {
   const n = mapKey(name);
-  if (!OPFS_OK || blob.size > MAP_CACHE_MAX || MAPS.index.cache[n]) return;
+  if (!storeOn() || blob.size > STORE_MAX / 4 || MAPS.index.cache[n]) return;
   try {
     const dir = await mapsDir();
     const w = await (await dir.getFileHandle('m_' + n, { create: true })).createWritable();
     await blob.stream().pipeTo(w);
     MAPS.index.cache[n] = { s: blob.size, t: Date.now() };
-    // over the limit: drop the maps opened longest ago
-    let total = Object.values(MAPS.index.cache).reduce((a, c) => a + c.s, 0);
-    for (const [k, c] of Object.entries(MAPS.index.cache).sort((a, b) => a[1].t - b[1].t)) {
-      if (total <= MAP_CACHE_MAX || k === n) continue;
-      await dir.removeEntry('m_' + k).catch(() => {});
-      delete MAPS.index.cache[k]; total -= c.s;
-    }
-    await saveMapsIndex(); renderMapList();
+    await saveMapsIndex(); renderMapList(); updateStoreUi();
   } catch (err) { console.warn('map cache', err); }
 }
 async function openMapByName(n) {
@@ -1284,7 +1328,7 @@ function renderMapList() {
 }
 $('mapSearch').oninput = renderMapList;
 $('maps').addEventListener('click', (e) => { const b = e.target.closest('[data-map]'); if (b) openMapByName(b.dataset.map); });
-loadMapsIndex();
+loadMapsIndex().then(loadStoredGame);
 
 // ---------------------------------------------------------------- footsteps (TF2 soundscript Dirt.StepLeft / StepRight)
 // read from the linked TF2 content (sound VPKs or loose files); without it the viewer stays silent
@@ -1410,6 +1454,9 @@ function openSettings() {
   $('rawNote').style.display = FINE_POINTER && rawMouse === false ? '' : 'none';
   $('tabMouse').style.display = FINE_POINTER ? '' : 'none';
   if (!FINE_POINTER && setTab === 'mouse') setTab = 'video';
+  $('tabStore').style.display = OPFS_OK ? '' : 'none';
+  if (!OPFS_OK && setTab === 'store') setTab = 'video';
+  if (OPFS_OK) updateStoreUi();
   showTab(setTab);
   $('settings').style.display = 'flex';
   $('settingsBtn').classList.add('on');
