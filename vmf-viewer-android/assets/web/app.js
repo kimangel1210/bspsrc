@@ -1198,7 +1198,12 @@ const settingShows = [
 $('setSpeedo').onchange = (e) => setSpeedo(e.target.checked);
 $('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); saveSettings(); for (const f of settingShows) f(); setFov(); setSpeedo(SET.speedo); };
 $('setClose').onclick = () => closeSettings(true);
-$('settingsBtn').onclick = () => openSettings();
+$('settingsBtn').onclick = () => (S.settingsOpen ? closeSettings() : openSettings());
+// the top bar stays usable above the settings window: pressing another button there closes it
+document.querySelector('#hud .top').addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('button');
+  if (b && b.id !== 'settingsBtn' && S.settingsOpen) closeSettings();
+}, true);
 function openSettings() {
   if (S.settingsOpen) return;
   if (document.pointerLockElement) document.exitPointerLock();
@@ -1220,6 +1225,16 @@ function closeSettings(relock = false) {
   if (relock && FINE_POINTER) lockMouse();
 }
 
+// like TF2's cl_showpos: the eye (camera) position, view angles (pitch + is down) and speed
+const showPosV = new THREE.Vector3();
+function showPos() {
+  const c = camera.position, f = showPosV.set(0, 0, -1).applyQuaternion(camera.quaternion);
+  const yaw = Math.hypot(f.x, f.y) > 1e-4 ? Math.atan2(f.y, f.x) / DEG : ((S.yaw + 180) % 360 + 360) % 360 - 180;
+  const pitch = -Math.asin(Math.max(-1, Math.min(1, f.z))) / DEG;
+  const n = (x) => (Math.abs(x) < 0.005 ? 0 : x).toFixed(2);
+  $('info').textContent = `${fps} fps\npos:  ${n(c.x)} ${n(c.y)} ${n(c.z)}\nang:  ${n(pitch)} ${n(yaw)} 0.00\nvel:  ${n(S.mode === 'walk' ? S.vel.length() : 0)}`;
+}
+
 // ---------------------------------------------------------------- loop
 let last = performance.now(), fpsT = 0, frames = 0, fps = 0;
 function frame(now) {
@@ -1233,8 +1248,8 @@ function frame(now) {
   updateAreas();
   renderer.render(scene, camera);
   frames++; fpsT += dt;
-  if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0;
-    $('info').textContent = `${fps} fps · ${S.pos.x.toFixed(0)} ${S.pos.y.toFixed(0)} ${S.pos.z.toFixed(0)}`; }
+  if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; }
+  showPos();
 }
 requestAnimationFrame(frame);
 

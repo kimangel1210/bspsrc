@@ -29,6 +29,11 @@ const srv = http.createServer((q, r) => {
   res.fov75 = await pg.evaluate(() => +window.__viewer.camera.fov.toFixed(2));
   res.fov75expected = +(2 * Math.atan(Math.tan(37.5 * Math.PI / 180) * 0.75) * 180 / Math.PI).toFixed(2);
   await pg.fill('#set_sensN', '3'); await pg.dispatchEvent('#set_sensN', 'change');
+  // the top bar stays clickable above the settings window, and a button there closes it
+  await pg.click('#collBtn');
+  res.topButtonCloses = await pg.evaluate(() => getComputedStyle(document.getElementById('settings')).display === 'none');
+  await pg.click('#collBtn');
+  await pg.keyboard.press('Escape');
   await pg.keyboard.press('Escape');
   res.escCloses = await pg.evaluate(() => getComputedStyle(document.getElementById('settings')).display === 'none');
   // reload: settings persist
@@ -39,6 +44,9 @@ const srv = http.createServer((q, r) => {
   await pg.waitForTimeout(200);
   res.speedo = await pg.evaluate(() => document.getElementById('speedo').textContent);
   res.speedoVisible = await pg.evaluate(() => getComputedStyle(document.getElementById('speedo')).display !== 'none');
+  // cl_showpos style readout: pos is the eye, 68 above the feet for the soldier
+  res.showpos = await pg.evaluate(() => document.getElementById('info').textContent);
+  res.eyeMinusFeet = await pg.evaluate(() => +(window.__viewer.camera.position.z - window.__viewer.S.pos.z).toFixed(2));
   await pg.evaluate(() => { window.__viewer.S.picking = false; });
   await pg.screenshot({ path: path.join(OUT, 'speedo.png') });
   await pg.keyboard.press('KeyP');
