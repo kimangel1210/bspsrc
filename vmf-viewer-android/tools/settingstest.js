@@ -24,18 +24,27 @@ const srv = http.createServer((q, r) => {
   await pg.keyboard.press('Escape');
   res.escOpens = await pg.evaluate(() => getComputedStyle(document.getElementById('settings')).display === 'flex');
   await pg.screenshot({ path: path.join(OUT, 'settings.png') });
-  // FOV slider: 75 -> camera vertical fov matches 2*atan(tan(75/2)*3/4)
+  // FOV on the 화면 tab: 75 -> camera vertical fov matches 2*atan(tan(75/2)*3/4)
+  await pg.click('#settings [data-tab="video"]');
   await pg.fill('#set_fovN', '75'); await pg.dispatchEvent('#set_fovN', 'change');
   res.fov75 = await pg.evaluate(() => +window.__viewer.camera.fov.toFixed(2));
   res.fov75expected = +(2 * Math.atan(Math.tan(37.5 * Math.PI / 180) * 0.75) * 180 / Math.PI).toFixed(2);
+  await pg.screenshot({ path: path.join(OUT, 'settings_video.png') });
+  await pg.click('#settings [data-tab="mouse"]');
   await pg.fill('#set_sensN', '3'); await pg.dispatchEvent('#set_sensN', 'change');
+  await pg.click('#setApply');                     // 적용: saved, window stays
+  res.applyKeepsOpen = await pg.evaluate(() => getComputedStyle(document.getElementById('settings')).display === 'flex');
+  // unsaved change then Esc (= 취소): put back
+  await pg.click('#settings [data-tab="video"]');
+  await pg.fill('#set_fovN', '60'); await pg.dispatchEvent('#set_fovN', 'change');
+  await pg.keyboard.press('Escape');
+  res.escCloses = await pg.evaluate(() => getComputedStyle(document.getElementById('settings')).display === 'none');
+  res.cancelRestoresFov = await pg.evaluate(() => +window.__viewer.camera.fov.toFixed(2)) === res.fov75;
   // the top bar stays clickable above the settings window, and a button there closes it
+  await pg.keyboard.press('Escape');
   await pg.click('#collBtn');
   res.topButtonCloses = await pg.evaluate(() => getComputedStyle(document.getElementById('settings')).display === 'none');
   await pg.click('#collBtn');
-  await pg.keyboard.press('Escape');
-  await pg.keyboard.press('Escape');
-  res.escCloses = await pg.evaluate(() => getComputedStyle(document.getElementById('settings')).display === 'none');
   // reload: settings persist
   res.saved = await pg.evaluate(() => JSON.parse(localStorage.getItem('vmfviewer.settings')));
   // speedometer: P toggles, shows horizontal speed while walking
