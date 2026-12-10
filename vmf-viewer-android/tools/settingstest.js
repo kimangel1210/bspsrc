@@ -1,0 +1,49 @@
+// settings window (Esc), sensitivity math, FOV slider and speedometer, on the bundled sample map
+// usage: node settingstest.js <assets/web> <screenshot dir>
+const { chromium } = require('playwright');
+const http = require('http'), fs = require('fs'), path = require('path');
+const root = path.resolve(process.argv[2]), OUT = path.resolve(process.argv[3] || '.');
+const srv = http.createServer((q, r) => {
+  const f = path.join(root, decodeURIComponent(q.url.split('?')[0]));
+  if (!f.startsWith(root) || !fs.existsSync(f)) { r.statusCode = 404; return r.end(); }
+  r.setHeader('content-type', { '.html': 'text/html', '.js': 'text/javascript' }[path.extname(f)] || 'application/octet-stream');
+  fs.createReadStream(f).pipe(r);
+}).listen(0, async () => {
+  const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const pg = await b.newPage({ viewport: { width: 1280, height: 720 } });
+  const errors = [];
+  pg.on('pageerror', (e) => errors.push(e.message));
+  await pg.goto(`http://127.0.0.1:${srv.address().port}/index.html`);
+  await pg.setInputFiles('#file', path.join(root, 'sample.vmfz'));
+  await pg.waitForFunction('window.__viewer && window.__viewer.S.map && window.__viewer.S.ents', null, { timeout: 300000 });
+  await pg.waitForTimeout(500);
+  if (await pg.evaluate(() => window.__viewer.S.picking)) await pg.click('#picker [data-cls="soldier"]');
+  await pg.waitForTimeout(500);
+  const res = {};
+  // Esc opens the settings window, Esc closes it
+  await pg.keyboard.press('Escape');
+  res.escOpens = await pg.evaluate(() => getComputedStyle(document.getElementById('settings')).display === 'flex');
+  await pg.screenshot({ path: path.join(OUT, 'settings.png') });
+  // FOV slider: 75 -> camera vertical fov matches 2*atan(tan(75/2)*3/4)
+  await pg.fill('#set_fovN', '75'); await pg.dispatchEvent('#set_fovN', 'change');
+  res.fov75 = await pg.evaluate(() => +window.__viewer.camera.fov.toFixed(2));
+  res.fov75expected = +(2 * Math.atan(Math.tan(37.5 * Math.PI / 180) * 0.75) * 180 / Math.PI).toFixed(2);
+  await pg.fill('#set_sensN', '3'); await pg.dispatchEvent('#set_sensN', 'change');
+  await pg.keyboard.press('Escape');
+  res.escCloses = await pg.evaluate(() => getComputedStyle(document.getElementById('settings')).display === 'none');
+  // reload: settings persist
+  res.saved = await pg.evaluate(() => JSON.parse(localStorage.getItem('vmfviewer.settings')));
+  // speedometer: P toggles, shows horizontal speed while walking
+  await pg.keyboard.press('KeyP');
+  await pg.evaluate(() => { const S = window.__viewer.S; S.mode = 'walk'; S.vel.set(180, 240, 50); S.picking = true; });
+  await pg.waitForTimeout(200);
+  res.speedo = await pg.evaluate(() => document.getElementById('speedo').textContent);
+  res.speedoVisible = await pg.evaluate(() => getComputedStyle(document.getElementById('speedo')).display !== 'none');
+  await pg.evaluate(() => { window.__viewer.S.picking = false; });
+  await pg.screenshot({ path: path.join(OUT, 'speedo.png') });
+  await pg.keyboard.press('KeyP');
+  res.speedoOff = await pg.evaluate(() => getComputedStyle(document.getElementById('speedo')).display === 'none');
+  res.errors = errors;
+  console.log(JSON.stringify(res, null, 1));
+  await b.close(); srv.close();
+});

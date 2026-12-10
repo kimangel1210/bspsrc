@@ -18,7 +18,8 @@ export const CLASSES = [
 ];
 
 const GRAVITY = 800, FRICTION = 4, STOP_SPEED = 100, ACCEL = 10, AIR_ACCEL = 10, MAX_VELOCITY = 3500;
-const STEP = 18, JUMP_SPEED = 289, AIR_SPEED_CAP = 30, WALKABLE = 0.7, NON_JUMP_VELOCITY = 140;
+const STEP = 18, JUMP_SPEED = 289, AIR_SPEED_CAP = 30, WALKABLE = 0.7, NON_JUMP_VELOCITY = 250; // TF2 uses 250 (HL2 140)
+const BACK_SPEED = 0.9, BACK_SPEED_MIN = 100;           // tf_clamp_back_speed(_min): backpedalling is slower
 const DUCK_LIFT = HULL.stand[2] * 2 - HULL.duck[2] * 2; // 20: ducking in the air pulls the feet up
 const BUNNY_CAP = 1.2;                                   // jumping never leaves you above 1.2 x max speed
 const INPUT_SPEED = 450;                                 // cl_forwardspeed / cl_sidespeed
@@ -177,6 +178,10 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     const ns = Math.max(0, speed - control * FRICTION * dt);
     for (let k = 0; k < 3; k++) v[k] *= ns / speed;
   }
+  function capSpeed() {
+    const sp = Math.hypot(v[0], v[1]);
+    if (sp > maxSpeed) { v[0] *= maxSpeed / sp; v[1] *= maxSpeed / sp; }
+  }
   function clampVelocity() { for (let k = 0; k < 3; k++) v[k] = Math.max(-MAX_VELOCITY, Math.min(MAX_VELOCITY, v[k])); }
   function clipVelocity(inv, n) {
     const back = inv[0] * n[0] + inv[1] * n[1] + inv[2] * n[2];
@@ -249,8 +254,25 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   function walkMove() {
     const { dir, speed } = wish(false);
     v[2] = 0;
-    accelerate(dir, speed, ACCEL);
+    // TF2: a wish speed too low to beat friction gets just enough acceleration to creep forward
+    let accel = ACCEL;
+    if (speed > 0 && speed < 100 * FRICTION / ACCEL) {
+      const control = Math.max(STOP_SPEED, Math.hypot(v[0], v[1]));
+      accel = control * FRICTION / speed + 1;
+    }
+    accelerate(dir, speed, accel);
     v[2] = 0;
+    capSpeed();
+    // TF2: moving backwards is limited to 90% of max speed (not below 100, so slow classes keep theirs)
+    if (Math.hypot(v[0], v[1]) > BACK_SPEED_MIN) {
+      const back = v[0] * fwd[0] + v[1] * fwd[1];
+      if (back < 0) {
+        const side = v[0] * right[0] + v[1] * right[1];
+        const b = Math.max(back, -maxSpeed * BACK_SPEED);
+        v[0] = fwd[0] * b + right[0] * side; v[1] = fwd[1] * b + right[1] * side;
+        capSpeed();
+      }
+    }
     v[0] += bv[0]; v[1] += bv[1];
     if (Math.hypot(v[0], v[1]) < 1) { v[0] -= bv[0]; v[1] -= bv[1]; if (Math.hypot(v[0], v[1]) < 1) v = [0, 0, 0]; return; }
     const dest = [o[0] + v[0] * dt, o[1] + v[1] * dt, o[2]];

@@ -101,4 +101,28 @@ for (const hgt of [16, 24]) {
   const r2 = sim(env, P, pos, vel, () => ({ fwd: 0, side: 0, jump: true, duck: false, yaw: 0, pitch: 0 }), 2);
   res.water = { sink2s: +(r[r.length - 1].z).toFixed(1), level: P.water, upAfterJump2s: +(r2[r2.length - 1].z - r[r.length - 1].z).toFixed(1) };
 }
+// 10. backpedalling is capped at 90% of max speed (soldier 216); heavy-slow classes under 100 are untouched
+{
+  const env = envOf([floor]); const P = newPlayer(); P.cls = cls('soldier'); P.onGround = true;
+  const pos = V(), vel = V();
+  const r = sim(env, P, pos, vel, () => ({ fwd: -1, side: 0, jump: false, duck: false, yaw: 0, pitch: 0 }), 2);
+  const r2 = sim(env, P, pos, vel, () => ({ fwd: -1, side: 1, jump: false, duck: false, yaw: 0, pitch: 0 }), 2);
+  const l = r2[r2.length - 1];
+  res.backSpeed = { straight: +(-r[r.length - 1].vx).toFixed(1), diagonal: +Math.hypot(l.vx, l.vy).toFixed(1) };
+}
+// 11. a tiny wish speed (stick barely pushed) still creeps forward instead of being eaten by friction
+{
+  const env = envOf([floor]); const P = newPlayer(); P.cls = cls('soldier'); P.onGround = true;
+  const pos = V(), vel = V();
+  const r = sim(env, P, pos, vel, () => ({ fwd: 20 / 450, side: 0, jump: false, duck: false, yaw: 0, pitch: 0 }), 2);
+  res.slowWish20 = { speed: +r[r.length - 1].vx.toFixed(1), moved: +r[r.length - 1].x.toFixed(1) };
+}
+// 12. landing faster than max speed (after an air strafe) drops to max speed at once, like TF2's WalkMove clamp
+{
+  const env = envOf([floor]); const P = newPlayer(); P.cls = cls('soldier');
+  const pos = V(0, 0, 10), vel = V(300, 0, 0);
+  const r = sim(env, P, pos, vel, () => ({ fwd: 1, side: 0, jump: false, duck: false, yaw: 0, pitch: 0 }), 0.5);
+  const land = r.findIndex((s) => s.g);
+  res.landFast = { landTick: land, speedAfter: +r[Math.min(r.length - 1, land + 1)].vx.toFixed(1) };
+}
 console.log(JSON.stringify(res, null, 1));
