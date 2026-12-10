@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CollisionWorld } from './vmf.js';
 import { EntitySystem } from './entities.js';
-import { loosePath } from './vpk.js';
+import { loosePath, openVpks } from './vpk.js';
 import { pointArea } from './bsp.js';
 import { TICK, CLASSES, newPlayer, playerTick, clipBoxToBrush } from './movement.js';
 
@@ -22,7 +22,15 @@ fetch('./sample.vmfz', { method: 'HEAD' }).then((r) => { if (!r.ok) $('demoBtn')
 const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- renderer
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+// low-latency canvas where the browser offers it: frames go to the screen without waiting for the page compositor
+function makeRenderer() {
+  const canvas = document.createElement('canvas');
+  const attrs = { antialias: true, powerPreference: 'high-performance', desynchronized: true, alpha: false };
+  const gl = canvas.getContext('webgl2', attrs);
+  if (gl) { try { return new THREE.WebGLRenderer({ canvas, context: gl, antialias: true }); } catch {} }
+  return new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+}
+const renderer = makeRenderer();
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace; // colors are already display-referred
@@ -35,7 +43,7 @@ camera.up.set(0, 0, 1);
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false };
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 1 };
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -468,8 +476,10 @@ $('file').onchange = async () => {
 };
 // ---------------------------------------------------------------- game content (VPK) the user links
 // Nothing is uploaded: the browser hands us only the files/folder the user picks, and we read them locally.
-const GAME = { files: [], extra: [], stored: false };
-const VPK_RE = /^(?:tf2|hl2)_(?:textures|misc)_(?:dir|\d{3})\.vpk$/i;
+// sound VPKs are kept apart (GAME.sound): the map loader does not need them, and they are not copied when remembering
+const GAME = { files: [], extra: [], sound: [], stored: false };
+const VPK_RE = /^(?:tf2|hl2)_(?:textures|misc|sound_misc)_(?:dir|\d{3})\.vpk$/i;
+const SOUND_VPK = /_sound_misc_/i;
 // picked files → VPKs plus loose models/materials (tf/custom, tf/download, loose tf, or an added content folder)
 function gameEntries(files, forcePrio) {
   const out = [];
@@ -481,7 +491,10 @@ function gameEntries(files, forcePrio) {
   return out;
 }
 function setGame(entries, label, extra) {
-  if (extra) GAME.extra = GAME.extra.concat(entries); else { GAME.files = entries; GAME.stored = false; }
+  const snd = entries.filter((f) => !f.path && SOUND_VPK.test(f.name));
+  entries = entries.filter((f) => !snd.includes(f));
+  if (extra) GAME.extra = GAME.extra.concat(entries); else { GAME.files = entries; GAME.sound = snd; GAME.stored = false; }
+  resetSteps();
   const all = GAME.files.concat(GAME.extra);
   const vpks = all.filter((f) => !f.path), loose = all.length - vpks.length;
   const has = (re) => vpks.some((f) => re.test(f.name));
@@ -543,6 +556,13 @@ $('rememberBtn').onclick = async () => {
       manifest.files.push({ store, name: f.name, path: f.path || null, prio: f.prio || null });
       el.className = ''; el.textContent = `브라우저에 저장하는 중… ${Math.floor(done / total * 100)}% (${gb(done)} / ${gb(total)})`;
     }
+    // footstep sounds: only the few files used, taken out of the (large) sound VPKs
+    for (const [i, f] of (await footstepEntries()).entries()) {
+      const store = `s${i}`;
+      const w = await (await dir.getFileHandle(store, { create: true })).createWritable();
+      await w.write(f.file); await w.close();
+      manifest.files.push({ store, name: f.name, path: f.path, prio: f.prio });
+    }
     const mh = await dir.getFileHandle('manifest.json', { create: true });
     const mw = await mh.createWritable(); await mw.write(JSON.stringify(manifest)); await mw.close();
     await loadStoredGame();
@@ -571,7 +591,9 @@ async function loadStoredGame() {
       entries.push(m.path ? { name: m.name, file, path: m.path, prio: m.prio } : { name: m.name, file });
     }
     GAME.extra = [];
+    const keepSound = GAME.sound;
     setGame(entries, '저장된 콘텐츠');
+    if (!GAME.sound.length) GAME.sound = keepSound;
     GAME.stored = true;
     updateRememberUi();
   } catch (err) { /* nothing stored */ }
@@ -749,7 +771,7 @@ function goSpawn(i) {
   const sp = list[S.spawnIdx];
   S.pos.set(sp.origin[0], sp.origin[1], sp.origin[2] + 1); S.viewOff = 0;
   S.vel.set(0, 0, 0);
-  S.yaw = sp.yaw; S.pitch = 0; S.P.ducking = false; S.P.eye = S.P.cls.eye; S.prevPos.copy(S.pos); S.acc = 0;
+  S.yaw = sp.yaw; S.pitch = 0; S.P = { ...newPlayer(), cls: S.P.cls }; S.P.eye = S.P.cls.eye; S.prevPos.copy(S.pos); S.acc = 0;
   if (S.gyro) S.gyroOffset = null;
   return sp;
 }
@@ -903,7 +925,8 @@ function lockMouse() {
   if (req && req.then) req.then(() => { rawMouse = 'userAgentData' in navigator; }, () => { rawMouse = false; try { const r = lockTarget.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch {} });
   else rawMouse = false; // unadjustedMovement is not everywhere
 }
-document.addEventListener('mousemove', (e) => {
+// pointerrawupdate delivers mouse motion as soon as it arrives instead of once per frame (Chromium)
+document.addEventListener('onpointerrawupdate' in window ? 'pointerrawupdate' : 'mousemove', (e) => {
   if (!locked()) return;
   const sens = 0.022 * SET.sens; // Source: m_yaw = m_pitch = 0.022 degrees per count x sensitivity
   S.yaw -= e.movementX * sens;
@@ -1135,6 +1158,11 @@ function step(dt) {
   // fell out of the map
   if (S.pos.z < S.map.bounds.min[2] - 2000) { goSpawn(S.spawnIdx); toast('맵 밖으로 떨어져서 스폰으로 돌아왔어요'); }
 
+  // landing jolt: Source view punch (roll), positive rolls the right side down
+  if (S.P.punch) camera.rotateZ(-S.P.punch * DEG);
+  // footsteps and landing sounds
+  for (const ev of S.P.events) playStep(ev);
+  S.P.events.length = 0;
   const rp = S.prevPos.clone().lerp(S.pos, Math.min(1, S.acc / TICK));
   camera.position.set(rp.x, rp.y, rp.z + S.P.eye + S.viewOff);
 }
@@ -1158,6 +1186,63 @@ function updateAreas() {
     const layer = !reach || reach.has(o.userData.area) ? 0 : 1;
     o.traverse((c) => c.layers.set(layer));
   }
+}
+
+// ---------------------------------------------------------------- footsteps (TF2 soundscript Dirt.StepLeft / StepRight)
+// read from the linked TF2 content (sound VPKs or loose files); without it the viewer stays silent
+const STEP_FILES = [['dirt1.wav', 'dirt3.wav'], ['dirt2.wav', 'dirt4.wav']].map((l) => l.map((f) => 'sound/player/footsteps/' + f));
+var audioCtx = null, stepBufs = null, stepLoading = null; // var: setGame may run before this line
+function resetSteps() { stepBufs = null; stepLoading = null; }
+async function stepSource() {
+  const list = GAME.sound.concat(gameList().filter((f) => f.path && f.path.startsWith('sound/')));
+  return list.length ? openVpks(list) : null;
+}
+async function footstepEntries() {
+  const fs = await stepSource().catch(() => null), out = [];
+  if (!fs) return out;
+  for (const p of STEP_FILES.flat()) {
+    const e = fs.get(p);
+    if (e) out.push({ name: p.split('/').pop(), file: new Blob([await e.read()]), path: p, prio: 'tf' });
+  }
+  return out;
+}
+function loadSteps() {
+  if (stepLoading) return stepLoading;
+  stepLoading = (async () => {
+    const fs = await stepSource().catch(() => null);
+    if (!fs) return null;
+    const bufs = [];
+    for (const side of STEP_FILES) {
+      const got = [];
+      for (const p of side) {
+        const e = fs.get(p);
+        if (!e) continue;
+        try { got.push(await audioCtx.decodeAudioData((await e.read()).slice().buffer)); } catch (err) { console.warn('footstep', p, err); }
+      }
+      bufs.push(got);
+    }
+    stepBufs = bufs[0].length || bufs[1].length ? bufs : null;
+    return stepBufs;
+  })();
+  return stepLoading;
+}
+// browsers start audio only after a user gesture: the first key or click in the map unlocks it
+function unlockAudio() {
+  if (!audioCtx) { try { audioCtx = new AudioContext(); } catch { return; } }
+  if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+  loadSteps();
+}
+addEventListener('keydown', unlockAudio, true);
+addEventListener('pointerdown', unlockAudio, true);
+function playStep(ev) {
+  if (!audioCtx || !stepBufs || SET.volume <= 0) return;
+  const pool = stepBufs[ev.side] && stepBufs[ev.side].length ? stepBufs[ev.side] : stepBufs[ev.side ^ 1];
+  if (!pool || !pool.length) return;
+  const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
+  src.buffer = pool[Math.floor(Math.random() * pool.length)];
+  gain.gain.value = ev.vol * SET.volume;
+  src.connect(gain).connect(audioCtx.destination);
+  src.start();
 }
 
 // ---------------------------------------------------------------- speedometer and settings window
@@ -1196,6 +1281,7 @@ const settingShows = [
   settingRow('sens', 0.1, 10, 0.01),
   settingRow('touch', 0.2, 3, 0.05),
   settingRow('fov', 20, 90, 1, setFov),
+  settingRow('volume', 0, 1, 0.05),
 ];
 $('setSpeedo').onchange = (e) => setSpeedo(e.target.checked, false);
 $('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); applySettingEffects(); };

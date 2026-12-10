@@ -2,7 +2,7 @@
 // (e.g. tf2_textures_dir.vpk + tf2_textures_000.vpk ...). Only reads the parts it needs:
 // the *_dir.vpk tree is read whole, archive files are sliced per entry.
 
-export const VPK_NAME = /^((?:tf2|hl2)_(?:textures|misc))_(dir|\d{3})\.vpk$/i;
+export const VPK_NAME = /^((?:tf2|hl2)_(?:textures|misc|sound_misc))_(dir|\d{3})\.vpk$/i;
 
 /** Parse a *_dir.vpk tree. Returns Map(path -> {crc, archive, offset, length, preload}) */
 export function parseVpkDir(buf) {
@@ -37,10 +37,13 @@ export function parseVpkDir(buf) {
 
 /** Where a loose file lives, from its path inside the picked folder (null: not game content we read). */
 const LOOSE_EXT = /\.(mdl|vvd|vtx|phy|vmt|vtf)$/;
+const LOOSE_SOUND = /^sound\/player\/footsteps\/[^/]+\.wav$/; // the only sounds the viewer plays so far
 export function loosePath(relPath) {
   const parts = relPath.toLowerCase().replace(/\\/g, '/').split('/');
-  const i = parts.findIndex((p) => p === 'models' || p === 'materials');
-  if (i < 0 || !LOOSE_EXT.test(parts[parts.length - 1])) return null;
+  const i = parts.findIndex((p) => p === 'models' || p === 'materials' || p === 'sound');
+  if (i < 0) return null;
+  const rest = parts.slice(i).join('/');
+  if (parts[i] === 'sound' ? !LOOSE_SOUND.test(rest) : !LOOSE_EXT.test(parts[parts.length - 1])) return null;
   const pre = parts.slice(0, i);
   return { path: parts.slice(i).join('/'), prio: pre.includes('download') ? 'download' : pre.includes('custom') ? 'custom' : 'tf' };
 }
@@ -64,7 +67,7 @@ export async function openVpks(list) {
   const tfIndex = new Map(), hl2Index = new Map();
   const loaded = [];
   // within a group later sets win (textures over misc is irrelevant: paths differ)
-  for (const key of ['hl2_misc', 'hl2_textures', 'tf2_misc', 'tf2_textures']) {
+  for (const key of ['hl2_misc', 'hl2_textures', 'hl2_sound_misc', 'tf2_misc', 'tf2_textures', 'tf2_sound_misc']) {
     const s = sets.get(key);
     if (!s || !s.dir) continue;
     const dirBlob = s.dir;

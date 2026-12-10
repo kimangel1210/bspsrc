@@ -125,4 +125,61 @@ for (const hgt of [16, 24]) {
   const land = r.findIndex((s) => s.g);
   res.landFast = { landTick: land, speedAfter: +r[Math.min(r.length - 1, land + 1)].vx.toFixed(1) };
 }
+// 13. TF2 duck on the ground: the eye glides 0.2 s (smooth spline), the hull and the 1/3 speed only after that
+{
+  const env = envOf([floor]); const P = newPlayer(); P.cls = cls('soldier'); P.onGround = true;
+  const pos = V(), vel = V();
+  const r = []; let i = 0;
+  sim(env, P, pos, vel, () => { const s = { eye: +P.eye.toFixed(1), ducked: P.ducking }; r.push(s); i++; return { fwd: 0, side: 0, jump: false, duck: true, yaw: 0, pitch: 0 }; }, 0.4);
+  r.push({ eye: +P.eye.toFixed(1), ducked: P.ducking });
+  const firstDucked = r.findIndex((s) => s.ducked);
+  res.duckDown = { eyeAt50ms: r[4].eye, eyeAt100ms: r[7].eye, hullAfterTicks: firstDucked - 1, eyeEnd: r[r.length - 1].eye };
+  // standing up again also takes 0.2 s
+  const u = [];
+  sim(env, P, pos, vel, () => { u.push({ eye: +P.eye.toFixed(1), ducked: P.ducking }); return { fwd: 0, side: 0, jump: false, duck: false, yaw: 0, pitch: 0 }; }, 0.4);
+  u.push({ eye: +P.eye.toFixed(1), ducked: P.ducking });
+  res.duckUp = { eyeAt100ms: u[7].eye, standAfterTicks: u.findIndex((s) => !s.ducked) - 1, eyeEnd: u[u.length - 1].eye };
+}
+// 14. duck + jump pressed on the same tick is a crouch jump (the duck is still in its transition, so the jump goes)
+{
+  const env = envOf([floor]); const P = newPlayer(); P.cls = cls('soldier'); P.onGround = true;
+  const pos = V(), vel = V();
+  const r = sim(env, P, pos, vel, () => ({ fwd: 0, side: 0, jump: true, duck: true, yaw: 0, pitch: 0 }), 1.5);
+  res.duckJumpSameTick = +Math.max(...r.map((s) => s.z)).toFixed(2);
+}
+// 15. duck spam: after standing up there is a 0.3 s wait before the next duck on the ground
+{
+  const env = envOf([floor]); const P = newPlayer(); P.cls = cls('soldier'); P.onGround = true;
+  const pos = V(), vel = V();
+  const seq = (t) => (t < 0.3 ? true : t < 0.32 ? false : true);
+  let firstReduck = null;
+  sim(env, P, pos, vel, (i, t) => { if (t > 0.32 && firstReduck === null && P.inTrans && P.oldDuck) firstReduck = +t.toFixed(3); return { fwd: 0, side: 0, jump: false, duck: seq(t), yaw: 0, pitch: 0 }; }, 1);
+  res.reduckAt = firstReduck; // released at 0.30, so not before ~0.60
+}
+// 16. two air ducks per jump: the third press in the air does nothing
+{
+  const env = envOf([floor]); const P = newPlayer(); P.cls = cls('soldier'); P.onGround = true;
+  const pos = V(), vel = V();
+  const pat = (i) => i < 2 || (i >= 10 && i < 14) || (i >= 18 && i < 22) || (i >= 26 && i < 30);
+  const r = sim(env, P, pos, vel, (i) => ({ fwd: 0, side: 0, jump: i < 2, duck: i >= 10 && pat(i), yaw: 0, pitch: 0 }), 0.6);
+  let ducks = 0; let prev = false;
+  for (let i = 0; i < r.length; i++) { const d = r[i].z - (i ? r[i - 1].z : 0) > 10; if (d && !prev) ducks++; prev = d; }
+  res.airDucks = ducks; // feet jump up 20 on each air duck: 2, not 3
+}
+// 17. landing: a normal jump does nothing; a fall of ~200 units jolts the view (roll = speed x 0.013) with a landing sound
+for (const [name, z0] of [['landJump', 0], ['land200', 200]]) {
+  const env = envOf([floor]); const P = newPlayer(); P.cls = cls('soldier'); P.onGround = !z0;
+  const pos = V(0, 0, z0), vel = V();
+  let maxRoll = 0;
+  sim(env, P, pos, vel, (i) => { maxRoll = Math.max(maxRoll, P.punch); return { fwd: 0, side: 0, jump: !z0 && i < 2, duck: false, yaw: 0, pitch: 0 }; }, 1.5);
+  res[name] = { maxRoll: +maxRoll.toFixed(2), landSounds: P.events.filter((e) => e.type === 'land').length, rollAfter: +P.punch.toFixed(3) };
+}
+// 18. footsteps: soldier running (240 >= 0.8 x 240 counts as running) steps every 0.368 s
+{
+  const env = envOf([floor]); const P = newPlayer(); P.cls = cls('soldier'); P.onGround = true;
+  const pos = V(), vel = V();
+  const times = [];
+  sim(env, P, pos, vel, (i, t) => { while (P.events.length) { const e = P.events.shift(); if (e.type === 'step') times.push(+t.toFixed(3)); } return { fwd: 1, side: 0, jump: false, duck: false, yaw: 0, pitch: 0 }; }, 2);
+  res.steps = { count: times.length, gap: times.length > 2 ? +(times[2] - times[1]).toFixed(3) : null };
+}
 console.log(JSON.stringify(res, null, 1));
