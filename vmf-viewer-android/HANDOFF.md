@@ -219,6 +219,20 @@
   - **TF2는 `sound/player/footsteps/dirt*.wav`를 `tf2_sound_misc_007.vpk`에 자기 것으로 갖고 있어서 hl2 것을 덮어쓴다.** hl2 쪽은 `hl2_sound_misc_002.vpk`에 있다(44.1kHz 16비트 PCM, 브라우저에서 바로 재생됨).
 - **입력 지연**: WebGL 컨텍스트를 `desynchronized: true`로 만들고, 마우스는 `pointerrawupdate`(지원 시)로 받는다.
 
+### 맵 목록·최근 맵 (편의성, grill-with-docs로 합의)
+- **파일 선택 창을 TF2 경로에서 열 수는 없다.** 조사 결과는 다음과 같다.
+  - 웹은 시작 경로를 지정할 수 없다.
+  - File System Access API의 `startIn`과 저장된 핸들은 Chrome이 `Program Files (x86)` 안쪽 전체를 차단해서(kBlockAllChildren) Steam 기본 경로에서는 쓸 수 없다. 일반 `<input type=file>`은 이 차단을 받지 않는다.
+  - `<input type=file>`은 브라우저 프로필 전체에서 마지막으로 고른 폴더에서 열린다.
+- **대신 타이틀 화면에 맵 목록을 둔다.**
+  - TF2 폴더를 연결하면 브라우저가 폴더 안 모든 파일을 넘겨주므로, `tf/maps`와 `tf/download/maps`의 `.bsp`로 목록을 만든다. 이름이 같으면 `tf/maps`가 이긴다.
+  - 검색이 되고, 맨 위에 최근 맵 5개가 있다.
+- **재방문**:
+  - 맵 이름 목록과 한 번이라도 연 맵은 OPFS `maps-cache/`에 저장된다(최대 2GB, 오래 안 연 것부터 지움).
+  - 저장 안 된 맵은 흐리게 보이고, 누르면 폴더를 다시 연결하라고 안내한다.
+- **TF2 폴더를 연결하면 바로 "다음에도 기억할까요?"를 묻는다**(`#rememberAsk`). 기억하면 VPK를 복사한다(맵은 위 캐시로 따로 관리).
+- 다른 드라이브의 Steam 라이브러리용 핸들 기억(복사 없이)은 넣지 않았다(사용자 합의, 필요하면 나중에).
+
 ## 남은 일·아이디어
 - func_tracktrain을 path_track 경로를 따라 움직이기(수레 밀기).
 - 2fort와 보르네오에는 NODRAW 노란 면과 infodecal이 없어서 실제 맵으로 확인하지 못했다.

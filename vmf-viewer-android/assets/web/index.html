@@ -35,6 +35,15 @@
   #start .note { max-width: 640px; margin: 0; font-size: 12px; color: var(--dim); text-align: center; }
   #start .path button { font-size: 12px; padding: 4px 10px; }
   #gameStatus.ok { color: #8fd18f; }
+  #maps { width: 560px; max-width: 94vw; background: rgba(0,0,0,.25); border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
+  #maps input { width: 100%; font: inherit; color: var(--text); background: rgba(255,255,255,.06); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; user-select: text; }
+  #maps .list { max-height: 34vh; overflow: auto; margin-top: 8px; text-align: left; }
+  #maps h3 { margin: 6px 4px 4px; font-size: 12px; color: var(--dim); font-weight: 500; }
+  #maps [data-map] { display: inline-block; margin: 3px; padding: 5px 10px; font-size: 13px; border-radius: 8px; }
+  #maps [data-map].off { opacity: .45; }
+  #maps small { margin-left: 6px; font-size: 10px; color: var(--accent); }
+  #mapNote { font-size: 12px; margin: 6px 0 0 !important; }
+  #mapNote:empty { display: none; }
   #status { color: var(--dim); min-height: 1.4em; }
   #bar { width: 260px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.1); overflow: hidden; visibility: hidden; }
   #bar i { display: block; height: 100%; width: 0; background: var(--accent); }
@@ -147,6 +156,11 @@
     <button class="big primary" id="openBtn">맵 파일 열기 (BSP·VMF)</button>
     <button class="big" id="demoBtn">예제 맵 (jump_sketchy2)</button>
   </div>
+  <div id="maps" style="display:none">
+    <input id="mapSearch" type="search" placeholder="맵 검색" autocomplete="off">
+    <div class="list"><div id="mapRecent"></div><div id="mapAll"></div></div>
+    <p id="mapNote"></p>
+  </div>
   <div class="row game">
     <button id="gameBtn">TF2 폴더 연결</button>
     <button id="addDirBtn" title="서버 콘텐츠 팩 등 models·materials 폴더가 든 폴더">콘텐츠 폴더 추가</button>
@@ -154,6 +168,7 @@
     <button id="forgetBtn" style="display:none">기억 지우기</button>
     <span id="gameStatus">TF2 폴더를 연결하지 않으면 공식 맵의 텍스처와 모델이 제대로 나오지 않을 수 있습니다.</span>
   </div>
+  <div class="row game" id="rememberAsk" style="display:none">다음 접속에도 쓰도록 이 브라우저에 기억할까요? <button id="rememberYes">기억하기</button><button id="rememberNo">이번만</button></div>
   <p class="note" id="addDirNote"><b>콘텐츠 폴더 추가</b>: TF2 폴더 밖에 있는 서버 콘텐츠 팩이나 커스텀 모델·텍스처 폴더(안에 models·materials 폴더가 있는 폴더)를 더 연결합니다. 맵 파일 밖에 따로 배포되는 차·무기 같은 모델이 "모델 없음"으로 나오지 않게 됩니다. TF2 폴더의 custom·download 폴더는 TF2 폴더 연결만으로 함께 읽습니다.</p>
   <div class="row game path" id="gamePathRow" style="display:none">
     기본 설치 위치: <code id="gamePath"></code> <button id="copyPath">경로 복사</button>
