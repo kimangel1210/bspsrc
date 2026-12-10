@@ -82,6 +82,19 @@
   #score .miss button { font-size: 12px; padding: 2px 8px; border-radius: 8px; margin-left: 6px; }
   #score details { margin-top: 6px; }
   #score pre { max-height: 30vh; overflow: auto; font-size: 12px; background: rgba(0,0,0,.3); padding: 6px 8px; border-radius: 6px; margin: 4px 0; user-select: text; }
+  #speedo { display: none; position: absolute; left: 50%; top: 62%; transform: translateX(-50%); font: 600 22px/1 ui-monospace, Menlo, Consolas, monospace;
+    color: #fff; text-shadow: 0 1px 3px #000, 0 0 2px #000; pointer-events: none; }
+  #settings { display: none; position: absolute; inset: 0; background: rgba(8,9,11,.55); pointer-events: auto; align-items: center; justify-content: center; z-index: 21; }
+  #settings .box { background: rgba(16,18,21,.94); border: 1px solid var(--line); border-radius: 14px; padding: 16px 20px; max-width: 94vw; }
+  #settings h2 { margin: 0 0 10px; font-size: 17px; }
+  #settings td { padding: 4px 6px; white-space: nowrap; }
+  #settings td.sub { font-size: 11px; color: var(--dim); white-space: normal; padding-top: 0; }
+  #settings .warn { color: #e8c35a; }
+  #settings input[type=range] { width: 200px; accent-color: var(--accent); }
+  #settings input[type=number] { width: 72px; font: inherit; color: var(--text); background: rgba(255,255,255,.06); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; user-select: text; }
+  #settings .btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+  #settings .primary { background: var(--accent); color: #1a1205; border: none; font-weight: 600; }
+  #settings p { margin: 6px 0 0; font-size: 12px; color: var(--dim); text-align: right; }
   #score .foot { margin-top: 8px; font-size: 11px; color: var(--dim); text-align: center; }
 </style>
 <script type="importmap">{ "imports": { "three": "./three.module.min.js" } }</script>
@@ -108,7 +121,7 @@
   </div>
   <div id="bar"><i></i></div>
   <div id="status"></div>
-  <div style="position:absolute;bottom:10px;right:14px;font-size:11px;opacity:.35">v1.6.0</div>
+  <div style="position:absolute;bottom:10px;right:14px;font-size:11px;opacity:.35">v1.6.1</div>
   <input type="file" id="vpkFiles" multiple hidden>
   <input type="file" id="vpkDir" webkitdirectory hidden>
   <input type="file" id="addDir" webkitdirectory hidden>
@@ -127,6 +140,7 @@
     <button id="collBtn">충돌</button>
     <button id="infoBtn">정보</button>
     <button id="classBtn">병과</button>
+    <button id="settingsBtn">설정</button>
     <span class="grow"></span>
     <span id="info"></span>
   </div>
@@ -136,8 +150,25 @@
     <button id="downBtn">앉기</button>
   </div>
   <div id="hint">왼쪽: 이동 · 오른쪽: 드래그로 둘러보기 · 사용: 조준점의 버튼·문 작동</div>
+  <div id="speedo"></div>
   <div id="toast"></div>
   <div id="score"></div>
+  <div id="settings"><div class="box">
+    <h2>설정</h2>
+    <table>
+      <tbody id="mouseRows">
+        <tr><td>마우스 감도</td><td><input type="range" id="set_sensR"></td><td><input type="number" id="set_sensN"></td></tr>
+        <tr><td></td><td colspan="2" class="sub">TF2의 sensitivity 값과 같은 기준 (한 칸에 0.022 × 감도 도)</td></tr>
+        <tr id="rawNote"><td></td><td colspan="2" class="sub warn">이 브라우저는 OS 마우스 가속의 영향을 받습니다. 크롬·엣지에서는 TF2와 똑같이 맞습니다.</td></tr>
+      </tbody>
+      <tr><td>터치 감도</td><td><input type="range" id="set_touchR"></td><td><input type="number" id="set_touchN"></td></tr>
+      <tr><td>시야각 (FOV)</td><td><input type="range" id="set_fovR"></td><td><input type="number" id="set_fovN"></td></tr>
+      <tr><td></td><td colspan="2" class="sub">TF2의 fov_desired와 같은 기준 (20~90)</td></tr>
+      <tr><td>속도계</td><td colspan="2"><label><input type="checkbox" id="setSpeedo"> 수평 속도 표시 (P 키)</label></td></tr>
+    </table>
+    <div class="btns"><button id="setReset">기본값</button><button id="setClose" class="primary">닫기</button></div>
+    <p>Esc: 닫기</p>
+  </div></div>
   <div id="picker"><div class="box">
     <h2>팀과 병과를 고르세요</h2>
     <div class="teams"><button class="red" data-team="2">RED</button><button class="blu" data-team="3">BLU</button></div>

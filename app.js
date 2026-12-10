@@ -33,9 +33,19 @@ scene.background = SKY;
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 2, 80000);
 camera.up.set(0, 0, 1);
 
+// ---------------------------------------------------------------- settings (saved in this browser)
+const SETTINGS_KEY = 'vmfviewer.settings';
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false };
+const SET = (() => {
+  let v = {};
+  try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
+  return { ...SETTINGS_DEFAULT, ...v };
+})();
+function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(SET)); } catch {} }
+
 function setFov() {
-  // TF2 style: 90 degrees horizontal (4:3 reference) kept on any aspect ratio
-  const hfov43 = 90 * DEG;
+  // TF2 fov_desired: horizontal degrees on a 4:3 reference, kept on any aspect ratio (wider screens see more)
+  const hfov43 = SET.fov * DEG;
   const vfov = 2 * Math.atan(Math.tan(hfov43 / 2) * 3 / 4);
   camera.fov = vfov / DEG;
   camera.aspect = innerWidth / innerHeight;
@@ -850,8 +860,9 @@ $('useBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); useActi
     if (l > R) { dx *= R / l; dy *= R / l; }
     knob.style.transform = `translate(${dx}px, ${dy}px)`;
     const m = Math.min(l / R, 1);
-    const dead = 0.12;
-    const k = m < dead ? 0 : (m - dead) / (1 - dead) / (m || 1);
+    // like keys: past the dead zone it ramps up fast, half way out is already full speed
+    const dead = 0.12, full = 0.5;
+    const k = m < dead ? 0 : Math.min(1, (m - dead) / (full - dead)) / (m || 1);
     S.move.x = dx / R * k; S.move.y = -dy / R * k;
   });
   const end = (e) => { if (e.pointerId !== id) return; id = null; ring.style.display = 'none'; S.move.x = S.move.y = 0; };
@@ -866,7 +877,7 @@ $('useBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); useActi
     if (!p) return;
     const dx = e.clientX - p[0], dy = e.clientY - p[1];
     p[0] = e.clientX; p[1] = e.clientY;
-    const sens = 0.22 * (camera.fov / 74);
+    const sens = 0.22 * SET.touch;
     S.yaw -= dx * sens;
     if (!S.gyro) S.pitch = Math.max(-89, Math.min(89, S.pitch + dy * sens));
   });
@@ -881,19 +892,29 @@ document.addEventListener('pointerdown', (e) => {
   if (!FINE_POINTER || e.pointerType !== 'mouse' || e.button !== 0 || locked() || !S.map) return;
   if (!e.target.closest || !e.target.closest('#look, #stick')) return;
   e.stopPropagation(); e.preventDefault();
-  const req = lockTarget.requestPointerLock({ unadjustedMovement: true });
-  if (req && req.catch) req.catch(() => lockTarget.requestPointerLock()); // unadjustedMovement is not everywhere
+  lockMouse();
 }, true);
+// raw mouse counts (no OS acceleration) where the browser allows it, like Source's raw input
+let rawMouse = null;
+function lockMouse() {
+  let req;
+  try { req = lockTarget.requestPointerLock({ unadjustedMovement: true }); } catch { req = null; }
+  // only Chromium honours unadjustedMovement; other browsers ignore the option and still resolve
+  if (req && req.then) req.then(() => { rawMouse = 'userAgentData' in navigator; }, () => { rawMouse = false; try { const r = lockTarget.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch {} });
+  else rawMouse = false; // unadjustedMovement is not everywhere
+}
 document.addEventListener('mousemove', (e) => {
   if (!locked()) return;
-  const sens = 0.11 * (camera.fov / 74);
+  const sens = 0.022 * SET.sens; // Source: m_yaw = m_pitch = 0.022 degrees per count x sensitivity
   S.yaw -= e.movementX * sens;
   if (!S.gyro) S.pitch = Math.max(-89, Math.min(89, S.pitch + e.movementY * sens));
 });
 document.addEventListener('pointerlockchange', () => {
-  if (locked()) toast('마우스로 둘러보기 · Esc로 해제', 1800);
+  if (locked()) { toast('마우스로 둘러보기 · Esc: 설정', 1800); return; }
+  // the browser takes the first Esc to release the mouse: treat that as "open the menu", like TF2's Esc
+  if (inMap() && !S.picking && !S.settingsOpen && document.hasFocus()) openSettings();
 });
-if (FINE_POINTER) $('hint').textContent = '클릭: 마우스로 둘러보기 (Esc 해제) · WASD 이동 · Space 점프 · C 앉기 · E 사용 · F 비행 · V 충돌 · Tab 정보 · , 병과';
+if (FINE_POINTER) $('hint').textContent = '클릭: 마우스로 둘러보기 · WASD 이동 · Space 점프 · C 앉기 · E 사용 · F 비행 · V 충돌 · Tab 정보 · , 병과 · P 속도계 · Esc 설정';
 // desktop: keyboard
 const inMap = () => S.map && $('hud').style.display !== 'none';
 addEventListener('keydown', (e) => {
@@ -902,7 +923,13 @@ addEventListener('keydown', (e) => {
     else if (e.code === 'Escape' && S.pickDone) S.pickDone();
     return;
   }
+  if (S.settingsOpen) {
+    if (e.code === 'Escape') { e.preventDefault(); closeSettings(); }
+    return;
+  }
+  if (e.code === 'Escape' && inMap()) { openSettings(); return; }
   if (e.code === 'Comma' && inMap()) { $('classBtn').click(); return; }
+  if (e.code === 'KeyP' && inMap() && !e.repeat) { setSpeedo(!SET.speedo); return; }
   S.keys.add(e.code);
   if (inMap() && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
     // Tab must not move focus between HUD buttons, Space/Enter must not press a focused one
@@ -1133,6 +1160,66 @@ function updateAreas() {
   }
 }
 
+// ---------------------------------------------------------------- speedometer and settings window
+function setSpeedo(on) {
+  SET.speedo = on; saveSettings();
+  $('speedo').style.display = on ? 'block' : 'none';
+  const cb = $('setSpeedo'); if (cb) cb.checked = on;
+}
+let speedoShown = -1;
+function updateSpeedo() {
+  const v = S.mode === 'walk' ? Math.round(Math.hypot(S.vel.x, S.vel.y)) : -2;
+  if (v === speedoShown) return;
+  speedoShown = v;
+  $('speedo').textContent = v >= 0 ? String(v) : '비행';
+}
+setSpeedo(SET.speedo);
+function settingRow(key, min, max, step, onChange) {
+  const range = $('set_' + key + 'R'), numIn = $('set_' + key + 'N');
+  const show = () => { range.value = SET[key]; numIn.value = SET[key]; };
+  const apply = (raw) => {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return show();
+    SET[key] = Math.min(max, Math.max(min, Math.round(n / step) * step));
+    SET[key] = Number(SET[key].toFixed(4));
+    saveSettings(); onChange && onChange(); show();
+  };
+  range.min = numIn.min = min; range.max = numIn.max = max; range.step = numIn.step = step;
+  range.oninput = () => apply(range.value);
+  numIn.onchange = () => apply(numIn.value);
+  show();
+  return show;
+}
+const settingShows = [
+  settingRow('sens', 0.1, 10, 0.01),
+  settingRow('touch', 0.2, 3, 0.05),
+  settingRow('fov', 20, 90, 1, setFov),
+];
+$('setSpeedo').onchange = (e) => setSpeedo(e.target.checked);
+$('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); saveSettings(); for (const f of settingShows) f(); setFov(); setSpeedo(SET.speedo); };
+$('setClose').onclick = () => closeSettings(true);
+$('settingsBtn').onclick = () => openSettings();
+function openSettings() {
+  if (S.settingsOpen) return;
+  if (document.pointerLockElement) document.exitPointerLock();
+  S.keys.clear(); S.settingsOpen = true;
+  for (const f of settingShows) f();
+  $('setSpeedo').checked = SET.speedo;
+  $('rawNote').style.display = FINE_POINTER && rawMouse === false ? '' : 'none';
+  $('mouseRows').style.display = FINE_POINTER ? '' : 'none';
+  $('settings').style.display = 'flex';
+  $('settingsBtn').classList.add('on');
+}
+function closeSettings(relock = false) {
+  if (!S.settingsOpen) return;
+  S.settingsOpen = false;
+  $('settings').style.display = 'none';
+  $('settingsBtn').classList.remove('on');
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  // back to the game straight away (the browser may refuse right after Esc: then a click locks it again)
+  if (relock && FINE_POINTER) lockMouse();
+}
+
 // ---------------------------------------------------------------- loop
 let last = performance.now(), fpsT = 0, frames = 0, fps = 0;
 function frame(now) {
@@ -1140,6 +1227,7 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (!S.map || $('hud').style.display === 'none') return;
   if (!S.picking) step(dt);
+  if (SET.speedo) updateSpeedo();
   for (const o of S.group.children) if (o.userData.spawn) o.visible = o.position.distanceToSquared(S.pos) > 140 * 140;
   if (S.sky) S.sky.position.copy(camera.position);
   updateAreas();
