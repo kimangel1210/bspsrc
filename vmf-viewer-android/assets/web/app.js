@@ -495,7 +495,7 @@ function setGame(entries, label, extra) {
   entries = entries.filter((f) => !snd.includes(f));
   if (extra) GAME.extra = GAME.extra.concat(entries); else { GAME.files = entries; GAME.sound = snd; GAME.stored = false; }
   resetSteps();
-  const all = GAME.files.concat(GAME.extra);
+  const all = GAME.files.concat(GAME.extra, GAME.sound);
   const vpks = all.filter((f) => !f.path), loose = all.length - vpks.length;
   const has = (re) => vpks.some((f) => re.test(f.name));
   const el = $('gameStatus');
