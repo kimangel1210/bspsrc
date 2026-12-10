@@ -160,7 +160,7 @@
   </div>
   <div id="bar"><i></i></div>
   <div id="status"></div>
-  <div style="position:absolute;bottom:10px;right:14px;font-size:11px;opacity:.35">v1.6.2</div>
+  <div style="position:absolute;bottom:10px;right:14px;font-size:11px;opacity:.35">v1.6.3</div>
   <input type="file" id="vpkFiles" multiple hidden>
   <input type="file" id="vpkDir" webkitdirectory hidden>
   <input type="file" id="addDir" webkitdirectory hidden>
@@ -195,7 +195,7 @@
   <div id="settings"><div class="vg" role="dialog" aria-label="설정">
     <div class="vg-title"><span class="vg-icon"></span>설정<button class="vg-x" id="setX" aria-label="닫기"></button></div>
     <div class="vg-tabs">
-      <button data-tab="mouse" id="tabMouse">마우스</button><button data-tab="video">화면</button><button data-tab="hud">HUD</button><button data-tab="touch">터치</button>
+      <button data-tab="mouse" id="tabMouse">마우스</button><button data-tab="video">화면</button><button data-tab="hud">HUD</button><button data-tab="audio">소리</button><button data-tab="touch">터치</button>
     </div>
     <div class="vg-page" data-page="mouse">
       <div class="vg-row"><label for="set_sensN">마우스 감도</label>
@@ -211,6 +211,11 @@
     <div class="vg-page" data-page="hud">
       <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setSpeedo"><b></b>속도계 표시 (P 키)</label></div>
       <p class="vg-note">화면 가운데 아래에 수평 속도(유닛/초)를 보여 줍니다. 오른쪽 위 pos·ang·vel은 TF2의 cl_showpos와 같은 형식입니다.</p>
+    </div>
+    <div class="vg-page" data-page="audio">
+      <div class="vg-row"><label for="set_volumeN">효과음 볼륨</label>
+        <div class="vg-slide"><input type="range" id="set_volumeR"><i class="ticks"></i></div><input type="number" id="set_volumeN"></div>
+      <p class="vg-note">발소리와 착지 소리입니다. TF2 폴더를 연결하면 게임의 소리 파일(sound_misc VPK)에서 읽어 옵니다. 연결하지 않으면 소리가 나지 않습니다.</p>
     </div>
     <div class="vg-page" data-page="touch">
       <div class="vg-row"><label for="set_touchN">터치 감도</label>

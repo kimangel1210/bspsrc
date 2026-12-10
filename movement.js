@@ -24,6 +24,11 @@ const DUCK_LIFT = HULL.stand[2] * 2 - HULL.duck[2] * 2; // 20: ducking in the ai
 const BUNNY_CAP = 1.2;                                   // jumping never leaves you above 1.2 x max speed
 const INPUT_SPEED = 450;                                 // cl_forwardspeed / cl_sidespeed
 const DIST_EPS = 0.03125;
+// ducking (TF2): 0.2 s down, 0.2 s up on the ground, instant in the air; 0.3 s before ducking again; 2 air ducks per jump
+const DUCK_TIME = 0.2, UNDUCK_TIME = 0.2, DUCK_RETRY = 0.3, AIR_DUCKS = 2;
+// landing (Source CheckFalling): only falls of 350+ jolt the view (roll = fall speed x 0.013) and make a landing sound
+const FALL_PUNCH = 350, MAX_SAFE_FALL = 580, PUNCH_DAMPING = 9, PUNCH_SPRING = 65;
+const spline = (x) => x * x * (3 - 2 * x); // SimpleSpline
 const WATER_SPEED_SCALE = 0.8, WATER_SINK = 60, SWIM_UP = 100, WATERJUMP_UP = 256;
 
 // ---------------------------------------------------------------- swept box against convex brushes
@@ -64,7 +69,12 @@ export function clipBoxToBrush(b, s, e, h, tr) {
 
 // ---------------------------------------------------------------- the player
 export function newPlayer() {
-  return { onGround: false, ducking: false, oldJump: false, airDashed: false, water: 0, waterJump: 0, eye: 68, cls: CLASSES[1] };
+  return {
+    onGround: false, ducking: false, oldJump: false, airDashed: false, water: 0, waterJump: 0, eye: 68, cls: CLASSES[1],
+    // ducking: hull ducked (FL_DUCKING), in a transition (m_bDucking), seconds since the transition began, eye fraction
+    inTrans: false, duckT: 1, duckFrac: 0, oldDuck: false, duckTimer: 0, airDucks: 0,
+    fallVel: 0, punch: 0, punchVel: 0, stepTime: 0, stepSide: 0, events: [],
+  };
 }
 const hullOf = (P) => (P.ducking ? HULL.duck : HULL.stand);
 
@@ -92,7 +102,13 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
 
   // ---- stuck inside something (spawned or pushed into a wall): nudge out, like the engine's CheckStuck
   if (env.trace(o, o, hullOf(P)).startSolid) unstick();
-  // ---- ducking (the hull changes at once; the eye glides)
+  // ---- timers, view punch, fall speed (Source PlayerMove)
+  P.duckT = Math.min(1, P.duckT + dt);
+  P.duckTimer = Math.max(0, P.duckTimer - dt);
+  P.stepTime = Math.max(0, P.stepTime - dt);
+  decayPunch();
+  if (!P.onGround) P.fallVel = -v[2];
+  // ---- ducking (TF2: the eye glides 0.2 s on the ground and the hull changes when it ends; in the air at once)
   duck();
   // ---- water
   categorizeWater();
@@ -121,11 +137,11 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     v[2] -= GRAVITY * 0.5 * dt;
     if (P.onGround) v[2] = 0;
   }
-  if (P.onGround) P.airDashed = false;
+  checkFalling();
+  if (P.onGround) { P.airDashed = false; P.airDucks = 0; }
+  stepSound();
 
-  // eye height glides to the ducked/standing height (~0.2 s)
-  const eyeTarget = P.ducking ? DUCK_EYE : P.cls.eye;
-  P.eye += (eyeTarget - P.eye) * Math.min(1, dt / 0.06);
+  P.eye = P.cls.eye + (DUCK_EYE - P.cls.eye) * P.duckFrac;
 
   pos.x = o[0]; pos.y = o[1]; pos.z = o[2];
   vel.x = v[0]; vel.y = v[1]; vel.z = v[2];
@@ -299,38 +315,102 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     if (!P.onGround) {
       // scout's air jump: a fresh jump in the direction held
       if (P.cls.doubleJump && !P.airDashed) {
-        P.airDashed = true;
+        P.airDashed = true; P.airDucks = 0;
         const { w } = wish(false);
         v[0] = w[0]; v[1] = w[1]; v[2] = JUMP_SPEED;
       }
       return;
     }
-    if (P.ducking) return; // TF2: no jumping while crouched on the ground
+    if (P.ducking) return; // TF2: no jumping while crouched (or standing up from it) on the ground; a duck still in its
+                           // 0.2 s transition does not count, which is how a crouch jump (duck + jump together) works
     const spd = Math.hypot(v[0], v[1], v[2]), capSpd = BUNNY_CAP * maxSpeed;
     if (spd > capSpd) for (let k = 0; k < 3; k++) v[k] *= capSpd / spd;
     P.onGround = false;
     v[2] = JUMP_SPEED;
   }
+  // TF2 CTFGameMovement::Duck: DuckOverrides, then OnDuck / OnUnDuck
   function duck() {
-    if (inp.duck && !P.ducking) {
-      if (P.onGround) P.ducking = true;
-      else {
-        // in the air the legs come up: the head stays where it was
-        P.ducking = true;
-        const up = [o[0], o[1], o[2] + DUCK_LIFT];
-        const t = trace(o, up);
-        o = t.end;
+    const ground = P.onGround;
+    let want = inp.duck;
+    if ((P.water >= 1 && !ground) || P.water >= 3) want = false;   // no ducking in water
+    if (P.duckTimer > 0 && ground) want = false;                    // a short wait after standing up
+    if (P.ducking && P.inTrans) want = false;                        // no re-duck while standing up
+    if (!ground && P.airDucks >= AIR_DUCKS) want = false;            // two air ducks per jump
+    const pressed = want && !P.oldDuck, released = !want && P.oldDuck;
+    P.oldDuck = want;
+    if (!want && !P.inTrans && !P.ducking) return;
+    if (want) {
+      if (pressed && !P.ducking) { P.duckT = 0; P.inTrans = true; }
+      if (P.inTrans) {
+        if (P.duckT > DUCK_TIME || P.ducking || !ground) finishDuck();
+        else P.duckFrac = spline(P.duckT / DUCK_TIME);
       }
-    } else if (!inp.duck && P.ducking) {
-      const stand = (at) => { const t = env.trace(at, at, HULL.stand); return !t.startSolid; };
-      if (P.onGround || P.water >= 2) { if (stand(o)) P.ducking = false; }
-      else {
-        const down = [o[0], o[1], o[2] - DUCK_LIFT];
-        const t = env.trace(o, down, HULL.duck);
-        const land = [o[0], o[1], o[2] - DUCK_LIFT * t.fraction];
-        if (stand(land)) { o = land; P.ducking = false; } else if (stand(o)) P.ducking = false;
+      return;
+    }
+    if (released) {
+      P.duckTimer = DUCK_RETRY;
+      if (!ground) P.airDucks++;
+      if (P.ducking) P.duckT = 0;
+      else if (P.inTrans) P.duckT = UNDUCK_TIME - (P.duckT / DUCK_TIME) * UNDUCK_TIME; // let go half way: go back up from there
+    }
+    if (canUnduck()) {
+      if (P.duckT > UNDUCK_TIME || !ground) finishUnduck();
+      else { P.duckFrac = spline(1 - P.duckT / UNDUCK_TIME); P.inTrans = true; }
+    } else {
+      // under something: stay ducked and stand up once there is room
+      P.ducking = true; P.inTrans = false; P.duckT = 0; P.duckFrac = 1;
+    }
+  }
+  function finishDuck() {
+    P.inTrans = false; P.duckFrac = 1;
+    if (P.ducking) return;
+    P.ducking = true;
+    if (!P.onGround) o = trace(o, [o[0], o[1], o[2] + DUCK_LIFT]).end; // in the air the legs come up, the head stays
+  }
+  function canUnduck() {
+    if (!P.ducking) return true;
+    if (P.onGround) return !env.trace(o, o, HULL.stand).startSolid;
+    // in the air the feet go back down 20 units: there must be room for that
+    const t = env.trace(o, [o[0], o[1], o[2] - DUCK_LIFT], HULL.stand);
+    return !t.startSolid && t.fraction === 1;
+  }
+  function finishUnduck() {
+    if (P.ducking && !P.onGround) o = [o[0], o[1], o[2] - DUCK_LIFT];
+    P.ducking = false; P.inTrans = false; P.duckT = 0; P.duckFrac = 0;
+  }
+  // Source CheckFalling + PlayerRoughLandingEffects (TF2: scouts only for falls that would hurt)
+  function checkFalling() {
+    if (!P.onGround || P.fallVel <= 0) return;
+    if (P.fallVel >= FALL_PUNCH) {
+      let vol = 0.5;
+      if (P.water === 0) { if (P.fallVel > MAX_SAFE_FALL) vol = 1; else if (P.fallVel > MAX_SAFE_FALL / 2) vol = 0.85; }
+      if (P.cls.doubleJump && vol < 1) vol = 0;
+      if (vol > 0) {
+        P.punch = P.fallVel * 0.013;
+        P.stepTime = 0.4;
+        P.events.push({ type: 'land', vol, side: P.stepSide });
       }
     }
+    P.fallVel = 0;
+  }
+  // the view punch springs back (Source DecayPunchAngle, roll only)
+  function decayPunch() {
+    if (P.punch * P.punch + P.punchVel * P.punchVel <= 0.001) { P.punch = P.punchVel = 0; return; }
+    P.punch += P.punchVel * dt;
+    P.punchVel *= Math.max(0, 1 - PUNCH_DAMPING * dt);
+    P.punchVel -= P.punch * Math.min(2, Math.max(0, PUNCH_SPRING * dt));
+    P.punch = Math.max(-89, Math.min(89, P.punch));
+  }
+  // footsteps (TF2 CTFPlayer::GetStepSoundVelocities / SetStepSoundTime), on dry ground only for now
+  function stepSound() {
+    if (P.stepTime > 0 || !P.onGround || P.water > 0) return;
+    const speed = Math.hypot(v[0], v[1], v[2]), ground2 = Math.hypot(v[0], v[1]);
+    const walkV = maxSpeed * (P.ducking ? 0.25 : 0.3), runV = maxSpeed * (P.ducking ? 0.3 : 0.8);
+    if (speed < walkV || ground2 <= 0.0001) return;
+    const walking = speed < runV;
+    P.stepTime = (400 - 200 * Math.min(1, Math.max(0, (maxSpeed - 200) / 250))) / 1000 + (walking ? 0.1 : 0) + (P.ducking ? 0.1 : 0);
+    P.stepSide ^= 1;
+    P.events.push({ type: 'step', vol: walking ? 0.25 : 0.55, side: P.stepSide });
   }
   function categorizeWater() {
     P.water = 0;
