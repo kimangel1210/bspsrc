@@ -1,0 +1,14 @@
+# 회귀 테스트 스크립트
+
+게임 데이터(BSP, VPK)는 이 저장소에 없다. 사용자에게 받거나 비공개 저장소 `kimangel1210/vpkindex`에서 가져온다.
+`W`는 `assets/web` 폴더, Playwright는 컨테이너에 설치된 것을 그대로 쓴다.
+
+| 스크립트 | 확인하는 것 | 실행 | 기대값(v1.6.0) |
+|---|---|---|---|
+| `movetest.mjs` | 이동 공식 숫자(브라우저 없이 node만) | `node movetest.mjs` | 속도 240, 점프 약 55, 2단 점프 약 110, 16 계단 오름/24 못 오름 등 (HANDOFF 참고) |
+| `tfmove.js` | 병과 선택 창 스크린샷, 팀 벽, 수영 | `node tfmove.js $W ctf_2fort.bsp 출력폴더` | 팀 벽 8개 상대 팀만 막음, 물에서 가라앉고 점프로 떠오름 |
+| `doorwalk.js` | 2fort 문틀 프롭 통과 | `node doorwalk.js $W ctf_2fort.bsp VPK폴더` | 22/24 (실패 2개는 정상, HANDOFF 참고) |
+| `dispwalk.js` | 디스플레이스먼트 지형 착지 | `node dispwalk.js $W pl_borneo.bsp 스크린샷.png` | 40/40 |
+| `tabtest.js` | Tab 정보 창 | `node tabtest.js $W 스크린샷.png ctf_2fort.bsp` | 창이 열리고, 손을 떼면 닫힘 |
+
+헤드리스 Chromium은 느려서 게임 시간이 실제 시간보다 느리게 간다. 걷기 테스트는 키를 넉넉히 누른다.
