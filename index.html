@@ -42,7 +42,9 @@
   #hud .top { position: absolute; top: max(10px, env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; gap: 8px;
     align-items: center; pointer-events: auto; }
   #hud .top .grow { flex: 1; }
-  #info { color: var(--dim); font-size: 12px; text-shadow: 0 1px 2px #000; pointer-events: none; }
+  #hud .top { z-index: 11; } /* stays usable above the settings window */
+  #info { color: #e6e6e6; font: 11px/1.35 ui-monospace, Menlo, Consolas, monospace; text-shadow: 0 1px 2px #000; pointer-events: none;
+    white-space: pre; align-self: flex-start; }
   #cross { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; }
   #cross:before, #cross:after { content: ""; position: absolute; background: rgba(255,255,255,.8); box-shadow: 0 0 2px #000; }
   #cross:before { left: 6px; top: 0; width: 2px; height: 14px; }
@@ -84,17 +86,54 @@
   #score pre { max-height: 30vh; overflow: auto; font-size: 12px; background: rgba(0,0,0,.3); padding: 6px 8px; border-radius: 6px; margin: 4px 0; user-select: text; }
   #speedo { display: none; position: absolute; left: 50%; top: 62%; transform: translateX(-50%); font: 600 22px/1 ui-monospace, Menlo, Consolas, monospace;
     color: #fff; text-shadow: 0 1px 3px #000, 0 0 2px #000; pointer-events: none; }
-  #settings { display: none; position: absolute; inset: 0; background: rgba(8,9,11,.55); pointer-events: auto; align-items: center; justify-content: center; z-index: 21; }
-  #settings .box { background: rgba(16,18,21,.94); border: 1px solid var(--line); border-radius: 14px; padding: 16px 20px; max-width: 94vw; }
-  #settings h2 { margin: 0 0 10px; font-size: 17px; }
-  #settings td { padding: 4px 6px; white-space: nowrap; }
-  #settings td.sub { font-size: 11px; color: var(--dim); white-space: normal; padding-top: 0; }
-  #settings .warn { color: #e8c35a; }
-  #settings input[type=range] { width: 200px; accent-color: var(--accent); }
-  #settings input[type=number] { width: 72px; font: inherit; color: var(--text); background: rgba(255,255,255,.06); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; user-select: text; }
-  #settings .btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
-  #settings .primary { background: var(--accent); color: #1a1205; border: none; font-weight: 600; }
-  #settings p { margin: 6px 0 0; font-size: 12px; color: var(--dim); text-align: right; }
+  /* settings window: old Valve VGUI look (olive panels, 1px bevels, square corners) */
+  #settings { display: none; position: absolute; inset: 0; pointer-events: auto; align-items: center; justify-content: center; z-index: 10;
+    background: rgba(0,0,0,.35); }
+  .vg { --bg: #4c5844; --hi: #8c9580; --lo: #292e23; --field: #3e4637; --txt: #d8ded3; --dimt: #a0aa95; --yel: #c4b550;
+    width: 500px; max-width: 96vw; background: var(--bg); color: var(--txt); font: 13px/1.35 Tahoma, Verdana, "Malgun Gothic", "Noto Sans KR", sans-serif;
+    border: 1px solid; border-color: var(--hi) var(--lo) var(--lo) var(--hi); box-shadow: 0 0 0 1px #000, 4px 6px 18px rgba(0,0,0,.55); }
+  .vg button { font: inherit; color: var(--txt); background: var(--bg); border-radius: 0; backdrop-filter: none; padding: 3px 10px;
+    border: 1px solid; border-color: var(--hi) var(--lo) var(--lo) var(--hi); }
+  .vg button:active { border-color: var(--lo) var(--hi) var(--hi) var(--lo); background: var(--bg); }
+  .vg button:focus-visible { outline: 1px dotted var(--txt); outline-offset: -4px; }
+  .vg-title { display: flex; align-items: center; gap: 6px; padding: 5px 6px 4px 8px; font-size: 13px; }
+  .vg-icon { width: 13px; height: 13px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #e8ece4 0 22%, transparent 24%), #c9cfc2;
+    box-shadow: inset 0 0 0 2px var(--bg), inset 0 0 0 3px #c9cfc2; }
+  .vg-x { margin-left: auto; width: 18px; height: 16px; padding: 0 !important; position: relative; }
+  .vg-x:before, .vg-x:after { content: ""; position: absolute; left: 3px; right: 3px; top: 6px; height: 2px; background: var(--txt); transform: rotate(45deg); }
+  .vg-x:after { transform: rotate(-45deg); }
+  .vg-tabs { display: flex; gap: 2px; padding: 4px 6px 0; border-bottom: 1px solid var(--hi); }
+  .vg-tabs button { min-width: 72px; text-align: left; padding: 3px 8px; border-bottom: none; margin-bottom: -1px; position: relative; top: 2px; }
+  .vg-tabs button.on { color: var(--yel); top: 0; padding-bottom: 6px; border-bottom: 1px solid var(--bg); z-index: 1; }
+  .vg-tabs button:active { border-color: var(--hi) var(--lo) var(--lo) var(--hi); }
+  .vg-page { display: none; margin: 0 6px; padding: 18px 22px 14px; min-height: 190px; border: 1px solid; border-top: none; border-color: var(--hi) var(--lo) var(--lo) var(--hi); }
+  .vg-page.on { display: block; }
+  .vg-row { display: grid; grid-template-columns: 1fr 64px; column-gap: 14px; align-items: end; margin-bottom: 4px; }
+  .vg-row > label:first-child { grid-column: 1 / -1; color: var(--txt); margin-bottom: 2px; }
+  .vg-row:hover > label, .vg-row:focus-within > label { color: var(--yel); }
+  .vg-check { display: flex !important; align-items: center; gap: 8px; cursor: pointer; }
+  .vg-check input { position: absolute; opacity: 0; pointer-events: none; }
+  .vg-check b { width: 13px; height: 13px; background: var(--field); border: 1px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); position: relative; }
+  .vg-check input:checked + b:after { content: ""; position: absolute; left: 3px; top: 0; width: 4px; height: 8px; border: solid var(--txt); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  .vg-slide { position: relative; height: 24px; }
+  .vg-slide .ticks { position: absolute; left: 4px; right: 4px; top: 17px; height: 5px;
+    background: repeating-linear-gradient(90deg, var(--dimt) 0 1px, transparent 1px calc((100% - 1px) / 10)); }
+  .vg input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 14px; margin: 0; background: transparent; position: relative; z-index: 1; }
+  .vg input[type=range]::-webkit-slider-runnable-track { height: 4px; background: var(--lo); border-bottom: 1px solid var(--hi); }
+  .vg input[type=range]::-moz-range-track { height: 4px; background: var(--lo); border-bottom: 1px solid var(--hi); }
+  .vg input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 8px; height: 14px; margin-top: -5px; background: var(--bg);
+    border: 1px solid; border-color: var(--hi) var(--lo) var(--lo) var(--hi); border-radius: 0; }
+  .vg input[type=range]::-moz-range-thumb { width: 6px; height: 12px; background: var(--bg); border: 1px solid; border-color: var(--hi) var(--lo) var(--lo) var(--hi); border-radius: 0; }
+  .vg input[type=number] { width: 64px; font: inherit; color: var(--txt); background: var(--field); border-radius: 0; padding: 2px 4px; user-select: text;
+    border: 1px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); margin-bottom: 4px; }
+  .vg input[type=number] { -moz-appearance: textfield; appearance: textfield; }
+  .vg input[type=number]::-webkit-inner-spin-button, .vg input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  .vg input:focus { outline: none; }
+  .vg-note { margin: 6px 0 10px; font-size: 12px; color: var(--dimt); }
+  .vg-note.warn { color: var(--yel); }
+  .vg-foot { display: flex; gap: 6px; padding: 8px 6px 8px; }
+  .vg-foot .grow { flex: 1; }
+  .vg-foot button { min-width: 76px; text-align: left; }
   #score .foot { margin-top: 8px; font-size: 11px; color: var(--dim); text-align: center; }
 </style>
 <script type="importmap">{ "imports": { "three": "./three.module.min.js" } }</script>
@@ -121,7 +160,7 @@
   </div>
   <div id="bar"><i></i></div>
   <div id="status"></div>
-  <div style="position:absolute;bottom:10px;right:14px;font-size:11px;opacity:.35">v1.6.1</div>
+  <div style="position:absolute;bottom:10px;right:14px;font-size:11px;opacity:.35">v1.6.2</div>
   <input type="file" id="vpkFiles" multiple hidden>
   <input type="file" id="vpkDir" webkitdirectory hidden>
   <input type="file" id="addDir" webkitdirectory hidden>
@@ -153,21 +192,35 @@
   <div id="speedo"></div>
   <div id="toast"></div>
   <div id="score"></div>
-  <div id="settings"><div class="box">
-    <h2>설정</h2>
-    <table>
-      <tbody id="mouseRows">
-        <tr><td>마우스 감도</td><td><input type="range" id="set_sensR"></td><td><input type="number" id="set_sensN"></td></tr>
-        <tr><td></td><td colspan="2" class="sub">TF2의 sensitivity 값과 같은 기준 (한 칸에 0.022 × 감도 도)</td></tr>
-        <tr id="rawNote"><td></td><td colspan="2" class="sub warn">이 브라우저는 OS 마우스 가속의 영향을 받습니다. 크롬·엣지에서는 TF2와 똑같이 맞습니다.</td></tr>
-      </tbody>
-      <tr><td>터치 감도</td><td><input type="range" id="set_touchR"></td><td><input type="number" id="set_touchN"></td></tr>
-      <tr><td>시야각 (FOV)</td><td><input type="range" id="set_fovR"></td><td><input type="number" id="set_fovN"></td></tr>
-      <tr><td></td><td colspan="2" class="sub">TF2의 fov_desired와 같은 기준 (20~90)</td></tr>
-      <tr><td>속도계</td><td colspan="2"><label><input type="checkbox" id="setSpeedo"> 수평 속도 표시 (P 키)</label></td></tr>
-    </table>
-    <div class="btns"><button id="setReset">기본값</button><button id="setClose" class="primary">닫기</button></div>
-    <p>Esc: 닫기</p>
+  <div id="settings"><div class="vg" role="dialog" aria-label="설정">
+    <div class="vg-title"><span class="vg-icon"></span>설정<button class="vg-x" id="setX" aria-label="닫기"></button></div>
+    <div class="vg-tabs">
+      <button data-tab="mouse" id="tabMouse">마우스</button><button data-tab="video">화면</button><button data-tab="hud">HUD</button><button data-tab="touch">터치</button>
+    </div>
+    <div class="vg-page" data-page="mouse">
+      <div class="vg-row"><label for="set_sensN">마우스 감도</label>
+        <div class="vg-slide"><input type="range" id="set_sensR"><i class="ticks"></i></div><input type="number" id="set_sensN"></div>
+      <p class="vg-note">TF2의 sensitivity 값과 같은 기준입니다. 마우스 한 칸에 0.022 × 감도 도만큼 돕니다.</p>
+      <p class="vg-note warn" id="rawNote">이 브라우저는 OS 마우스 가속의 영향을 받습니다. 크롬·엣지에서는 TF2와 똑같이 맞습니다.</p>
+    </div>
+    <div class="vg-page" data-page="video">
+      <div class="vg-row"><label for="set_fovN">시야각 (FOV)</label>
+        <div class="vg-slide"><input type="range" id="set_fovR"><i class="ticks"></i></div><input type="number" id="set_fovN"></div>
+      <p class="vg-note">TF2의 fov_desired와 같은 기준입니다 (20~90). 4:3 화면 기준 가로 각도이고, 넓은 화면은 옆이 더 보입니다.</p>
+    </div>
+    <div class="vg-page" data-page="hud">
+      <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setSpeedo"><b></b>속도계 표시 (P 키)</label></div>
+      <p class="vg-note">화면 가운데 아래에 수평 속도(유닛/초)를 보여 줍니다. 오른쪽 위 pos·ang·vel은 TF2의 cl_showpos와 같은 형식입니다.</p>
+    </div>
+    <div class="vg-page" data-page="touch">
+      <div class="vg-row"><label for="set_touchN">터치 감도</label>
+        <div class="vg-slide"><input type="range" id="set_touchR"><i class="ticks"></i></div><input type="number" id="set_touchN"></div>
+      <p class="vg-note">폰·태블릿에서 화면을 끌어 둘러볼 때의 감도입니다. 1이 기본입니다.</p>
+    </div>
+    <div class="vg-foot">
+      <button id="setReset">기본값</button><span class="grow"></span>
+      <button id="setOk">확인</button><button id="setCancel">취소</button><button id="setApply">적용</button>
+    </div>
   </div></div>
   <div id="picker"><div class="box">
     <h2>팀과 병과를 고르세요</h2>

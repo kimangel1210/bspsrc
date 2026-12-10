@@ -1161,10 +1161,10 @@ function updateAreas() {
 }
 
 // ---------------------------------------------------------------- speedometer and settings window
-function setSpeedo(on) {
-  SET.speedo = on; saveSettings();
+function setSpeedo(on, save = true) {
+  SET.speedo = on; if (save) saveSettings();
   $('speedo').style.display = on ? 'block' : 'none';
-  const cb = $('setSpeedo'); if (cb) cb.checked = on;
+  $('setSpeedo').checked = on;
 }
 let speedoShown = -1;
 function updateSpeedo() {
@@ -1174,15 +1174,17 @@ function updateSpeedo() {
   $('speedo').textContent = v >= 0 ? String(v) : '비행';
 }
 setSpeedo(SET.speedo);
+// Changes preview at once; 적용 saves, 확인 saves and closes, 취소 / X / Esc put back what was saved.
+let setSaved = { ...SET };
+function applySettingEffects() { setFov(); setSpeedo(SET.speedo, false); for (const f of settingShows) f(); }
 function settingRow(key, min, max, step, onChange) {
   const range = $('set_' + key + 'R'), numIn = $('set_' + key + 'N');
   const show = () => { range.value = SET[key]; numIn.value = SET[key]; };
   const apply = (raw) => {
     const n = Number(raw);
     if (!Number.isFinite(n)) return show();
-    SET[key] = Math.min(max, Math.max(min, Math.round(n / step) * step));
-    SET[key] = Number(SET[key].toFixed(4));
-    saveSettings(); onChange && onChange(); show();
+    SET[key] = Number(Math.min(max, Math.max(min, Math.round(n / step) * step)).toFixed(4));
+    onChange && onChange(); show();
   };
   range.min = numIn.min = min; range.max = numIn.max = max; range.step = numIn.step = step;
   range.oninput = () => apply(range.value);
@@ -1195,29 +1197,60 @@ const settingShows = [
   settingRow('touch', 0.2, 3, 0.05),
   settingRow('fov', 20, 90, 1, setFov),
 ];
-$('setSpeedo').onchange = (e) => setSpeedo(e.target.checked);
-$('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); saveSettings(); for (const f of settingShows) f(); setFov(); setSpeedo(SET.speedo); };
-$('setClose').onclick = () => closeSettings(true);
-$('settingsBtn').onclick = () => openSettings();
+$('setSpeedo').onchange = (e) => setSpeedo(e.target.checked, false);
+$('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); applySettingEffects(); };
+$('setApply').onclick = () => { saveSettings(); setSaved = { ...SET }; };
+$('setOk').onclick = () => { saveSettings(); setSaved = { ...SET }; closeSettings(true); };
+$('setCancel').onclick = () => closeSettings(true);
+$('setX').onclick = () => closeSettings(true);
+// tabs, like the old Valve options dialog
+let setTab = FINE_POINTER ? 'mouse' : 'video';
+function showTab(t) {
+  setTab = t;
+  for (const b of document.querySelectorAll('#settings [data-tab]')) b.classList.toggle('on', b.dataset.tab === t);
+  for (const pg of document.querySelectorAll('#settings [data-page]')) pg.classList.toggle('on', pg.dataset.page === t);
+}
+for (const b of document.querySelectorAll('#settings [data-tab]')) b.onclick = () => showTab(b.dataset.tab);
+$('settingsBtn').onclick = () => (S.settingsOpen ? closeSettings() : openSettings());
+// the top bar stays usable above the settings window: pressing another button there closes it
+document.querySelector('#hud .top').addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('button');
+  if (b && b.id !== 'settingsBtn' && S.settingsOpen) closeSettings();
+}, true);
 function openSettings() {
   if (S.settingsOpen) return;
   if (document.pointerLockElement) document.exitPointerLock();
   S.keys.clear(); S.settingsOpen = true;
-  for (const f of settingShows) f();
-  $('setSpeedo').checked = SET.speedo;
+  setSaved = { ...SET };
+  applySettingEffects();
   $('rawNote').style.display = FINE_POINTER && rawMouse === false ? '' : 'none';
-  $('mouseRows').style.display = FINE_POINTER ? '' : 'none';
+  $('tabMouse').style.display = FINE_POINTER ? '' : 'none';
+  if (!FINE_POINTER && setTab === 'mouse') setTab = 'video';
+  showTab(setTab);
   $('settings').style.display = 'flex';
   $('settingsBtn').classList.add('on');
 }
+// closing without 확인 / 적용 drops the unsaved changes
 function closeSettings(relock = false) {
   if (!S.settingsOpen) return;
   S.settingsOpen = false;
+  Object.assign(SET, setSaved);
+  applySettingEffects();
   $('settings').style.display = 'none';
   $('settingsBtn').classList.remove('on');
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   // back to the game straight away (the browser may refuse right after Esc: then a click locks it again)
   if (relock && FINE_POINTER) lockMouse();
+}
+
+// like TF2's cl_showpos: the eye (camera) position, view angles (pitch + is down) and speed
+const showPosV = new THREE.Vector3();
+function showPos() {
+  const c = camera.position, f = showPosV.set(0, 0, -1).applyQuaternion(camera.quaternion);
+  const yaw = Math.hypot(f.x, f.y) > 1e-4 ? Math.atan2(f.y, f.x) / DEG : ((S.yaw + 180) % 360 + 360) % 360 - 180;
+  const pitch = -Math.asin(Math.max(-1, Math.min(1, f.z))) / DEG;
+  const n = (x) => (Math.abs(x) < 0.005 ? 0 : x).toFixed(2);
+  $('info').textContent = `${fps} fps\npos:  ${n(c.x)} ${n(c.y)} ${n(c.z)}\nang:  ${n(pitch)} ${n(yaw)} 0.00\nvel:  ${n(S.mode === 'walk' ? S.vel.length() : 0)}`;
 }
 
 // ---------------------------------------------------------------- loop
@@ -1233,8 +1266,8 @@ function frame(now) {
   updateAreas();
   renderer.render(scene, camera);
   frames++; fpsT += dt;
-  if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0;
-    $('info').textContent = `${fps} fps · ${S.pos.x.toFixed(0)} ${S.pos.y.toFixed(0)} ${S.pos.z.toFixed(0)}`; }
+  if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; }
+  showPos();
 }
 requestAnimationFrame(frame);
 
