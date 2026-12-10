@@ -22,6 +22,7 @@ const srv = http.createServer((q, r) => {
   await pg.waitForTimeout(300);
   // with game content in the folder, the viewer asks at once whether to keep it for the next visit
   res.asksToRemember = await pg.evaluate(() => getComputedStyle(document.getElementById('rememberAsk')).display !== 'none');
+  await pg.click('#rememberYes'); // maps are kept only with storing on (v1.6.6)
   const names = () => pg.evaluate(() => [...document.querySelectorAll('#mapAll [data-map]')].map((b) => b.textContent + (b.classList.contains('off') ? ' (off)' : '')));
   res.listed = await names();
   await pg.fill('#mapSearch', 'gam');
