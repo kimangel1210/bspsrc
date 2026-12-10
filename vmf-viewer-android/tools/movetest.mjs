@@ -182,4 +182,17 @@ for (const [name, z0] of [['landJump', 0], ['land200', 200]]) {
   sim(env, P, pos, vel, (i, t) => { while (P.events.length) { const e = P.events.shift(); if (e.type === 'step') times.push(+t.toFixed(3)); } return { fwd: 1, side: 0, jump: false, duck: false, yaw: 0, pitch: 0 }; }, 2);
   res.steps = { count: times.length, gap: times.length > 2 ? +(times[2] - times[1]).toFixed(3) : null };
 }
+// 19. crouch tap (ctap): duck, let go before the 0.2 s is over, jump while standing back up -> the body drops 20 in the air
+{
+  for (const [name, duckTicks, jumpAt] of [['ctap', 5, 7], ['ctapLate', 5, 30]]) {
+    const env = envOf([floor]); const P = newPlayer(); P.cls = cls('soldier'); P.onGround = true;
+    const pos = V(), vel = V();
+    let minEye = 99, ducked = false;
+    const r = sim(env, P, pos, vel, (i) => {
+      if (i > jumpAt) { minEye = Math.min(minEye, P.eye); ducked = ducked || P.ducking; }
+      return { fwd: 0, side: 0, jump: i >= jumpAt && i < jumpAt + 2, duck: i < duckTicks, yaw: 0, pitch: 0 };
+    }, 2);
+    res[name] = { apex: +Math.max(...r.map((s) => s.z)).toFixed(2), crouchedInAir: ducked, lowestEye: +minEye.toFixed(1) };
+  }
+}
 console.log(JSON.stringify(res, null, 1));

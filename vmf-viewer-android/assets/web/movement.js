@@ -367,15 +367,17 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     P.ducking = true;
     if (!P.onGround) o = trace(o, [o[0], o[1], o[2] + DUCK_LIFT]).end; // in the air the legs come up, the head stays
   }
+  // like Source, this runs even when the hull never finished ducking (let go half way): in the air it then needs 20
+  // units of room below and drops the feet by 20 all the same. That quirk is the crouch tap (ctap): duck, let go,
+  // jump while standing back up, and the body sinks and the jump comes out lower.
   function canUnduck() {
-    if (!P.ducking) return true;
     if (P.onGround) return !env.trace(o, o, HULL.stand).startSolid;
     // in the air the feet go back down 20 units: there must be room for that
     const t = env.trace(o, [o[0], o[1], o[2] - DUCK_LIFT], HULL.stand);
     return !t.startSolid && t.fraction === 1;
   }
   function finishUnduck() {
-    if (P.ducking && !P.onGround) o = [o[0], o[1], o[2] - DUCK_LIFT];
+    if (!P.onGround) o = [o[0], o[1], o[2] - DUCK_LIFT];
     P.ducking = false; P.inTrans = false; P.duckT = 0; P.duckFrac = 0;
   }
   // Source CheckFalling + PlayerRoughLandingEffects (TF2: scouts only for falls that would hurt)
