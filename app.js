@@ -469,11 +469,15 @@ $('openBtn').onclick = () => $('file').click();
 $('file').onchange = async () => {
   const f = $('file').files[0];
   if (!f) return;
-  status(`${f.name} 읽는 중… (${(f.size / 1048576).toFixed(1)} MB)`);
-  try { await loadBuffer(await f.arrayBuffer(), f.name); }
-  catch (err) { status('파일을 읽지 못했습니다: ' + err.message); }
   $('file').value = '';
+  await openMapFile(f, f.name);
 };
+async function openMapFile(blob, name, fromCache = false) {
+  status(`${name} 읽는 중… (${(blob.size / 1048576).toFixed(1)} MB)`);
+  if (/\.bsp$/i.test(name)) { touchRecent(name); if (!fromCache) cacheMap(name, blob); }
+  try { await loadBuffer(await blob.arrayBuffer(), name); }
+  catch (err) { status('파일을 읽지 못했습니다: ' + err.message); }
+}
 // ---------------------------------------------------------------- game content (VPK) the user links
 // Nothing is uploaded: the browser hands us only the files/folder the user picks, and we read them locally.
 // sound VPKs are kept apart (GAME.sound): the map loader does not need them, and they are not copied when remembering
@@ -531,6 +535,8 @@ async function gameDir(create) {
   const root = await navigator.storage.getDirectory();
   return root.getDirectoryHandle('tf2-content', { create });
 }
+$('rememberYes').onclick = () => { $('rememberAsk').style.display = 'none'; $('rememberBtn').click(); };
+$('rememberNo').onclick = () => { $('rememberAsk').style.display = 'none'; };
 $('rememberBtn').onclick = async () => {
   const list = gameList();
   const total = list.reduce((a, f) => a + f.file.size, 0);
@@ -631,7 +637,10 @@ $('vpkDir').onchange = () => {
   const top = files.length ? files[0].webkitRelativePath.split('/')[0] : '';
   GAME.extra = [];
   setGame(gameEntries(files), top);
+  setFolderMaps(files);
   $('vpkDir').value = '';
+  // ask right away whether to keep the content for the next visit
+  $('rememberAsk').style.display = OPFS_OK && !GAME.stored && gameList().length ? '' : 'none';
 };
 $('vpkFiles').onchange = () => { GAME.extra = []; setGame(gameEntries([...$('vpkFiles').files]), ''); $('vpkFiles').value = ''; };
 // extra loose content (a server's content pack, a custom folder elsewhere): searched first, like tf/custom
@@ -1187,6 +1196,95 @@ function updateAreas() {
     o.traverse((c) => c.layers.set(layer));
   }
 }
+
+// ---------------------------------------------------------------- map list and recent maps
+// The linked TF2 folder hands us every file in it, maps included: list tf/maps and tf/download/maps on the title
+// screen. Maps that were opened are copied into the browser (up to MAP_CACHE_MAX, least recently opened go first),
+// and the list of names is kept, so after a reload they open without linking the folder again.
+const MAP_CACHE_MAX = 2 * 1073741824, RECENT_MAX = 5;
+const MAPS = { folder: new Map(), index: { list: [], cache: {}, recent: [] } };
+const mapKey = (name) => name.toLowerCase().split(/[\\/]/).pop();
+async function mapsDir() { const root = await navigator.storage.getDirectory(); return root.getDirectoryHandle('maps-cache', { create: true }); }
+async function saveMapsIndex() {
+  if (!OPFS_OK) return;
+  try { const w = await (await (await mapsDir()).getFileHandle('index.json', { create: true })).createWritable(); await w.write(JSON.stringify(MAPS.index)); await w.close(); } catch {}
+}
+async function loadMapsIndex() {
+  if (!OPFS_OK) return renderMapList();
+  try {
+    const f = await (await (await mapsDir()).getFileHandle('index.json')).getFile();
+    const ix = JSON.parse(await f.text());
+    MAPS.index = { list: ix.list || [], cache: ix.cache || {}, recent: ix.recent || [] };
+  } catch {}
+  renderMapList();
+}
+function setFolderMaps(files) {
+  const found = new Map();
+  for (const f of files) {
+    const m = /(?:^|\/)tf\/(download\/)?maps\/([^/]+\.bsp)$/i.exec(f.webkitRelativePath || '');
+    if (!m) continue;
+    const key = m[2].toLowerCase(), dl = !!m[1];
+    if (!found.has(key) || (found.get(key).dl && !dl)) found.set(key, { file: f, dl }); // tf/maps wins, like the game
+  }
+  MAPS.folder = found;
+  if (found.size) {
+    MAPS.index.list = [...found].map(([n, v]) => ({ n, d: v.dl ? 1 : 0, s: v.file.size }));
+    saveMapsIndex();
+  }
+  renderMapList();
+}
+function touchRecent(name) {
+  const n = mapKey(name);
+  MAPS.index.recent = [n, ...MAPS.index.recent.filter((x) => x !== n)].slice(0, RECENT_MAX);
+  if (MAPS.index.cache[n]) MAPS.index.cache[n].t = Date.now();
+  saveMapsIndex(); renderMapList();
+}
+async function cacheMap(name, blob) {
+  const n = mapKey(name);
+  if (!OPFS_OK || blob.size > MAP_CACHE_MAX || MAPS.index.cache[n]) return;
+  try {
+    const dir = await mapsDir();
+    const w = await (await dir.getFileHandle('m_' + n, { create: true })).createWritable();
+    await blob.stream().pipeTo(w);
+    MAPS.index.cache[n] = { s: blob.size, t: Date.now() };
+    // over the limit: drop the maps opened longest ago
+    let total = Object.values(MAPS.index.cache).reduce((a, c) => a + c.s, 0);
+    for (const [k, c] of Object.entries(MAPS.index.cache).sort((a, b) => a[1].t - b[1].t)) {
+      if (total <= MAP_CACHE_MAX || k === n) continue;
+      await dir.removeEntry('m_' + k).catch(() => {});
+      delete MAPS.index.cache[k]; total -= c.s;
+    }
+    await saveMapsIndex(); renderMapList();
+  } catch (err) { console.warn('map cache', err); }
+}
+async function openMapByName(n) {
+  const inFolder = MAPS.folder.get(n);
+  if (inFolder) return openMapFile(inFolder.file, n);
+  if (MAPS.index.cache[n]) {
+    try { const f = await (await (await mapsDir()).getFileHandle('m_' + n)).getFile(); return openMapFile(f, n, true); }
+    catch { delete MAPS.index.cache[n]; saveMapsIndex(); }
+  }
+  status(`${n.replace(/\.bsp$/, '')}: 이 맵은 브라우저에 저장돼 있지 않습니다. TF2 폴더를 다시 연결하면 열 수 있습니다.`);
+}
+function renderMapList() {
+  const box = $('maps');
+  const ix = MAPS.index;
+  if (!ix.list.length && !ix.recent.length) { box.style.display = 'none'; return; }
+  box.style.display = '';
+  const avail = (n) => MAPS.folder.has(n) || !!ix.cache[n];
+  const q = $('mapSearch').value.trim().toLowerCase();
+  const item = (n, d) => `<button data-map="${esc(n)}" class="${avail(n) ? '' : 'off'}" title="${avail(n) ? '' : 'TF2 폴더를 다시 연결하면 열 수 있습니다'}">` +
+    `${esc(n.replace(/\.bsp$/, ''))}${d ? '<small>다운로드</small>' : ''}${!MAPS.folder.has(n) && ix.cache[n] ? '<small>저장됨</small>' : ''}</button>`;
+  const dl = new Map(ix.list.map((m) => [m.n, m.d]));
+  const recent = ix.recent.filter((n) => !q || n.includes(q));
+  const all = ix.list.map((m) => m.n).filter((n) => !q || n.includes(q)).sort();
+  $('mapRecent').innerHTML = recent.length ? '<h3>최근 맵</h3>' + recent.map((n) => item(n, dl.get(n))).join('') : '';
+  $('mapAll').innerHTML = ix.list.length ? `<h3>맵 ${all.length}${q ? ` / ${ix.list.length}` : ''}개</h3>` + all.map((n) => item(n, dl.get(n))).join('') : '';
+  $('mapNote').textContent = ix.list.length && !MAPS.folder.size ? 'TF2 폴더를 다시 연결하면 모든 맵을 열 수 있습니다. 흐린 맵은 브라우저에 저장돼 있지 않은 맵입니다.' : '';
+}
+$('mapSearch').oninput = renderMapList;
+$('maps').addEventListener('click', (e) => { const b = e.target.closest('[data-map]'); if (b) openMapByName(b.dataset.map); });
+loadMapsIndex();
 
 // ---------------------------------------------------------------- footsteps (TF2 soundscript Dirt.StepLeft / StepRight)
 // read from the linked TF2 content (sound VPKs or loose files); without it the viewer stays silent
