@@ -323,6 +323,22 @@
     - 디스플레이스먼트 위 오버레이: 격자 라이트맵을 쓰고, 지형 높이에 맞춰 덮는다. 32유닛 격자로 나눈다.
   - 확인: 가짜 텍스처 VPK로 섞임과 디테일을 눈으로 봤다(갈색→초록, 체커). 실제 텍스처로는 확인하지 못했다.
 
+## 조사: 폰 앱이 Steam에서 콘텐츠를 직접 받기 (2026-12-11 시험)
+- 시험 환경: 개인 환경 `bspsrc-steam`. 허용 주소는 api.steampowered.com, cmp1-iad1.steamserver.net, cache1-lax2.steamcontent.com, steampipe.akamaized.net이다.
+- 도구: node-steam-user 5.3 (`webCompatibilityMode`), `NODE_USE_ENV_PROXY=1`.
+  - CM 서버를 하나로 고정하려고 라이브러리에 한 줄 패치를 넣었다.
+  - `getContentServers`를 허용된 캐시 서버로 덮어썼다.
+  - 시험 스크립트는 scratchpad에만 있다(저장소에 없음).
+- 결과:
+  - 익명 로그인으로 TF2 전용 서버(앱 232250)의 앱 정보, 디포 키, 매니페스트(파일 이름 복호화 포함), 1MB 청크 다운로드(약 0.1초, SHA1 일치)가 모두 된다.
+  - 디포 232250(14.3GB)에는 공식 맵 243개(`tf/maps/*.bsp`, 11.2GB), `tf2_misc_dir`, `tf2_misc_000~021`(모델, vmt 등), `hl2_misc`, `platform_misc`가 들어 있다.
+  - **텍스처 데이터(`tf2_textures_0xx.vpk`)는 없다.** `tf2_textures_dir.vpk`(목차, 2MB)만 있다. misc VPK에는 vtf가 0개다.
+  - 매니페스트에 파일별 청크 오프셋이 있다. 그래서 VPK 안의 필요한 바이트 범위만 청크 단위로 받을 수 있다.
+- 결론:
+  - 계정 없이 맵, 모델, 재질 정의까지는 받을 수 있다.
+  - 텍스처는 클라이언트 앱 440 디포에 있어서 사용자 Steam 로그인이 필요하다(TF2는 무료라 무료 계정이면 될 것으로 보이지만 확인 안 함).
+  - 웹 브라우저에서 CDN을 직접 부를 수 있는지(CORS)는 시험하지 않았다. APK는 Java 쪽에서 부르면 제약이 없다.
+
 ## 남은 일·아이디어
 - func_tracktrain을 path_track 경로를 따라 움직이기(수레 밀기).
 - 2fort와 보르네오에는 NODRAW 노란 면과 infodecal이 없어서 실제 맵으로 확인하지 못했다.
