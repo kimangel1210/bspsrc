@@ -531,7 +531,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           const phyE = get(base + '.phy');
           if (phyE) { try { const ph = parsePhy(await phyE.read()); if (ph) phyOf.set(idx, ph.hulls); } catch (err) { /* box fallback */ } }
           else noPhy.add(idx); // the game gives such a prop no collision at all (rails, decorations)
-          out.models.push({ name: p.model, meshes: m.meshes, skins: m.skins, materials, hullMin: m.hullMin, hullMax: m.hullMax });
+          out.models.push({ name: p.model, meshes: m.meshes, skins: m.skins, materials, hullMin: m.hullMin, hullMax: m.hullMax, anim: m.anim });
         } catch (err) { idx = -1; }
       }
       modelCache.set(p.model, idx);

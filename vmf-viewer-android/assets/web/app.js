@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CollisionWorld } from './vmf.js';
 import { EntitySystem } from './entities.js';
 import { loosePath, openVpks } from './vpk.js';
+import { poseAt, skinMesh, seqDuration } from './anim.js';
 import { pointArea } from './bsp.js';
 import { TICK, CLASSES, newPlayer, playerTick, clipBoxToBrush } from './movement.js';
 
@@ -379,8 +380,16 @@ function makeProp(map, p, T, geoCache) {
     : DEFAULT_CUBE.map((c) => new THREE.Vector3(...c));
   const skinRow = model.skins[Math.min(p.skin || 0, model.skins.length - 1)] || [];
   model.meshes.forEach((me, i) => {
-    let geo = geoCache.get(me);
-    if (!geo) {
+    let geo = model.anim ? null : geoCache.get(me);
+    if (model.anim) {
+      // animated: this prop's own copy of the vertices, posed by updateAnims()
+      geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(me.positions.slice(), 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(me.normals.slice(), 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(me.uvs, 2));
+      geo.setIndex(new THREE.BufferAttribute(me.index, 1));
+      (obj.userData.skin = obj.userData.skin || []).push({ me, geo });
+    } else if (!geo) {
       geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(me.positions, 3));
       geo.setAttribute('normal', new THREE.BufferAttribute(me.normals, 3));
@@ -1492,6 +1501,31 @@ function showPos() {
   $('info').textContent = `${fps} fps\npos:  ${n(c.x)} ${n(c.y)} ${n(c.z)}\nang:  ${n(pitch)} ${n(yaw)} 0.00\nvel:  ${n(S.mode === 'walk' ? S.vel.length() : 0)}`;
 }
 
+// ---------------------------------------------------------------- model animation
+// pose every animated prop whose sequence or frame changed since it was last drawn
+function updateAnims() {
+  const es = S.ents;
+  if (!es || !S.propObjs) return;
+  for (let i = 0; i < S.propObjs.length; i++) {
+    const o = S.propObjs[i], p = es.props[i];
+    if (!o.userData.skin || !p.seq || !o.visible) continue;
+    const a = S.map.models[p.modelIndex].anim, s = a.seqs[p.seq.index];
+    let t = es.animTime(p);
+    if (!s.loop) t = Math.min(t, seqDuration(a, p.seq.index));
+    const key = p.seq.index + ':' + (s.frames > 1 ? t.toFixed(3) : 0);
+    if (o.userData.animKey === key) continue;
+    o.userData.animKey = key;
+    const pose = poseAt(a, p.seq.index, t, o.userData.pose);
+    o.userData.pose = pose;
+    for (const { me, geo } of o.userData.skin) {
+      const pos = geo.attributes.position, nrm = geo.attributes.normal;
+      if (me.weights) skinMesh(me, pose, pos.array, nrm.array);
+      pos.needsUpdate = true; nrm.needsUpdate = true;
+      geo.computeBoundingSphere();
+    }
+  }
+}
+
 // ---------------------------------------------------------------- loop
 let last = performance.now(), fpsT = 0, frames = 0, fps = 0;
 function frame(now) {
@@ -1503,6 +1537,7 @@ function frame(now) {
   for (const o of S.group.children) if (o.userData.spawn) o.visible = o.position.distanceToSquared(S.pos) > 140 * 140;
   if (S.sky) S.sky.position.copy(camera.position);
   updateAreas();
+  updateAnims();
   renderer.render(scene, camera);
   frames++; fpsT += dt;
   if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; }

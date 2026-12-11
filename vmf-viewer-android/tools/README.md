@@ -9,6 +9,7 @@
 | `footsteptest.js` | 소리 VPK 연결 후 예제 맵에서 걸을 때 발소리 재생 | `node footsteptest.js $W hl2_sound_misc_dir.vpk hl2_sound_misc_002.vpk` (TF2 소리는 `tf2_sound_misc_dir.vpk` + `_007`) | 4초 걷기에 8~9번 재생, 오류 0 |
 | `maplisttest.js` | 타이틀 맵 목록: 폴더 연결 → 목록·검색 → 열기 → 새로고침 후 저장된 맵 열기, 기억 여부 묻기 | `node maplisttest.js $W 가짜TF2폴더` (`tf/maps`, `tf/download/maps`에 `sample.vmfz`를 `.bsp` 이름으로 복사, `tf/tf2_misc_dir.vpk` 더미 파일) | 목록 3개, (기억하기를 누른 뒤) 새로고침 후 연 맵만 열림, 오류 0 |
 | `storetest.js` | 저장(v1.6.6): 옛 `tf2-content` 자동 삭제, 이번만/기억하기, 새로고침 후 폴더 없이 텍스처, 설정 → 저장된 데이터 지우기 | `node storetest.js $W 가짜TF2폴더` (`tf/maps/*.bsp`에 테스트 BSP, `tf/tf2_misc_dir.vpk`에 그 맵의 vmt·vtf, `tf/tf2_sound_misc_dir.vpk`에 dirt1~4.wav. bspsrc-decompiler 테스트 리소스의 `gmod_tooltextures.bsp`로 만들 수 있다) | 저장된 콘텐츠 8개, 폴더 연결 때와 같은 텍스처 수, 지운 뒤 0 MB, 오류 0 |
+| `animtest.mjs` | 모델 애니메이션: 뼈대 계산(rest 자세 = 항등), 셔터 문 시퀀스 | `node animtest.mjs VPK폴더` (`tf2_misc_dir.vpk` + `tf2_misc_007.vpk`) | 뼈대 13, idle 1f/open 10f/close 10f, 오차 0, idle 크기 192x58x128 |
 | `settingstest.js` | Esc 설정 창, 시야각, 설정 저장, 속도계(P) | `node settingstest.js $W 출력폴더` | 예제 맵(sample.vmfz)으로 돌아서 게임 데이터 불필요. FOV 75 → 세로 59.84, 오류 0 |
 | `tfmove.js` | 병과 선택 창 스크린샷, 팀 벽, 수영 | `node tfmove.js $W ctf_2fort.bsp 출력폴더` | 팀 벽 8개 상대 팀만 막음, 물에서 가라앉고 점프로 떠오름 |
 | `doorwalk.js` | 2fort 문틀 프롭 통과 | `node doorwalk.js $W ctf_2fort.bsp VPK폴더` | 22/24 (실패 2개는 정상, HANDOFF 참고) |

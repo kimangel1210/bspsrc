@@ -19,6 +19,7 @@ function axisAngleMatrix(ax, ang) {
     t * x * z - s * y, t * y * z + s * x, t * z * z + c];
 }
 import { clipBoxToBrush } from './movement.js';
+import { findSeq, seqDuration } from './anim.js';
 const IDENT = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 const ARENA_PREROUND = 10; // seconds, TF2 tf_arena_preround_time
 const mul3 = (a, b) => [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]));
@@ -49,6 +50,14 @@ export class EntitySystem {
       if (team === 2 || team === 3) this.bodies[e.body].teamBlock = team;
     }
     this.props = map.props.map((p) => ({ ...p, visible: !p.hidden }));
+    // animated models play their default sequence (DefaultAnim, else the first) from the start
+    for (const p of this.props) {
+      const a = this._anim(p);
+      if (!a) continue;
+      const si = p.anim ? findSeq(a, p.anim) : -1;
+      p.seq = { index: si >= 0 ? si : 0, t0: 0, rate: 1, done: true };
+      p.defaultSeq = si;
+    }
     this.touching = new Set();
     // parenting (parentname "name" or "name,attachment"): children follow their parent's movement and go with it
     this.children = new Map();
@@ -213,6 +222,10 @@ export class EntitySystem {
       return;
     }
     if (e.prop >= 0) {
+      const p = this.props[e.prop], a = this._anim(p);
+      if (a && input === 'setanimation') { this._play(e, p, findSeq(a, param), activator); return; }
+      if (a && input === 'setdefaultanimation') { p.defaultSeq = findSeq(a, param); return; }
+      if (a && input === 'setplaybackrate') { const t = this.time - p.seq.t0; p.seq.rate = num(param, 1); p.seq.t0 = this.time - t * (p.seq.rate ? 1 : 0); return; }
       if (input === 'enable' || input === 'turnon' || input === 'enablecollision') this._setProp(e.prop, true);
       else if (input === 'disable' || input === 'turnoff') this._setProp(e.prop, false);
       return;
@@ -419,6 +432,16 @@ export class EntitySystem {
     if (e.prop >= 0 && pf) { this.props[e.prop].frame = pf; this.hooks.propChanged(e.prop, this); }
     for (const c of this.children.get(e) || []) this._place(c);
   }
+  _anim(p) { const m = p.modelIndex >= 0 && this.map.models ? this.map.models[p.modelIndex] : null; return m && m.anim && m.anim.seqs.length ? m.anim : null; }
+  /** prop_dynamic SetAnimation: play once (or loop if the sequence loops), then OnAnimationDone */
+  _play(e, p, si, activator) {
+    if (si < 0) return;
+    p.seq = { index: si, t0: this.time, rate: 1, done: false };
+    this.fire(e, 'onanimationbegun', activator);
+    this.hooks.propChanged(e.prop, this);
+  }
+  /** where a prop's animation is: sequence index and seconds into it (the renderer poses the model from this) */
+  animTime(p) { return p.seq ? (this.time - p.seq.t0) * p.seq.rate : 0; }
   _kill(e) {
     if (!e.alive) return;
     e.alive = false;
@@ -549,6 +572,17 @@ export class EntitySystem {
       if (!due.length) break;
       this.queue = this.queue.filter((q) => q.at > this.time + 1e-6);
       for (const q of due) for (const t of this._targets(q.target, q.caller, q.activator)) this.input(t, q.input, q.param, q.caller, q.activator);
+    }
+    // animations that finish: OnAnimationDone, then the default animation (unless the prop holds its last frame)
+    for (const e of this.ents) {
+      if (e.prop < 0 || !e.alive) continue;
+      const p = this.props[e.prop];
+      if (!p.seq || p.seq.done) continue;
+      const a = this._anim(p), s = a.seqs[p.seq.index];
+      if (s.loop || this.animTime(p) < seqDuration(a, p.seq.index)) continue;
+      p.seq.done = true;
+      this.fire(e, 'onanimationdone', null);
+      if (p.defaultSeq >= 0 && !p.hold && p.defaultSeq !== p.seq.index) { p.seq = { index: p.defaultSeq, t0: this.time, rate: 1, done: true }; this.hooks.propChanged(e.prop, this); }
     }
     // timers
     if (this.arena && this.arena.st.startAt !== undefined && this.time >= this.arena.st.startAt) {

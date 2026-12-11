@@ -271,7 +271,20 @@
      - 부모가 Kill되면 자식도 Kill된다.
      - 아레나: 10초(`ARENA_PREROUND`) 안내 뒤 `onarenaroundstart`를 보낸다.
      - 확인: granary 문 모델이 114 올라감(스크린샷), badwater 게이트가 함께 내려가고 Kill됨.
-  2. 모델 애니메이션: 시퀀스 재생, `DefaultAnim`, `SetAnimation`, 스키닝
+  2. **모델 애니메이션 — 완료.**
+     - `mdl.js parseSkeleton`이 뼈대가 2개 이상인 모델만 처리한다. 뼈대(rest pos/quat/rot, posscale/rotscale, poseToBone)를 읽고, 시퀀스(blend 0)의 모든 프레임을 뼈대별 위치+쿼터니언으로 풀어 둔다.
+       - 지원: RAWROT(Quaternion48), RAWROT2(Quaternion64), RAWPOS(Vector48), ANIMROT/ANIMPOS(RLE), 섹션.
+       - 외부 .ani 블록, delta 애니메이션, 블렌드는 건너뛰고 rest 자세로 둔다.
+       - 정점마다 뼈대 가중치(VVD)도 읽는다.
+     - `anim.js`: `poseAt`(프레임 보간, 루프면 감고 아니면 마지막 프레임에서 멈춤)과 `skinMesh`(CPU).
+     - `entities.js`: 맵을 열면 `DefaultAnim`, 없으면 0번 시퀀스를 재생한다.
+       - 지원 입력: `SetAnimation`, `SetDefaultAnimation`, `SetPlaybackRate`.
+       - 끝나면 `OnAnimationDone`을 보낸다. 그 뒤 `HoldAnimation`이 아니면 기본 애니메이션으로 돌아간다.
+     - `app.js updateAnims()`: 바뀐 프롭만 다시 스키닝한다. 애니메이션 모델은 프롭마다 정점 복사본을 둔다.
+     - 확인:
+       - badlands 셔터 문이 닫힘 상태로 문간을 막고, Open 뒤 말려 올라감(스크린샷).
+       - `tools/animtest.mjs`: rest 자세 오차 0, idle 크기 192x58x128.
+     - `Skin` 입력(badwater `door1_prop`)은 아직 없다.
   3. 스태틱 프롭 구운 조명(`sp_N.vhv`, LDR)
   4. 움직이는 모델: 앰비언트 큐브 + worldlights 직광
 - 검은 월드 부분(라이트맵 쪽)은 사용자가 나중에 좌표를 주기로 했다.
