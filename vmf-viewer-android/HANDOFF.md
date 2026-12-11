@@ -52,6 +52,10 @@
 | `phy.js` | .phy(IVP compact surface)를 볼록 껍질 목록으로 변환 |
 | `vpk.js` | VPK 디렉터리 파싱, 낱개 파일 경로 우선순위(`loosePath`) |
 | `lzma.js` | LZMA 압축 BSP(공식 맵) |
+| `steam.js` | Steam CM 클라이언트(익명 로그인, PICS 앱 정보, 디포 키, 매니페스트 요청 코드, 콘텐츠 서버 목록). WebSocket 위 protobuf |
+| `steamproto.js` | protobuf 인코드·디코드, AES-256(Steam 복호화), gzip/zip, 청크 압축 풀기(VZa LZMA, VSZa zstd), 매니페스트 파싱 |
+| `steamfs.js` | 공식 맵 받기(앱 전용): `SteamContent`(목록, 맵 받기, 사용량, 2GB 정리), IndexedDB 청크 저장소, 워커용 청크 단위 VPK 읽기, `appNet()`(앱의 /relay) |
+| `fzstd.js` | zstd 해제(fzstd 0.1.1, MIT, 원본 그대로 가져옴) |
 
 ## 알아낸 포맷·게임 동작
 - **스태틱 프롭 solid**: 0 = 없음, 2 = bbox, 6 = vphysics.
@@ -339,8 +343,20 @@
   - 텍스처는 클라이언트 앱 440 디포에 있어서 사용자 Steam 로그인이 필요하다(TF2는 무료라 무료 계정이면 될 것으로 보이지만 확인 안 함).
   - 웹 브라우저에서 CDN을 직접 부를 수 있는지(CORS)는 시험하지 않았다. APK는 Java 쪽에서 부르면 제약이 없다.
 
+## 공식 맵 받기 (앱 전용, v1.7.0, grill-with-docs로 합의)
+- 앱 타이틀에 공식 맵 243개 목록(이름순, 검색, 크기, "받음" 표시). 누르면 .bsp를 받고(진행률, 취소) 모델·재질은 로딩하면서 청크 단위로 받는다. 텍스처는 없다(서버 디포에 없음): 월드는 라이트맵과 반사색, 모델은 회색.
+- 저장: IndexedDB `steam`(청크, 메타). 최대 2GB, 오래 안 연 맵부터 지운다. 받다 만 맵도 기록해서 다음에 이어 받는다. 설정 "저장" 탭에 사용량과 "모두 지우기"(목록은 남김).
+- 맵 하나 대략: pl_badwater는 처음 약 20~25초(bsp 16MB + 모델·재질 약 65MB 다운로드), 다시 열 때 약 5초(네트워크 없음). 맵당 저장 약 60MB.
+- **CM은 웹 페이지 Origin이 붙은 WebSocket을 403으로 거부한다**(Origin 없으면 101). 그래서 앱 Java(`SteamRelay.java`, claude/android)가:
+  - `/relay?u=https://...`: CDN·웹 API를 대신 받아 준다(CORS 없음). Steam 호스트만 허용.
+  - `/relay-ws`: `ws://127.0.0.1:포트/토큰/`을 준다. 그 주소로 온 연결을 Origin을 빼고 `wss://<cm>/cmsocket/`로 그대로 잇는다. *.steamserver.net만.
+  - https 페이지에서 `ws://127.0.0.1`은 혼합 콘텐츠로 막히지 않는다(Chromium에서 확인, isSecureContext true). 매니페스트에 `usesCleartextTraffic`을 켰다.
+- 웹사이트에서는 쓸 수 없다(CORS, Origin). 웹에서는 `IN_ANDROID_APP`이 아니면 이 코드가 돌지 않는다.
+- 테스트: scratchpad의 `app/server.mjs`가 앱 흉내(정적 파일 + /relay + /relay-ws, 허용된 CM·CDN 호스트로 고정)를 내고, Playwright가 `--host-resolver-rules`로 appassets.androidplatform.net을 이 서버로 돌린다. Playwright `proxy` 옵션은 루프백도 프록시로 보내므로 relay-ws 주소를 appassets 호스트로 주거나 `--proxy-server`/`--proxy-bypass-list`를 직접 넘긴다. 저장소에는 아직 없다.
+- 아직 폰에서 확인 안 함: WebView가 워커의 `/relay` fetch를 shouldInterceptRequest로 넘기는지, 실제 속도.
+
 ## 남은 일·아이디어
 - func_tracktrain을 path_track 경로를 따라 움직이기(수레 밀기).
 - 2fort와 보르네오에는 NODRAW 노란 면과 infodecal이 없어서 실제 맵으로 확인하지 못했다.
-- APK 1.6.8(versionCode 9)은 웹 v1.6.8 기준이다. 그 전 APK v1.5는 웹 v1.5.2 기준이었다. 이후 웹 변경은 사용자가 요청할 때 위 절차로 옮긴다.
+- APK 1.7.0(versionCode 10)은 웹 v1.6.8 + 공식 맵 받기(claude/web 7a07a06) 기준이다. 웹사이트는 아직 배포 안 함. 그 전 APK 1.6.8(versionCode 9)은 웹 v1.6.8 기준이다. 그 전 APK v1.5는 웹 v1.5.2 기준이었다. 이후 웹 변경은 사용자가 요청할 때 위 절차로 옮긴다.
 - 백로그(요청 전): 재질별 발소리, 뷰모델, 엔티티 지원 조사 도구, 테스터의 cl_showpos 비교 피드백.
