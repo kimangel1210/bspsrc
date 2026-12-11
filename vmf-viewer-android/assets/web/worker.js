@@ -24,7 +24,7 @@ self.onmessage = async (e) => {
       map = await loadBsp(e.data.buffer, progress, { maxTex: e.data.maxTex, maxExtTex: e.data.maxExtTex, fs });
       if (fs) map.stats.vpk = fs.sets;
       const groups = map.groups.concat(...map.bodies.map((b) => b.groups));
-      for (const g of groups) bufs.push(g.positions.buffer, g.normals.buffer, g.uvs.buffer, g.uv2s.buffer);
+      for (const g of groups) { bufs.push(g.positions.buffer, g.normals.buffer, g.uvs.buffer, g.uv2s.buffer); if (g.blends) bufs.push(g.blends.buffer); }
       for (const m of map.models) for (const me of m.meshes) {
         bufs.push(me.positions.buffer, me.normals.buffer, me.uvs.buffer, me.index.buffer);
         if (me.weights) bufs.push(me.weights.buffer, me.bones.buffer);

@@ -123,10 +123,10 @@ function makeMesh(buf, translucent) {
 
 // BSP: real textures + baked lightmaps
 const bspVertex = `
-  attribute vec2 uv2;
-  varying vec2 vUv; varying vec2 vUv2; varying float vDepth;
+  attribute vec2 uv2; attribute float blend;
+  varying vec2 vUv; varying vec2 vUv2; varying float vDepth; varying float vBlend;
   void main() {
-    vUv = uv; vUv2 = uv2;
+    vUv = uv; vUv2 = uv2; vBlend = blend;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     vDepth = -mv.z;
     gl_Position = projectionMatrix * mv;
@@ -134,10 +134,21 @@ const bspVertex = `
 const bspFragment = `
   uniform sampler2D map; uniform sampler2D lightmap; uniform bool hasMap; uniform vec3 color;
   uniform bool alphaTest; uniform float alpha; uniform vec3 fogColor; uniform float fogDist;
-  varying vec2 vUv; varying vec2 vUv2; varying float vDepth;
+  uniform sampler2D map2; uniform bool hasMap2;  // WorldVertexTransition: second texture, mixed by vertex alpha
+  uniform sampler2D detail; uniform int detailMode; uniform float detailScale; uniform float detailFactor;
+  varying vec2 vUv; varying vec2 vUv2; varying float vDepth; varying float vBlend;
   void main() {
     vec4 t = hasMap ? texture2D(map, vUv) : vec4(1.0);
+    if (hasMap2) t.rgb = mix(t.rgb, texture2D(map2, vUv).rgb, clamp(vBlend, 0.0, 1.0));
     if (alphaTest && t.a < 0.5) discard;
+    // $detail on the gamma-space colour: 0 = mod2x (128 is neutral), 1 = added, 2 = laid over by its alpha
+    if (detailMode >= 0) {
+      vec4 d = texture2D(detail, vUv * detailScale);
+      if (detailMode == 0) t.rgb *= mix(vec3(1.0), d.rgb * 2.0, detailFactor);
+      else if (detailMode == 1) t.rgb += d.rgb * detailFactor;
+      else t.rgb = mix(t.rgb, d.rgb, d.a * detailFactor);
+      t.rgb = min(t.rgb, vec3(1.0));
+    }
     vec3 albedo = hasMap ? pow(t.rgb, vec3(2.2)) : color;          // texdata reflectivity is already linear
     vec3 light = pow(texture2D(lightmap, vUv2).rgb, vec3(2.2)) * 4.0;
     vec3 c = albedo * light * 1.6;
@@ -170,6 +181,7 @@ function makeBspMeshes(groups, T) {
     geo.setAttribute('normal', new THREE.BufferAttribute(g.normals, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(g.uvs, 2));
     geo.setAttribute('uv2', new THREE.BufferAttribute(g.uv2s, 2));
+    if (g.blends) geo.setAttribute('blend', new THREE.BufferAttribute(g.blends, 1));
     geo.computeBoundingSphere();
     const m = g.mat;
     if (m.additive) {
@@ -184,6 +196,9 @@ function makeBspMeshes(groups, T) {
         map: { value: m.tex >= 0 ? T.texs[m.tex] : null }, hasMap: { value: m.tex >= 0 }, lightmap: { value: T.lm },
         color: { value: new THREE.Vector3(...m.color) }, alphaTest: { value: !!m.alphatest },
         alpha: { value: translucent && m.tex < 0 ? 0.6 : 1 }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist,
+        map2: { value: g.blends && m.tex2 >= 0 ? T.texs[m.tex2] : null }, hasMap2: { value: !!(g.blends && m.tex2 >= 0) },
+        detail: { value: m.detail >= 0 ? T.texs[m.detail] : null }, detailMode: { value: m.detail >= 0 ? m.detailMode : -1 },
+        detailScale: { value: m.detailScale || 4 }, detailFactor: { value: m.detailFactor ?? 1 },
       },
     });
     if (g.decal) { mat.polygonOffset = true; mat.polygonOffsetFactor = -1; mat.polygonOffsetUnits = -4; }
