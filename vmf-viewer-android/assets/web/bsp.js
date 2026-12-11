@@ -537,14 +537,28 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
 
   // ---- models from the pakfile
   const modelCache = new Map(), phyOf = new Map(), noPhy = new Set(); // model index → convex hulls of its .phy (collision only, stays in the worker)
+  // read the files of the next few models while one is parsed (content read over the network arrives in parallel)
+  const modelNames = [...new Set(out.props.map((p) => p.model))];
+  const ahead = new Map();
+  const modelFiles = (name) => {
+    const base = name.replace(/\.mdl$/, '');
+    const es = [get(base + '.mdl'), get(base + '.vvd'), get(base + '.dx90.vtx') || get(base + '.vtx') || get(base + '.dx80.vtx'), get(base + '.phy')];
+    if (!es[0] || !es[1] || !es[2]) return Promise.resolve(null);
+    return Promise.all(es.map((e) => (e ? e.read().catch(() => null) : null)));
+  };
+  const readModel = (name) => {
+    const i = modelNames.indexOf(name);
+    for (let k = i; k < Math.min(modelNames.length, i + 16); k++) if (!ahead.has(modelNames[k])) ahead.set(modelNames[k], modelFiles(modelNames[k]));
+    const r = ahead.get(name); ahead.delete(name);
+    return r;
+  };
   for (const p of out.props) {
     if (!modelCache.has(p.model)) {
       let idx = -1;
-      const base = p.model.replace(/\.mdl$/, '');
-      const mdlE = get(base + '.mdl'), vvdE = get(base + '.vvd'), vtxE = get(base + '.dx90.vtx') || get(base + '.vtx') || get(base + '.dx80.vtx');
-      if (mdlE && vvdE && vtxE) {
+      const files = await readModel(p.model);
+      if (files && files[0] && files[1] && files[2]) {
         try {
-          const m = parseModel(await mdlE.read(), await vvdE.read(), await vtxE.read());
+          const m = parseModel(files[0], files[1], files[2]);
           const materials = [];
           for (const t of m.textures) {
             let mat = null;
@@ -555,8 +569,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
             materials.push(mat || { color: [0.35, 0.35, 0.35], tex: -1, translucent: false, alphatest: false });
           }
           idx = out.models.length;
-          const phyE = get(base + '.phy');
-          if (phyE) { try { const ph = parsePhy(await phyE.read()); if (ph) phyOf.set(idx, ph.hulls); } catch (err) { /* box fallback */ } }
+          if (files[3]) { try { const ph = parsePhy(files[3]); if (ph) phyOf.set(idx, ph.hulls); } catch (err) { /* box fallback */ } }
           else noPhy.add(idx); // the game gives such a prop no collision at all (rails, decorations)
           out.models.push({ name: p.model, meshes: m.meshes, skins: m.skins, materials, hullMin: m.hullMin, hullMax: m.hullMax, anim: m.anim, checksum: m.checksum });
         } catch (err) { idx = -1; }

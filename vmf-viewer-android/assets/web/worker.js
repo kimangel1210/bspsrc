@@ -1,15 +1,22 @@
 import { buildMap } from './vmf.js';
 import { loadBsp } from './bsp.js';
 import { openVpks } from './vpk.js';
+import { appNet, idbStore, workerVpks } from './steamfs.js';
 
 self.onmessage = async (e) => {
   const progress = (p) => self.postMessage({ type: 'progress', p });
   try {
-    const bufs = [], used = new Set();
+    const bufs = [], used = new Set(), touched = new Set(); // touched: Steam chunks the map read
     let map;
     if (e.data.buffer) {
       let fs = null;
-      if (e.data.vpks && e.data.vpks.length) {
+      if (e.data.steam) {
+        // official map from Steam (Android app): content is read chunk by chunk, downloading what is missing
+        const net = appNet(), http = net.http;
+        let n = 0, bytes = 0;
+        net.http = async (url) => { const u8 = await http(url); n++; bytes += u8.length; self.postMessage({ type: 'net', n, bytes }); return u8; };
+        try { fs = await openVpks(await workerVpks(e.data.steam, net, idbStore(), touched)); } catch (err) { fs = null; self.postMessage({ type: 'warn', message: 'Steam: ' + err.message }); }
+      } else if (e.data.vpks && e.data.vpks.length) {
         try { fs = await openVpks(e.data.vpks); } catch (err) { fs = null; self.postMessage({ type: 'warn', message: 'VPK: ' + err.message }); }
       }
       // note every linked-content file the map reads: the page keeps just those for the next visit
@@ -38,7 +45,7 @@ self.onmessage = async (e) => {
       const sets = [map, ...map.bodies.filter((b) => b.render).map((b) => b.render)];
       for (const r of sets) for (const k of ['opaque', 'translucent']) for (const a of ['positions', 'normals', 'colors', 'uvs']) bufs.push(r[k][a].buffer);
     }
-    self.postMessage({ type: 'done', map, used: [...used] }, bufs);
+    self.postMessage({ type: 'done', map, used: e.data.steam ? [] : [...used], steamChunks: [...touched] }, bufs);
   } catch (err) {
     const where = String(err && err.stack || '').split('\n').find((l) => /\.js:\d/.test(l)) || '';
     self.postMessage({ type: 'error', message: String(err && err.message || err) + (where ? ' (' + where.replace(/^.*\//, '').replace(/^\s*at\s*/, '') + ')' : '') });
