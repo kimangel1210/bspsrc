@@ -25,8 +25,12 @@ self.onmessage = async (e) => {
       if (fs) map.stats.vpk = fs.sets;
       const groups = map.groups.concat(...map.bodies.map((b) => b.groups));
       for (const g of groups) bufs.push(g.positions.buffer, g.normals.buffer, g.uvs.buffer, g.uv2s.buffer);
-      for (const m of map.models) for (const me of m.meshes) bufs.push(me.positions.buffer, me.normals.buffer, me.uvs.buffer, me.index.buffer);
+      for (const m of map.models) for (const me of m.meshes) {
+        bufs.push(me.positions.buffer, me.normals.buffer, me.uvs.buffer, me.index.buffer);
+        if (me.weights) bufs.push(me.weights.buffer, me.bones.buffer);
+      }
       for (const t of map.textures) bufs.push(t.data.buffer);
+      for (const p of map.props) if (p.vlight) for (const c of p.vlight) bufs.push(c.buffer);
       bufs.push(map.lightmap.data.buffer);
       if (map.skyFaces) bufs.push(map.skyFaces.buffer);
     } else {

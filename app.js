@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CollisionWorld } from './vmf.js';
 import { EntitySystem } from './entities.js';
 import { loosePath, openVpks } from './vpk.js';
+import { poseAt, skinMesh, seqDuration } from './anim.js';
 import { pointArea } from './bsp.js';
 import { TICK, CLASSES, newPlayer, playerTick, clipBoxToBrush } from './movement.js';
 
@@ -315,23 +316,26 @@ function setCollisionView(on) {
 
 // props: studio models lit by the map's ambient cube at the prop
 const propVertex = `
-  varying vec3 vN; varying vec2 vUv; varying float vDepth;
+  attribute vec3 vlight;
+  varying vec3 vN; varying vec2 vUv; varying float vDepth; varying vec3 vL;
   void main() {
-    vN = normalize(mat3(modelMatrix) * normal); vUv = uv;
+    vN = normalize(mat3(modelMatrix) * normal); vUv = uv; vL = vlight;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     vDepth = -mv.z;
     gl_Position = projectionMatrix * mv;
   }`;
 const propFragment = `
   uniform sampler2D map; uniform bool hasMap; uniform vec3 color; uniform vec3 tint; uniform bool alphaTest;
-  uniform vec3 cube[6]; uniform vec3 fogColor; uniform float fogDist; uniform bool translucent;
-  varying vec3 vN; varying vec2 vUv; varying float vDepth;
+  uniform vec3 cube[6]; uniform vec3 fogColor; uniform float fogDist; uniform bool translucent; uniform bool baked;
+  varying vec3 vN; varying vec2 vUv; varying float vDepth; varying vec3 vL;
   void main() {
     vec4 t = hasMap ? texture2D(map, vUv) : vec4(1.0);
     if (alphaTest && t.a < 0.5) discard;
     vec3 albedo = (hasMap ? pow(t.rgb, vec3(2.2)) : color) * tint;
     vec3 n = normalize(vN), n2 = n * n;
     vec3 light = n2.x * (n.x > 0.0 ? cube[0] : cube[1]) + n2.y * (n.y > 0.0 ? cube[2] : cube[3]) + n2.z * (n.z > 0.0 ? cube[4] : cube[5]);
+    // baked vertex light (static props): gamma-space bytes at half scale (overbright 2), like the game's shader
+    if (baked) light = pow(vL * 2.0, vec3(2.2));
     vec3 c = albedo * light * 1.6;
     c = c / (1.0 + c * 0.25);
     c = pow(c, vec3(1.0 / 2.2));
@@ -356,11 +360,19 @@ function angleMatrix4(a) {
     -sp, sr * cp, cr * cp, 0, 0, 0, 0, 1);
 }
 
+// a mover's (or its child's) displacement: x -> rot (x - pivot) + pivot + offset
+function moverMatrix({ rot: r, pivot: pv, offset: off }) {
+  const m = new THREE.Matrix4().set(r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1);
+  const t1 = new THREE.Matrix4().makeTranslation(pv[0] + off[0], pv[1] + off[1], pv[2] + off[2]);
+  const t0 = new THREE.Matrix4().makeTranslation(-pv[0], -pv[1], -pv[2]);
+  return t1.multiply(m).multiply(t0);
+}
 function makeProp(map, p, T, geoCache) {
   const obj = new THREE.Group();
   const m4 = angleMatrix4(p.angles);
   m4.setPosition(p.origin[0], p.origin[1], p.origin[2]);
   obj.matrixAutoUpdate = false; obj.matrix.copy(m4);
+  obj.userData.base = m4.clone();
   const model = p.modelIndex >= 0 ? map.models[p.modelIndex] : null;
   if (!model) {
     obj.add(new THREE.Mesh(placeholderGeo, placeholderMat), new THREE.LineSegments(placeholderEdges, placeholderLine));
@@ -371,8 +383,16 @@ function makeProp(map, p, T, geoCache) {
     : DEFAULT_CUBE.map((c) => new THREE.Vector3(...c));
   const skinRow = model.skins[Math.min(p.skin || 0, model.skins.length - 1)] || [];
   model.meshes.forEach((me, i) => {
-    let geo = geoCache.get(me);
-    if (!geo) {
+    let geo = model.anim ? null : geoCache.get(me);
+    if (model.anim) {
+      // animated: this prop's own copy of the vertices, posed by updateAnims()
+      geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(me.positions.slice(), 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(me.normals.slice(), 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(me.uvs, 2));
+      geo.setIndex(new THREE.BufferAttribute(me.index, 1));
+      (obj.userData.skin = obj.userData.skin || []).push({ me, geo });
+    } else if (!geo) {
       geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(me.positions, 3));
       geo.setAttribute('normal', new THREE.BufferAttribute(me.normals, 3));
@@ -380,6 +400,16 @@ function makeProp(map, p, T, geoCache) {
       geo.setIndex(new THREE.BufferAttribute(me.index, 1));
       geo.computeBoundingSphere();
       geoCache.set(me, geo);
+    }
+    const vl = p.vlight && p.vlight[i];
+    if (vl) {
+      // this prop's own baked light on the shared vertices
+      const shared = geo;
+      geo = new THREE.BufferGeometry();
+      for (const k of ['position', 'normal', 'uv']) geo.setAttribute(k, shared.attributes[k]);
+      geo.setIndex(shared.index);
+      geo.setAttribute('vlight', new THREE.BufferAttribute(vl, 3, true));
+      geo.boundingSphere = shared.boundingSphere;
     }
     const mat = model.materials[skinRow[me.texture] ?? me.texture] || model.materials[me.texture] || { color: [0.35, 0.35, 0.35], tex: -1 };
     const tex = mat.tex >= 0 && T ? T.texs[mat.tex] : null;
@@ -392,7 +422,7 @@ function makeProp(map, p, T, geoCache) {
       vertexShader: propVertex, fragmentShader: propFragment, side: THREE.DoubleSide,
       uniforms: { map: { value: tex }, hasMap: { value: !!tex }, color: { value: new THREE.Vector3(...(mat.color || [0.4, 0.4, 0.4])) },
         tint: { value: new THREE.Vector3(...(p.color || [255, 255, 255]).map((c) => c / 255)) }, alphaTest: { value: !!mat.alphatest },
-        cube: { value: cube }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist, translucent: { value: !!(mat.translucent && tex) } },
+        cube: { value: cube }, baked: { value: !!vl }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist, translucent: { value: !!(mat.translucent && tex) } },
       transparent: !!(mat.translucent && tex), depthWrite: !(mat.translucent && tex),
     });
     obj.add(new THREE.Mesh(geo, sm));
@@ -773,14 +803,14 @@ function enterMap(map, name) {
       const o = S.bodyObjs[i]; if (!o) return;
       const b = es.bodies[i];
       o.visible = b.visible;
-      const r = b.rot, pv = b.pivot, off = b.offset;
-      const m = new THREE.Matrix4().set(r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1);
-      const t1 = new THREE.Matrix4().makeTranslation(pv[0] + off[0], pv[1] + off[1], pv[2] + off[2]);
-      const t0 = new THREE.Matrix4().makeTranslation(-pv[0], -pv[1], -pv[2]);
-      o.matrix.copy(t1.multiply(m).multiply(t0));
+      o.matrix.copy(moverMatrix(b));
       o.matrixWorldNeedsUpdate = true;
     },
-    propChanged: (i, es) => { S.propObjs[i].visible = es.props[i].visible; },
+    propChanged: (i, es) => {
+      const o = S.propObjs[i], p = es.props[i];
+      o.visible = p.visible;
+      if (p.frame) { o.matrix.copy(moverMatrix(p.frame).multiply(o.userData.base)); o.matrixWorldNeedsUpdate = true; }
+    },
   });
   S.ents.bodies.forEach((_, i) => S.ents.hooks.bodyChanged(i, S.ents));
   S.ents.start();
@@ -1484,6 +1514,31 @@ function showPos() {
   $('info').textContent = `${fps} fps\npos:  ${n(c.x)} ${n(c.y)} ${n(c.z)}\nang:  ${n(pitch)} ${n(yaw)} 0.00\nvel:  ${n(S.mode === 'walk' ? S.vel.length() : 0)}`;
 }
 
+// ---------------------------------------------------------------- model animation
+// pose every animated prop whose sequence or frame changed since it was last drawn
+function updateAnims() {
+  const es = S.ents;
+  if (!es || !S.propObjs) return;
+  for (let i = 0; i < S.propObjs.length; i++) {
+    const o = S.propObjs[i], p = es.props[i];
+    if (!o.userData.skin || !p.seq || !o.visible) continue;
+    const a = S.map.models[p.modelIndex].anim, s = a.seqs[p.seq.index];
+    let t = es.animTime(p);
+    if (!s.loop) t = Math.min(t, seqDuration(a, p.seq.index));
+    const key = p.seq.index + ':' + (s.frames > 1 ? t.toFixed(3) : 0);
+    if (o.userData.animKey === key) continue;
+    o.userData.animKey = key;
+    const pose = poseAt(a, p.seq.index, t, o.userData.pose);
+    o.userData.pose = pose;
+    for (const { me, geo } of o.userData.skin) {
+      const pos = geo.attributes.position, nrm = geo.attributes.normal;
+      if (me.weights) skinMesh(me, pose, pos.array, nrm.array);
+      pos.needsUpdate = true; nrm.needsUpdate = true;
+      geo.computeBoundingSphere();
+    }
+  }
+}
+
 // ---------------------------------------------------------------- loop
 let last = performance.now(), fpsT = 0, frames = 0, fps = 0;
 function frame(now) {
@@ -1495,6 +1550,7 @@ function frame(now) {
   for (const o of S.group.children) if (o.userData.spawn) o.visible = o.position.distanceToSquared(S.pos) > 140 * 140;
   if (S.sky) S.sky.position.copy(camera.position);
   updateAreas();
+  updateAnims();
   renderer.render(scene, camera);
   frames++; fpsT += dt;
   if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; }

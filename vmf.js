@@ -185,7 +185,8 @@ export function propFromEntity(e) {
   if (!/^prop_/.test(e.cls) || !model.endsWith('.mdl')) return null;
   if (e.kv.rendermode === '10') return null;
   return { model, origin: e.origin, angles: e.angles, skin: Number(e.kv.skin) || 0, solid: Number(e.kv.solid ?? 6),
-    ent: e.cls === 'prop_static' ? -1 : e.id, hidden: e.kv.startdisabled === '1', color: nums(e.kv.rendercolor || '255 255 255') };
+    ent: e.cls === 'prop_static' ? -1 : e.id, hidden: e.kv.startdisabled === '1', color: nums(e.kv.rendercolor || '255 255 255'),
+    anim: (e.kv.defaultanim || '').toLowerCase(), hold: e.kv.holdanimation === '1' };
 }
 
 // ---------------------------------------------------------------- build
