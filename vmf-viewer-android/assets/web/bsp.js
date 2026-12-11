@@ -332,20 +332,21 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     const tw = Math.max(td.w, 1), th = Math.max(td.h, 1);
     const p = packed.pos[i];
     const uvs = (q) => [(dot3(q, ti.tv[0]) + ti.tv[0][3]) / tw, (dot3(q, ti.tv[1]) + ti.tv[1][3]) / th];
-    const lmuv = (q) => {
+    // lm: luxel coords given directly (displacements), else projected from the flat position q
+    const lmuv = (q, lm) => {
       if (!p) return [(ATW - 3) / ATW, (ATH - 3) / ATH];
-      const s = dot3(q, ti.lv[0]) + ti.lv[0][3] - f.lmin[0];
-      const t = dot3(q, ti.lv[1]) + ti.lv[1][3] - f.lmin[1];
+      const s = lm ? lm[0] : dot3(q, ti.lv[0]) + ti.lv[0][3] - f.lmin[0];
+      const t = lm ? lm[1] : dot3(q, ti.lv[1]) + ti.lv[1][3] - f.lmin[1];
       return [(p[0] + 1 + Math.min(Math.max(s, 0), f.lsize[0]) + 0.5) / ATW, (p[1] + 1 + Math.min(Math.max(t, 0), f.lsize[1]) + 0.5) / ATH];
     };
-    const emit = (a, b, c, fa, fb, fc) => { // a,b,c world positions; fa.. flat positions used for texture/lightmap coords
+    const emit = (a, b, c, fa, fb, fc, la, lb, lc) => { // a,b,c world positions; fa.. flat positions used for texture/lightmap coords
       const n = cross3(sub3(b, a), sub3(c, a));
       const l = Math.hypot(n[0], n[1], n[2]);
       if (l < 1e-6) return;
-      for (const [q, fq] of [[a, fa], [b, fb], [c, fc]]) {
+      for (const [q, fq, lq] of [[a, fa, la], [b, fb, lb], [c, fc, lc]]) {
         const w = [q[0] + origin[0], q[1] + origin[1], q[2] + origin[2]];
         g.pos.push(w[0], w[1], w[2]); g.nrm.push(n[0] / l, n[1] / l, n[2] / l);
-        const t = uvs(fq), lm = lmuv(fq);
+        const t = uvs(fq), lm = lmuv(fq, lq);
         g.uv.push(t[0], t[1]); g.uv2.push(lm[0], lm[1]);
         for (let k = 0; k < 3; k++) { if (w[k] < bmin[k]) bmin[k] = w[k]; if (w[k] > bmax[k]) bmax[k] = w[k]; }
       }
@@ -358,14 +359,16 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       let best = 0, bd = Infinity;
       poly.forEach((q, k) => { const d = Math.hypot(...sub3(q, di.start)); if (d < bd) { bd = d; best = k; } });
       const c = [0, 1, 2, 3].map((k) => poly[(best + k) % 4]);
-      const flat = [], pts = [];
+      // the lightmap of a displacement is laid on its grid, not projected: the start corner is
+      // luxel (0,0), the start->next-corner edge runs along t and the start->previous-corner edge along s
+      const flat = [], pts = [], lms = [];
       for (let r = 0; r < size; r++) {
         const t = r / (size - 1);
         const left = lerp3(c[0], c[1], t), right = lerp3(c[3], c[2], t);
         for (let col = 0; col < size; col++) {
           const q = lerp3(left, right, col / (size - 1));
           const v = dispVert(di.vstart + r * size + col);
-          flat.push(q);
+          flat.push(q); lms.push([col / (size - 1) * f.lsize[0], t * f.lsize[1]]);
           pts.push([q[0] + v[0] * v[3], q[1] + v[1] * v[3], q[2] + v[2] * v[3]]);
         }
       }
@@ -377,7 +380,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         const tris = (r + col) % 2 === 0 ? [[A, C, B], [A, D, C]] : [[A, D, B], [B, D, C]];
         for (const [x, y, z] of tris) {
           const [p1, p2] = flip ? [y, z] : [z, y];
-          emit(pts[x], pts[p2], pts[p1], flat[x], flat[p2], flat[p1]);
+          emit(pts[x], pts[p2], pts[p1], flat[x], flat[p2], flat[p1], lms[x], lms[p2], lms[p1]);
           // displacements collide by their own surface (the brush under them does not follow the terrain)
           if (it.body < 0 && !(ti.flags & 0x80)) for (const q of [pts[x], pts[p2], pts[p1]]) dispColl.push(q[0] + origin[0], q[1] + origin[1], q[2] + origin[2]);
         }
