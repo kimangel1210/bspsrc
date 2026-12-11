@@ -18,7 +18,7 @@ echo "== resources"
 
 echo "== java"
 javac --release 8 -Xlint:-options -classpath "$JAR" -d build/classes \
-  src/com/kimangel/vmfviewer/MainActivity.java
+  src/com/kimangel/vmfviewer/*.java
 "$DX" --dex --min-sdk-version=24 --output=build/classes.dex build/classes
 (cd build && "$BT/aapt" add unaligned.apk classes.dex >/dev/null)
 

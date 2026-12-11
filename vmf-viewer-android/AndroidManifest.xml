@@ -1,14 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.kimangel.vmfviewer"
-    android:versionCode="9"
-    android:versionName="1.6.8">
+    android:versionCode="10"
+    android:versionName="1.7.0">
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+    <!-- official maps: downloaded from Valve's Steam servers -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="Source 맵 뷰어"
         android:icon="@drawable/icon"
         android:hardwareAccelerated="true"
         android:allowBackup="false"
+        android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
         <activity
             android:name=".MainActivity"
