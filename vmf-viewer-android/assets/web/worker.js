@@ -30,6 +30,7 @@ self.onmessage = async (e) => {
         if (me.weights) bufs.push(me.weights.buffer, me.bones.buffer);
       }
       for (const t of map.textures) bufs.push(t.data.buffer);
+      for (const p of map.props) if (p.vlight) for (const c of p.vlight) bufs.push(c.buffer);
       bufs.push(map.lightmap.data.buffer);
       if (map.skyFaces) bufs.push(map.skyFaces.buffer);
     } else {

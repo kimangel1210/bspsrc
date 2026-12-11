@@ -531,13 +531,22 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           const phyE = get(base + '.phy');
           if (phyE) { try { const ph = parsePhy(await phyE.read()); if (ph) phyOf.set(idx, ph.hulls); } catch (err) { /* box fallback */ } }
           else noPhy.add(idx); // the game gives such a prop no collision at all (rails, decorations)
-          out.models.push({ name: p.model, meshes: m.meshes, skins: m.skins, materials, hullMin: m.hullMin, hullMax: m.hullMax, anim: m.anim });
+          out.models.push({ name: p.model, meshes: m.meshes, skins: m.skins, materials, hullMin: m.hullMin, hullMax: m.hullMax, anim: m.anim, checksum: m.checksum });
         } catch (err) { idx = -1; }
       }
       modelCache.set(p.model, idx);
     }
     p.modelIndex = modelCache.get(p.model);
     if (p.modelIndex < 0) { out.stats.missingModels++; missing.models.add(p.model); }
+  }
+  // baked per-vertex lighting of static props (sp_<index>.vhv in the pakfile, written by vrad): used instead of
+  // the ambient cube when it matches the model (checksum) and its meshes
+  for (const p of out.props) {
+    if (!p.isStatic || p.modelIndex < 0) continue;
+    const e = pak.get(`sp_${p.spIndex}.vhv`);
+    if (!e) continue;
+    try { p.vlight = vertexLighting(await e.read(), out.models[p.modelIndex]); } catch (err) { p.vlight = null; }
+    if (p.vlight) out.stats.bakedProps = (out.stats.bakedProps || 0) + 1;
   }
   // solid static props block the player with their (rotated) hull box
   for (const p of out.props) {
@@ -982,11 +991,40 @@ function readStaticProps(dv, u8, ofs, len, ver, out) {
     const skin = dv.getInt32(o + 32, true);
     const lightingOrigin = flags & 2 ? [f(o + 44), f(o + 48), f(o + 52)] : null; // STATIC_PROP_USE_LIGHTING_ORIGIN
     if (!names[type]) continue;
-    out.props.push({ model: names[type], origin, angles, skin, solid, ent: -1, hidden: false, color: [255, 255, 255], lightingOrigin, isStatic: true });
+    out.props.push({ model: names[type], origin, angles, skin, solid, ent: -1, hidden: false, color: [255, 255, 255], lightingOrigin, isStatic: true, spIndex: i });
   }
 }
 
 /** Source QAngle (pitch, yaw, roll in degrees) -> row-major 3x3 rotation (Rz(yaw) * Ry(pitch) * Rx(roll)) */
+/**
+ * A .vhv file: header (version, model checksum, flags, vertex size, vertex count, mesh count), then per mesh
+ * (lod, vertex count, offset). Colours are BGRA bytes per LOD 0 vertex. Returns one RGB Uint8Array per
+ * mesh of the loaded model (in its vertex order), or null if the file does not fit the model.
+ */
+function vertexLighting(bytes, model) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const version = dv.getInt32(0, true), checksum = dv.getUint32(4, true), vsize = dv.getUint32(12, true), nMesh = dv.getInt32(20, true);
+  if (version !== 2 || vsize < 3 || (model.checksum !== undefined && checksum !== model.checksum)) return null;
+  const lod0 = [];
+  for (let k = 0; k < nMesh; k++) {
+    const o = 40 + k * 28;
+    if (dv.getUint32(o, true) === 0) lod0.push({ count: dv.getUint32(o + 4, true), offset: dv.getUint32(o + 8, true) });
+  }
+  const out = [];
+  for (const me of model.meshes) {
+    // vrad lights LOD 0 vertex by vertex in strip group order, the same order the mesh was built in
+    const h = lod0[me.studioMesh], n = me.positions.length / 3;
+    if (!h || h.count !== n || h.offset + n * vsize > bytes.length) return null;
+    const rgb = new Uint8Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      const o = h.offset + i * vsize;
+      rgb[i * 3] = bytes[o + 2]; rgb[i * 3 + 1] = bytes[o + 1]; rgb[i * 3 + 2] = bytes[o];
+    }
+    out.push(rgb);
+  }
+  return out;
+}
+
 export function angleMatrix(a) {
   const D = Math.PI / 180;
   const sp = Math.sin(a[0] * D), cp = Math.cos(a[0] * D), sy = Math.sin(a[1] * D), cy = Math.cos(a[1] * D);

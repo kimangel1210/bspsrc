@@ -316,23 +316,26 @@ function setCollisionView(on) {
 
 // props: studio models lit by the map's ambient cube at the prop
 const propVertex = `
-  varying vec3 vN; varying vec2 vUv; varying float vDepth;
+  attribute vec3 vlight;
+  varying vec3 vN; varying vec2 vUv; varying float vDepth; varying vec3 vL;
   void main() {
-    vN = normalize(mat3(modelMatrix) * normal); vUv = uv;
+    vN = normalize(mat3(modelMatrix) * normal); vUv = uv; vL = vlight;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     vDepth = -mv.z;
     gl_Position = projectionMatrix * mv;
   }`;
 const propFragment = `
   uniform sampler2D map; uniform bool hasMap; uniform vec3 color; uniform vec3 tint; uniform bool alphaTest;
-  uniform vec3 cube[6]; uniform vec3 fogColor; uniform float fogDist; uniform bool translucent;
-  varying vec3 vN; varying vec2 vUv; varying float vDepth;
+  uniform vec3 cube[6]; uniform vec3 fogColor; uniform float fogDist; uniform bool translucent; uniform bool baked;
+  varying vec3 vN; varying vec2 vUv; varying float vDepth; varying vec3 vL;
   void main() {
     vec4 t = hasMap ? texture2D(map, vUv) : vec4(1.0);
     if (alphaTest && t.a < 0.5) discard;
     vec3 albedo = (hasMap ? pow(t.rgb, vec3(2.2)) : color) * tint;
     vec3 n = normalize(vN), n2 = n * n;
     vec3 light = n2.x * (n.x > 0.0 ? cube[0] : cube[1]) + n2.y * (n.y > 0.0 ? cube[2] : cube[3]) + n2.z * (n.z > 0.0 ? cube[4] : cube[5]);
+    // baked vertex light (static props): gamma-space bytes at half scale (overbright 2), like the game's shader
+    if (baked) light = pow(vL * 2.0, vec3(2.2));
     vec3 c = albedo * light * 1.6;
     c = c / (1.0 + c * 0.25);
     c = pow(c, vec3(1.0 / 2.2));
@@ -398,6 +401,16 @@ function makeProp(map, p, T, geoCache) {
       geo.computeBoundingSphere();
       geoCache.set(me, geo);
     }
+    const vl = p.vlight && p.vlight[i];
+    if (vl) {
+      // this prop's own baked light on the shared vertices
+      const shared = geo;
+      geo = new THREE.BufferGeometry();
+      for (const k of ['position', 'normal', 'uv']) geo.setAttribute(k, shared.attributes[k]);
+      geo.setIndex(shared.index);
+      geo.setAttribute('vlight', new THREE.BufferAttribute(vl, 3, true));
+      geo.boundingSphere = shared.boundingSphere;
+    }
     const mat = model.materials[skinRow[me.texture] ?? me.texture] || model.materials[me.texture] || { color: [0.35, 0.35, 0.35], tex: -1 };
     const tex = mat.tex >= 0 && T ? T.texs[mat.tex] : null;
     if (mat.additive) {
@@ -409,7 +422,7 @@ function makeProp(map, p, T, geoCache) {
       vertexShader: propVertex, fragmentShader: propFragment, side: THREE.DoubleSide,
       uniforms: { map: { value: tex }, hasMap: { value: !!tex }, color: { value: new THREE.Vector3(...(mat.color || [0.4, 0.4, 0.4])) },
         tint: { value: new THREE.Vector3(...(p.color || [255, 255, 255]).map((c) => c / 255)) }, alphaTest: { value: !!mat.alphatest },
-        cube: { value: cube }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist, translucent: { value: !!(mat.translucent && tex) } },
+        cube: { value: cube }, baked: { value: !!vl }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist, translucent: { value: !!(mat.translucent && tex) } },
       transparent: !!(mat.translucent && tex), depthWrite: !(mat.translucent && tex),
     });
     obj.add(new THREE.Mesh(geo, sm));

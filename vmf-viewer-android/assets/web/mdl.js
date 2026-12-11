@@ -69,10 +69,13 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0) {
   const sgSize = version >= 49 && guessStripGroupSize(x, vtxBodyOfs) === 33 ? 33 : 25;
 
   const meshes = [];
+  let meshBase = 0; // studio meshes of every body part and submodel before this one (the order .vhv files use)
   for (let bp = 0; bp < Math.min(numBodyParts, vtxBodyParts); bp++) {
     const bpo = bodyPartIdx + bp * 16;
     const nModels = i32(bpo + 4), base = Math.max(1, i32(bpo + 8)), modelIdx = bpo + i32(bpo + 12);
     const choose = Math.floor(bodygroup / base) % Math.max(1, nModels);
+    let chosenBase = meshBase;
+    for (let k = 0; k < nModels; k++) { const n = i32(modelIdx + k * 148 + 72); if (k < choose) chosenBase += n; meshBase += n; }
     const xbp = vtxBodyOfs + bp * 8;
     const xModelOfs = xbp + xi(xbp + 4);
     const mo = modelIdx + choose * 148;
@@ -105,7 +108,8 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0) {
         }
       }
       if (!idx.length) continue;
-      const me = { positions: new Float32Array(pos), normals: new Float32Array(nrm), uvs: new Float32Array(uv), index: new Uint32Array(idx), texture: material };
+      const me = { positions: new Float32Array(pos), normals: new Float32Array(nrm), uvs: new Float32Array(uv), index: new Uint32Array(idx), texture: material,
+        studioMesh: chosenBase + mi };
       if (skinned) { me.weights = new Float32Array(bw); me.bones = new Uint8Array(bi); }
       meshes.push(me);
     }
@@ -113,7 +117,7 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0) {
   const valid = (a) => a.every(Number.isFinite) && (a[0] || a[1] || a[2]);
   let anim = null;
   if (skinned) { try { anim = parseSkeleton(mdl, m); } catch (err) { anim = null; } }
-  return { meshes, textures, cdtextures, skins, hullMin: valid(hullMin) ? hullMin : viewMin, hullMax: valid(hullMax) ? hullMax : viewMax, version, anim };
+  return { meshes, textures, cdtextures, skins, hullMin: valid(hullMin) ? hullMin : viewMin, hullMax: valid(hullMax) ? hullMax : viewMax, version, anim, checksum: m.getUint32(8, true) };
 }
 
 // ---------------------------------------------------------------- skeleton and sequences
