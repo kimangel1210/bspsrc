@@ -157,6 +157,7 @@ export { RENDER_SKIP_CLASS, NONSOLID_CLASS };
 
 export function bodyKind(cls, kv) {
   if (TRIGGER_BODY.test(cls)) return 'trigger';
+  if (cls === 'func_respawnroomvisualizer') return 'teamwall'; // solid only for the other team
   if (MOVER_CLASS.test(cls)) return 'mover';
   if (TOGGLE_CLASS.test(cls) && (kv.targetname || kv.startdisabled === '1' || (cls === 'func_wall_toggle' && (Number(kv.spawnflags) & 1)))) return 'toggle';
   return null;
@@ -184,7 +185,8 @@ export function propFromEntity(e) {
   if (!/^prop_/.test(e.cls) || !model.endsWith('.mdl')) return null;
   if (e.kv.rendermode === '10') return null;
   return { model, origin: e.origin, angles: e.angles, skin: Number(e.kv.skin) || 0, solid: Number(e.kv.solid ?? 6),
-    ent: e.cls === 'prop_static' ? -1 : e.id, hidden: e.kv.startdisabled === '1', color: nums(e.kv.rendercolor || '255 255 255') };
+    ent: e.cls === 'prop_static' ? -1 : e.id, hidden: e.kv.startdisabled === '1', color: nums(e.kv.rendercolor || '255 255 255'),
+    anim: (e.kv.defaultanim || '').toLowerCase(), hold: e.kv.holdanimation === '1' };
 }
 
 // ---------------------------------------------------------------- build
@@ -272,7 +274,7 @@ export function buildMap(text, onProgress) {
       const [mn, mx] = bboxOf(pts);
       const allNonSolid = mats.every((m) => NONSOLID_TOOLS.test(m) || /water|slime/.test(m));
       if (body) {
-        if (body.kind === 'trigger' || (!allNonSolid && !hasDisp)) body.brushes.push({ planes, min: mn, max: mx });
+        if (body.kind === 'trigger' || body.kind === 'teamwall' || (!allNonSolid && !hasDisp)) body.brushes.push({ planes, min: mn, max: mx });
       } else if (isSolidEntity(cls, ent ? ent.kv : {}) && !allNonSolid && !hasDisp) {
         out.brushes.push({ planes, min: mn, max: mx });
       }
@@ -400,6 +402,22 @@ export class CollisionWorld {
         let a = this.grid.get(k); if (!a) { a = []; this.grid.set(k, a); }
         a.push(idx);
       }
+  }
+  // brushes whose grid cells touch the box min..max (each once)
+  query(mn, mx, fn) {
+    const cs = this.cell;
+    this.tick++;
+    for (let x = Math.floor(mn[0] / cs); x <= Math.floor(mx[0] / cs); x++) for (let y = Math.floor(mn[1] / cs); y <= Math.floor(mx[1] / cs); y++) {
+      const a = this.grid.get(this._key(x, y));
+      if (!a) continue;
+      for (const i of a) {
+        if (this.stamp[i] === this.tick) continue;
+        this.stamp[i] = this.tick;
+        const b = this.brushes[i];
+        if (b.max[2] < mn[2] || b.min[2] > mx[2] || b.max[0] < mn[0] || b.min[0] > mx[0] || b.max[1] < mn[1] || b.min[1] > mx[1]) continue;
+        fn(b);
+      }
+    }
   }
   // does an axis-aligned box (center c, half extents h) overlap any solid brush?
   boxHits(c, h) {

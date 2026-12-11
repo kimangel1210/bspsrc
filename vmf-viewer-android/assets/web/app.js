@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { CollisionWorld } from './vmf.js';
 import { EntitySystem } from './entities.js';
-import { loosePath } from './vpk.js';
+import { loosePath, openVpks } from './vpk.js';
+import { poseAt, skinMesh, seqDuration } from './anim.js';
 import { pointArea } from './bsp.js';
+import { TICK, CLASSES, newPlayer, playerTick, clipBoxToBrush } from './movement.js';
 
 const $ = (id) => document.getElementById(id);
 // iOS: web pages get a tighter memory budget, and unknown extensions in accept= grey files out in the picker
@@ -21,7 +23,15 @@ fetch('./sample.vmfz', { method: 'HEAD' }).then((r) => { if (!r.ok) $('demoBtn')
 const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- renderer
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+// low-latency canvas where the browser offers it: frames go to the screen without waiting for the page compositor
+function makeRenderer() {
+  const canvas = document.createElement('canvas');
+  const attrs = { antialias: true, powerPreference: 'high-performance', desynchronized: true, alpha: false };
+  const gl = canvas.getContext('webgl2', attrs);
+  if (gl) { try { return new THREE.WebGLRenderer({ canvas, context: gl, antialias: true }); } catch {} }
+  return new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+}
+const renderer = makeRenderer();
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace; // colors are already display-referred
@@ -32,9 +42,19 @@ scene.background = SKY;
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 2, 80000);
 camera.up.set(0, 0, 1);
 
+// ---------------------------------------------------------------- settings (saved in this browser)
+const SETTINGS_KEY = 'vmfviewer.settings';
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 1 };
+const SET = (() => {
+  let v = {};
+  try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
+  return { ...SETTINGS_DEFAULT, ...v };
+})();
+function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(SET)); } catch {} }
+
 function setFov() {
-  // TF2 style: 90 degrees horizontal (4:3 reference) kept on any aspect ratio
-  const hfov43 = 90 * DEG;
+  // TF2 fov_desired: horizontal degrees on a 4:3 reference, kept on any aspect ratio (wider screens see more)
+  const hfov43 = SET.fov * DEG;
   const vfov = 2 * Math.atan(Math.tan(hfov43 / 2) * 3 / 4);
   camera.fov = vfov / DEG;
   camera.aspect = innerWidth / innerHeight;
@@ -103,10 +123,10 @@ function makeMesh(buf, translucent) {
 
 // BSP: real textures + baked lightmaps
 const bspVertex = `
-  attribute vec2 uv2;
-  varying vec2 vUv; varying vec2 vUv2; varying float vDepth;
+  attribute vec2 uv2; attribute float blend;
+  varying vec2 vUv; varying vec2 vUv2; varying float vDepth; varying float vBlend;
   void main() {
-    vUv = uv; vUv2 = uv2;
+    vUv = uv; vUv2 = uv2; vBlend = blend;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     vDepth = -mv.z;
     gl_Position = projectionMatrix * mv;
@@ -114,10 +134,21 @@ const bspVertex = `
 const bspFragment = `
   uniform sampler2D map; uniform sampler2D lightmap; uniform bool hasMap; uniform vec3 color;
   uniform bool alphaTest; uniform float alpha; uniform vec3 fogColor; uniform float fogDist;
-  varying vec2 vUv; varying vec2 vUv2; varying float vDepth;
+  uniform sampler2D map2; uniform bool hasMap2;  // WorldVertexTransition: second texture, mixed by vertex alpha
+  uniform sampler2D detail; uniform int detailMode; uniform float detailScale; uniform float detailFactor;
+  varying vec2 vUv; varying vec2 vUv2; varying float vDepth; varying float vBlend;
   void main() {
     vec4 t = hasMap ? texture2D(map, vUv) : vec4(1.0);
+    if (hasMap2) t.rgb = mix(t.rgb, texture2D(map2, vUv).rgb, clamp(vBlend, 0.0, 1.0));
     if (alphaTest && t.a < 0.5) discard;
+    // $detail on the gamma-space colour: 0 = mod2x (128 is neutral), 1 = added, 2 = laid over by its alpha
+    if (detailMode >= 0) {
+      vec4 d = texture2D(detail, vUv * detailScale);
+      if (detailMode == 0) t.rgb *= mix(vec3(1.0), d.rgb * 2.0, detailFactor);
+      else if (detailMode == 1) t.rgb += d.rgb * detailFactor;
+      else t.rgb = mix(t.rgb, d.rgb, d.a * detailFactor);
+      t.rgb = min(t.rgb, vec3(1.0));
+    }
     vec3 albedo = hasMap ? pow(t.rgb, vec3(2.2)) : color;          // texdata reflectivity is already linear
     vec3 light = pow(texture2D(lightmap, vUv2).rgb, vec3(2.2)) * 4.0;
     vec3 c = albedo * light * 1.6;
@@ -150,6 +181,7 @@ function makeBspMeshes(groups, T) {
     geo.setAttribute('normal', new THREE.BufferAttribute(g.normals, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(g.uvs, 2));
     geo.setAttribute('uv2', new THREE.BufferAttribute(g.uv2s, 2));
+    if (g.blends) geo.setAttribute('blend', new THREE.BufferAttribute(g.blends, 1));
     geo.computeBoundingSphere();
     const m = g.mat;
     if (m.additive) {
@@ -164,6 +196,9 @@ function makeBspMeshes(groups, T) {
         map: { value: m.tex >= 0 ? T.texs[m.tex] : null }, hasMap: { value: m.tex >= 0 }, lightmap: { value: T.lm },
         color: { value: new THREE.Vector3(...m.color) }, alphaTest: { value: !!m.alphatest },
         alpha: { value: translucent && m.tex < 0 ? 0.6 : 1 }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist,
+        map2: { value: g.blends && m.tex2 >= 0 ? T.texs[m.tex2] : null }, hasMap2: { value: !!(g.blends && m.tex2 >= 0) },
+        detail: { value: m.detail >= 0 ? T.texs[m.detail] : null }, detailMode: { value: m.detail >= 0 ? m.detailMode : -1 },
+        detailScale: { value: m.detailScale || 4 }, detailFactor: { value: m.detailFactor ?? 1 },
       },
     });
     if (g.decal) { mat.polygonOffset = true; mat.polygonOffsetFactor = -1; mat.polygonOffsetUnits = -4; }
@@ -296,23 +331,28 @@ function setCollisionView(on) {
 
 // props: studio models lit by the map's ambient cube at the prop
 const propVertex = `
-  varying vec3 vN; varying vec2 vUv; varying float vDepth;
+  attribute vec3 vlight;
+  varying vec3 vN; varying vec2 vUv; varying float vDepth; varying vec3 vL;
   void main() {
-    vN = normalize(mat3(modelMatrix) * normal); vUv = uv;
+    vN = normalize(mat3(modelMatrix) * normal); vUv = uv; vL = vlight;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     vDepth = -mv.z;
     gl_Position = projectionMatrix * mv;
   }`;
 const propFragment = `
   uniform sampler2D map; uniform bool hasMap; uniform vec3 color; uniform vec3 tint; uniform bool alphaTest;
-  uniform vec3 cube[6]; uniform vec3 fogColor; uniform float fogDist; uniform bool translucent;
-  varying vec3 vN; varying vec2 vUv; varying float vDepth;
+  uniform vec3 cube[6]; uniform vec3 fogColor; uniform float fogDist; uniform bool translucent; uniform bool baked;
+  uniform vec3 dlDir[4]; uniform vec3 dlCol[4];  // world lights the model sees (direction toward the light, colour)
+  varying vec3 vN; varying vec2 vUv; varying float vDepth; varying vec3 vL;
   void main() {
     vec4 t = hasMap ? texture2D(map, vUv) : vec4(1.0);
     if (alphaTest && t.a < 0.5) discard;
     vec3 albedo = (hasMap ? pow(t.rgb, vec3(2.2)) : color) * tint;
     vec3 n = normalize(vN), n2 = n * n;
     vec3 light = n2.x * (n.x > 0.0 ? cube[0] : cube[1]) + n2.y * (n.y > 0.0 ? cube[2] : cube[3]) + n2.z * (n.z > 0.0 ? cube[4] : cube[5]);
+    for (int i = 0; i < 4; i++) light += dlCol[i] * max(dot(n, dlDir[i]), 0.0);
+    // baked vertex light (static props): gamma-space bytes at half scale (overbright 2), like the game's shader
+    if (baked) light = pow(vL * 2.0, vec3(2.2));
     vec3 c = albedo * light * 1.6;
     c = c / (1.0 + c * 0.25);
     c = pow(c, vec3(1.0 / 2.2));
@@ -337,11 +377,19 @@ function angleMatrix4(a) {
     -sp, sr * cp, cr * cp, 0, 0, 0, 0, 1);
 }
 
+// a mover's (or its child's) displacement: x -> rot (x - pivot) + pivot + offset
+function moverMatrix({ rot: r, pivot: pv, offset: off }) {
+  const m = new THREE.Matrix4().set(r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1);
+  const t1 = new THREE.Matrix4().makeTranslation(pv[0] + off[0], pv[1] + off[1], pv[2] + off[2]);
+  const t0 = new THREE.Matrix4().makeTranslation(-pv[0], -pv[1], -pv[2]);
+  return t1.multiply(m).multiply(t0);
+}
 function makeProp(map, p, T, geoCache) {
   const obj = new THREE.Group();
   const m4 = angleMatrix4(p.angles);
   m4.setPosition(p.origin[0], p.origin[1], p.origin[2]);
   obj.matrixAutoUpdate = false; obj.matrix.copy(m4);
+  obj.userData.base = m4.clone();
   const model = p.modelIndex >= 0 ? map.models[p.modelIndex] : null;
   if (!model) {
     obj.add(new THREE.Mesh(placeholderGeo, placeholderMat), new THREE.LineSegments(placeholderEdges, placeholderLine));
@@ -350,10 +398,22 @@ function makeProp(map, p, T, geoCache) {
   }
   const cube = p.light ? [0, 1, 2, 3, 4, 5].map((f) => new THREE.Vector3(p.light[f * 3], p.light[f * 3 + 1], p.light[f * 3 + 2]))
     : DEFAULT_CUBE.map((c) => new THREE.Vector3(...c));
+  const dlDir = [0, 1, 2, 3].map(() => new THREE.Vector3()), dlCol = [0, 1, 2, 3].map(() => new THREE.Vector3());
+  if (p.dlights) for (let k = 0; k * 6 < p.dlights.length && k < 4; k++) {
+    dlDir[k].fromArray(p.dlights, k * 6); dlCol[k].fromArray(p.dlights, k * 6 + 3);
+  }
   const skinRow = model.skins[Math.min(p.skin || 0, model.skins.length - 1)] || [];
   model.meshes.forEach((me, i) => {
-    let geo = geoCache.get(me);
-    if (!geo) {
+    let geo = model.anim ? null : geoCache.get(me);
+    if (model.anim) {
+      // animated: this prop's own copy of the vertices, posed by updateAnims()
+      geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(me.positions.slice(), 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(me.normals.slice(), 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(me.uvs, 2));
+      geo.setIndex(new THREE.BufferAttribute(me.index, 1));
+      (obj.userData.skin = obj.userData.skin || []).push({ me, geo });
+    } else if (!geo) {
       geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(me.positions, 3));
       geo.setAttribute('normal', new THREE.BufferAttribute(me.normals, 3));
@@ -361,6 +421,16 @@ function makeProp(map, p, T, geoCache) {
       geo.setIndex(new THREE.BufferAttribute(me.index, 1));
       geo.computeBoundingSphere();
       geoCache.set(me, geo);
+    }
+    const vl = p.vlight && p.vlight[i];
+    if (vl) {
+      // this prop's own baked light on the shared vertices
+      const shared = geo;
+      geo = new THREE.BufferGeometry();
+      for (const k of ['position', 'normal', 'uv']) geo.setAttribute(k, shared.attributes[k]);
+      geo.setIndex(shared.index);
+      geo.setAttribute('vlight', new THREE.BufferAttribute(vl, 3, true));
+      geo.boundingSphere = shared.boundingSphere;
     }
     const mat = model.materials[skinRow[me.texture] ?? me.texture] || model.materials[me.texture] || { color: [0.35, 0.35, 0.35], tex: -1 };
     const tex = mat.tex >= 0 && T ? T.texs[mat.tex] : null;
@@ -373,7 +443,7 @@ function makeProp(map, p, T, geoCache) {
       vertexShader: propVertex, fragmentShader: propFragment, side: THREE.DoubleSide,
       uniforms: { map: { value: tex }, hasMap: { value: !!tex }, color: { value: new THREE.Vector3(...(mat.color || [0.4, 0.4, 0.4])) },
         tint: { value: new THREE.Vector3(...(p.color || [255, 255, 255]).map((c) => c / 255)) }, alphaTest: { value: !!mat.alphatest },
-        cube: { value: cube }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist, translucent: { value: !!(mat.translucent && tex) } },
+        cube: { value: cube }, baked: { value: !!vl }, dlDir: { value: dlDir }, dlCol: { value: dlCol }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist, translucent: { value: !!(mat.translucent && tex) } },
       transparent: !!(mat.translucent && tex), depthWrite: !(mat.translucent && tex),
     });
     obj.add(new THREE.Mesh(geo, sm));
@@ -400,6 +470,7 @@ const S = {
   pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0,
   mode: 'walk', ducking: false, onGround: false, viewOff: 0, gyro: false, spawnIdx: 0,
   move: { x: 0, y: 0 }, keys: new Set(), up: false, down: false, tpCooldown: 0,
+  P: newPlayer(), prevPos: new THREE.Vector3(), acc: 0, baseVel: [0, 0, 0], team: 0, picking: false,
 };
 
 // ---------------------------------------------------------------- loading
@@ -424,7 +495,7 @@ function runWorker(msg, transfer, name) {
     if (d.type === 'progress') progress(d.p);
     else if (d.type === 'warn') console.warn(d.message);
     else if (d.type === 'error') { status('오류: ' + d.message.split('\n')[0]); progress(null); worker.terminate(); }
-    else if (d.type === 'done') { worker.terminate(); progress(null); enterMap(d.map, name); }
+    else if (d.type === 'done') { worker.terminate(); progress(null); enterMap(d.map, name); if (d.used) keepMapContent(name, d.used); }
   };
   worker.onerror = (e) => { status('오류: ' + e.message); progress(null); };
   worker.postMessage(msg, transfer);
@@ -449,15 +520,22 @@ $('openBtn').onclick = () => $('file').click();
 $('file').onchange = async () => {
   const f = $('file').files[0];
   if (!f) return;
-  status(`${f.name} 읽는 중… (${(f.size / 1048576).toFixed(1)} MB)`);
-  try { await loadBuffer(await f.arrayBuffer(), f.name); }
-  catch (err) { status('파일을 읽지 못했습니다: ' + err.message); }
   $('file').value = '';
+  await openMapFile(f, f.name);
 };
+async function openMapFile(blob, name, fromCache = false) {
+  status(`${name} 읽는 중… (${(blob.size / 1048576).toFixed(1)} MB)`);
+  CONTENT.mapBlob = /\.bsp$/i.test(name) && !fromCache ? blob : null;
+  if (/\.bsp$/i.test(name)) touchRecent(name);
+  try { await loadBuffer(await blob.arrayBuffer(), name); }
+  catch (err) { status('파일을 읽지 못했습니다: ' + err.message); }
+}
 // ---------------------------------------------------------------- game content (VPK) the user links
 // Nothing is uploaded: the browser hands us only the files/folder the user picks, and we read them locally.
-const GAME = { files: [], extra: [], stored: false };
-const VPK_RE = /^(?:tf2|hl2)_(?:textures|misc)_(?:dir|\d{3})\.vpk$/i;
+// sound VPKs are kept apart (GAME.sound): the map loader does not need them, and they are not copied when remembering
+const GAME = { files: [], extra: [], sound: [], stored: false };
+const VPK_RE = /^(?:tf2|hl2)_(?:textures|misc|sound_misc)_(?:dir|\d{3})\.vpk$/i;
+const SOUND_VPK = /_sound_misc_/i;
 // picked files → VPKs plus loose models/materials (tf/custom, tf/download, loose tf, or an added content folder)
 function gameEntries(files, forcePrio) {
   const out = [];
@@ -469,12 +547,15 @@ function gameEntries(files, forcePrio) {
   return out;
 }
 function setGame(entries, label, extra) {
-  if (extra) GAME.extra = GAME.extra.concat(entries); else { GAME.files = entries; GAME.stored = false; }
-  const all = GAME.files.concat(GAME.extra);
+  const snd = entries.filter((f) => !f.path && SOUND_VPK.test(f.name));
+  entries = entries.filter((f) => !snd.includes(f));
+  if (extra) GAME.extra = GAME.extra.concat(entries); else { GAME.files = entries; GAME.sound = snd; GAME.stored = false; }
+  resetSteps();
+  const all = GAME.files.concat(GAME.extra, GAME.sound);
   const vpks = all.filter((f) => !f.path), loose = all.length - vpks.length;
   const has = (re) => vpks.some((f) => re.test(f.name));
   const el = $('gameStatus');
-  updateRememberUi();
+  CONTENT.fs = null;
   if (!all.length) {
     el.className = '';
     el.textContent = `${label ? label + ': ' : ''}TF2 VPK 파일을 찾지 못했습니다. "Team Fortress 2" 폴더나 그 안의 tf 폴더를 골라 주세요.`;
@@ -490,81 +571,142 @@ function setGame(entries, label, extra) {
 }
 const gameList = () => GAME.files.concat(GAME.extra);
 
-// ---- remembering the linked content: a copy in the browser's private storage (OPFS).
-// Folder handles cannot be kept for Program Files (Chrome refuses it), a copy works everywhere.
-// not in the Android app: a second multi-GB copy of the VPKs is a poor trade on a phone
+// ---- keeping what opened maps used, for the next visit without the folder (OPFS, the browser's private storage).
+// The linked folder is never copied whole (that was 15 GB): only the maps that were opened (maps-cache/, see the
+// map list section) and the content files they read (content/). Both share STORE_MAX, least recently used go first.
+// not in the Android app: the content is already on the phone
 const OPFS_OK = !IN_ANDROID_APP && !!(navigator.storage && navigator.storage.getDirectory) && typeof FileSystemFileHandle !== 'undefined' &&
   'createWritable' in FileSystemFileHandle.prototype;
-const gb = (n) => n < 1073741824 ? Math.max(1, Math.round(n / 1048576)) + ' MB' : (n / 1073741824).toFixed(n > 1073741824 * 10 ? 0 : 1) + ' GB';
-function updateRememberUi() {
-  const n = gameList().length;
-  $('rememberBtn').style.display = OPFS_OK && n && !GAME.stored ? '' : 'none';
-  $('forgetBtn').style.display = OPFS_OK && GAME.stored ? '' : 'none';
-  if (n && !GAME.stored) $('rememberBtn').textContent = `이 브라우저에 기억 (${gb(gameList().reduce((a, f) => a + f.file.size, 0))} 복사)`;
+const STORE_MAX = 4 * 1073741824;
+const STORE_KEY = 'vmfviewer.store'; // 'on' | 'off'; unset: ask each time a folder is linked
+const gb = (n) => n < 1073741824 ? Math.max(n ? 1 : 0, Math.round(n / 1048576)) + ' MB' : (n / 1073741824).toFixed(n > 1073741824 * 10 ? 0 : 1) + ' GB';
+const storePref = () => { try { return localStorage.getItem(STORE_KEY); } catch { return null; } };
+const storeOn = () => OPFS_OK && storePref() === 'on';
+function setStorePref(on) {
+  try { localStorage.setItem(STORE_KEY, on ? 'on' : 'off'); } catch {}
+  if (on && navigator.storage.persist) navigator.storage.persist().catch(() => false);
+  updateStoreUi();
 }
-async function gameDir(create) {
-  const root = await navigator.storage.getDirectory();
-  return root.getDirectoryHandle('tf2-content', { create });
-}
-$('rememberBtn').onclick = async () => {
-  const list = gameList();
-  const total = list.reduce((a, f) => a + f.file.size, 0);
-  const el = $('gameStatus');
+// content/index.json: path -> { f: file name in content/, s: size, t: last used }
+const CONTENT = { index: {}, next: 0, fs: null, queue: Promise.resolve(), last: null, mapBlob: null };
+async function contentDir() { const root = await navigator.storage.getDirectory(); return root.getDirectoryHandle('content', { create: true }); }
+async function saveContentIndex() {
   try {
-    const est = navigator.storage.estimate ? await navigator.storage.estimate() : null;
-    if (est && est.quota && est.quota - (est.usage || 0) < total * 1.02) {
-      el.className = ''; el.textContent = `저장 공간이 부족합니다 (필요 ${gb(total)}, 남은 공간 ${gb(est.quota - (est.usage || 0))}).`; return;
-    }
-    if (navigator.storage.persist) await navigator.storage.persist().catch(() => false);
-    $('rememberBtn').disabled = true;
-    const root = await navigator.storage.getDirectory();
-    await root.removeEntry('tf2-content', { recursive: true }).catch(() => {});
-    const dir = await gameDir(true);
-    const manifest = { v: 1, savedAt: Date.now(), files: [] };
-    let done = 0;
-    for (const [i, f] of list.entries()) {
-      const store = f.path ? `l${i}` : f.name;
-      const h = await dir.getFileHandle(store, { create: true });
-      const w = await h.createWritable();
-      await f.file.stream().pipeTo(w);
-      done += f.file.size;
-      manifest.files.push({ store, name: f.name, path: f.path || null, prio: f.prio || null });
-      el.className = ''; el.textContent = `브라우저에 저장하는 중… ${Math.floor(done / total * 100)}% (${gb(done)} / ${gb(total)})`;
-    }
-    const mh = await dir.getFileHandle('manifest.json', { create: true });
-    const mw = await mh.createWritable(); await mw.write(JSON.stringify(manifest)); await mw.close();
-    await loadStoredGame();
-  } catch (err) {
-    const root = await navigator.storage.getDirectory().catch(() => null);
-    if (root) await root.removeEntry('tf2-content', { recursive: true }).catch(() => {});
-    el.className = ''; el.textContent = '저장하지 못했습니다: ' + err.message;
-  } finally { $('rememberBtn').disabled = false; }
-};
-$('forgetBtn').onclick = async () => {
+    const w = await (await (await contentDir()).getFileHandle('index.json', { create: true })).createWritable();
+    await w.write(JSON.stringify({ next: CONTENT.next, files: CONTENT.index })); await w.close();
+  } catch (err) { console.warn('content index', err); }
+}
+const storedBytes = () => Object.values(CONTENT.index).reduce((a, c) => a + c.s, 0) +
+  Object.values(MAPS.index.cache).reduce((a, c) => a + c.s, 0);
+// a map was opened: remember it and the content it read (in the background, one map at a time)
+function keepMapContent(name, used, blob = CONTENT.mapBlob) {
+  CONTENT.last = { name, used, blob };
+  CONTENT.queue = CONTENT.queue.then(() => storeContent(name, used, blob)).catch((err) => console.warn('store', err));
+}
+async function storeContent(name, used, blob) {
+  if (!storeOn()) return;
+  const now = Date.now(); // everything this map uses gets t >= now and survives the trim below
+  if (blob) await cacheMap(name, blob);
+  const mc = MAPS.index.cache[mapKey(name)];
+  if (mc) mc.t = now;
+  const dir = await contentDir();
+  const want = [...new Set(used.concat(STEP_FILES.flat()))];
+  let added = 0;
+  for (const p of want) {
+    const have = CONTENT.index[p];
+    if (have) { have.t = now; continue; }
+    if (GAME.stored) continue; // without the folder there is nothing new to copy
+    if (!CONTENT.fs) CONTENT.fs = await openVpks(gameList().concat(GAME.sound)).catch(() => null);
+    const e = CONTENT.fs && CONTENT.fs.get(p);
+    if (!e) continue;
+    const f = 'c' + (CONTENT.next++).toString(36);
+    const w = await (await dir.getFileHandle(f, { create: true })).createWritable();
+    try { await w.write(await e.read()); await w.close(); }
+    catch (err) { await w.abort().catch(() => {}); await dir.removeEntry(f).catch(() => {}); throw err; }
+    CONTENT.index[p] = { f, s: e.size, t: now };
+    if (++added % 200 === 0) await saveContentIndex(); // a closed tab loses at most a few files' bookkeeping
+  }
+  await trimStore(now);
+  await saveContentIndex();
+  updateStoreUi();
+}
+// over STORE_MAX: drop maps and content files used longest ago (never what the current map just used)
+async function trimStore(keepSince) {
+  const items = [
+    ...Object.entries(CONTENT.index).map(([k, c]) => ({ k, c, map: false })),
+    ...Object.entries(MAPS.index.cache).map(([k, c]) => ({ k, c, map: true })),
+  ].sort((a, b) => a.c.t - b.c.t);
+  let total = items.reduce((a, it) => a + it.c.s, 0);
+  if (total <= STORE_MAX) return;
+  const cdir = await contentDir(), mdir = await mapsDir();
+  for (const it of items) {
+    if (total <= STORE_MAX) break;
+    if (it.c.t >= keepSince) continue;
+    if (it.map) { await mdir.removeEntry('m_' + it.k).catch(() => {}); delete MAPS.index.cache[it.k]; }
+    else { await cdir.removeEntry(it.c.f).catch(() => {}); delete CONTENT.index[it.k]; }
+    total -= it.c.s;
+  }
+  await saveMapsIndex(); renderMapList();
+}
+// everything kept goes, whatever state it is in (folders removed whole, not file by file)
+async function clearStore() {
+  await CONTENT.queue;
   const root = await navigator.storage.getDirectory();
-  await root.removeEntry('tf2-content', { recursive: true }).catch(() => {});
-  GAME.files = []; GAME.extra = []; GAME.stored = false;
-  $('gameBtn').textContent = 'TF2 폴더 연결';
-  $('gameStatus').className = ''; $('gameStatus').textContent = '저장된 TF2 콘텐츠를 지웠습니다.';
-  updateRememberUi();
+  for (const d of ['content', 'maps-cache', 'tf2-content']) await root.removeEntry(d, { recursive: true }).catch(() => {});
+  CONTENT.index = {}; CONTENT.next = 0;
+  MAPS.index.cache = {};
+  await saveMapsIndex(); // the names list and recent maps are tiny and stay
+  if (GAME.stored) { GAME.files = []; GAME.extra = []; GAME.stored = false; $('gameBtn').textContent = 'TF2 폴더 연결'; }
+  renderMapList(); updateStoreUi();
+}
+function updateStoreUi() {
+  $('storeOn').checked = storeOn();
+  $('storeUse').textContent = `사용 중: ${gb(storedBytes())} / ${gb(STORE_MAX)}`;
+}
+$('storeOn').onchange = (e) => {
+  setStorePref(e.target.checked);
+  if (e.target.checked && CONTENT.last) keepMapContent(CONTENT.last.name, CONTENT.last.used, CONTENT.last.blob);
 };
+$('storeClear').onclick = async () => {
+  $('storeClear').disabled = true;
+  try { await clearStore(); $('storeUse').textContent += ' · 지웠습니다'; }
+  finally { $('storeClear').disabled = false; }
+};
+$('rememberYes').onclick = () => {
+  $('rememberAsk').style.display = 'none';
+  setStorePref(true);
+  if (CONTENT.last) keepMapContent(CONTENT.last.name, CONTENT.last.used, CONTENT.last.blob);
+};
+$('rememberNo').onclick = () => { $('rememberAsk').style.display = 'none'; };
+// next visit without the folder: the kept content files stand in for it, as loose files
 async function loadStoredGame() {
   if (!OPFS_OK) return;
+  const root = await navigator.storage.getDirectory();
+  // v1.6.5 and before copied whole VPKs (15 GB) into tf2-content/: gone for good, even a copy cut off halfway
+  let old = null;
+  try { old = await root.getDirectoryHandle('tf2-content'); } catch {}
+  if (old) {
+    await root.removeEntry('tf2-content', { recursive: true }).catch(() => {});
+    if (!gameList().length) { $('gameStatus').className = ''; $('gameStatus').textContent = '예전 방식으로 브라우저에 복사해 둔 TF2 VPK를 지웠습니다. 이제는 연 맵과 그 맵에 쓰인 파일만 저장합니다(최대 4GB, 설정 → 저장).'; }
+  }
   try {
-    const dir = await gameDir(false);
-    const manifest = JSON.parse(await (await (await dir.getFileHandle('manifest.json')).getFile()).text());
-    const entries = [];
-    for (const m of manifest.files) {
-      const file = await (await dir.getFileHandle(m.store)).getFile();
-      entries.push(m.path ? { name: m.name, file, path: m.path, prio: m.prio } : { name: m.name, file });
-    }
-    GAME.extra = [];
-    setGame(entries, '저장된 콘텐츠');
-    GAME.stored = true;
-    updateRememberUi();
-  } catch (err) { /* nothing stored */ }
+    const dir = await contentDir();
+    const ix = JSON.parse(await (await (await dir.getFileHandle('index.json')).getFile()).text());
+    CONTENT.index = ix.files || {}; CONTENT.next = ix.next || 0;
+  } catch { /* nothing kept yet */ }
+  updateStoreUi();
+  const paths = Object.keys(CONTENT.index);
+  if (!paths.length || gameList().length) return; // a folder linked meanwhile wins
+  const dir = await contentDir();
+  const entries = (await Promise.all(paths.map(async (p) => {
+    try { return { name: p.split('/').pop(), file: await (await dir.getFileHandle(CONTENT.index[p].f)).getFile(), path: p, prio: 'tf' }; }
+    catch { delete CONTENT.index[p]; return null; }
+  }))).filter(Boolean);
+  if (gameList().length) return;
+  setGame(entries, '저장된 콘텐츠');
+  GAME.stored = true;
+  $('gameStatus').textContent = `저장된 콘텐츠 ${entries.length}개 (${gb(storedBytes())}) 사용 중 · 처음 여는 맵은 TF2 폴더를 연결해야 텍스처가 나옵니다`;
 }
-loadStoredGame();
 // Browsers cannot open a picker at an arbitrary path (and Chrome's folder-access API refuses
 // Program Files, where Steam installs by default), so we use the plain folder picker and put the
 // usual install path on the clipboard for the dialog's address bar.
@@ -590,14 +732,19 @@ $('gameBtn').onclick = () => {
   }
   (folderPicker ? $('vpkDir') : $('vpkFiles')).click();
 };
-// phones and tablets have no TF2 install: the user picks the VPK files themselves
-if (IN_ANDROID_APP || IS_IOS) $('gameBtn').textContent = 'TF2 VPK 파일 연결';
+// phones and tablets have no TF2 install: the user picks the VPK files themselves (iOS);
+// the Android app does not ask for game files at all
+if (IS_IOS) $('gameBtn').textContent = 'TF2 VPK 파일 연결';
+if (IN_ANDROID_APP) $('gameBtn').closest('.row').style.display = 'none';
 $('vpkDir').onchange = () => {
   const files = [...$('vpkDir').files];
   const top = files.length ? files[0].webkitRelativePath.split('/')[0] : '';
   GAME.extra = [];
   setGame(gameEntries(files), top);
+  setFolderMaps(files);
   $('vpkDir').value = '';
+  // ask right away whether to keep what opened maps use, for the next visit (until the user decides for good)
+  $('rememberAsk').style.display = OPFS_OK && storePref() === null && gameList().length ? '' : 'none';
 };
 $('vpkFiles').onchange = () => { GAME.extra = []; setGame(gameEntries([...$('vpkFiles').files]), ''); $('vpkFiles').value = ''; };
 // extra loose content (a server's content pack, a custom folder elsewhere): searched first, like tf/custom
@@ -632,6 +779,7 @@ function enterMap(map, name) {
   S.map = map;
   S.mapName = name;
   S.world = new CollisionWorld(map.brushes);
+  S.waterWorld = map.water && map.water.length ? new CollisionWorld(map.water) : null;
   S.group = new THREE.Group();
   const T = map.kind === 'bsp' ? bspTextures(map) : null;
   const vmfMeshes = (r) => [makeMesh(r.opaque, false), makeMesh(r.translucent, true)].filter(Boolean);
@@ -662,13 +810,15 @@ function enterMap(map, name) {
   const geoCache = new Map();
   S.propObjs = map.props.map((p) => { const o = makeProp(map, p, T, geoCache); o.visible = !p.hidden; o.userData.area = p.area || 0; S.group.add(o); return o; });
   S.camArea = -1; S.areaObjs = null;
+  S.P = { ...newPlayer(), cls: S.P.cls }; S.acc = 0; S.baseVel = [0, 0, 0];
   S.ents = new EntitySystem(map, {
-    teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.vel.set(0, 0, 0); S.viewOff = 0; S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
-    push: (dir, speed) => {
+    teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.prevPos.copy(S.pos); S.vel.set(0, 0, 0); S.viewOff = 0; S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
+    // trigger_push: base velocity while touching (like the engine), or one kick for "once" pushes
+    push: (dir, speed, once) => {
       if (S.mode !== 'walk') return;
-      const along = S.vel.x * dir[0] + S.vel.y * dir[1] + S.vel.z * dir[2];
-      if (along < speed) { const k = speed - along; S.vel.x += dir[0] * k; S.vel.y += dir[1] * k; S.vel.z += dir[2] * k; }
-      if (dir[2] > 0.1) S.onGround = false;
+      if (once) { S.vel.x += dir[0] * speed; S.vel.y += dir[1] * speed; S.vel.z += dir[2] * speed; }
+      else for (let k = 0; k < 3; k++) S.baseVel[k] += dir[k] * speed;
+      if (dir[2] > 0 && S.P.onGround) { S.P.onGround = false; S.pos.z += 1; }
     },
     kill: () => { goSpawn(S.spawnIdx); toast('죽었어요! 스폰으로 돌아갑니다'); },
     message: (t) => toast(t, 4000),
@@ -676,14 +826,14 @@ function enterMap(map, name) {
       const o = S.bodyObjs[i]; if (!o) return;
       const b = es.bodies[i];
       o.visible = b.visible;
-      const r = b.rot, pv = b.pivot, off = b.offset;
-      const m = new THREE.Matrix4().set(r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1);
-      const t1 = new THREE.Matrix4().makeTranslation(pv[0] + off[0], pv[1] + off[1], pv[2] + off[2]);
-      const t0 = new THREE.Matrix4().makeTranslation(-pv[0], -pv[1], -pv[2]);
-      o.matrix.copy(t1.multiply(m).multiply(t0));
+      o.matrix.copy(moverMatrix(b));
       o.matrixWorldNeedsUpdate = true;
     },
-    propChanged: (i, es) => { S.propObjs[i].visible = es.props[i].visible; },
+    propChanged: (i, es) => {
+      const o = S.propObjs[i], p = es.props[i];
+      o.visible = p.visible;
+      if (p.frame) { o.matrix.copy(moverMatrix(p.frame).multiply(o.userData.base)); o.matrixWorldNeedsUpdate = true; }
+    },
   });
   S.ents.bodies.forEach((_, i) => S.ents.hooks.bodyChanged(i, S.ents));
   S.ents.start();
@@ -716,6 +866,7 @@ function enterMap(map, name) {
   $('start').style.display = 'none';
   $('hud').style.display = 'block';
   status('');
+  openPicker(true);
   const st = map.stats;
   const movers = map.bodies.filter((b) => b.kind === 'mover').length;
   const vpkInfo = st.vpk ? ` · 게임 텍스처 ${st.extTextures}` : '';
@@ -733,10 +884,50 @@ function goSpawn(i) {
   const sp = list[S.spawnIdx];
   S.pos.set(sp.origin[0], sp.origin[1], sp.origin[2] + 1); S.viewOff = 0;
   S.vel.set(0, 0, 0);
-  S.yaw = sp.yaw; S.pitch = 0; S.ducking = false;
+  S.yaw = sp.yaw; S.pitch = 0; S.P = { ...newPlayer(), cls: S.P.cls }; S.P.eye = S.P.cls.eye; S.prevPos.copy(S.pos); S.acc = 0;
   if (S.gyro) S.gyroOffset = null;
   return sp;
 }
+
+// ---------------------------------------------------------------- team and class picker
+// Asked every time a map opens; the last choice is highlighted so Enter (or one tap) starts right away.
+const PICK_KEY = 'tfviewer.pick';
+const savedPick = () => { try { return JSON.parse(localStorage.getItem(PICK_KEY)) || {}; } catch { return {}; } };
+const teamOf = (n) => (n === 2 ? 'RED' : n === 3 ? 'BLU' : '');
+function openPicker(onOpen) {
+  const el = $('picker'), last = savedPick();
+  const hasTeams = S.map.spawns.some((sp) => sp.team);
+  let team = hasTeams ? (S.team || last.team || 2) : 0;
+  let cls = (CLASSES.find((c) => c.id === (onOpen ? last.cls : S.P.cls.id)) || CLASSES[1]).id;
+  el.querySelector('.teams').style.display = hasTeams ? '' : 'none';
+  const box = el.querySelector('.classes');
+  box.innerHTML = CLASSES.map((c) => `<button data-cls="${c.id}">${c.name}<small>속도 ${c.speed}${c.doubleJump ? ' · 2단 점프' : ''}</small></button>`).join('');
+  const mark = () => {
+    for (const b of el.querySelectorAll('[data-team]')) b.classList.toggle('on', Number(b.dataset.team) === team);
+    for (const b of box.querySelectorAll('[data-cls]')) b.classList.toggle('on', b.dataset.cls === cls);
+  };
+  const done = () => {
+    el.style.display = 'none'; S.picking = false; S.pickDone = null;
+    const c = CLASSES.find((x) => x.id === cls);
+    const teamChanged = team !== S.team;
+    S.P.cls = c; S.team = team; S.ents.playerTeam = team;
+    localStorage.setItem(PICK_KEY, JSON.stringify({ team: team || last.team, cls }));
+    if ((onOpen || teamChanged) && S.map.spawns.length) {
+      const i = S.map.spawns.findIndex((sp) => !team || sp.team === teamOf(team));
+      goSpawn(i >= 0 ? i : 0);
+    }
+    S.P.eye = S.P.ducking ? S.P.eye : c.eye;
+    toast(`${teamOf(team) ? teamOf(team) + ' ' : ''}${c.name} (속도 ${c.speed})`);
+  };
+  for (const b of el.querySelectorAll('[data-team]')) b.onclick = () => { team = Number(b.dataset.team); mark(); };
+  for (const b of box.querySelectorAll('[data-cls]')) b.onclick = () => { cls = b.dataset.cls; mark(); done(); };
+  S.pickDone = done;
+  mark();
+  if (document.pointerLockElement) document.exitPointerLock();
+  S.keys.clear(); S.picking = true;
+  el.style.display = 'flex';
+}
+$('classBtn').onclick = () => { if (S.map) openPicker(false); };
 
 // ---------------------------------------------------------------- HUD buttons
 function toast(t, ms = 1600) {
@@ -804,8 +995,9 @@ $('useBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); useActi
     if (l > R) { dx *= R / l; dy *= R / l; }
     knob.style.transform = `translate(${dx}px, ${dy}px)`;
     const m = Math.min(l / R, 1);
-    const dead = 0.12;
-    const k = m < dead ? 0 : (m - dead) / (1 - dead) / (m || 1);
+    // like keys: past the dead zone it ramps up fast, half way out is already full speed
+    const dead = 0.12, full = 0.5;
+    const k = m < dead ? 0 : Math.min(1, (m - dead) / (full - dead)) / (m || 1);
     S.move.x = dx / R * k; S.move.y = -dy / R * k;
   });
   const end = (e) => { if (e.pointerId !== id) return; id = null; ring.style.display = 'none'; S.move.x = S.move.y = 0; };
@@ -820,7 +1012,7 @@ $('useBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); useActi
     if (!p) return;
     const dx = e.clientX - p[0], dy = e.clientY - p[1];
     p[0] = e.clientX; p[1] = e.clientY;
-    const sens = 0.22 * (camera.fov / 74);
+    const sens = 0.22 * SET.touch;
     S.yaw -= dx * sens;
     if (!S.gyro) S.pitch = Math.max(-89, Math.min(89, S.pitch + dy * sens));
   });
@@ -835,22 +1027,45 @@ document.addEventListener('pointerdown', (e) => {
   if (!FINE_POINTER || e.pointerType !== 'mouse' || e.button !== 0 || locked() || !S.map) return;
   if (!e.target.closest || !e.target.closest('#look, #stick')) return;
   e.stopPropagation(); e.preventDefault();
-  const req = lockTarget.requestPointerLock({ unadjustedMovement: true });
-  if (req && req.catch) req.catch(() => lockTarget.requestPointerLock()); // unadjustedMovement is not everywhere
+  lockMouse();
 }, true);
-document.addEventListener('mousemove', (e) => {
+// raw mouse counts (no OS acceleration) where the browser allows it, like Source's raw input
+let rawMouse = null;
+function lockMouse() {
+  let req;
+  try { req = lockTarget.requestPointerLock({ unadjustedMovement: true }); } catch { req = null; }
+  // only Chromium honours unadjustedMovement; other browsers ignore the option and still resolve
+  if (req && req.then) req.then(() => { rawMouse = 'userAgentData' in navigator; }, () => { rawMouse = false; try { const r = lockTarget.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch {} });
+  else rawMouse = false; // unadjustedMovement is not everywhere
+}
+// pointerrawupdate delivers mouse motion as soon as it arrives instead of once per frame (Chromium)
+document.addEventListener('onpointerrawupdate' in window ? 'pointerrawupdate' : 'mousemove', (e) => {
   if (!locked()) return;
-  const sens = 0.11 * (camera.fov / 74);
+  const sens = 0.022 * SET.sens; // Source: m_yaw = m_pitch = 0.022 degrees per count x sensitivity
   S.yaw -= e.movementX * sens;
   if (!S.gyro) S.pitch = Math.max(-89, Math.min(89, S.pitch + e.movementY * sens));
 });
 document.addEventListener('pointerlockchange', () => {
-  if (locked()) toast('마우스로 둘러보기 · Esc로 해제', 1800);
+  if (locked()) { toast('마우스로 둘러보기 · Esc: 설정', 1800); return; }
+  // the browser takes the first Esc to release the mouse: treat that as "open the menu", like TF2's Esc
+  if (inMap() && !S.picking && !S.settingsOpen && document.hasFocus()) openSettings();
 });
-if (FINE_POINTER) $('hint').textContent = '클릭: 마우스로 둘러보기 (Esc 해제) · WASD 이동 · Space 점프 · C 앉기 · E 사용 · F 비행 · V 충돌 · Tab 정보';
+if (FINE_POINTER) $('hint').textContent = '클릭: 마우스로 둘러보기 · WASD 이동 · Space 점프 · C 앉기 · E 사용 · F 비행 · V 충돌 · Tab 정보 · , 병과 · P 속도계 · Esc 설정';
 // desktop: keyboard
 const inMap = () => S.map && $('hud').style.display !== 'none';
 addEventListener('keydown', (e) => {
+  if (S.picking) {
+    if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') { e.preventDefault(); if (S.pickDone) S.pickDone(); }
+    else if (e.code === 'Escape' && S.pickDone) S.pickDone();
+    return;
+  }
+  if (S.settingsOpen) {
+    if (e.code === 'Escape') { e.preventDefault(); closeSettings(); }
+    return;
+  }
+  if (e.code === 'Escape' && inMap()) { openSettings(); return; }
+  if (e.code === 'Comma' && inMap()) { $('classBtn').click(); return; }
+  if (e.code === 'KeyP' && inMap() && !e.repeat) { setSpeedo(!SET.speedo); return; }
   S.keys.add(e.code);
   if (inMap() && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
     // Tab must not move focus between HUD buttons, Space/Enter must not press a focused one
@@ -954,7 +1169,7 @@ function yawOfQuat(q) {
 }
 
 // ---------------------------------------------------------------- movement / physics
-const hull = () => (S.ducking ? HULL.duck : HULL.stand);
+const hull = () => (S.P.ducking ? HULL.duck : HULL.stand);
 const hullCenter = (p = S.pos) => [p.x, p.y, p.z + hull()[2]];
 const free = (x, y, z, skip = -1) => {
   const c = [x, y, z + hull()[2]], h = hull();
@@ -971,58 +1186,26 @@ const player = {
     return true;
   },
 };
+// sweep the player box (feet origins a -> b) through the world and the blocking bodies
+const moveEnv = {
+  trace(a, b, h) {
+    const s = [a[0], a[1], a[2] + h[2]], e = [b[0], b[1], b[2] + h[2]];
+    const tr = { fraction: 1, normal: [0, 0, 1], startSolid: false, allSolid: false };
+    const mn = [0, 1, 2].map((k) => Math.min(s[k], e[k]) - h[k] - 1), mx = [0, 1, 2].map((k) => Math.max(s[k], e[k]) + h[k] + 1);
+    S.world.query(mn, mx, (br) => { if (!tr.allSolid) clipBoxToBrush(br, s, e, h, tr); });
+    if (!tr.allSolid) S.ents.traceBodies(s, e, h, tr);
+    return tr;
+  },
+  inWater(p) { return !!S.waterWorld && S.waterWorld.boxHits(p, [0.05, 0.05, 0.05]); },
+  baseVel: null,
+};
 function useAction() {
   const o = camera.position, d = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
   const e = S.ents.use([o.x, o.y, o.z], [d.x, d.y, d.z]);
   toast(e ? (e.cls.includes('button') ? '버튼을 눌렀어요' : '문을 작동했어요') : '가까이에 누를 수 있는 게 없어요', 1200);
 }
 
-// Lower the player onto the floor below, exactly (binary search). Returns the drop, or -1 if no floor within max.
-function settle(max) {
-  const p = S.pos;
-  if (free(p.x, p.y, p.z - max)) return -1;
-  let lo = 0, hi = max;
-  for (let i = 0; i < 12; i++) { const mid = (lo + hi) / 2; if (free(p.x, p.y, p.z - mid)) lo = mid; else hi = mid; }
-  p.z -= lo;
-  return lo;
-}
 const STEP = 18;
-// A height change counts as a stair (and is smoothed for the eye) when it is much steeper than walkable slopes.
-const isStair = (rise, run) => rise > 1.5 * run + 0.5;
-
-function tryMove(dx, dy, dz, grounded) {
-  const p = S.pos;
-  // small sub-steps so slopes become many tiny step-ups instead of a few big ones
-  const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 2), Math.ceil(Math.abs(dz) / 6));
-  const sx = dx / steps, sy = dy / steps, sz = dz / steps;
-  let hitFloor = false;
-  for (let i = 0; i < steps; i++) {
-    for (const ax of ['x', 'y']) {
-      const d = ax === 'x' ? sx : sy;
-      if (!d) continue;
-      const nx = ax === 'x' ? p.x + d : p.x, ny = ax === 'y' ? p.y + d : p.y;
-      if (free(nx, ny, p.z)) { p[ax] += d; continue; }
-      // step up stairs and slopes (18 units like Source), then land exactly on the new floor
-      if ((grounded || hitFloor) && free(p.x, p.y, p.z + STEP) && free(nx, ny, p.z + STEP)) {
-        const z0 = p.z;
-        p[ax] += d; p.z += STEP;
-        settle(STEP + 0.5);
-        const rise = p.z - z0;
-        if (isStair(rise, Math.abs(d))) S.viewOff -= rise;
-        continue;
-      }
-      S.vel[ax] = 0;
-    }
-    if (sz) {
-      if (free(p.x, p.y, p.z + sz)) p.z += sz;
-      else {
-        if (sz < 0) { hitFloor = true; settle(-sz + 0.5); }
-        S.vel.z = 0;
-      }
-    }
-  }
-  return hitFloor;
-}
 
 function lookQuat() {
   if (S.gyro && gyroHave) {
@@ -1053,47 +1236,34 @@ function step(dt) {
   const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
 
+  S.baseVel = [0, 0, 0];
   S.ents.update(dt, S.mode === 'walk' ? player : null);
   if (S.mode === 'fly') {
     const speed = 900 * (S.keys.has('ShiftLeft') ? 2.5 : 1);
     const v = fwd.clone().multiplyScalar(my).add(right.clone().multiplyScalar(mx));
     if (up) v.z += 1; if (down) v.z -= 1;
     S.pos.addScaledVector(v, speed * dt);
-    S.vel.set(0, 0, 0);
+    S.vel.set(0, 0, 0); S.prevPos.copy(S.pos); S.acc = 0;
     camera.position.set(S.pos.x, S.pos.y, S.pos.z + EYE.stand);
     return;
   }
 
-  // walk
-  const fh = new THREE.Vector2(fwd.x, fwd.y); if (fh.lengthSq() < 1e-6) fh.set(Math.cos(S.yaw * DEG), Math.sin(S.yaw * DEG)); fh.normalize();
-  const rh = new THREE.Vector2(fh.y, -fh.x);
-  const wish = new THREE.Vector2().addScaledVector(fh, my).addScaledVector(rh, mx);
-  if (wish.length() > 1) wish.normalize();
-  // duck
-  if (down && !S.ducking) { S.ducking = true; if (!S.onGround) S.pos.z += 20; }
-  else if (!down && S.ducking) {
-    S.ducking = false;
-    if (!free(S.pos.x, S.pos.y, S.pos.z)) S.ducking = true;
+  // walk: TF2 movement at a fixed 66.67 Hz tick; the camera is drawn between the last two ticks
+  const fl = Math.hypot(fwd.x, fwd.y);
+  const inp = { fwd: Math.max(-1, Math.min(1, my)), side: Math.max(-1, Math.min(1, mx)), jump: up, duck: down,
+    yaw: fl > 1e-4 ? Math.atan2(fwd.y, fwd.x) / DEG : S.yaw, pitch: -Math.asin(Math.max(-1, Math.min(1, fwd.z))) / DEG };
+  moveEnv.baseVel = S.baseVel;
+  S.acc += dt;
+  let ticks = 0;
+  while (S.acc >= TICK && ticks < 10) {
+    S.prevPos.copy(S.pos);
+    const dz = playerTick(S.P, S.pos, S.vel, inp, moveEnv);
+    if (dz) S.viewOff -= dz;
+    S.acc -= TICK; ticks++;
   }
-  const speed = S.ducking ? 100 : 300;
-  const target = wish.multiplyScalar(speed);
-  const k = S.onGround ? Math.min(1, 12 * dt) : Math.min(1, 2.5 * dt);
-  S.vel.x += (target.x - S.vel.x) * k;
-  S.vel.y += (target.y - S.vel.y) * k;
-  S.vel.z -= 800 * dt;
-  if (S.onGround && up && S.vel.z <= 0) { S.vel.z = 289; S.onGround = false; }
-  S.vel.z = Math.max(S.vel.z, -3500);
-  const jumped = S.vel.z > 0;
-  const was = S.onGround && !jumped;
-  const x0 = S.pos.x, y0 = S.pos.y;
-  const landed = tryMove(S.vel.x * dt, S.vel.y * dt, S.vel.z * dt, was);
-  // keep feet on the ground walking down stairs and slopes instead of falling off every step
-  if (was && !landed && free(S.pos.x, S.pos.y, S.pos.z - 0.25)) {
-    const d = settle(STEP);
-    if (d >= 0) { if (isStair(d, Math.hypot(S.pos.x - x0, S.pos.y - y0))) S.viewOff += d; S.vel.z = 0; }
-  }
-  S.onGround = landed || !free(S.pos.x, S.pos.y, S.pos.z - 0.25);
-  if (S.onGround && S.vel.z < 0) S.vel.z = 0;
+  if (ticks === 10) S.acc = 0;
+  S.baseVel = [0, 0, 0];
+  S.onGround = S.P.onGround; S.ducking = S.P.ducking;
   // the eye catches up with step-ups and step-downs over ~0.1 s (Source smooths the view the same way)
   S.viewOff = Math.max(-STEP, Math.min(STEP, S.viewOff)) * Math.exp(-dt / 0.045);
   if (Math.abs(S.viewOff) < 0.01) S.viewOff = 0;
@@ -1101,7 +1271,13 @@ function step(dt) {
   // fell out of the map
   if (S.pos.z < S.map.bounds.min[2] - 2000) { goSpawn(S.spawnIdx); toast('맵 밖으로 떨어져서 스폰으로 돌아왔어요'); }
 
-  camera.position.set(S.pos.x, S.pos.y, S.pos.z + (S.ducking ? EYE.duck : EYE.stand) + S.viewOff);
+  // landing jolt: Source view punch (roll), positive rolls the right side down
+  if (S.P.punch) camera.rotateZ(-S.P.punch * DEG);
+  // footsteps and landing sounds
+  for (const ev of S.P.events) playStep(ev);
+  S.P.events.length = 0;
+  const rp = S.prevPos.clone().lerp(S.pos, Math.min(1, S.acc / TICK));
+  camera.position.set(rp.x, rp.y, rp.z + S.P.eye + S.viewOff);
 }
 
 // area culling like the engine: draw only the camera's area and the areas joined to it by areaportals
@@ -1125,22 +1301,285 @@ function updateAreas() {
   }
 }
 
+// ---------------------------------------------------------------- map list and recent maps
+// The linked TF2 folder hands us every file in it, maps included: list tf/maps and tf/download/maps on the title
+// screen. With storing on, maps that were opened are copied into the browser (sharing STORE_MAX with their content),
+// and the list of names is kept, so after a reload they open without linking the folder again.
+const RECENT_MAX = 5;
+const MAPS = { folder: new Map(), index: { list: [], cache: {}, recent: [] } };
+const mapKey = (name) => name.toLowerCase().split(/[\\/]/).pop();
+async function mapsDir() { const root = await navigator.storage.getDirectory(); return root.getDirectoryHandle('maps-cache', { create: true }); }
+async function saveMapsIndex() {
+  if (!OPFS_OK) return;
+  try { const w = await (await (await mapsDir()).getFileHandle('index.json', { create: true })).createWritable(); await w.write(JSON.stringify(MAPS.index)); await w.close(); } catch {}
+}
+async function loadMapsIndex() {
+  if (!OPFS_OK) return renderMapList();
+  try {
+    const f = await (await (await mapsDir()).getFileHandle('index.json')).getFile();
+    const ix = JSON.parse(await f.text());
+    MAPS.index = { list: ix.list || [], cache: ix.cache || {}, recent: ix.recent || [] };
+  } catch {}
+  renderMapList();
+}
+function setFolderMaps(files) {
+  const found = new Map();
+  for (const f of files) {
+    const m = /(?:^|\/)tf\/(download\/)?maps\/([^/]+\.bsp)$/i.exec(f.webkitRelativePath || '');
+    if (!m) continue;
+    const key = m[2].toLowerCase(), dl = !!m[1];
+    if (!found.has(key) || (found.get(key).dl && !dl)) found.set(key, { file: f, dl }); // tf/maps wins, like the game
+  }
+  MAPS.folder = found;
+  if (found.size) {
+    MAPS.index.list = [...found].map(([n, v]) => ({ n, d: v.dl ? 1 : 0, s: v.file.size }));
+    saveMapsIndex();
+  }
+  renderMapList();
+}
+function touchRecent(name) {
+  const n = mapKey(name);
+  MAPS.index.recent = [n, ...MAPS.index.recent.filter((x) => x !== n)].slice(0, RECENT_MAX);
+  if (MAPS.index.cache[n]) MAPS.index.cache[n].t = Date.now();
+  saveMapsIndex(); renderMapList();
+}
+async function cacheMap(name, blob) {
+  const n = mapKey(name);
+  if (!storeOn() || blob.size > STORE_MAX / 4 || MAPS.index.cache[n]) return;
+  try {
+    const dir = await mapsDir();
+    const w = await (await dir.getFileHandle('m_' + n, { create: true })).createWritable();
+    await blob.stream().pipeTo(w);
+    MAPS.index.cache[n] = { s: blob.size, t: Date.now() };
+    await saveMapsIndex(); renderMapList(); updateStoreUi();
+  } catch (err) { console.warn('map cache', err); }
+}
+async function openMapByName(n) {
+  const inFolder = MAPS.folder.get(n);
+  if (inFolder) return openMapFile(inFolder.file, n);
+  if (MAPS.index.cache[n]) {
+    try { const f = await (await (await mapsDir()).getFileHandle('m_' + n)).getFile(); return openMapFile(f, n, true); }
+    catch { delete MAPS.index.cache[n]; saveMapsIndex(); }
+  }
+  status(`${n.replace(/\.bsp$/, '')}: 이 맵은 브라우저에 저장돼 있지 않습니다. TF2 폴더를 다시 연결하면 열 수 있습니다.`);
+}
+function renderMapList() {
+  const box = $('maps');
+  const ix = MAPS.index;
+  if (!ix.list.length && !ix.recent.length) { box.style.display = 'none'; return; }
+  box.style.display = '';
+  const avail = (n) => MAPS.folder.has(n) || !!ix.cache[n];
+  const q = $('mapSearch').value.trim().toLowerCase();
+  const item = (n, d) => `<button data-map="${esc(n)}" class="${avail(n) ? '' : 'off'}" title="${avail(n) ? '' : 'TF2 폴더를 다시 연결하면 열 수 있습니다'}">` +
+    `${esc(n.replace(/\.bsp$/, ''))}${d ? '<small>다운로드</small>' : ''}${!MAPS.folder.has(n) && ix.cache[n] ? '<small>저장됨</small>' : ''}</button>`;
+  const dl = new Map(ix.list.map((m) => [m.n, m.d]));
+  const recent = ix.recent.filter((n) => !q || n.includes(q));
+  const all = ix.list.map((m) => m.n).filter((n) => !q || n.includes(q)).sort();
+  $('mapRecent').innerHTML = recent.length ? '<h3>최근 맵</h3>' + recent.map((n) => item(n, dl.get(n))).join('') : '';
+  $('mapAll').innerHTML = ix.list.length ? `<h3>맵 ${all.length}${q ? ` / ${ix.list.length}` : ''}개</h3>` + all.map((n) => item(n, dl.get(n))).join('') : '';
+  $('mapNote').textContent = ix.list.length && !MAPS.folder.size ? 'TF2 폴더를 다시 연결하면 모든 맵을 열 수 있습니다. 흐린 맵은 브라우저에 저장돼 있지 않은 맵입니다.' : '';
+}
+$('mapSearch').oninput = renderMapList;
+$('maps').addEventListener('click', (e) => { const b = e.target.closest('[data-map]'); if (b) openMapByName(b.dataset.map); });
+loadMapsIndex().then(loadStoredGame);
+
+// ---------------------------------------------------------------- footsteps (TF2 soundscript Dirt.StepLeft / StepRight)
+// read from the linked TF2 content (sound VPKs or loose files); without it the viewer stays silent
+const STEP_FILES = [['dirt1.wav', 'dirt3.wav'], ['dirt2.wav', 'dirt4.wav']].map((l) => l.map((f) => 'sound/player/footsteps/' + f));
+var audioCtx = null, stepBufs = null, stepLoading = null; // var: setGame may run before this line
+function resetSteps() { stepBufs = null; stepLoading = null; }
+async function stepSource() {
+  const list = GAME.sound.concat(gameList().filter((f) => f.path && f.path.startsWith('sound/')));
+  return list.length ? openVpks(list) : null;
+}
+async function footstepEntries() {
+  const fs = await stepSource().catch(() => null), out = [];
+  if (!fs) return out;
+  for (const p of STEP_FILES.flat()) {
+    const e = fs.get(p);
+    if (e) out.push({ name: p.split('/').pop(), file: new Blob([await e.read()]), path: p, prio: 'tf' });
+  }
+  return out;
+}
+function loadSteps() {
+  if (stepLoading) return stepLoading;
+  stepLoading = (async () => {
+    const fs = await stepSource().catch(() => null);
+    if (!fs) return null;
+    const bufs = [];
+    for (const side of STEP_FILES) {
+      const got = [];
+      for (const p of side) {
+        const e = fs.get(p);
+        if (!e) continue;
+        try { got.push(await audioCtx.decodeAudioData((await e.read()).slice().buffer)); } catch (err) { console.warn('footstep', p, err); }
+      }
+      bufs.push(got);
+    }
+    stepBufs = bufs[0].length || bufs[1].length ? bufs : null;
+    return stepBufs;
+  })();
+  return stepLoading;
+}
+// browsers start audio only after a user gesture: the first key or click in the map unlocks it
+function unlockAudio() {
+  if (!audioCtx) { try { audioCtx = new AudioContext(); } catch { return; } }
+  if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+  loadSteps();
+}
+addEventListener('keydown', unlockAudio, true);
+addEventListener('pointerdown', unlockAudio, true);
+function playStep(ev) {
+  if (!audioCtx || !stepBufs || SET.volume <= 0) return;
+  const pool = stepBufs[ev.side] && stepBufs[ev.side].length ? stepBufs[ev.side] : stepBufs[ev.side ^ 1];
+  if (!pool || !pool.length) return;
+  const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
+  src.buffer = pool[Math.floor(Math.random() * pool.length)];
+  gain.gain.value = ev.vol * SET.volume;
+  src.connect(gain).connect(audioCtx.destination);
+  src.start();
+}
+
+// ---------------------------------------------------------------- speedometer and settings window
+function setSpeedo(on, save = true) {
+  SET.speedo = on; if (save) saveSettings();
+  $('speedo').style.display = on ? 'block' : 'none';
+  $('setSpeedo').checked = on;
+}
+let speedoShown = -1;
+function updateSpeedo() {
+  const v = S.mode === 'walk' ? Math.round(Math.hypot(S.vel.x, S.vel.y)) : -2;
+  if (v === speedoShown) return;
+  speedoShown = v;
+  $('speedo').textContent = v >= 0 ? String(v) : '비행';
+}
+setSpeedo(SET.speedo);
+// Changes preview at once; 적용 saves, 확인 saves and closes, 취소 / X / Esc put back what was saved.
+let setSaved = { ...SET };
+function applySettingEffects() { setFov(); setSpeedo(SET.speedo, false); for (const f of settingShows) f(); }
+function settingRow(key, min, max, step, onChange) {
+  const range = $('set_' + key + 'R'), numIn = $('set_' + key + 'N');
+  const show = () => { range.value = SET[key]; numIn.value = SET[key]; };
+  const apply = (raw) => {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return show();
+    SET[key] = Number(Math.min(max, Math.max(min, Math.round(n / step) * step)).toFixed(4));
+    onChange && onChange(); show();
+  };
+  range.min = numIn.min = min; range.max = numIn.max = max; range.step = numIn.step = step;
+  range.oninput = () => apply(range.value);
+  numIn.onchange = () => apply(numIn.value);
+  show();
+  return show;
+}
+const settingShows = [
+  settingRow('sens', 0.1, 10, 0.01),
+  settingRow('touch', 0.2, 3, 0.05),
+  settingRow('fov', 20, 90, 1, setFov),
+  settingRow('volume', 0, 1, 0.05),
+];
+$('setSpeedo').onchange = (e) => setSpeedo(e.target.checked, false);
+$('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); applySettingEffects(); };
+$('setApply').onclick = () => { saveSettings(); setSaved = { ...SET }; };
+$('setOk').onclick = () => { saveSettings(); setSaved = { ...SET }; closeSettings(true); };
+$('setCancel').onclick = () => closeSettings(true);
+$('setX').onclick = () => closeSettings(true);
+// tabs, like the old Valve options dialog
+let setTab = FINE_POINTER ? 'mouse' : 'video';
+function showTab(t) {
+  setTab = t;
+  for (const b of document.querySelectorAll('#settings [data-tab]')) b.classList.toggle('on', b.dataset.tab === t);
+  for (const pg of document.querySelectorAll('#settings [data-page]')) pg.classList.toggle('on', pg.dataset.page === t);
+}
+for (const b of document.querySelectorAll('#settings [data-tab]')) b.onclick = () => showTab(b.dataset.tab);
+$('settingsBtn').onclick = () => (S.settingsOpen ? closeSettings() : openSettings());
+// the top bar stays usable above the settings window: pressing another button there closes it
+document.querySelector('#hud .top').addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('button');
+  if (b && b.id !== 'settingsBtn' && S.settingsOpen) closeSettings();
+}, true);
+function openSettings() {
+  if (S.settingsOpen) return;
+  if (document.pointerLockElement) document.exitPointerLock();
+  S.keys.clear(); S.settingsOpen = true;
+  setSaved = { ...SET };
+  applySettingEffects();
+  $('rawNote').style.display = FINE_POINTER && rawMouse === false ? '' : 'none';
+  $('tabMouse').style.display = FINE_POINTER ? '' : 'none';
+  if (!FINE_POINTER && setTab === 'mouse') setTab = 'video';
+  $('tabStore').style.display = OPFS_OK ? '' : 'none';
+  if (!OPFS_OK && setTab === 'store') setTab = 'video';
+  if (OPFS_OK) updateStoreUi();
+  showTab(setTab);
+  $('settings').style.display = 'flex';
+  $('settingsBtn').classList.add('on');
+}
+// closing without 확인 / 적용 drops the unsaved changes
+function closeSettings(relock = false) {
+  if (!S.settingsOpen) return;
+  S.settingsOpen = false;
+  Object.assign(SET, setSaved);
+  applySettingEffects();
+  $('settings').style.display = 'none';
+  $('settingsBtn').classList.remove('on');
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  // back to the game straight away (the browser may refuse right after Esc: then a click locks it again)
+  if (relock && FINE_POINTER) lockMouse();
+}
+
+// like TF2's cl_showpos: the eye (camera) position, view angles (pitch + is down) and speed
+const showPosV = new THREE.Vector3();
+function showPos() {
+  const c = camera.position, f = showPosV.set(0, 0, -1).applyQuaternion(camera.quaternion);
+  const yaw = Math.hypot(f.x, f.y) > 1e-4 ? Math.atan2(f.y, f.x) / DEG : ((S.yaw + 180) % 360 + 360) % 360 - 180;
+  const pitch = -Math.asin(Math.max(-1, Math.min(1, f.z))) / DEG;
+  const n = (x) => (Math.abs(x) < 0.005 ? 0 : x).toFixed(2);
+  $('info').textContent = `${fps} fps\npos:  ${n(c.x)} ${n(c.y)} ${n(c.z)}\nang:  ${n(pitch)} ${n(yaw)} 0.00\nvel:  ${n(S.mode === 'walk' ? S.vel.length() : 0)}`;
+}
+
+// ---------------------------------------------------------------- model animation
+// pose every animated prop whose sequence or frame changed since it was last drawn
+function updateAnims() {
+  const es = S.ents;
+  if (!es || !S.propObjs) return;
+  for (let i = 0; i < S.propObjs.length; i++) {
+    const o = S.propObjs[i], p = es.props[i];
+    if (!o.userData.skin || !p.seq || !o.visible) continue;
+    const a = S.map.models[p.modelIndex].anim, s = a.seqs[p.seq.index];
+    let t = es.animTime(p);
+    if (!s.loop) t = Math.min(t, seqDuration(a, p.seq.index));
+    const key = p.seq.index + ':' + (s.frames > 1 ? t.toFixed(3) : 0);
+    if (o.userData.animKey === key) continue;
+    o.userData.animKey = key;
+    const pose = poseAt(a, p.seq.index, t, o.userData.pose);
+    o.userData.pose = pose;
+    for (const { me, geo } of o.userData.skin) {
+      const pos = geo.attributes.position, nrm = geo.attributes.normal;
+      if (me.weights) skinMesh(me, pose, pos.array, nrm.array);
+      pos.needsUpdate = true; nrm.needsUpdate = true;
+      geo.computeBoundingSphere();
+    }
+  }
+}
+
 // ---------------------------------------------------------------- loop
 let last = performance.now(), fpsT = 0, frames = 0, fps = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (!S.map || $('hud').style.display === 'none') return;
-  step(dt);
+  if (!S.picking) step(dt);
+  if (SET.speedo) updateSpeedo();
   for (const o of S.group.children) if (o.userData.spawn) o.visible = o.position.distanceToSquared(S.pos) > 140 * 140;
   if (S.sky) S.sky.position.copy(camera.position);
   updateAreas();
+  updateAnims();
   renderer.render(scene, camera);
   frames++; fpsT += dt;
-  if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0;
-    $('info').textContent = `${fps} fps · ${S.pos.x.toFixed(0)} ${S.pos.y.toFixed(0)} ${S.pos.z.toFixed(0)}`; }
+  if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; }
+  showPos();
 }
 requestAnimationFrame(frame);
 
 // for automated checks
-window.__viewer = { S, loadText, loadBuffer, goSpawn, camera, renderer, scene, useAction, step };
+window.__viewer = { S, loadText, loadBuffer, goSpawn, camera, renderer, scene, useAction, step, moveEnv };

@@ -7,6 +7,8 @@ cd "$(dirname "$0")"
 SDK=${ANDROID_SDK:-/usr/lib/android-sdk}
 JAR=$SDK/platforms/android-23/android.jar
 BT=$SDK/build-tools/debian
+# dx left Ubuntu after 22.04: point DX at a dx wrapper (dalvik-exchange jar) if $BT/dx is missing
+DX=${DX:-$BT/dx}
 
 rm -rf build && mkdir -p build/classes
 
@@ -17,7 +19,7 @@ echo "== resources"
 echo "== java"
 javac --release 8 -Xlint:-options -classpath "$JAR" -d build/classes \
   src/com/kimangel/vmfviewer/MainActivity.java
-"$BT/dx" --dex --min-sdk-version=24 --output=build/classes.dex build/classes
+"$DX" --dex --min-sdk-version=24 --output=build/classes.dex build/classes
 (cd build && "$BT/aapt" add unaligned.apk classes.dex >/dev/null)
 
 echo "== align and sign"

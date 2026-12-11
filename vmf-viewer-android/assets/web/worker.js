@@ -5,19 +5,32 @@ import { openVpks } from './vpk.js';
 self.onmessage = async (e) => {
   const progress = (p) => self.postMessage({ type: 'progress', p });
   try {
-    const bufs = [];
+    const bufs = [], used = new Set();
     let map;
     if (e.data.buffer) {
       let fs = null;
       if (e.data.vpks && e.data.vpks.length) {
         try { fs = await openVpks(e.data.vpks); } catch (err) { fs = null; self.postMessage({ type: 'warn', message: 'VPK: ' + err.message }); }
       }
+      // note every linked-content file the map reads: the page keeps just those for the next visit
+      if (fs) {
+        const get = fs.get;
+        fs.get = (path) => {
+          const hit = get(path);
+          if (!hit) return hit;
+          return { size: hit.size, read() { used.add(path); return hit.read(); } };
+        };
+      }
       map = await loadBsp(e.data.buffer, progress, { maxTex: e.data.maxTex, maxExtTex: e.data.maxExtTex, fs });
       if (fs) map.stats.vpk = fs.sets;
       const groups = map.groups.concat(...map.bodies.map((b) => b.groups));
-      for (const g of groups) bufs.push(g.positions.buffer, g.normals.buffer, g.uvs.buffer, g.uv2s.buffer);
-      for (const m of map.models) for (const me of m.meshes) bufs.push(me.positions.buffer, me.normals.buffer, me.uvs.buffer, me.index.buffer);
+      for (const g of groups) { bufs.push(g.positions.buffer, g.normals.buffer, g.uvs.buffer, g.uv2s.buffer); if (g.blends) bufs.push(g.blends.buffer); }
+      for (const m of map.models) for (const me of m.meshes) {
+        bufs.push(me.positions.buffer, me.normals.buffer, me.uvs.buffer, me.index.buffer);
+        if (me.weights) bufs.push(me.weights.buffer, me.bones.buffer);
+      }
       for (const t of map.textures) bufs.push(t.data.buffer);
+      for (const p of map.props) if (p.vlight) for (const c of p.vlight) bufs.push(c.buffer);
       bufs.push(map.lightmap.data.buffer);
       if (map.skyFaces) bufs.push(map.skyFaces.buffer);
     } else {
@@ -25,7 +38,7 @@ self.onmessage = async (e) => {
       const sets = [map, ...map.bodies.filter((b) => b.render).map((b) => b.render)];
       for (const r of sets) for (const k of ['opaque', 'translucent']) for (const a of ['positions', 'normals', 'colors', 'uvs']) bufs.push(r[k][a].buffer);
     }
-    self.postMessage({ type: 'done', map }, bufs);
+    self.postMessage({ type: 'done', map, used: [...used] }, bufs);
   } catch (err) {
     const where = String(err && err.stack || '').split('\n').find((l) => /\.js:\d/.test(l)) || '';
     self.postMessage({ type: 'error', message: String(err && err.message || err) + (where ? ' (' + where.replace(/^.*\//, '').replace(/^\s*at\s*/, '') + ')' : '') });

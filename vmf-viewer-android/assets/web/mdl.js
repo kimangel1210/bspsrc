@@ -1,5 +1,6 @@
-// Source studio model loader (MDL v44-v49 + VVD + VTX, LOD 0, bind pose).
-// Returns triangle meshes in model space with the material names they use.
+// Source studio model loader (MDL v44-v49 + VVD + VTX, LOD 0).
+// Returns triangle meshes in model (bind pose) space with the material names they use; models with more than
+// one bone also get each vertex's bone weights and their skeleton and sequences (see anim.js for posing).
 
 const cstr = (u8, o) => { let e = o; while (e < u8.length && u8[e]) e++; return new TextDecoder('latin1').decode(u8.subarray(o, e)); };
 
@@ -44,6 +45,14 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0) {
       if (lod >= 0) for (let k = 0; k < n; k++) order.push(src + k);
     }
   }
+  const numBones = i32(156);
+  const skinned = numBones > 1;
+  const weights = (i) => {
+    const o = vertStart + (order ? order[i] : i) * 48, n = v.getUint8(o + 15);
+    const w = [0, 0, 0], b = [0, 0, 0];
+    for (let k = 0; k < Math.min(3, n); k++) { w[k] = v.getFloat32(o + k * 4, true); b[k] = v.getUint8(o + 12 + k); }
+    return [w, b];
+  };
   const vert = (i) => {
     const o = vertStart + (order ? order[i] : i) * 48;
     return [v.getFloat32(o + 16, true), v.getFloat32(o + 20, true), v.getFloat32(o + 24, true),
@@ -60,10 +69,13 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0) {
   const sgSize = version >= 49 && guessStripGroupSize(x, vtxBodyOfs) === 33 ? 33 : 25;
 
   const meshes = [];
+  let meshBase = 0; // studio meshes of every body part and submodel before this one (the order .vhv files use)
   for (let bp = 0; bp < Math.min(numBodyParts, vtxBodyParts); bp++) {
     const bpo = bodyPartIdx + bp * 16;
     const nModels = i32(bpo + 4), base = Math.max(1, i32(bpo + 8)), modelIdx = bpo + i32(bpo + 12);
     const choose = Math.floor(bodygroup / base) % Math.max(1, nModels);
+    let chosenBase = meshBase;
+    for (let k = 0; k < nModels; k++) { const n = i32(modelIdx + k * 148 + 72); if (k < choose) chosenBase += n; meshBase += n; }
     const xbp = vtxBodyOfs + bp * 8;
     const xModelOfs = xbp + xi(xbp + 4);
     const mo = modelIdx + choose * 148;
@@ -77,7 +89,7 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0) {
       const material = i32(meo), meshVertOfs = i32(meo + 12);
       const xm = xMeshOfs + mi * 9;
       const nSG = xi(xm), sgOfs = xm + xi(xm + 4);
-      const pos = [], nrm = [], uv = [], idx = [];
+      const pos = [], nrm = [], uv = [], idx = [], bw = [], bi = [];
       for (let g = 0; g < nSG; g++) {
         const sg = sgOfs + g * sgSize;
         const nV = xi(sg), vOfs = sg + xi(sg + 4), nI = xi(sg + 8), iOfs = sg + xi(sg + 12);
@@ -85,20 +97,156 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0) {
         for (let k = 0; k < nV; k++) {
           const orig = x.getUint16(vOfs + k * 9 + 4, true);
           const vi = vertexIndex + meshVertOfs + orig;
-          if (vi >= totalVerts) { pos.push(0, 0, 0); nrm.push(0, 0, 1); uv.push(0, 0); continue; }
+          if (vi >= totalVerts) { pos.push(0, 0, 0); nrm.push(0, 0, 1); uv.push(0, 0); if (skinned) { bw.push(0, 0, 0); bi.push(0, 0, 0); } continue; }
           const d = vert(vi);
           pos.push(d[0], d[1], d[2]); nrm.push(d[3], d[4], d[5]); uv.push(d[6], d[7]);
+          if (skinned) { const [w, b] = weights(vi); bw.push(...w); bi.push(...b); }
         }
         for (let k = 0; k + 2 < nI; k += 3) {
           // Source uses clockwise front faces; swap to counter-clockwise for WebGL
           idx.push(baseV + x.getUint16(iOfs + k * 2, true), baseV + x.getUint16(iOfs + (k + 2) * 2, true), baseV + x.getUint16(iOfs + (k + 1) * 2, true));
         }
       }
-      if (idx.length) meshes.push({ positions: new Float32Array(pos), normals: new Float32Array(nrm), uvs: new Float32Array(uv), index: new Uint32Array(idx), texture: material });
+      if (!idx.length) continue;
+      const me = { positions: new Float32Array(pos), normals: new Float32Array(nrm), uvs: new Float32Array(uv), index: new Uint32Array(idx), texture: material,
+        studioMesh: chosenBase + mi };
+      if (skinned) { me.weights = new Float32Array(bw); me.bones = new Uint8Array(bi); }
+      meshes.push(me);
     }
   }
   const valid = (a) => a.every(Number.isFinite) && (a[0] || a[1] || a[2]);
-  return { meshes, textures, cdtextures, skins, hullMin: valid(hullMin) ? hullMin : viewMin, hullMax: valid(hullMax) ? hullMax : viewMax, version };
+  let anim = null;
+  if (skinned) { try { anim = parseSkeleton(mdl, m); } catch (err) { anim = null; } }
+  return { meshes, textures, cdtextures, skins, hullMin: valid(hullMin) ? hullMin : viewMin, hullMax: valid(hullMax) ? hullMax : viewMax, version, anim, checksum: m.getUint32(8, true) };
+}
+
+// ---------------------------------------------------------------- skeleton and sequences
+// Bones: parent, rest position/rotation (quaternion and the euler angles animations are relative to), the scales
+// of compressed animation values and the bind-pose-to-bone matrix. Sequences: blend 0 only, every frame decoded
+// to a local position + quaternion per bone. Animations kept in external .ani blocks are skipped (rest pose).
+const ANIM_RAWPOS = 0x01, ANIM_RAWROT = 0x02, ANIM_ANIMPOS = 0x04, ANIM_ANIMROT = 0x08, ANIM_DELTA = 0x10, ANIM_RAWROT2 = 0x20;
+const MAX_ANIM_FLOATS = 4 << 20; // per model; past this the remaining sequences stay in the rest pose
+
+function parseSkeleton(u8, m) {
+  const i32 = (o) => m.getInt32(o, true), f32 = (o) => m.getFloat32(o, true);
+  const vec3 = (o) => [f32(o), f32(o + 4), f32(o + 8)];
+  const nb = i32(156), boneIdx = i32(160);
+  const bones = [];
+  for (let b = 0; b < nb; b++) {
+    const o = boneIdx + b * 216;
+    const p2b = [];
+    for (let k = 0; k < 12; k++) p2b.push(f32(o + 96 + k * 4));
+    bones.push({ name: cstr(u8, o + i32(o)).toLowerCase(), parent: i32(o + 4), pos: vec3(o + 32), quat: [f32(o + 44), f32(o + 48), f32(o + 52), f32(o + 56)],
+      rot: vec3(o + 60), posscale: vec3(o + 72), rotscale: vec3(o + 84), poseToBone: p2b });
+  }
+  const numAnim = i32(180), animIdx = i32(184), numSeq = i32(188), seqIdx = i32(192);
+  const decoded = new Map(); // animdesc index -> { fps, frames, data } | null
+  let budget = MAX_ANIM_FLOATS;
+  const animDesc = (ai) => {
+    if (decoded.has(ai)) return decoded.get(ai);
+    let r = null;
+    if (ai >= 0 && ai < numAnim) {
+      const o = animIdx + ai * 100;
+      const fps = f32(o + 8), flags = i32(o + 12), frames = Math.max(1, i32(o + 16));
+      const block = i32(o + 52), index = i32(o + 56), sectionFrames = i32(o + 84), sectionIdx = i32(o + 80);
+      if (block === 0 && frames * nb * 7 <= budget) {
+        budget -= frames * nb * 7;
+        const data = new Float32Array(frames * nb * 7);
+        for (let fr = 0; fr < frames; fr++) {
+          // long animations are cut into sections, each with its own bone list starting at its first frame
+          let base = o + index, local = fr;
+          if (sectionFrames > 0 && sectionIdx) {
+            const sec = Math.floor(fr / sectionFrames), so = o + sectionIdx + sec * 8;
+            if (i32(so) !== 0) continue; // in an external block
+            base = o + i32(so + 4); local = fr - sec * sectionFrames;
+          }
+          decodeFrame(m, u8, base, local, bones, data, fr * nb * 7);
+        }
+        r = { fps: fps > 0 ? fps : 30, frames, data, delta: (flags & 0x4) !== 0 };
+      }
+    }
+    decoded.set(ai, r);
+    return r;
+  };
+  const seqs = [];
+  for (let s = 0; s < numSeq; s++) {
+    const o = seqIdx + s * 212;
+    const name = cstr(u8, o + i32(o + 4)).toLowerCase(), act = cstr(u8, o + i32(o + 8)).toLowerCase();
+    const flags = i32(o + 12), ai = m.getInt16(o + i32(o + 60), true);
+    const a = animDesc(ai);
+    seqs.push({ name, act, loop: (flags & 1) !== 0, fps: a ? a.fps : 30, frames: a ? a.frames : 1, data: a && !a.delta ? a.data : null });
+  }
+  return { bones, seqs };
+}
+
+// the bone's rest pose, overwritten by whatever the animation stores for frame `frame`
+function decodeFrame(m, u8, at, frame, bones, out, ofs) {
+  const nb = bones.length;
+  for (let b = 0; b < nb; b++) {
+    const bo = bones[b], q = ofs + b * 7;
+    out[q] = bo.pos[0]; out[q + 1] = bo.pos[1]; out[q + 2] = bo.pos[2];
+    out[q + 3] = bo.quat[0]; out[q + 4] = bo.quat[1]; out[q + 5] = bo.quat[2]; out[q + 6] = bo.quat[3];
+  }
+  for (let p = at, guard = 0; guard < 4096 && p > 0 && p + 4 <= u8.length; guard++) {
+    const bone = u8[p], flags = u8[p + 1], next = m.getInt16(p + 2, true);
+    if (bone < nb) {
+      const bo = bones[bone], q = ofs + bone * 7, d = p + 4, delta = (flags & ANIM_DELTA) !== 0;
+      if (flags & ANIM_RAWROT2) quat64(m, d, out, q + 3);
+      else if (flags & ANIM_RAWROT) quat48(m, d, out, q + 3);
+      else if (flags & ANIM_ANIMROT) {
+        const e = [0, 1, 2].map((k) => animValue(m, d, k, frame) * bo.rotscale[k] + (delta ? 0 : bo.rot[k]));
+        eulerQuat(e, out, q + 3);
+      }
+      const posAt = d + (flags & ANIM_RAWROT2 ? 8 : 0) + (flags & ANIM_RAWROT ? 6 : 0);
+      if (flags & ANIM_RAWPOS) { for (let k = 0; k < 3; k++) out[q + k] = half(m.getUint16(posAt + k * 2, true)); }
+      else if (flags & ANIM_ANIMPOS) {
+        const pv = d + (flags & ANIM_ANIMROT ? 6 : 0);
+        for (let k = 0; k < 3; k++) out[q + k] = animValue(m, pv, k, frame) * bo.posscale[k] + (delta ? 0 : bo.pos[k]);
+      }
+    }
+    if (!next) break;
+    p += next;
+  }
+}
+// run-length encoded track: blocks of (valid, total) then `valid` values; frames past `valid` repeat the last one
+function animValue(m, ptr, k, frame) {
+  const off = m.getInt16(ptr + k * 2, true);
+  if (!off) return 0;
+  let p = ptr + off, f = frame;
+  for (let guard = 0; guard < 65536; guard++) {
+    const valid = m.getUint8(p), total = m.getUint8(p + 1);
+    if (!total) return 0;
+    if (f < total) return m.getInt16(p + 2 + Math.min(f, valid - 1) * 2, true);
+    f -= total; p += 2 + valid * 2;
+  }
+  return 0;
+}
+function quat48(m, o, out, q) {
+  const a = m.getUint16(o, true), b = m.getUint16(o + 2, true), c = m.getUint16(o + 4, true);
+  const x = (a - 32768) / 32768, y = (b - 32768) / 32768, z = ((c & 0x7fff) - 16384) / 16384;
+  const w = Math.sqrt(Math.max(0, 1 - x * x - y * y - z * z));
+  out[q] = x; out[q + 1] = y; out[q + 2] = z; out[q + 3] = c & 0x8000 ? -w : w;
+}
+function quat64(m, o, out, q) {
+  const lo = m.getUint32(o, true), hi = m.getUint32(o + 4, true);
+  const xi = lo & 0x1fffff, yi = ((lo >>> 21) | (hi << 11)) & 0x1fffff, zi = (hi >>> 10) & 0x1fffff;
+  const x = (xi - 1048576) / 1048576.5, y = (yi - 1048576) / 1048576.5, z = (zi - 1048576) / 1048576.5;
+  const w = Math.sqrt(Math.max(0, 1 - x * x - y * y - z * z));
+  out[q] = x; out[q + 1] = y; out[q + 2] = z; out[q + 3] = hi & 0x80000000 ? -w : w;
+}
+// radian euler (x, y, z applied in that order) to quaternion
+function eulerQuat(a, out, q) {
+  const sr = Math.sin(a[0] / 2), cr = Math.cos(a[0] / 2), sp = Math.sin(a[1] / 2), cp = Math.cos(a[1] / 2), sy = Math.sin(a[2] / 2), cy = Math.cos(a[2] / 2);
+  out[q] = sr * cp * cy - cr * sp * sy;
+  out[q + 1] = cr * sp * cy + sr * cp * sy;
+  out[q + 2] = cr * cp * sy - sr * sp * cy;
+  out[q + 3] = cr * cp * cy + sr * sp * sy;
+}
+function half(h) {
+  const s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 0x1f, f = h & 0x3ff;
+  if (e === 0) return s * f * Math.pow(2, -24);
+  if (e === 31) return f ? NaN : s * Infinity;
+  return s * (1 + f / 1024) * Math.pow(2, e - 15);
 }
 
 function guessStripGroupSize(x, bodyOfs) {
