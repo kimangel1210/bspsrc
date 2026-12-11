@@ -127,20 +127,46 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       let inc = (kv.include || '').toLowerCase().replace(/\\/g, '/').replace(/^materials\//, '').replace(/\.vmt$/, '');
       const base = inc ? await resolveMaterial(inc, depth + 1) : null;
       const ins = Object.assign({}, ...root.children.filter((c) => c.name === 'insert' || c.name === 'replace').map((c) => c.kv));
-      if (!base) return ins.$basetexture ? { base: norm(ins.$basetexture), translucent: ins.$translucent === '1', alphatest: ins.$alphatest === '1', additive: ins.$additive === '1', water: false } : null;
+      if (!base) return ins.$basetexture ? { ...layers(ins, true), base: norm(ins.$basetexture), translucent: ins.$translucent === '1', alphatest: ins.$alphatest === '1', additive: ins.$additive === '1', water: false } : null;
       if (ins.$basetexture) base.base = norm(ins.$basetexture);
+      Object.assign(base, Object.fromEntries(Object.entries(layers(ins)).filter(([, v]) => v !== undefined)));
       if (ins.$additive !== undefined) base.additive = ins.$additive === '1';
       if (ins.$translucent !== undefined) base.translucent = ins.$translucent === '1';
       return base;
     }
-    return { base: kv.$basetexture ? norm(kv.$basetexture) : null, translucent: kv.$translucent === '1' || shader === 'water',
+    return { ...layers(kv, true), base: kv.$basetexture ? norm(kv.$basetexture) : null, translucent: kv.$translucent === '1' || shader === 'water',
       alphatest: kv.$alphatest === '1', water: shader === 'water', shader,
       // light shafts, glows, sprites: added on top of what is behind, never solid black
       additive: kv.$additive === '1', unlit: /^(unlitgeneric|sprite|spritecard|unlittwotexture)$/.test(shader) };
   }
+  // the extra texture layers of a vmt: $detail and the second texture of WorldVertexTransition.
+  // full: fill in Source's defaults; otherwise only what the keys set (for patch materials)
+  function layers(kv, full) {
+    const num = (k, d) => (kv[k] !== undefined && isFinite(+kv[k]) ? +kv[k] : full ? d : undefined);
+    return { detail: kv.$detail ? norm(kv.$detail) : full ? null : undefined, detailScale: num('$detailscale', 4),
+      detailMode: num('$detailblendmode', 0), detailFactor: num('$detailblendfactor', 1),
+      base2: kv.$basetexture2 ? norm(kv.$basetexture2) : full ? null : undefined };
+  }
   function norm(t) { return t.toLowerCase().replace(/\\/g, '/').replace(/^materials\//, '').replace(/\.vtf$/, ''); }
   const texIndex = new Map();
   const missing = { models: new Set(), materials: new Set(), textures: new Set() };
+  // a texture by material path, decoded once: {idx (-1 when missing or unreadable), w, h}
+  async function loadTexture(path) {
+    if (texIndex.has(path)) return texIndex.get(path);
+    const inPak = pak.get(`materials/${path}.vtf`);
+    const e = inPak || get(`materials/${path}.vtf`);
+    const t = { idx: -1, w: 0, h: 0 };
+    if (e) {
+      try {
+        const bytes = await e.read();
+        const img = decodeVtf(bytes, inPak ? maxTex : extTex);
+        if (img && !inPak) out.stats.extTextures++;
+        if (img) { t.idx = out.textures.length; out.textures.push(img); t.w = bytes[16] | (bytes[17] << 8); t.h = bytes[18] | (bytes[19] << 8); }
+      } catch (err) { /* unsupported format: fall back to colour */ }
+    } else missing.textures.add(path);
+    texIndex.set(path, t);
+    return t;
+  }
   async function materialFor(name, refl) {
     if (matCache.has(name)) return matCache.get(name);
     let m = { color: refl.map((v) => Math.min(1, Math.max(0, v))), tex: -1, translucent: false, alphatest: false };
@@ -151,22 +177,17 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         m.translucent = r.translucent; m.alphatest = r.alphatest; m.additive = !!r.additive; m.unlit = !!r.unlit;
         if (r.water) { m.color = [0.16, 0.32, 0.42]; m.translucent = true; }
         if (r.base) {
-          if (!texIndex.has(r.base)) {
-            const inPak = pak.get(`materials/${r.base}.vtf`);
-            const e = inPak || get(`materials/${r.base}.vtf`);
-            let idx = -1;
-            if (e) {
-              try {
-                const img = decodeVtf(await e.read(), inPak ? maxTex : extTex);
-                if (img && !inPak) out.stats.extTextures++;
-                if (img) { idx = out.textures.length; out.textures.push(img); }
-              } catch (err) { /* unsupported format: fall back to colour */ }
-            }
-            if (!e) missing.textures.add(r.base);
-            texIndex.set(r.base, idx);
-            if (idx >= 0 && e) { try { const h = await e.read(); m.tw = h[16] | (h[17] << 8); m.th = h[18] | (h[19] << 8); } catch (err) { /* size unknown */ } }
-          }
-          m.tex = texIndex.get(r.base);
+          const t = await loadTexture(r.base);
+          m.tex = t.idx; if (t.w) { m.tw = t.w; m.th = t.h; }
+        }
+        // extra layers draw only on top of a real base texture
+        if (m.tex >= 0 && r.detail && r.detailMode <= 2 && r.detailFactor > 0) {
+          const t = await loadTexture(r.detail);
+          if (t.idx >= 0) Object.assign(m, { detail: t.idx, detailScale: r.detailScale, detailMode: r.detailMode, detailFactor: r.detailFactor });
+        }
+        if (m.tex >= 0 && r.base2 && r.shader === 'worldvertextransition') {
+          const t = await loadTexture(r.base2);
+          if (t.idx >= 0) m.tex2 = t.idx;
         }
       }
     } catch (err) { /* broken vmt: keep colour */ }
@@ -314,7 +335,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     const o = diL.ofs + i * 176;
     return { start: [dv.getFloat32(o, true), dv.getFloat32(o + 4, true), dv.getFloat32(o + 8, true)], vstart: dv.getInt32(o + 12, true), power: dv.getInt32(o + 20, true) };
   };
-  const dispVert = (i) => { const o = dvL.ofs + i * 20; return [dv.getFloat32(o, true), dv.getFloat32(o + 4, true), dv.getFloat32(o + 8, true), dv.getFloat32(o + 12, true)]; };
+  // [dir x, y, z, distance, alpha 0..255 (the second texture's share in WorldVertexTransition)]
+  const dispVert = (i) => { const o = dvL.ofs + i * 20; return [dv.getFloat32(o, true), dv.getFloat32(o + 4, true), dv.getFloat32(o + 8, true), dv.getFloat32(o + 12, true), dv.getFloat32(o + 16, true)]; };
 
   // ---- build per-material geometry
   const groups = new Map();
@@ -328,7 +350,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     if (it.nodraw) out.stats.nodrawFaces++;
     const gkey = it.body + '|' + it.area + '|' + (it.nodraw ? '#nodraw' : td.name);
     let g = groups.get(gkey);
-    if (!g) { g = { name: it.nodraw ? 'NODRAW' : td.name, body: it.body, area: it.area, mat, pos: [], uv: [], uv2: [], nrm: [] }; groups.set(gkey, g); }
+    if (!g) { g = { name: it.nodraw ? 'NODRAW' : td.name, body: it.body, area: it.area, mat, pos: [], uv: [], uv2: [], nrm: [], bl: [] }; groups.set(gkey, g); }
     const tw = Math.max(td.w, 1), th = Math.max(td.h, 1);
     const p = packed.pos[i];
     const uvs = (q) => [(dot3(q, ti.tv[0]) + ti.tv[0][3]) / tw, (dot3(q, ti.tv[1]) + ti.tv[1][3]) / th];
@@ -339,10 +361,11 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       const t = lm ? lm[1] : dot3(q, ti.lv[1]) + ti.lv[1][3] - f.lmin[1];
       return [(p[0] + 1 + Math.min(Math.max(s, 0), f.lsize[0]) + 0.5) / ATW, (p[1] + 1 + Math.min(Math.max(t, 0), f.lsize[1]) + 0.5) / ATH];
     };
-    const emit = (a, b, c, fa, fb, fc, la, lb, lc) => { // a,b,c world positions; fa.. flat positions used for texture/lightmap coords
+    const emit = (a, b, c, fa, fb, fc, la, lb, lc, ba = 0, bb = 0, bc = 0) => { // a,b,c world positions; fa.. flat positions used for texture/lightmap coords
       const n = cross3(sub3(b, a), sub3(c, a));
       const l = Math.hypot(n[0], n[1], n[2]);
       if (l < 1e-6) return;
+      if (g.mat.tex2 !== undefined) g.bl.push(ba, bb, bc);
       for (const [q, fq, lq] of [[a, fa, la], [b, fb, lb], [c, fc, lc]]) {
         const w = [q[0] + origin[0], q[1] + origin[1], q[2] + origin[2]];
         g.pos.push(w[0], w[1], w[2]); g.nrm.push(n[0] / l, n[1] / l, n[2] / l);
@@ -361,17 +384,18 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       const c = [0, 1, 2, 3].map((k) => poly[(best + k) % 4]);
       // the lightmap of a displacement is laid on its grid, not projected: the start corner is
       // luxel (0,0), the start->next-corner edge runs along t and the start->previous-corner edge along s
-      const flat = [], pts = [], lms = [];
+      const flat = [], pts = [], lms = [], bls = [];
       for (let r = 0; r < size; r++) {
         const t = r / (size - 1);
         const left = lerp3(c[0], c[1], t), right = lerp3(c[3], c[2], t);
         for (let col = 0; col < size; col++) {
           const q = lerp3(left, right, col / (size - 1));
           const v = dispVert(di.vstart + r * size + col);
-          flat.push(q); lms.push([col / (size - 1) * f.lsize[0], t * f.lsize[1]]);
+          flat.push(q); bls.push(Math.min(1, Math.max(0, v[4] / 255))); lms.push([col / (size - 1) * f.lsize[0], t * f.lsize[1]]);
           pts.push([q[0] + v[0] * v[3], q[1] + v[1] * v[3], q[2] + v[2] * v[3]]);
         }
       }
+      it.disp = { c, size, pts }; // overlays find their luxels and height on this grid
       const fn = cross3(sub3(c[1], c[0]), sub3(c[2], c[0]));
       const faceN = cross3(sub3(poly[1], poly[0]), sub3(poly[2], poly[0]));
       const flip = dot3(fn, faceN) < 0;
@@ -380,7 +404,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         const tris = (r + col) % 2 === 0 ? [[A, C, B], [A, D, C]] : [[A, D, B], [B, D, C]];
         for (const [x, y, z] of tris) {
           const [p1, p2] = flip ? [y, z] : [z, y];
-          emit(pts[x], pts[p2], pts[p1], flat[x], flat[p2], flat[p1], lms[x], lms[p2], lms[p1]);
+          emit(pts[x], pts[p2], pts[p1], flat[x], flat[p2], flat[p1], lms[x], lms[p2], lms[p1], bls[x], bls[p2], bls[p1]);
           // displacements collide by their own surface (the brush under them does not follow the terrain)
           if (it.body < 0 && !(ti.flags & 0x80)) for (const q of [pts[x], pts[p2], pts[p1]]) dispColl.push(q[0] + origin[0], q[1] + origin[1], q[2] + origin[2]);
         }
@@ -396,7 +420,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   try { await loadSky(); } catch (err) { out.stats.warnings.push('sky: ' + err.message); }
   for (const g of groups.values()) {
     const done = { name: g.name, mat: g.mat, positions: new Float32Array(g.pos), normals: new Float32Array(g.nrm),
-      uvs: new Float32Array(g.uv), uv2s: new Float32Array(g.uv2), decal: !!g.decal, area: g.area || 0 };
+      uvs: new Float32Array(g.uv), uv2s: new Float32Array(g.uv2), blends: g.mat.tex2 !== undefined ? new Float32Array(g.bl) : null, decal: !!g.decal, area: g.area || 0 };
     (g.body >= 0 ? out.bodies[g.body].groups : out.groups).push(done);
   }
   out.stats.textures = out.textures.length;
@@ -605,18 +629,77 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   onProgress(1);
   return out;
 
+  // grid coords (s along start->previous corner, t along start->next) of world point q on a displacement
+  function dispST(it, q) {
+    const [c0, c1, c2, c3] = it.disp.c, o = it.origin;
+    const B = (s, t) => lerp3(lerp3(c0, c1, t), lerp3(c3, c2, t), s).map((x, k) => x + o[k]);
+    let s = 0.5, t = 0.5;
+    for (let n = 0; n < 8; n++) { // Gauss-Newton on the bilinear base quad
+      const r = sub3(B(s, t), q), e = 1e-3;
+      const ds = sub3(B(s + e, t), B(s, t)).map((x) => x / e), dt = sub3(B(s, t + e), B(s, t)).map((x) => x / e);
+      const a = dot3(ds, ds), b = dot3(ds, dt), d = dot3(dt, dt), det = a * d - b * b;
+      if (Math.abs(det) < 1e-9) break;
+      const gs = dot3(ds, r), gt = dot3(dt, r);
+      s -= (d * gs - b * gt) / det; t -= (a * gt - b * gs) / det;
+    }
+    return [s, t];
+  }
+  // does world point q project inside face item i (with a little slack)?
+  function faceHas(i, q) {
+    const it = items[i];
+    if (it.disp) { const [s, t] = dispST(it, q); return s > -0.01 && s < 1.01 && t > -0.01 && t < 1.01; }
+    const P = it.poly.map((v) => v.map((x, k) => x + it.origin[k])), nn = cross3(sub3(P[1], P[0]), sub3(P[2], P[0]));
+    const l = Math.hypot(...nn); if (l < 1e-6) return false;
+    for (let k = 0; k < P.length; k++) { const a = P[k], b = P[(k + 1) % P.length]; if (dot3(cross3(sub3(b, a), sub3(q, a)), nn) / l > 0.5) return false; }
+    return true;
+  }
   // lightmap coords of a point on face item i (clamped to the face), or the fullbright corner
   function lightmapAt(i, q) {
     const it = items[i], p = i >= 0 ? packed.pos[i] : null;
     if (!p) return [(ATW - 3) / ATW, (ATH - 3) / ATH];
     const { f, ti } = it;
-    const s = dot3(q, ti.lv[0]) + ti.lv[0][3] - f.lmin[0], t = dot3(q, ti.lv[1]) + ti.lv[1][3] - f.lmin[1];
+    let s, t;
+    if (it.disp) { const g = dispST(it, q); s = g[0] * f.lsize[0]; t = g[1] * f.lsize[1]; }
+    else { s = dot3(q, ti.lv[0]) + ti.lv[0][3] - f.lmin[0]; t = dot3(q, ti.lv[1]) + ti.lv[1][3] - f.lmin[1]; }
     return [(p[0] + 1 + Math.min(Math.max(s, 0), f.lsize[0]) + 0.5) / ATW, (p[1] + 1 + Math.min(Math.max(t, 0), f.lsize[1]) + 0.5) / ATH];
+  }
+  // a point on the displaced surface over grid coords (s,t)
+  function dispPoint(it, s, t) {
+    const { size, pts } = it.disp, n = size - 1;
+    s = Math.min(Math.max(s, 0), 1) * n; t = Math.min(Math.max(t, 0), 1) * n;
+    const c = Math.min(Math.floor(s), n - 1), r = Math.min(Math.floor(t), n - 1), fs = s - c, ft = t - r;
+    const P = (rr, cc) => pts[rr * size + cc];
+    const q = lerp3(lerp3(P(r, c), P(r, c + 1), fs), lerp3(P(r + 1, c), P(r + 1, c + 1), fs), ft);
+    return q.map((x, k) => x + it.origin[k]);
+  }
+  // an overlay quad, cut into a grid so it follows displacements and picks each point's own face
+  function pushOverlay(g, P, UV, n, faceItems) {
+    const span = Math.max(Math.hypot(...sub3(P[1], P[0])), Math.hypot(...sub3(P[3], P[0])));
+    const N = faceItems.some((i) => items[i].disp) ? Math.min(16, Math.max(1, Math.ceil(span / 32))) : 1;
+    const lerp2 = (a, b, x) => [a[0] + (b[0] - a[0]) * x, a[1] + (b[1] - a[1]) * x];
+    const vert = (a, b) => { // a along P0->P1, b along P0->P3
+      let q = lerp3(lerp3(P[0], P[1], a), lerp3(P[3], P[2], a), b);
+      const uv = lerp2(lerp2(UV[0], UV[1], a), lerp2(UV[3], UV[2], a), b);
+      let fi = faceItems.find((i) => faceHas(i, q));
+      if (fi === undefined) fi = faceItems.length ? faceItems[0] : -1;
+      const lm = lightmapAt(fi, q);
+      if (fi >= 0 && items[fi].disp) { const [s, t] = dispST(items[fi], q); q = dispPoint(items[fi], s, t); }
+      return { q, uv, lm };
+    };
+    const V = [];
+    for (let b = 0; b <= N; b++) for (let a = 0; a <= N; a++) V.push(vert(a / N, b / N));
+    for (let b = 0; b < N; b++) for (let a = 0; a < N; a++) {
+      const A = V[b * (N + 1) + a], B = V[b * (N + 1) + a + 1], C = V[(b + 1) * (N + 1) + a + 1], D = V[(b + 1) * (N + 1) + a];
+      for (const v of [A, B, C, A, C, D]) {
+        g.pos.push(v.q[0] + n[0] * 0.15, v.q[1] + n[1] * 0.15, v.q[2] + n[2] * 0.15); g.nrm.push(n[0], n[1], n[2]);
+        g.uv.push(v.uv[0], v.uv[1]); g.uv2.push(v.lm[0], v.lm[1]);
+      }
+    }
   }
   function decalGroup(name, mat, area = 0) {
     const key = 'decal|' + area + '|' + name;
     let g = groups.get(key);
-    if (!g) { g = { name, body: -1, area, mat: { ...mat, translucent: true }, pos: [], uv: [], uv2: [], nrm: [], decal: true }; groups.set(key, g); }
+    if (!g) { g = { name, body: -1, area, mat: { ...mat, translucent: true, tex2: undefined }, pos: [], uv: [], uv2: [], nrm: [], decal: true }; groups.set(key, g); }
     return g;
   }
   function pushQuad(g, P, UV, n, faceItem) {
@@ -634,8 +717,9 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       const o = ovL.ofs + i * 352;
       const tiIdx = dv.getInt16(o + 4, true), nFaces = dv.getUint16(o + 6, true) & 0x3fff;
       if (tiIdx < 0) continue;
-      let faceItem = -1;
-      for (let k = 0; k < Math.min(nFaces, 64) && faceItem < 0; k++) { const fi = dv.getInt32(o + 8 + k * 4, true); if (itemOfFace.has(fi)) faceItem = itemOfFace.get(fi); }
+      const faceItems = [];
+      for (let k = 0; k < Math.min(nFaces, 64); k++) { const fi = dv.getInt32(o + 8 + k * 4, true); if (itemOfFace.has(fi)) faceItems.push(itemOfFace.get(fi)); }
+      const faceItem = faceItems.length ? faceItems[0] : -1;
       const r = (b) => dv.getFloat32(b, true);
       const U = [r(o + 264), r(o + 268)], V = [r(o + 272), r(o + 276)];
       const uvp = [0, 1, 2, 3].map((k) => [r(o + 280 + k * 12), r(o + 284 + k * 12), r(o + 288 + k * 12)]);
@@ -649,7 +733,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       const UV = [[U[0], V[0]], [U[0], V[1]], [U[1], V[1]], [U[1], V[0]]];
       const td = texdata(texinfo(tiIdx).td);
       const mat = await materialFor(td.name, td.refl);
-      pushQuad(decalGroup(td.name, mat, faceItem >= 0 ? items[faceItem].area : areaAt(org, n)), P, UV, n, faceItem);
+      pushOverlay(decalGroup(td.name, mat, faceItem >= 0 ? items[faceItem].area : areaAt(org, n)), P, UV, n, faceItems);
       out.stats.overlays++;
     }
     // infodecal: a texture stamped on the nearest wall or floor
@@ -733,6 +817,95 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       if (d < bd) { bd = d; best = so; }
     }
     if (best >= 0) p.light = [0, 1, 2, 3, 4, 5].flatMap((f) => rgbe(best + f * 4));
+  }
+  // ---- direct light for models without baked vertex light. The game adds the strongest few world lights
+  // (seen from the model) on top of the leaf ambient cube; the rest it folds into the cube.
+  const wlL = lump(15).len ? lump(15) : lump(54);
+  const wlSize = wlL.ver >= 1 ? 100 : 88, lights = [];
+  for (let i = 0; i < Math.floor(wlL.len / wlSize); i++) {
+    const o = wlL.ofs + i * wlSize, sh = wlSize === 100 ? 12 : 0;
+    const v3 = (b) => [dv.getFloat32(b, true), dv.getFloat32(b + 4, true), dv.getFloat32(b + 8, true)];
+    const L = { origin: v3(o), color: v3(o + 12), normal: v3(o + 24), type: dv.getInt32(o + 40 + sh, true),
+      stopdot: dv.getFloat32(o + 48 + sh, true), stopdot2: dv.getFloat32(o + 52 + sh, true), exponent: dv.getFloat32(o + 56 + sh, true),
+      radius: dv.getFloat32(o + 60 + sh, true), c: dv.getFloat32(o + 64 + sh, true), l: dv.getFloat32(o + 68 + sh, true),
+      q: dv.getFloat32(o + 72 + sh, true), flags: dv.getInt32(o + 76 + sh, true) };
+    // 0 surface, 1 point, 2 spot, 3 sky (sun); skip sky ambient (5), quake lights (4) and lights already in the cube
+    if (L.type <= 3 && !(L.flags & 1)) lights.push(L);
+  }
+  out.stats.worldLights = lights.length;
+  if (!lights.length) return;
+  const solidAt = (q) => { const l = findLeaf(q); return l < 0 || (dv.getInt32(leafsL.ofs + l * leafSize, true) & 1) !== 0; };
+  const clearPath = (a, b) => {
+    const n = Math.ceil(Math.hypot(...sub3(b, a)) / 8);
+    for (let i = 1; i < n; i++) if (solidAt(lerp3(a, b, i / n))) return false;
+    return true;
+  };
+  const sky = out.skyFaces || [];
+  const hitsSky = (a, b) => { // does segment a-b cross a sky triangle?
+    const d = sub3(b, a);
+    for (let i = 0; i + 8 < sky.length; i += 9) {
+      const v0 = [sky[i], sky[i + 1], sky[i + 2]], e1 = [sky[i + 3] - v0[0], sky[i + 4] - v0[1], sky[i + 5] - v0[2]], e2 = [sky[i + 6] - v0[0], sky[i + 7] - v0[1], sky[i + 8] - v0[2]];
+      const pv = cross3(d, e2), det = dot3(e1, pv);
+      if (Math.abs(det) < 1e-9) continue;
+      const tv = sub3(a, v0), u = dot3(tv, pv) / det;
+      if (u < 0 || u > 1) continue;
+      const qv = cross3(tv, e1), v = dot3(d, qv) / det;
+      if (v < 0 || u + v > 1) continue;
+      const t = dot3(e2, qv) / det;
+      if (t >= -0.01 && t <= 1.01) return true;
+    }
+    return false;
+  };
+  const seesSky = (q, dir) => { // walk toward the sun until something solid; it must be the sky
+    let prev = q;
+    for (let k = 1; k <= 1024; k++) {
+      const cur = [q[0] + dir[0] * k * 16, q[1] + dir[1] * k * 16, q[2] + dir[2] * k * 16];
+      if (solidAt(cur)) return hitsSky(prev, cur);
+      prev = cur;
+    }
+    return false;
+  };
+  for (const p of out.props) {
+    if (!p.light || p.vlight || p.modelIndex < 0) continue;
+    const mdl = p.modelIndex >= 0 ? out.models[p.modelIndex] : null;
+    const c = mdl ? [(mdl.hullMin[0] + mdl.hullMax[0]) / 2, (mdl.hullMin[1] + mdl.hullMax[1]) / 2, (mdl.hullMin[2] + mdl.hullMax[2]) / 2] : [0, 0, 8];
+    const at = p.lightingOrigin || [p.origin[0] + c[0], p.origin[1] + c[1], p.origin[2] + Math.max(c[2], 4)];
+    const cand = [];
+    for (const L of lights) {
+      let dir, col;
+      if (L.type === 3) { dir = L.normal.map((x) => -x); col = L.color; }
+      else {
+        const d = sub3(L.origin, at), dist = Math.hypot(...d);
+        if (dist < 1 || (L.radius > 0 && dist > L.radius)) continue;
+        dir = d.map((x) => x / dist);
+        // surface lights (and lights given no falloff) fall off with the square of the distance
+        const att = L.type === 0 || (!L.c && !L.l && !L.q) ? dist * dist : L.c + L.l * dist + L.q * dist * dist;
+        let s = 1 / Math.max(1, att);
+        const dot = -dot3(dir, L.normal); // how far the point is inside the light's cone or hemisphere
+        if (L.type === 0) s *= Math.max(0, dot);
+        else if (L.type === 2) {
+          if (dot <= L.stopdot2) continue;
+          if (dot < L.stopdot) { let f = (dot - L.stopdot2) / (L.stopdot - L.stopdot2); if (L.exponent > 0 && L.exponent !== 1) f = Math.pow(f, L.exponent); s *= f; }
+        }
+        col = L.color.map((x) => x * s);
+      }
+      const mag = col[0] + col[1] + col[2];
+      if (mag > 0.003) cand.push({ L, dir, col, mag });
+    }
+    cand.sort((a, b) => b.mag - a.mag);
+    const chosen = [];
+    for (const k of cand) {
+      if (chosen.length >= 4) { // the rest go into the cube, by how much each face looks at them
+        const ax = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+        if (k.mag < 0.02) break;
+        if (k.L.type === 3 ? !seesSky(at, k.dir) : !clearPath(at, k.L.origin)) continue;
+        ax.forEach((n, f) => { const w = Math.max(0, dot3(n, k.dir)); for (let j = 0; j < 3; j++) p.light[f * 3 + j] += k.col[j] * w; });
+        continue;
+      }
+      if (k.L.type === 3 ? !seesSky(at, k.dir) : !clearPath(at, k.L.origin)) continue;
+      chosen.push(k);
+    }
+    if (chosen.length) p.dlights = chosen.flatMap((k) => [...k.dir, ...k.col]);
   }
   }
 }
