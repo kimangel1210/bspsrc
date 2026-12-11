@@ -259,6 +259,23 @@
   - 오류 0
 - **실제 TF2 폴더로는 아직 확인하지 않았다.** 2fort 하나에 실제로 얼마가 저장되는지 사용자 확인이 필요하다.
 
+## 내부 개선: 문·모델 애니메이션·모델 조명 (grill-with-docs로 합의, 2026-12)
+사용자 보고: 문이 안 열리거나 90° 돌아가 있다(충돌은 정상). 군데군데 빛이 안 통해서 새까맣다. 참고 맵 arena_granary, pl_badwater, cp_badlands와 `tf2_misc_004/007/008`를 받았다(새 세션에서는 다시 받아야 함).
+- **원인**:
+  - granary·badwater: 보이는 문 모델(prop_dynamic)이 func_door에 `parentname`으로 붙어 있는데 뷰어가 부모 연결을 몰랐다. granary는 `tf_logic_arena` OnArenaRoundStart로 연다.
+  - badlands: `door_slide_large_dynamic.mdl`(뼈대 13개 셔터 문, 시퀀스 idle/open/close)에 func_door가 `SetAnimation open/close`를 보낸다. 기본 자세(bind pose)가 옆으로 선 판이라 90°로 보인다.
+  - 모델 조명: 공식 맵에는 스태틱 프롭마다 구운 정점 조명 `sp_N.vhv`(LDR)와 `sp_hdr_N.vhv`가 pak에 있다. 뷰어는 가장 가까운 앰비언트 샘플 하나만 썼다.
+- **합의한 순서** (단계마다 사용자에게 보여 주고, 배포는 말할 때만):
+  1. **부모 연결 + 아레나 라운드 시작 — 완료.**
+     - `entities.js`의 `children`, `_place`, `_kill`이 담당한다. 부모의 이동·회전을 자식 바디(`ownOff`/`ownRot`에 부모 변환을 합성)와 프롭(`props[i].frame` → app.js `moverMatrix`)에 적용한다.
+     - 부모가 Kill되면 자식도 Kill된다.
+     - 아레나: 10초(`ARENA_PREROUND`) 안내 뒤 `onarenaroundstart`를 보낸다.
+     - 확인: granary 문 모델이 114 올라감(스크린샷), badwater 게이트가 함께 내려가고 Kill됨.
+  2. 모델 애니메이션: 시퀀스 재생, `DefaultAnim`, `SetAnimation`, 스키닝
+  3. 스태틱 프롭 구운 조명(`sp_N.vhv`, LDR)
+  4. 움직이는 모델: 앰비언트 큐브 + worldlights 직광
+- 검은 월드 부분(라이트맵 쪽)은 사용자가 나중에 좌표를 주기로 했다.
+
 ## 남은 일·아이디어
 - func_tracktrain을 path_track 경로를 따라 움직이기(수레 밀기).
 - 2fort와 보르네오에는 NODRAW 노란 면과 infodecal이 없어서 실제 맵으로 확인하지 못했다.

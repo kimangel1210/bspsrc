@@ -20,6 +20,8 @@ function axisAngleMatrix(ax, ang) {
 }
 import { clipBoxToBrush } from './movement.js';
 const IDENT = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+const ARENA_PREROUND = 10; // seconds, TF2 tf_arena_preround_time
+const mul3 = (a, b) => [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]));
 
 export class EntitySystem {
   /**
@@ -48,6 +50,16 @@ export class EntitySystem {
     }
     this.props = map.props.map((p) => ({ ...p, visible: !p.hidden }));
     this.touching = new Set();
+    // parenting (parentname "name" or "name,attachment"): children follow their parent's movement and go with it
+    this.children = new Map();
+    for (const e of this.ents) {
+      const pn = (e.kv.parentname || '').toLowerCase().split(',')[0];
+      const par = pn && (this.byName.get(pn) || [])[0];
+      if (!par || par === e) continue;
+      e.parent = par;
+      if (!this.children.has(par)) this.children.set(par, []);
+      this.children.get(par).push(e);
+    }
     for (const e of this.ents) this._spawn(e);
   }
 
@@ -140,6 +152,9 @@ export class EntitySystem {
       if (len > 0) { this.fire(e, 'onsetupstart', null); e.st.setupAt = this.time + len; setup = Math.max(setup, len); }
     }
     if (setup) this.hooks.message(`셋업 시간 ${Math.round(setup)}초 — 끝나면 셋업 문이 열립니다`);
+    // arena: the round starts after the wait (tf_arena_preround_time, 10 s), then the spawn doors open
+    this.arena = this.ents.find((e) => e.cls === 'tf_logic_arena' && e.alive) || null;
+    if (this.arena) { this.arena.st.startAt = this.time + ARENA_PREROUND; this.hooks.message(`라운드 시작까지 ${ARENA_PREROUND}초`); }
   }
 
   // ------------------------------------------------------------ I/O
@@ -168,9 +183,7 @@ export class EntitySystem {
     const st = e.st, body = e.body >= 0 ? this.bodies[e.body] : null;
     switch (input) {
       case 'kill': case 'killhierarchy': case 'break':
-        e.alive = false;
-        if (body) this._setBody(body, false);
-        if (e.prop >= 0) this._setProp(e.prop, false);
+        this._kill(e);
         if (input === 'break') this.fire(e, 'onbreak', activator);
         return;
       case 'fireuser1': case 'fireuser2': case 'fireuser3': case 'fireuser4':
@@ -375,11 +388,43 @@ export class EntitySystem {
   _applyMover(e) {
     const st = e.st, b = this.bodies[e.body];
     if (!b) return;
-    if (st.kind === 'linear') { b.offset = [st.dir[0] * st.dist * st.pos, st.dir[1] * st.dist * st.pos, st.dir[2] * st.dist * st.pos]; b.rot = IDENT; }
-    else if (st.kind === 'rotate') { b.rot = axisAngleMatrix(st.axis, st.sign * st.dist * st.pos * DEG); }
-    else if (st.kind === 'spin') { b.rot = axisAngleMatrix(st.axis, st.angle * DEG); }
-    this._updateBounds(b);
-    this.hooks.bodyChanged(e.body, this);
+    if (st.kind === 'linear') { b.ownOff = [st.dir[0] * st.dist * st.pos, st.dir[1] * st.dist * st.pos, st.dir[2] * st.dist * st.pos]; b.ownRot = IDENT; }
+    else if (st.kind === 'rotate') { b.ownRot = axisAngleMatrix(st.axis, st.sign * st.dist * st.pos * DEG); }
+    else if (st.kind === 'spin') { b.ownRot = axisAngleMatrix(st.axis, st.angle * DEG); }
+    this._place(e);
+  }
+
+  /** how e has moved from where the map placed it: x -> rot (x - pivot) + pivot + offset (null: never moved) */
+  _frame(e) {
+    const b = e.body >= 0 ? this.bodies[e.body] : null;
+    if (b) return { rot: b.rot, pivot: b.pivot, offset: b.offset };
+    return e.frame || null;
+  }
+  /** e's own movement composed with its parent's, then the same for everything attached to e */
+  _place(e) {
+    const pf = e.parent ? this._frame(e.parent) : null;
+    const b = e.body >= 0 ? this.bodies[e.body] : null;
+    if (b) {
+      const R = b.ownRot || IDENT, off = b.ownOff || [0, 0, 0];
+      if (pf) {
+        // parent: y -> Rp (y - pp) + pp + op, applied to the child's own x -> R (x - pv) + pv + off
+        const Rp = pf.rot, pv = b.pivot, pp = pf.pivot, op = pf.offset;
+        const d = [pv[0] + off[0] - pp[0], pv[1] + off[1] - pp[1], pv[2] + off[2] - pp[2]];
+        b.rot = mul3(Rp, R);
+        b.offset = [0, 1, 2].map((k) => Rp[k * 3] * d[0] + Rp[k * 3 + 1] * d[1] + Rp[k * 3 + 2] * d[2] + pp[k] + op[k] - pv[k]);
+      } else { b.rot = R; b.offset = off; }
+      this._updateBounds(b);
+      this.hooks.bodyChanged(e.body, this);
+    } else if (pf) e.frame = pf;
+    if (e.prop >= 0 && pf) { this.props[e.prop].frame = pf; this.hooks.propChanged(e.prop, this); }
+    for (const c of this.children.get(e) || []) this._place(c);
+  }
+  _kill(e) {
+    if (!e.alive) return;
+    e.alive = false;
+    if (e.body >= 0) this._setBody(this.bodies[e.body], false);
+    if (e.prop >= 0) this._setProp(e.prop, false);
+    for (const c of this.children.get(e) || []) this._kill(c);
   }
 
   _updateBounds(b) {
@@ -506,6 +551,11 @@ export class EntitySystem {
       for (const q of due) for (const t of this._targets(q.target, q.caller, q.activator)) this.input(t, q.input, q.param, q.caller, q.activator);
     }
     // timers
+    if (this.arena && this.arena.st.startAt !== undefined && this.time >= this.arena.st.startAt) {
+      this.arena.st.startAt = undefined;
+      this.fire(this.arena, 'onarenaroundstart', null);
+      this.hooks.message('라운드 시작 — 문이 열립니다');
+    }
     for (const e of this.ents) {
       if (e.cls === 'team_round_timer' && e.st.setupAt !== undefined && this.time >= e.st.setupAt) {
         e.st.setupAt = undefined;

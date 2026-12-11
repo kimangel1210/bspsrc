@@ -356,11 +356,19 @@ function angleMatrix4(a) {
     -sp, sr * cp, cr * cp, 0, 0, 0, 0, 1);
 }
 
+// a mover's (or its child's) displacement: x -> rot (x - pivot) + pivot + offset
+function moverMatrix({ rot: r, pivot: pv, offset: off }) {
+  const m = new THREE.Matrix4().set(r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1);
+  const t1 = new THREE.Matrix4().makeTranslation(pv[0] + off[0], pv[1] + off[1], pv[2] + off[2]);
+  const t0 = new THREE.Matrix4().makeTranslation(-pv[0], -pv[1], -pv[2]);
+  return t1.multiply(m).multiply(t0);
+}
 function makeProp(map, p, T, geoCache) {
   const obj = new THREE.Group();
   const m4 = angleMatrix4(p.angles);
   m4.setPosition(p.origin[0], p.origin[1], p.origin[2]);
   obj.matrixAutoUpdate = false; obj.matrix.copy(m4);
+  obj.userData.base = m4.clone();
   const model = p.modelIndex >= 0 ? map.models[p.modelIndex] : null;
   if (!model) {
     obj.add(new THREE.Mesh(placeholderGeo, placeholderMat), new THREE.LineSegments(placeholderEdges, placeholderLine));
@@ -773,14 +781,14 @@ function enterMap(map, name) {
       const o = S.bodyObjs[i]; if (!o) return;
       const b = es.bodies[i];
       o.visible = b.visible;
-      const r = b.rot, pv = b.pivot, off = b.offset;
-      const m = new THREE.Matrix4().set(r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1);
-      const t1 = new THREE.Matrix4().makeTranslation(pv[0] + off[0], pv[1] + off[1], pv[2] + off[2]);
-      const t0 = new THREE.Matrix4().makeTranslation(-pv[0], -pv[1], -pv[2]);
-      o.matrix.copy(t1.multiply(m).multiply(t0));
+      o.matrix.copy(moverMatrix(b));
       o.matrixWorldNeedsUpdate = true;
     },
-    propChanged: (i, es) => { S.propObjs[i].visible = es.props[i].visible; },
+    propChanged: (i, es) => {
+      const o = S.propObjs[i], p = es.props[i];
+      o.visible = p.visible;
+      if (p.frame) { o.matrix.copy(moverMatrix(p.frame).multiply(o.userData.base)); o.matrixWorldNeedsUpdate = true; }
+    },
   });
   S.ents.bodies.forEach((_, i) => S.ents.hooks.bodyChanged(i, S.ents));
   S.ents.start();
