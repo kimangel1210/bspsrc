@@ -342,6 +342,7 @@ const propVertex = `
 const propFragment = `
   uniform sampler2D map; uniform bool hasMap; uniform vec3 color; uniform vec3 tint; uniform bool alphaTest;
   uniform vec3 cube[6]; uniform vec3 fogColor; uniform float fogDist; uniform bool translucent; uniform bool baked;
+  uniform vec3 dlDir[4]; uniform vec3 dlCol[4];  // world lights the model sees (direction toward the light, colour)
   varying vec3 vN; varying vec2 vUv; varying float vDepth; varying vec3 vL;
   void main() {
     vec4 t = hasMap ? texture2D(map, vUv) : vec4(1.0);
@@ -349,6 +350,7 @@ const propFragment = `
     vec3 albedo = (hasMap ? pow(t.rgb, vec3(2.2)) : color) * tint;
     vec3 n = normalize(vN), n2 = n * n;
     vec3 light = n2.x * (n.x > 0.0 ? cube[0] : cube[1]) + n2.y * (n.y > 0.0 ? cube[2] : cube[3]) + n2.z * (n.z > 0.0 ? cube[4] : cube[5]);
+    for (int i = 0; i < 4; i++) light += dlCol[i] * max(dot(n, dlDir[i]), 0.0);
     // baked vertex light (static props): gamma-space bytes at half scale (overbright 2), like the game's shader
     if (baked) light = pow(vL * 2.0, vec3(2.2));
     vec3 c = albedo * light * 1.6;
@@ -396,6 +398,10 @@ function makeProp(map, p, T, geoCache) {
   }
   const cube = p.light ? [0, 1, 2, 3, 4, 5].map((f) => new THREE.Vector3(p.light[f * 3], p.light[f * 3 + 1], p.light[f * 3 + 2]))
     : DEFAULT_CUBE.map((c) => new THREE.Vector3(...c));
+  const dlDir = [0, 1, 2, 3].map(() => new THREE.Vector3()), dlCol = [0, 1, 2, 3].map(() => new THREE.Vector3());
+  if (p.dlights) for (let k = 0; k * 6 < p.dlights.length && k < 4; k++) {
+    dlDir[k].fromArray(p.dlights, k * 6); dlCol[k].fromArray(p.dlights, k * 6 + 3);
+  }
   const skinRow = model.skins[Math.min(p.skin || 0, model.skins.length - 1)] || [];
   model.meshes.forEach((me, i) => {
     let geo = model.anim ? null : geoCache.get(me);
@@ -437,7 +443,7 @@ function makeProp(map, p, T, geoCache) {
       vertexShader: propVertex, fragmentShader: propFragment, side: THREE.DoubleSide,
       uniforms: { map: { value: tex }, hasMap: { value: !!tex }, color: { value: new THREE.Vector3(...(mat.color || [0.4, 0.4, 0.4])) },
         tint: { value: new THREE.Vector3(...(p.color || [255, 255, 255]).map((c) => c / 255)) }, alphaTest: { value: !!mat.alphatest },
-        cube: { value: cube }, baked: { value: !!vl }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist, translucent: { value: !!(mat.translucent && tex) } },
+        cube: { value: cube }, baked: { value: !!vl }, dlDir: { value: dlDir }, dlCol: { value: dlCol }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist, translucent: { value: !!(mat.translucent && tex) } },
       transparent: !!(mat.translucent && tex), depthWrite: !(mat.translucent && tex),
     });
     obj.add(new THREE.Mesh(geo, sm));

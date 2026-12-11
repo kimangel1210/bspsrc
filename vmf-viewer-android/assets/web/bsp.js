@@ -818,6 +818,95 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     }
     if (best >= 0) p.light = [0, 1, 2, 3, 4, 5].flatMap((f) => rgbe(best + f * 4));
   }
+  // ---- direct light for models without baked vertex light. The game adds the strongest few world lights
+  // (seen from the model) on top of the leaf ambient cube; the rest it folds into the cube.
+  const wlL = lump(15).len ? lump(15) : lump(54);
+  const wlSize = wlL.ver >= 1 ? 100 : 88, lights = [];
+  for (let i = 0; i < Math.floor(wlL.len / wlSize); i++) {
+    const o = wlL.ofs + i * wlSize, sh = wlSize === 100 ? 12 : 0;
+    const v3 = (b) => [dv.getFloat32(b, true), dv.getFloat32(b + 4, true), dv.getFloat32(b + 8, true)];
+    const L = { origin: v3(o), color: v3(o + 12), normal: v3(o + 24), type: dv.getInt32(o + 40 + sh, true),
+      stopdot: dv.getFloat32(o + 48 + sh, true), stopdot2: dv.getFloat32(o + 52 + sh, true), exponent: dv.getFloat32(o + 56 + sh, true),
+      radius: dv.getFloat32(o + 60 + sh, true), c: dv.getFloat32(o + 64 + sh, true), l: dv.getFloat32(o + 68 + sh, true),
+      q: dv.getFloat32(o + 72 + sh, true), flags: dv.getInt32(o + 76 + sh, true) };
+    // 0 surface, 1 point, 2 spot, 3 sky (sun); skip sky ambient (5), quake lights (4) and lights already in the cube
+    if (L.type <= 3 && !(L.flags & 1)) lights.push(L);
+  }
+  out.stats.worldLights = lights.length;
+  if (!lights.length) return;
+  const solidAt = (q) => { const l = findLeaf(q); return l < 0 || (dv.getInt32(leafsL.ofs + l * leafSize, true) & 1) !== 0; };
+  const clearPath = (a, b) => {
+    const n = Math.ceil(Math.hypot(...sub3(b, a)) / 8);
+    for (let i = 1; i < n; i++) if (solidAt(lerp3(a, b, i / n))) return false;
+    return true;
+  };
+  const sky = out.skyFaces || [];
+  const hitsSky = (a, b) => { // does segment a-b cross a sky triangle?
+    const d = sub3(b, a);
+    for (let i = 0; i + 8 < sky.length; i += 9) {
+      const v0 = [sky[i], sky[i + 1], sky[i + 2]], e1 = [sky[i + 3] - v0[0], sky[i + 4] - v0[1], sky[i + 5] - v0[2]], e2 = [sky[i + 6] - v0[0], sky[i + 7] - v0[1], sky[i + 8] - v0[2]];
+      const pv = cross3(d, e2), det = dot3(e1, pv);
+      if (Math.abs(det) < 1e-9) continue;
+      const tv = sub3(a, v0), u = dot3(tv, pv) / det;
+      if (u < 0 || u > 1) continue;
+      const qv = cross3(tv, e1), v = dot3(d, qv) / det;
+      if (v < 0 || u + v > 1) continue;
+      const t = dot3(e2, qv) / det;
+      if (t >= -0.01 && t <= 1.01) return true;
+    }
+    return false;
+  };
+  const seesSky = (q, dir) => { // walk toward the sun until something solid; it must be the sky
+    let prev = q;
+    for (let k = 1; k <= 1024; k++) {
+      const cur = [q[0] + dir[0] * k * 16, q[1] + dir[1] * k * 16, q[2] + dir[2] * k * 16];
+      if (solidAt(cur)) return hitsSky(prev, cur);
+      prev = cur;
+    }
+    return false;
+  };
+  for (const p of out.props) {
+    if (!p.light || p.vlight || p.modelIndex < 0) continue;
+    const mdl = p.modelIndex >= 0 ? out.models[p.modelIndex] : null;
+    const c = mdl ? [(mdl.hullMin[0] + mdl.hullMax[0]) / 2, (mdl.hullMin[1] + mdl.hullMax[1]) / 2, (mdl.hullMin[2] + mdl.hullMax[2]) / 2] : [0, 0, 8];
+    const at = p.lightingOrigin || [p.origin[0] + c[0], p.origin[1] + c[1], p.origin[2] + Math.max(c[2], 4)];
+    const cand = [];
+    for (const L of lights) {
+      let dir, col;
+      if (L.type === 3) { dir = L.normal.map((x) => -x); col = L.color; }
+      else {
+        const d = sub3(L.origin, at), dist = Math.hypot(...d);
+        if (dist < 1 || (L.radius > 0 && dist > L.radius)) continue;
+        dir = d.map((x) => x / dist);
+        // surface lights (and lights given no falloff) fall off with the square of the distance
+        const att = L.type === 0 || (!L.c && !L.l && !L.q) ? dist * dist : L.c + L.l * dist + L.q * dist * dist;
+        let s = 1 / Math.max(1, att);
+        const dot = -dot3(dir, L.normal); // how far the point is inside the light's cone or hemisphere
+        if (L.type === 0) s *= Math.max(0, dot);
+        else if (L.type === 2) {
+          if (dot <= L.stopdot2) continue;
+          if (dot < L.stopdot) { let f = (dot - L.stopdot2) / (L.stopdot - L.stopdot2); if (L.exponent > 0 && L.exponent !== 1) f = Math.pow(f, L.exponent); s *= f; }
+        }
+        col = L.color.map((x) => x * s);
+      }
+      const mag = col[0] + col[1] + col[2];
+      if (mag > 0.003) cand.push({ L, dir, col, mag });
+    }
+    cand.sort((a, b) => b.mag - a.mag);
+    const chosen = [];
+    for (const k of cand) {
+      if (chosen.length >= 4) { // the rest go into the cube, by how much each face looks at them
+        const ax = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+        if (k.mag < 0.02) break;
+        if (k.L.type === 3 ? !seesSky(at, k.dir) : !clearPath(at, k.L.origin)) continue;
+        ax.forEach((n, f) => { const w = Math.max(0, dot3(n, k.dir)); for (let j = 0; j < 3; j++) p.light[f * 3 + j] += k.col[j] * w; });
+        continue;
+      }
+      if (k.L.type === 3 ? !seesSky(at, k.dir) : !clearPath(at, k.L.origin)) continue;
+      chosen.push(k);
+    }
+    if (chosen.length) p.dlights = chosen.flatMap((k) => [...k.dir, ...k.col]);
+  }
   }
 }
 
