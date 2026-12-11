@@ -732,8 +732,10 @@ $('gameBtn').onclick = () => {
   }
   (folderPicker ? $('vpkDir') : $('vpkFiles')).click();
 };
-// phones and tablets have no TF2 install: the user picks the VPK files themselves
-if (IN_ANDROID_APP || IS_IOS) $('gameBtn').textContent = 'TF2 VPK 파일 연결';
+// phones and tablets have no TF2 install: the user picks the VPK files themselves (iOS);
+// the Android app does not ask for game files at all
+if (IS_IOS) $('gameBtn').textContent = 'TF2 VPK 파일 연결';
+if (IN_ANDROID_APP) $('gameBtn').closest('.row').style.display = 'none';
 $('vpkDir').onchange = () => {
   const files = [...$('vpkDir').files];
   const top = files.length ? files[0].webkitRelativePath.split('/')[0] : '';
