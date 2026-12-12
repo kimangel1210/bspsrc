@@ -356,6 +356,18 @@
 - 테스트: scratchpad의 `app/server.mjs`가 앱 흉내(정적 파일 + /relay + /relay-ws, 허용된 CM·CDN 호스트로 고정)를 내고, Playwright가 `--host-resolver-rules`로 appassets.androidplatform.net을 이 서버로 돌린다. Playwright `proxy` 옵션은 루프백도 프록시로 보내므로 relay-ws 주소를 appassets 호스트로 주거나 `--proxy-server`/`--proxy-bypass-list`를 직접 넘긴다. 저장소에는 아직 없다.
 - 아직 폰에서 확인 안 함: WebView가 워커의 `/relay` fetch를 shouldInterceptRequest로 넘기는지, 실제 속도.
 
+## 폰 최적화: 화질 단계 (v1.8.0, grill-with-docs로 합의)
+- 기준(최적화 전, 사용자 폰, 앱 1.7.1, pl_badwater): BLU 스폰 안 23fps, 스폰 밖 24fps. 목표는 대부분 60fps, 최악 30fps 이상.
+- **화질 단계** `SET.quality`(''이면 기기 기본: PC 높음, 터치 기기·앱 보통). 표 `QUALITY`(app.js). 설정 "화면" 탭에 높음/보통/낮음 버튼.
+  - 높음: 픽셀 비율 최대 2, MSAA, 자동 해상도 끔. 보통: 최대 1.5, MSAA, 자동 해상도. 낮음: 1, MSAA 끔, 자동 해상도, 프롭 사라짐 거리 ×0.7, 안개 ×0.6, 텍스처 512(외부 256), 모델 직접광(dlights) 끔.
+  - MSAA는 WebGL 컨텍스트를 만들 때 정해져서, 단계가 바뀌면 다음 맵을 열 때 렌더러를 새로 만든다(`ensureRenderer`). 텍스처 크기도 다음 맵부터. 나머지는 바로.
+- **자동 해상도** `autoResolution`: 실제 프레임 시간으로 1초 평균 fps가 50 미만이면 배율 -0.1(바닥 0.6), 58 이상이 3초면 +0.1. fps 옆 `×1.2`는 지금 픽셀 비율. fps 표시는 이제 실제 시간 기준(전에는 dt를 0.05로 자른 값이라 20 아래가 안 보였다).
+- **프롭 사라짐 거리**: 스태틱 프롭 럼프(v4+) 36·40바이트의 fademin/fademax, prop_* 엔티티의 fademindist/fademaxdist(`fadeRange`, vmf.js). 끝 거리 밖은 정점 셰이더에서 버리고, 시작~끝은 점무늬(interleaved gradient noise)로 버린다.
+- **정적 프롭 묶기** `buildStaticBatches`: 움직이지 않는 스태틱 프롭(애니메이션·반투명·additive 제외)을 텍스처×구역×4096 칸마다 한 메시로 합친다. 정점마다 빛을 미리 계산해 vlight 바이트(감마, ×0.5)로 넣는다(구운 조명은 그대로, 아니면 앰비언트 큐브+직접광, 틴트·무텍스처 색 포함). 사라짐 거리가 있는 프롭은 중심과 거리를 정점 속성으로.
+- **무텍스처 월드 면 묶기** `mergePlain`: 텍스처 없는 불투명 면(Steam 공식 맵은 전부)을 구역마다 한 메시로, 색은 정점마다.
+- 결과(헤드리스, 같은 시점): 그리기 호출 1676 → 545, 묶기 전후 그림 차이 0.01% 픽셀. `?nobatch`를 주소에 붙이면 프롭 묶기를 끈다(비교용).
+- 다음 후보(미합의): PVS(vis 럼프)로 안 보이는 구역 빼기. 지금은 영역(area)만 써서 스폰 방 안에서도 삼각형 약 85만 개를 그린다.
+
 ## 남은 일·아이디어
 - func_tracktrain을 path_track 경로를 따라 움직이기(수레 밀기).
 - 2fort와 보르네오에는 NODRAW 노란 면과 infodecal이 없어서 실제 맵으로 확인하지 못했다.
