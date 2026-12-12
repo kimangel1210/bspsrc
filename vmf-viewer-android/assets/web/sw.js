@@ -1,5 +1,5 @@
 // Offline cache for the web version. Network first (so fixes arrive at once), cache when offline.
-const VERSION = 'v1.8.0';
+const VERSION = 'v1.9.0';
 const FILES = ['./index.html', './app.js', './vmf.js', './bsp.js', './mdl.js', './anim.js', './phy.js', './movement.js', './lzma.js', './vpk.js', './entities.js', './worker.js', './steamfs.js', './steam.js', './steamproto.js', './fzstd.js',
   './three.module.min.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
