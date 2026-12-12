@@ -39,14 +39,17 @@ function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringif
 // high on PCs, mid on phones and tablets. Only low visibly gives up looks. ratio: most device pixels per CSS pixel;
 // auto: automatic resolution; fade: scale on prop fade distances; fog: scale on fog distance; tex/extTex: texture caps;
 // dlights: per-pixel world lights on unbaked models. msaa and the texture caps apply when a map is opened.
-const TOUCH_DEVICE = !matchMedia('(pointer: fine)').matches || IN_ANDROID_APP;
+// Only the Android app is optimised (user's decision): elsewhere the viewer draws as before, at full quality,
+// without prop batches, PVS or prop fading.
+const OPTIMIZE = IN_ANDROID_APP;
+const FULL = { name: '최고', ratio: 2, msaa: true, auto: false, fade: 0, fog: 1, tex: 1024, extTex: 512, dlights: true };
 const QUALITY = {
   high: { name: '높음', ratio: 2, msaa: true, auto: false, fade: 1, fog: 1, tex: 1024, extTex: 512, dlights: true },
   mid: { name: '보통', ratio: 1.5, msaa: true, auto: true, fade: 1, fog: 1, tex: 1024, extTex: 512, dlights: true },
   low: { name: '낮음', ratio: 1, msaa: false, auto: true, fade: 0.7, fog: 0.6, tex: 512, extTex: 256, dlights: false },
 };
-const qualityKey = () => (QUALITY[SET.quality] ? SET.quality : TOUCH_DEVICE ? 'mid' : 'high');
-const Q = () => QUALITY[qualityKey()];
+const qualityKey = () => (QUALITY[SET.quality] ? SET.quality : 'mid');
+const Q = () => (OPTIMIZE ? QUALITY[qualityKey()] : FULL);
 const texLimits = () => ({ maxTex: Math.min(IS_IOS ? 512 : 1024, Q().tex), maxExtTex: Math.min(IS_IOS ? 256 : 512, Q().extTex) });
 
 // ---------------------------------------------------------------- renderer
@@ -126,7 +129,7 @@ const FADE_DITHER = `
   }`;
 function applyQuality() {
   applyResolution();
-  uniforms.fadeScale.value = Q().fade;
+  uniforms.fadeScale.value = Q().fade || 1e9; // 0: props never fade
   uniforms.useDl.value = Q().dlights;
   if (S.fogBase) uniforms.fogDist.value = S.fogBase * Q().fog;
 }
@@ -283,10 +286,11 @@ function mergePlain(list, T) {
 function makeBspMeshes(groups, T) {
   const meshes = [], plain = new Map();
   for (const g of groups) if (plainGroup(g)) { const a = g.area || 0; if (!plain.has(a)) plain.set(a, []); plain.get(a).push(g); }
+  if (!OPTIMIZE) plain.clear();
   for (const list of plain.values()) if (list.length > 1) meshes.push(mergePlain(list, T));
   for (const g of groups) {
     if (!g.positions.length) continue;
-    if (plainGroup(g) && plain.get(g.area || 0).length > 1) continue;
+    if (OPTIMIZE && plainGroup(g) && plain.get(g.area || 0).length > 1) continue;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(g.positions, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(g.normals, 3));
@@ -314,7 +318,7 @@ function makeBspMeshes(groups, T) {
     });
     if (g.decal) { mat.polygonOffset = true; mat.polygonOffsetFactor = -1; mat.polygonOffsetUnits = -4; }
     const mesh = new THREE.Mesh(geo, mat);
-    if (g.sigs) mesh.userData.pvs = pvsIndex(geo, g.sigs);
+    if (g.sigs && OPTIMIZE) mesh.userData.pvs = pvsIndex(geo, g.sigs);
     if (translucent) mesh.renderOrder = g.decal ? 2 : 1;
     mesh.userData.area = g.area || 0;
     meshes.push(mesh);
@@ -601,7 +605,7 @@ function pvsIndex(geo, triSigs, idx) {
 }
 const NO_PVS = /[?&]nopvs\b/.test(location.search); // for comparing pictures in tests
 function updatePvs() {
-  const V = !NO_PVS && S.map && S.map.vis;
+  const V = OPTIMIZE && !NO_PVS && S.map && S.map.vis;
   if (!V || !S.pvsMeshes || !S.pvsMeshes.length) return;
   const p = camera.position, leaf = pointLeaf(V.tree, [p.x, p.y, p.z]);
   const c = leaf >= 0 ? V.leafCluster[leaf] : -1; // -1: in solid or outside the map, draw everything
@@ -672,7 +676,7 @@ const batchFragment = `
   }`;
 const NO_BATCH = /[?&]nobatch\b/.test(location.search); // for comparing pictures in tests
 function canBatch(map, p) {
-  if (NO_BATCH) return false;
+  if (NO_BATCH || !OPTIMIZE) return false;
   if (!p.isStatic || p.hidden || p.modelIndex < 0) return false;
   const model = map.models[p.modelIndex];
   if (!model || model.anim) return false;
@@ -1822,6 +1826,7 @@ async function openOfficial(name) {
     status(`${name}: 받지 못했습니다 (${err.message || err})${navigator.onLine ? '' : ' · 인터넷 연결이 필요합니다'}`);
   }
 }
+if (!OPTIMIZE) for (const id of ['setQuality', 'qualityNote', 'qualityLater']) $(id).closest('.vg-row, p').style.display = 'none';
 if (IN_ANDROID_APP) {
   document.body.classList.add('app');
   $('storeClear').textContent = '모두 지우기';
