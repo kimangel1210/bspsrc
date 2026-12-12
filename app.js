@@ -10,6 +10,8 @@ const $ = (id) => document.getElementById(id);
 // iOS: web pages get a tighter memory budget, and unknown extensions in accept= grey files out in the picker
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IN_ANDROID_APP = location.host === 'appassets.androidplatform.net';
+// Android browser (not the app): official maps need the app (Steam's servers refuse web pages), so point to it
+if (!IN_ANDROID_APP && /Android/i.test(navigator.userAgent)) document.getElementById('appPromo').style.display = '';
 if (IS_IOS) document.getElementById('file').removeAttribute('accept');
 document.addEventListener('gesturestart', (e) => e.preventDefault()); // no pinch zoom on iOS Safari
 // right-drag looks around on PC: keep the browser's context menu out of the way (except in text fields)
@@ -486,19 +488,27 @@ async function bytesToText(buf, name) {
   return new TextDecoder('utf-8').decode(u8);
 }
 
-function runWorker(msg, transfer, name) {
+// opts (official maps): onNet({n, bytes}) while the worker downloads content, onDone(d) when the map is in,
+// onEnd(ok) when the worker stops (ok: the map loaded)
+function runWorker(msg, transfer, name, opts = {}) {
   status(`${name} 처리 중…`);
   progress(0);
   const worker = new Worker('./worker.js', { type: 'module' });
+  const end = (ok) => { worker.terminate(); if (opts.onEnd) opts.onEnd(ok); };
   worker.onmessage = (e) => {
     const d = e.data;
     if (d.type === 'progress') progress(d.p);
+    else if (d.type === 'net') { if (opts.onNet) opts.onNet(d); }
     else if (d.type === 'warn') console.warn(d.message);
-    else if (d.type === 'error') { status('오류: ' + d.message.split('\n')[0]); progress(null); worker.terminate(); }
-    else if (d.type === 'done') { worker.terminate(); progress(null); enterMap(d.map, name); if (d.used) keepMapContent(name, d.used); }
+    else if (d.type === 'error') { status('오류: ' + d.message.split('\n')[0]); progress(null); end(); }
+    else if (d.type === 'done') {
+      end(true); progress(null); enterMap(d.map, name);
+      if (opts.onDone) opts.onDone(d); else if (d.used) keepMapContent(name, d.used);
+    }
   };
-  worker.onerror = (e) => { status('오류: ' + e.message); progress(null); };
+  worker.onerror = (e) => { status('오류: ' + e.message); progress(null); end(); };
   worker.postMessage(msg, transfer);
+  return worker;
 }
 function loadText(text, name) {
   if (!/\b(world|versioninfo)\s*\{/.test(text.slice(0, 20000))) {
@@ -660,6 +670,12 @@ async function clearStore() {
   renderMapList(); updateStoreUi();
 }
 function updateStoreUi() {
+  if (IN_ANDROID_APP) {
+    const u = OFFICIAL.sc ? OFFICIAL.sc.usage() : { maps: 0, bytes: 0 };
+    const have = OFFICIAL.sc ? OFFICIAL.sc.maps().filter((m) => m.have).length : 0;
+    $('storeUse').textContent = `받은 공식 맵 ${have}개 · ${mbStr(u.bytes)} / ${gb(OFFICIAL.mod ? OFFICIAL.mod.STEAM_MAX : 2 * 1024 ** 3)}`;
+    return;
+  }
   $('storeOn').checked = storeOn();
   $('storeUse').textContent = `사용 중: ${gb(storedBytes())} / ${gb(STORE_MAX)}`;
 }
@@ -669,7 +685,11 @@ $('storeOn').onchange = (e) => {
 };
 $('storeClear').onclick = async () => {
   $('storeClear').disabled = true;
-  try { await clearStore(); $('storeUse').textContent += ' · 지웠습니다'; }
+  try {
+    if (IN_ANDROID_APP) { if (OFFICIAL.sc) await OFFICIAL.sc.clear(); updateStoreUi(); renderOfficial(); }
+    else await clearStore();
+    $('storeUse').textContent += ' · 지웠습니다';
+  }
   finally { $('storeClear').disabled = false; }
 };
 $('rememberYes').onclick = () => {
@@ -732,8 +752,10 @@ $('gameBtn').onclick = () => {
   }
   (folderPicker ? $('vpkDir') : $('vpkFiles')).click();
 };
-// phones and tablets have no TF2 install: the user picks the VPK files themselves
-if (IN_ANDROID_APP || IS_IOS) $('gameBtn').textContent = 'TF2 VPK 파일 연결';
+// phones and tablets have no TF2 install: the user picks the VPK files themselves (iOS);
+// the Android app does not ask for game files at all
+if (IS_IOS) $('gameBtn').textContent = 'TF2 VPK 파일 연결';
+if (IN_ANDROID_APP) $('gameBtn').closest('.row').style.display = 'none';
 $('vpkDir').onchange = () => {
   const files = [...$('vpkDir').files];
   const top = files.length ? files[0].webkitRelativePath.split('/')[0] : '';
@@ -1362,6 +1384,7 @@ async function openMapByName(n) {
   status(`${n.replace(/\.bsp$/, '')}: 이 맵은 브라우저에 저장돼 있지 않습니다. TF2 폴더를 다시 연결하면 열 수 있습니다.`);
 }
 function renderMapList() {
+  if (IN_ANDROID_APP) return renderOfficial();
   const box = $('maps');
   const ix = MAPS.index;
   if (!ix.list.length && !ix.recent.length) { box.style.display = 'none'; return; }
@@ -1378,8 +1401,108 @@ function renderMapList() {
   $('mapNote').textContent = ix.list.length && !MAPS.folder.size ? 'TF2 폴더를 다시 연결하면 모든 맵을 열 수 있습니다. 흐린 맵은 브라우저에 저장돼 있지 않은 맵입니다.' : '';
 }
 $('mapSearch').oninput = renderMapList;
-$('maps').addEventListener('click', (e) => { const b = e.target.closest('[data-map]'); if (b) openMapByName(b.dataset.map); });
-loadMapsIndex().then(loadStoredGame);
+$('maps').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-map]');
+  if (b) IN_ANDROID_APP ? openOfficial(b.dataset.map) : openMapByName(b.dataset.map);
+});
+if (!IN_ANDROID_APP) loadMapsIndex().then(loadStoredGame);
+
+// ---------------------------------------------------------------- official maps (Android app only)
+// The app downloads TF2's official maps from Valve's Steam servers (the dedicated-server depot, anonymous login):
+// each .bsp whole, and the models and material files a map uses chunk by chunk from tf2_misc / hl2_misc.
+// No textures (the server depot has none). Everything is kept in IndexedDB up to STEAM_MAX, least recently opened
+// map evicted first. Steam is contacted only when something is missing (steamfs.js, steam.js).
+const OFFICIAL = { sc: null, mod: null, err: '', job: null };
+const mbStr = (b) => (b >= 1048576 * 100 ? Math.round(b / 1048576) : (b / 1048576).toFixed(1)) + 'MB';
+async function initOfficial() {
+  const mod = OFFICIAL.mod = await import('./steamfs.js');
+  const sc = OFFICIAL.sc = new mod.SteamContent(mod.appNet(), mod.idbStore());
+  try { await sc.load(); } catch (err) { console.warn('steam load', err); }
+  renderOfficial();
+  refreshOfficial();
+  addEventListener('online', () => { renderOfficial(); refreshOfficial(); });
+  addEventListener('offline', renderOfficial);
+}
+async function refreshOfficial() {
+  if (!navigator.onLine || OFFICIAL.refreshing) return;
+  OFFICIAL.refreshing = true; OFFICIAL.err = '';
+  if (!OFFICIAL.sc.manifest) renderOfficial();
+  try { await OFFICIAL.sc.refresh(); }
+  catch (err) { console.warn('steam refresh', err); OFFICIAL.err = err.message || String(err); }
+  OFFICIAL.refreshing = false;
+  renderOfficial();
+}
+function renderOfficial() {
+  const sc = OFFICIAL.sc;
+  $('maps').style.display = '';
+  const list = sc ? sc.maps() : [], online = navigator.onLine;
+  const q = $('mapSearch').value.trim().toLowerCase();
+  const shown = list.filter((m) => !q || m.name.includes(q));
+  const haveN = list.filter((m) => m.have).length;
+  $('mapRecent').innerHTML = '';
+  $('mapAll').innerHTML = list.length
+    ? `<h3>공식 맵 ${shown.length}${q ? ` / ${list.length}` : ''}개${haveN ? ` · 받은 맵 ${haveN}개` : ''}</h3>` + shown.map((m) => {
+      const ok = m.have || online;
+      return `<button data-map="${esc(m.name)}" class="${ok ? '' : 'off'}" title="${ok ? '' : '인터넷 연결이 필요합니다'}">${esc(m.name)}` +
+        (m.have ? '<small class="have">받음</small>' : `<small class="size">${mbStr(m.size)}</small>`) + '</button>';
+    }).join('')
+    : `<h3>${!online ? '인터넷에 연결하면 공식 맵 목록을 받아 옵니다' : OFFICIAL.err ? '공식 맵 목록을 받지 못했습니다: ' + esc(OFFICIAL.err) : '공식 맵 목록을 받는 중…'}</h3>`;
+  $('mapNote').textContent = '맵과 모델은 Valve의 Steam 서버(TF2 전용 서버 콘텐츠)에서 받습니다. 텍스처는 포함되지 않습니다.';
+}
+function officialBusy(job) {
+  OFFICIAL.job = job;
+  $('dlCancel').style.display = job ? '' : 'none';
+}
+$('dlCancel').onclick = () => { const j = OFFICIAL.job; if (j) j.cancel(); };
+async function openOfficial(name) {
+  const sc = OFFICIAL.sc;
+  if (!sc || OFFICIAL.job) return;
+  const m = sc.maps().find((x) => x.name === name);
+  if (!m) return;
+  if (!m.have && !navigator.onLine) { status('인터넷 연결이 필요합니다'); return; }
+  const ac = new AbortController(), touched = new Set();
+  let worker = null;
+  // what an unfinished download got is kept (counted against STEAM_MAX, evictable); the next try resumes from it
+  const keepPartial = () => sc.noteMap(name, [...touched]).then(updateStoreUi, () => {});
+  const job = {
+    cancel() {
+      ac.abort(); officialBusy(null); progress(null); status('취소했습니다');
+      keepPartial();
+      if (worker) { worker.terminate(); worker = null; }
+    },
+  };
+  officialBusy(job);
+  try {
+    if (!m.have) status(`${name} 받는 중… 0 / ${mbStr(m.size)}`);
+    progress(0);
+    const bytes = await sc.mapBytes(name, (done, total) => {
+      if (ac.signal.aborted) return;
+      progress(done / total);
+      if (!m.have) status(`${name} 받는 중… ${mbStr(done)} / ${mbStr(total)}`);
+    }, ac.signal, touched);
+    status(`${name}: 모델·재질 목록 준비 중…`);
+    const desc = await sc.vpkSource(null, touched);
+    if (ac.signal.aborted) throw new DOMException('취소했습니다', 'AbortError');
+    const buf = bytes.buffer;
+    worker = runWorker({ buffer: buf, steam: desc, maxTex: 1024, maxExtTex: 512, vpks: [] }, [buf], name + '.bsp', {
+      onNet: (d) => status(`${name}: 모델·재질 받는 중… ${d.n}개 · ${mbStr(d.bytes)}`),
+      onDone: async (d) => {
+        try { await sc.noteMap(name, [...touched, ...(d.steamChunks || [])]); } catch (err) { console.warn('steam note', err); }
+        renderOfficial();
+      },
+      onEnd: (ok) => { worker = null; officialBusy(null); if (!ok) keepPartial(); },
+    });
+  } catch (err) {
+    if (ac.signal.aborted) return; // job.cancel already reset the screen
+    officialBusy(null); progress(null); keepPartial();
+    status(`${name}: 받지 못했습니다 (${err.message || err})${navigator.onLine ? '' : ' · 인터넷 연결이 필요합니다'}`);
+  }
+}
+if (IN_ANDROID_APP) {
+  document.body.classList.add('app');
+  $('storeClear').textContent = '모두 지우기';
+  initOfficial();
+}
 
 // ---------------------------------------------------------------- footsteps (TF2 soundscript Dirt.StepLeft / StepRight)
 // read from the linked TF2 content (sound VPKs or loose files); without it the viewer stays silent
@@ -1505,9 +1628,10 @@ function openSettings() {
   $('rawNote').style.display = FINE_POINTER && rawMouse === false ? '' : 'none';
   $('tabMouse').style.display = FINE_POINTER ? '' : 'none';
   if (!FINE_POINTER && setTab === 'mouse') setTab = 'video';
-  $('tabStore').style.display = OPFS_OK ? '' : 'none';
-  if (!OPFS_OK && setTab === 'store') setTab = 'video';
-  if (OPFS_OK) updateStoreUi();
+  const storeTab = OPFS_OK || IN_ANDROID_APP;
+  $('tabStore').style.display = storeTab ? '' : 'none';
+  if (!storeTab && setTab === 'store') setTab = 'video';
+  if (storeTab) updateStoreUi();
   showTab(setTab);
   $('settings').style.display = 'flex';
   $('settingsBtn').classList.add('on');

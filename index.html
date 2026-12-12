@@ -32,6 +32,7 @@
   #start .game button { font-size: 14px; padding: 8px 14px; }
   #start .path { font-size: 12px; max-width: 820px; gap: 8px; }
   #start .path code { color: var(--text); background: rgba(255,255,255,.06); padding: 2px 6px; border-radius: 6px; user-select: all; }
+  #appPromo a.btn { flex: none; color: #1a1205; background: var(--accent); border-radius: 8px; padding: 8px 14px; font-weight: 600; text-decoration: none; }
   #start .note { max-width: 640px; margin: 0; font-size: 12px; color: var(--dim); text-align: center; }
   #start .path button { font-size: 12px; padding: 4px 10px; }
   #gameStatus.ok { color: #8fd18f; }
@@ -44,6 +45,11 @@
   #maps small { margin-left: 6px; font-size: 10px; color: var(--accent); }
   #mapNote { font-size: 12px; margin: 6px 0 0 !important; }
   #mapNote:empty { display: none; }
+  #maps .size { color: var(--dim); }
+  .app-only { display: none; }
+  body.app .web-only { display: none !important; }
+  body.app .app-only { display: block; }
+  #maps .have { color: #8fd18f; }
   #status { color: var(--dim); min-height: 1.4em; }
   #bar { width: 260px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.1); overflow: hidden; visibility: hidden; }
   #bar i { display: block; height: 100%; width: 0; background: var(--accent); }
@@ -156,6 +162,10 @@
     <button class="big primary" id="openBtn">맵 파일 열기 (BSP·VMF)</button>
     <button class="big" id="demoBtn">예제 맵 (jump_sketchy2)</button>
   </div>
+  <div class="row game" id="appPromo" style="display:none">
+    <span>TF2 공식 맵 243개를 바로 받아 보려면 Android 앱을 쓰세요. 맵과 모델을 Steam에서 받아 옵니다(텍스처 제외). 브라우저에서는 Steam 서버가 막혀 있어 안 됩니다.</span>
+    <a class="btn" id="appApk" href="./VmfViewer.apk" download="VmfViewer.apk">Android 앱 받기 (APK)</a>
+  </div>
   <div id="maps" style="display:none">
     <input id="mapSearch" type="search" placeholder="맵 검색" autocomplete="off">
     <div class="list"><div id="mapRecent"></div><div id="mapAll"></div></div>
@@ -173,7 +183,8 @@
   </div>
   <div id="bar"><i></i></div>
   <div id="status"></div>
-  <div style="position:absolute;bottom:10px;right:14px;font-size:11px;opacity:.35">v1.6.8</div>
+  <button id="dlCancel" style="display:none">취소</button>
+  <div style="position:absolute;bottom:10px;right:14px;font-size:11px;opacity:.35">v1.7.0</div>
   <input type="file" id="vpkFiles" multiple hidden>
   <input type="file" id="vpkDir" webkitdirectory hidden>
   <input type="file" id="addDir" webkitdirectory hidden>
@@ -236,11 +247,12 @@
       <p class="vg-note">폰·태블릿에서 화면을 끌어 둘러볼 때의 감도입니다. 1이 기본입니다.</p>
     </div>
     <div class="vg-page" data-page="store">
-      <div class="vg-row"><label class="vg-check"><input type="checkbox" id="storeOn"><b></b>연 맵과 그 맵에 쓰인 콘텐츠를 이 브라우저에 저장</label></div>
-      <p class="vg-note">다음 접속 때 TF2 폴더를 연결하지 않아도 저장된 맵이 텍스처까지 그대로 열립니다. 최대 4GB까지 쓰고, 넘으면 오래 안 연 것부터 지웁니다. TF2 폴더 전체를 복사하지는 않습니다.</p>
+      <div class="vg-row web-only"><label class="vg-check"><input type="checkbox" id="storeOn"><b></b>연 맵과 그 맵에 쓰인 콘텐츠를 이 브라우저에 저장</label></div>
+      <p class="vg-note web-only">다음 접속 때 TF2 폴더를 연결하지 않아도 저장된 맵이 텍스처까지 그대로 열립니다. 최대 4GB까지 쓰고, 넘으면 오래 안 연 것부터 지웁니다. TF2 폴더 전체를 복사하지는 않습니다.</p>
       <p class="vg-note" id="storeUse"></p>
       <div><button id="storeClear">저장된 데이터 지우기</button></div>
-      <p class="vg-note">저장 켜기·끄기와 지우기는 확인·취소와 상관없이 바로 적용됩니다.</p>
+      <p class="vg-note app-only">Steam에서 받은 공식 맵과 그 모델·재질입니다. 최대 2GB까지 쓰고, 넘으면 오래 안 연 맵부터 지웁니다. 지운 맵은 다시 열 때 새로 받습니다.</p>
+      <p class="vg-note web-only">저장 켜기·끄기와 지우기는 확인·취소와 상관없이 바로 적용됩니다.</p>
     </div>
     <div class="vg-foot">
       <button id="setReset">기본값</button><span class="grow"></span>
