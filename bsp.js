@@ -1,11 +1,11 @@
 // Source engine BSP (v19-v21) loader: faces with lightmaps and embedded textures,
 // displacements, collision brushes and entities. Pure JavaScript, runs in a worker or Node.
-import { parseKeyValues, makeEntity, registerPointEntity, propFromEntity, bodyKind, isSolidEntity, RENDER_SKIP_CLASS } from './vmf.js';
+import { parseKeyValues, makeEntity, registerPointEntity, propFromEntity, fadeRange, bodyKind, isSolidEntity, RENDER_SKIP_CLASS } from './vmf.js';
 import { parseModel } from './mdl.js';
 import { parsePhy } from './phy.js';
 import { lzmaDecode, isValveLzma, decodeValveLzma } from './lzma.js';
 
-const L = { ENT: 0, PLANES: 1, TEXDATA: 2, VERTS: 3, NODES: 5, TEXINFO: 6, FACES: 7, LIGHT: 8, LEAFS: 10, AREAS: 20, AREAPORTALS: 21,
+const L = { ENT: 0, PLANES: 1, TEXDATA: 2, VERTS: 3, VIS: 4, NODES: 5, TEXINFO: 6, FACES: 7, LIGHT: 8, LEAFS: 10, AREAS: 20, AREAPORTALS: 21,
   EDGES: 12, SURFEDGES: 13, MODELS: 14, LEAFBRUSH: 17, BRUSHES: 18, BRUSHSIDES: 19, DISPINFO: 26,
   DISPVERTS: 33, PAK: 40, OVERLAYS: 45, LEAFFACES: 16, TEXSTRDATA: 43, TEXSTRTAB: 44, LIGHT_HDR: 53, FACES_HDR: 58 };
 const SURF_SKIP = 0x4 | 0x2 | 0x80 | 0x40 | 0x100 | 0x200; // sky, sky2d, nodraw, trigger, hint, skip
@@ -27,6 +27,27 @@ export function pointArea(A, p) {
     n = A.nodes[n * 3 + (d >= 0 ? 1 : 2)];
   }
   return n < 0 ? A.leafArea[-1 - n] : 0;
+}
+
+// leaf a point is in (-1: none), by the same tree walk
+export function pointLeaf(T, p) {
+  let n = T.head;
+  for (let guard = 0; n >= 0 && guard < 4096; guard++) {
+    const pl = T.nodes[n * 3] * 4;
+    const d = T.planes[pl] * p[0] + T.planes[pl + 1] * p[1] + T.planes[pl + 2] * p[2] - T.planes[pl + 3];
+    n = T.nodes[n * 3 + (d >= 0 ? 1 : 2)];
+  }
+  return n < 0 ? -1 - n : -1;
+}
+/** PVS row of a cluster: Uint8Array bitset of the clusters it may see (run-length coded zeros in the lump). */
+export function pvsRow(vis, c) {
+  const row = new Uint8Array((vis.n + 7) >> 3), d = vis.data;
+  let i = vis.ofs[c], k = 0;
+  while (k < row.length && i < d.length) {
+    if (d[i]) row[k++] = d[i++];
+    else { k += d[i + 1]; i += 2; }
+  }
+  return row;
 }
 
 export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
@@ -227,6 +248,54 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     for (let i = 0; i < np; i++) for (let k = 0; k < 4; k++) planes[i * 4 + k] = dv.getFloat32(planesL.ofs + i * 20 + k * 4, true);
     out.areas = { links, nodes, planes, leafArea, head: model(0).head };
   }
+  // ---- PVS: each leaf is in a cluster; the vis lump lists, per cluster, the clusters that may be seen from it.
+  // Faces list the clusters of the leaves that hold them; a "signature" is one such list (triangles with the same
+  // list are kept together, so the viewer shows them by ranges). Signature -1: always drawn.
+  const leafCluster = new Int16Array(nLeafs);
+  for (let i = 0; i < nLeafs; i++) leafCluster[i] = dv.getInt16(aLeafs.ofs + i * aLeafSize + 4, true);
+  const visL = lump(L.VIS), sigOf = new Map(), sigList = [];
+  const sigFor = (clusters) => {
+    const u = [...new Set(clusters)].filter((c) => c >= 0).sort((a, b) => a - b);
+    if (!u.length || !out.vis) return -1;
+    const k = u.join(',');
+    let id = sigOf.get(k);
+    if (id === undefined) { id = sigList.length; sigOf.set(k, id); sigList.push(Int32Array.from(u)); }
+    return id;
+  };
+  const faceClusters = new Map();
+  if (visL.len >= 8) {
+    const n = dv.getInt32(visL.ofs, true), ofs = new Int32Array(n);
+    for (let c = 0; c < n; c++) ofs[c] = dv.getInt32(visL.ofs + 4 + c * 8, true);
+    const nodesV = lump(L.NODES), nn = nodesV.len / 32, nodes = new Int32Array(nn * 3);
+    for (let i = 0; i < nn; i++) for (let k = 0; k < 3; k++) nodes[i * 3 + k] = dv.getInt32(nodesV.ofs + i * 32 + k * 4, true);
+    const np = planesL.len / 20, planes = new Float32Array(np * 4);
+    for (let i = 0; i < np; i++) for (let k = 0; k < 4; k++) planes[i * 4 + k] = dv.getFloat32(planesL.ofs + i * 20 + k * 4, true);
+    const leafBox = new Int16Array(nLeafs * 6);
+    for (let i = 0; i < nLeafs; i++) for (let k = 0; k < 6; k++) leafBox[i * 6 + k] = dv.getInt16(aLeafs.ofs + i * aLeafSize + 8 + k * 2, true);
+    out.vis = { n, ofs, data: u8.slice(visL.ofs, visL.ofs + visL.len), leafCluster, leafBox, tree: { nodes, planes, head: model(0).head }, sigs: sigList };
+    for (let i = 0; i < nLeafs; i++) {
+      const lo = aLeafs.ofs + i * aLeafSize, first = dv.getUint16(lo + 20, true), num = dv.getUint16(lo + 22, true);
+      if (leafCluster[i] < 0) continue;
+      for (let k = first; k < first + num && k < lfL.len / 2; k++) {
+        const fi = dv.getUint16(lfL.ofs + k * 2, true);
+        let l = faceClusters.get(fi);
+        if (!l) faceClusters.set(fi, l = []);
+        l.push(leafCluster[i]);
+      }
+    }
+  }
+  // clusters of the leaves a box touches (displacements are not in the leaf face lists; props without leaf lists)
+  function boxClusters(mn, mx) {
+    const V = out.vis, cl = [];
+    for (let i = 0; i < nLeafs; i++) {
+      if (V.leafCluster[i] < 0) continue;
+      const b = i * 6;
+      if (V.leafBox[b] > mx[0] + 1 || V.leafBox[b + 3] < mn[0] - 1 || V.leafBox[b + 1] > mx[1] + 1 || V.leafBox[b + 4] < mn[1] - 1 ||
+        V.leafBox[b + 2] > mx[2] + 1 || V.leafBox[b + 5] < mn[2] - 1) continue;
+      cl.push(V.leafCluster[i]);
+    }
+    return cl;
+  }
   // area at a point, nudged a little to the front of a surface so walls and floors do not read as solid
   function areaAt(p, n) {
     if (!out.areas) return 0;
@@ -281,7 +350,9 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           area = areaAt(c, cross3(sub3(poly[1], poly[0]), sub3(poly[2], poly[0])));
         }
       }
-      items.push({ f, ti, td, poly, origin: ent.origin, body: ent.body, nodraw, area });
+      // world faces: the clusters of their leaves (displacements: worked out from their box once built)
+      const sig = mi === 0 && out.vis && f.disp < 0 ? sigFor(faceClusters.get(fi) || []) : -1;
+      items.push({ f, ti, td, poly, origin: ent.origin, body: ent.body, nodraw, area, sig, world: mi === 0 });
     }
   }
   if (skyTris.length) out.skyFaces = new Float32Array(skyTris);
@@ -350,7 +421,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     if (it.nodraw) out.stats.nodrawFaces++;
     const gkey = it.body + '|' + it.area + '|' + (it.nodraw ? '#nodraw' : td.name);
     let g = groups.get(gkey);
-    if (!g) { g = { name: it.nodraw ? 'NODRAW' : td.name, body: it.body, area: it.area, mat, pos: [], uv: [], uv2: [], nrm: [], bl: [] }; groups.set(gkey, g); }
+    if (!g) { g = { name: it.nodraw ? 'NODRAW' : td.name, body: it.body, area: it.area, mat, pos: [], uv: [], uv2: [], nrm: [], bl: [], sig: [] }; groups.set(gkey, g); }
+    let sig = it.sig;
     const tw = Math.max(td.w, 1), th = Math.max(td.h, 1);
     const p = packed.pos[i];
     const uvs = (q) => [(dot3(q, ti.tv[0]) + ti.tv[0][3]) / tw, (dot3(q, ti.tv[1]) + ti.tv[1][3]) / th];
@@ -366,6 +438,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       const l = Math.hypot(n[0], n[1], n[2]);
       if (l < 1e-6) return;
       if (g.mat.tex2 !== undefined) g.bl.push(ba, bb, bc);
+      g.sig.push(sig);
       for (const [q, fq, lq] of [[a, fa, la], [b, fb, lb], [c, fc, lc]]) {
         const w = [q[0] + origin[0], q[1] + origin[1], q[2] + origin[2]];
         g.pos.push(w[0], w[1], w[2]); g.nrm.push(n[0] / l, n[1] / l, n[2] / l);
@@ -396,6 +469,11 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         }
       }
       it.disp = { c, size, pts }; // overlays find their luxels and height on this grid
+      if (it.world && out.vis) {
+        const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+        for (const q of pts) for (let k = 0; k < 3; k++) { if (q[k] < mn[k]) mn[k] = q[k]; if (q[k] > mx[k]) mx[k] = q[k]; }
+        sig = sigFor(boxClusters(mn, mx));
+      }
       const fn = cross3(sub3(c[1], c[0]), sub3(c[2], c[0]));
       const faceN = cross3(sub3(poly[1], poly[0]), sub3(poly[2], poly[0]));
       const flip = dot3(fn, faceN) < 0;
@@ -420,7 +498,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   try { await loadSky(); } catch (err) { out.stats.warnings.push('sky: ' + err.message); }
   for (const g of groups.values()) {
     const done = { name: g.name, mat: g.mat, positions: new Float32Array(g.pos), normals: new Float32Array(g.nrm),
-      uvs: new Float32Array(g.uv), uv2s: new Float32Array(g.uv2), blends: g.mat.tex2 !== undefined ? new Float32Array(g.bl) : null, decal: !!g.decal, area: g.area || 0 };
+      uvs: new Float32Array(g.uv), uv2s: new Float32Array(g.uv2), blends: g.mat.tex2 !== undefined ? new Float32Array(g.bl) : null, decal: !!g.decal, area: g.area || 0,
+      sigs: g.sig && g.sig.length === g.pos.length / 9 && g.sig.some((x) => x >= 0) ? Int32Array.from(g.sig) : null }; // per triangle
     (g.body >= 0 ? out.bodies[g.body].groups : out.groups).push(done);
   }
   out.stats.textures = out.textures.length;
@@ -632,6 +711,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       { n: [0, -1, 0], d: -mn[1] }, { n: [0, 0, 1], d: mx[2] }, { n: [0, 0, -1], d: -mn[2] }] });
   }
   if (out.areas) for (const p of out.props) p.area = areaAt(p.origin, [0, 0, 1]);
+  // static props: clusters of the leaves the lump lists for them
+  if (out.vis) for (const p of out.props) if (p.leaves) { p.sig = sigFor(p.leaves.map((l) => out.vis.leafCluster[l] ?? -1)); delete p.leaves; }
   out.stats.props = out.props.length;
   out.stats.models = out.models.length;
   out.stats.textures = out.textures.length;
@@ -1168,7 +1249,10 @@ function readStaticProps(dv, u8, ofs, len, ver, out) {
     names.push(new TextDecoder('latin1').decode(u8.subarray(o, e)).toLowerCase().replace(/\\/g, '/'));
     o += 128;
   }
-  const nLeaf = dv.getInt32(o, true); o += 4 + nLeaf * 2;
+  const nLeaf = dv.getInt32(o, true); o += 4;
+  const leafList = new Uint16Array(nLeaf);
+  for (let k = 0; k < nLeaf; k++) leafList[k] = dv.getUint16(o + k * 2, true);
+  o += nLeaf * 2;
   const n = dv.getInt32(o, true); o += 4;
   if (!n) return;
   const size = Math.floor((ofs + len - o) / n);
@@ -1180,7 +1264,11 @@ function readStaticProps(dv, u8, ofs, len, ver, out) {
     const skin = dv.getInt32(o + 32, true);
     const lightingOrigin = flags & 2 ? [f(o + 44), f(o + 48), f(o + 52)] : null; // STATIC_PROP_USE_LIGHTING_ORIGIN
     if (!names[type]) continue;
-    out.props.push({ model: names[type], origin, angles, skin, solid, ent: -1, hidden: false, color: [255, 255, 255], lightingOrigin, isStatic: true, spIndex: i });
+    // fade distances (lump version 4 and later): the prop is not drawn beyond the end, like the game
+    const fade = ver >= 4 && size >= 44 ? fadeRange(f(o + 36), f(o + 40)) : null;
+    const first = dv.getUint16(o + 26, true), cnt = dv.getUint16(o + 28, true);
+    const leaves = first + cnt <= nLeaf && cnt ? Array.from(leafList.subarray(first, first + cnt)) : null;
+    out.props.push({ model: names[type], origin, angles, skin, solid, ent: -1, hidden: false, color: [255, 255, 255], lightingOrigin, isStatic: true, spIndex: i, fade, leaves });
   }
 }
 
