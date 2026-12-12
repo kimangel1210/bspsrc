@@ -1,6 +1,6 @@
 // Source engine BSP (v19-v21) loader: faces with lightmaps and embedded textures,
 // displacements, collision brushes and entities. Pure JavaScript, runs in a worker or Node.
-import { parseKeyValues, makeEntity, registerPointEntity, propFromEntity, bodyKind, isSolidEntity, RENDER_SKIP_CLASS } from './vmf.js';
+import { parseKeyValues, makeEntity, registerPointEntity, propFromEntity, fadeRange, bodyKind, isSolidEntity, RENDER_SKIP_CLASS } from './vmf.js';
 import { parseModel } from './mdl.js';
 import { parsePhy } from './phy.js';
 import { lzmaDecode, isValveLzma, decodeValveLzma } from './lzma.js';
@@ -1180,7 +1180,9 @@ function readStaticProps(dv, u8, ofs, len, ver, out) {
     const skin = dv.getInt32(o + 32, true);
     const lightingOrigin = flags & 2 ? [f(o + 44), f(o + 48), f(o + 52)] : null; // STATIC_PROP_USE_LIGHTING_ORIGIN
     if (!names[type]) continue;
-    out.props.push({ model: names[type], origin, angles, skin, solid, ent: -1, hidden: false, color: [255, 255, 255], lightingOrigin, isStatic: true, spIndex: i });
+    // fade distances (lump version 4 and later): the prop is not drawn beyond the end, like the game
+    const fade = ver >= 4 && size >= 44 ? fadeRange(f(o + 36), f(o + 40)) : null;
+    out.props.push({ model: names[type], origin, angles, skin, solid, ent: -1, hidden: false, color: [255, 255, 255], lightingOrigin, isStatic: true, spIndex: i, fade });
   }
 }
 

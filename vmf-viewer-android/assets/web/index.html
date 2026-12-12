@@ -122,6 +122,8 @@
   .vg-row { display: grid; grid-template-columns: 1fr 64px; column-gap: 14px; align-items: end; margin-bottom: 4px; }
   .vg-row > label:first-child { grid-column: 1 / -1; color: var(--txt); margin-bottom: 2px; }
   .vg-row:hover > label, .vg-row:focus-within > label { color: var(--yel); }
+  .vg-seg { grid-column: 1 / -1; display: flex; gap: 4px; }
+  .vg-seg button { flex: 1; }
   .vg-check { display: flex !important; align-items: center; gap: 8px; cursor: pointer; }
   .vg-check input { position: absolute; opacity: 0; pointer-events: none; }
   .vg-check b { width: 13px; height: 13px; background: var(--field); border: 1px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); position: relative; }
@@ -180,7 +182,7 @@
   <div id="bar"><i></i></div>
   <div id="status"></div>
   <button id="dlCancel" style="display:none">취소</button>
-  <div style="position:absolute;bottom:10px;right:14px;font-size:11px;opacity:.35">앱 v1.7.1</div>
+  <div style="position:absolute;bottom:10px;right:14px;font-size:11px;opacity:.35">앱 v1.8.0</div>
   <input type="file" id="vpkFiles" multiple hidden>
   <input type="file" id="vpkDir" webkitdirectory hidden>
   <input type="file" id="addDir" webkitdirectory hidden>
@@ -224,6 +226,10 @@
       <p class="vg-note warn" id="rawNote">이 브라우저는 OS 마우스 가속의 영향을 받습니다. 크롬·엣지에서는 TF2와 똑같이 맞습니다.</p>
     </div>
     <div class="vg-page" data-page="video">
+      <div class="vg-row"><label>화질</label>
+        <div id="setQuality" class="vg-seg"><button data-q="high">높음</button><button data-q="mid">보통</button><button data-q="low">낮음</button></div></div>
+      <p class="vg-note">처음에는 PC가 높음, 폰·태블릿이 보통입니다. 보통과 낮음은 fps가 떨어지면 해상도를 잠깐 낮췄다가 되돌립니다(오른쪽 위 fps 옆 ×숫자). 낮음은 안개를 당기고, 먼 프롭을 더 일찍 지우고, 텍스처를 줄입니다.</p>
+      <p class="vg-note warn" id="qualityLater" style="display:none">계단 현상 줄이기와 텍스처 크기는 다음에 맵을 열 때 바뀝니다.</p>
       <div class="vg-row"><label for="set_fovN">시야각 (FOV)</label>
         <div class="vg-slide"><input type="range" id="set_fovR"><i class="ticks"></i></div><input type="number" id="set_fovN"></div>
       <p class="vg-note">TF2의 fov_desired와 같은 기준입니다 (20~90). 4:3 화면 기준 가로 각도이고, 넓은 화면은 옆이 더 보입니다.</p>

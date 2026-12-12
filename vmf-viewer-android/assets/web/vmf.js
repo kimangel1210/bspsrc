@@ -186,7 +186,13 @@ export function propFromEntity(e) {
   if (e.kv.rendermode === '10') return null;
   return { model, origin: e.origin, angles: e.angles, skin: Number(e.kv.skin) || 0, solid: Number(e.kv.solid ?? 6),
     ent: e.cls === 'prop_static' ? -1 : e.id, hidden: e.kv.startdisabled === '1', color: nums(e.kv.rendercolor || '255 255 255'),
-    anim: (e.kv.defaultanim || '').toLowerCase(), hold: e.kv.holdanimation === '1' };
+    anim: (e.kv.defaultanim || '').toLowerCase(), hold: e.kv.holdanimation === '1',
+    fade: fadeRange(Number(e.kv.fademindist ?? -1), Number(e.kv.fademaxdist ?? 0)) };
+}
+/** A prop's fade distances [start, end] in units (null: never fades). Start defaults a little before the end. */
+export function fadeRange(min, max) {
+  if (!(max > 0)) return null;
+  return [min > 0 && min < max ? min : max * 0.85, max];
 }
 
 // ---------------------------------------------------------------- build

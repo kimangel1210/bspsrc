@@ -24,35 +24,77 @@ if ('serviceWorker' in navigator && !IN_ANDROID_APP && (location.protocol === 'h
 fetch('./sample.vmfz', { method: 'HEAD' }).then((r) => { if (!r.ok) $('demoBtn').style.display = 'none'; }).catch(() => { $('demoBtn').style.display = 'none'; });
 const DEG = Math.PI / 180;
 
-// ---------------------------------------------------------------- renderer
-// low-latency canvas where the browser offers it: frames go to the screen without waiting for the page compositor
-function makeRenderer() {
-  const canvas = document.createElement('canvas');
-  const attrs = { antialias: true, powerPreference: 'high-performance', desynchronized: true, alpha: false };
-  const gl = canvas.getContext('webgl2', attrs);
-  if (gl) { try { return new THREE.WebGLRenderer({ canvas, context: gl, antialias: true }); } catch {} }
-  return new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-}
-const renderer = makeRenderer();
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-renderer.setSize(innerWidth, innerHeight);
-renderer.outputColorSpace = THREE.LinearSRGBColorSpace; // colors are already display-referred
-document.body.prepend(renderer.domElement);
-const SKY = new THREE.Color(0x9cbad6);
-const scene = new THREE.Scene();
-scene.background = SKY;
-const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 2, 80000);
-camera.up.set(0, 0, 1);
-
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 1 };
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 1, quality: '' }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
   return { ...SETTINGS_DEFAULT, ...v };
 })();
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(SET)); } catch {} }
+
+
+// ---------------------------------------------------------------- quality levels (화질 단계)
+// high on PCs, mid on phones and tablets. Only low visibly gives up looks. ratio: most device pixels per CSS pixel;
+// auto: automatic resolution; fade: scale on prop fade distances; fog: scale on fog distance; tex/extTex: texture caps;
+// dlights: per-pixel world lights on unbaked models. msaa and the texture caps apply when a map is opened.
+const TOUCH_DEVICE = !matchMedia('(pointer: fine)').matches || IN_ANDROID_APP;
+const QUALITY = {
+  high: { name: '높음', ratio: 2, msaa: true, auto: false, fade: 1, fog: 1, tex: 1024, extTex: 512, dlights: true },
+  mid: { name: '보통', ratio: 1.5, msaa: true, auto: true, fade: 1, fog: 1, tex: 1024, extTex: 512, dlights: true },
+  low: { name: '낮음', ratio: 1, msaa: false, auto: true, fade: 0.7, fog: 0.6, tex: 512, extTex: 256, dlights: false },
+};
+const qualityKey = () => (QUALITY[SET.quality] ? SET.quality : TOUCH_DEVICE ? 'mid' : 'high');
+const Q = () => QUALITY[qualityKey()];
+const texLimits = () => ({ maxTex: Math.min(IS_IOS ? 512 : 1024, Q().tex), maxExtTex: Math.min(IS_IOS ? 256 : 512, Q().extTex) });
+
+// ---------------------------------------------------------------- renderer
+// low-latency canvas where the browser offers it: frames go to the screen without waiting for the page compositor
+function makeRenderer(msaa) {
+  const canvas = document.createElement('canvas');
+  const attrs = { antialias: msaa, powerPreference: 'high-performance', desynchronized: true, alpha: false };
+  const gl = canvas.getContext('webgl2', attrs);
+  let r = null;
+  if (gl) { try { r = new THREE.WebGLRenderer({ canvas, context: gl, antialias: msaa }); } catch {} }
+  r = r || new THREE.WebGLRenderer({ antialias: msaa, powerPreference: 'high-performance' });
+  r.outputColorSpace = THREE.LinearSRGBColorSpace; // colors are already display-referred
+  r.userData = { msaa };
+  return r;
+}
+// automatic resolution: scale (0.6..1) on the level's pixel ratio, from the frame rate of the last second
+const RES = { scale: 1, good: 0, t: 0, n: 0 };
+const pixelRatio = () => Math.min(devicePixelRatio, Q().ratio) * (Q().auto ? RES.scale : 1);
+function applyResolution() { renderer.setPixelRatio(pixelRatio()); renderer.setSize(innerWidth, innerHeight); }
+let renderer = makeRenderer(Q().msaa);
+applyResolution();
+document.body.prepend(renderer.domElement);
+// MSAA is fixed when the WebGL context is made: a new renderer when a map opens after the level changed it
+function ensureRenderer() {
+  if (renderer.userData.msaa === Q().msaa) return;
+  const old = renderer;
+  renderer = makeRenderer(Q().msaa);
+  old.domElement.replaceWith(renderer.domElement);
+  old.dispose();
+  applyResolution();
+}
+function autoResolution(realDt) {
+  if (!Q().auto || realDt > 0.5) { RES.t = 0; RES.n = 0; return; }
+  RES.t += realDt; RES.n++;
+  if (RES.t < 1) return;
+  const f = RES.n / RES.t; RES.t = 0; RES.n = 0;
+  let s = RES.scale;
+  if (f < 50) { RES.good = 0; s = Math.max(0.6, s - 0.1); }
+  else if (f >= 58) { if (++RES.good >= 3) { RES.good = 0; s = Math.min(1, s + 0.1); } }
+  else RES.good = 0;
+  s = Math.round(s * 10) / 10;
+  if (s !== RES.scale) { RES.scale = s; applyResolution(); }
+}
+const SKY = new THREE.Color(0x9cbad6);
+const scene = new THREE.Scene();
+scene.background = SKY;
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 2, 80000);
+camera.up.set(0, 0, 1);
 
 function setFov() {
   // TF2 fov_desired: horizontal degrees on a 4:3 reference, kept on any aspect ratio (wider screens see more)
@@ -63,7 +105,7 @@ function setFov() {
   camera.updateProjectionMatrix();
 }
 setFov();
-addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); setFov(); });
+addEventListener('resize', () => { applyResolution(); setFov(); });
 
 const uniforms = {
   sunDir: { value: new THREE.Vector3(0.4, 0.3, -0.8).normalize() },
@@ -72,7 +114,22 @@ const uniforms = {
   fogColor: { value: new THREE.Vector3(SKY.r, SKY.g, SKY.b) },
   fogDist: { value: 14000 },
   alpha: { value: 1 },
+  fadeScale: { value: 1 }, // quality level scale on prop fade distances
+  useDl: { value: true },   // quality level: world lights on unbaked models
 };
+// a prop fading out near its fade distance drops pixels in a fixed noise pattern (no blending, no sorting)
+const FADE_DITHER = `
+  float fadeKeep(float fade) {
+    if (fade >= 1.0) return 1.0;
+    float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    return fade > n ? 1.0 : 0.0;
+  }`;
+function applyQuality() {
+  applyResolution();
+  uniforms.fadeScale.value = Q().fade;
+  uniforms.useDl.value = Q().dlights;
+  if (S.fogBase) uniforms.fogDist.value = S.fogBase * Q().fog;
+}
 const vertexShader = `
   attribute vec3 color;
   varying vec3 vN; varying vec3 vC; varying vec2 vUv; varying float vDepth;
@@ -126,9 +183,15 @@ function makeMesh(buf, translucent) {
 // BSP: real textures + baked lightmaps
 const bspVertex = `
   attribute vec2 uv2; attribute float blend;
+  #ifdef VCOLOR
+  attribute vec3 wcol; varying vec3 vCol;
+  #endif
   varying vec2 vUv; varying vec2 vUv2; varying float vDepth; varying float vBlend;
   void main() {
     vUv = uv; vUv2 = uv2; vBlend = blend;
+    #ifdef VCOLOR
+    vCol = wcol;
+    #endif
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     vDepth = -mv.z;
     gl_Position = projectionMatrix * mv;
@@ -139,6 +202,9 @@ const bspFragment = `
   uniform sampler2D map2; uniform bool hasMap2;  // WorldVertexTransition: second texture, mixed by vertex alpha
   uniform sampler2D detail; uniform int detailMode; uniform float detailScale; uniform float detailFactor;
   varying vec2 vUv; varying vec2 vUv2; varying float vDepth; varying float vBlend;
+  #ifdef VCOLOR
+  varying vec3 vCol;
+  #endif
   void main() {
     vec4 t = hasMap ? texture2D(map, vUv) : vec4(1.0);
     if (hasMap2) t.rgb = mix(t.rgb, texture2D(map2, vUv).rgb, clamp(vBlend, 0.0, 1.0));
@@ -151,7 +217,11 @@ const bspFragment = `
       else t.rgb = mix(t.rgb, d.rgb, d.a * detailFactor);
       t.rgb = min(t.rgb, vec3(1.0));
     }
+    #ifdef VCOLOR
+    vec3 albedo = vCol;                                             // merged untextured surfaces: colour per vertex
+    #else
     vec3 albedo = hasMap ? pow(t.rgb, vec3(2.2)) : color;          // texdata reflectivity is already linear
+    #endif
     vec3 light = pow(texture2D(lightmap, vUv2).rgb, vec3(2.2)) * 4.0;
     vec3 c = albedo * light * 1.6;
     c = c / (1.0 + c * 0.25);
@@ -174,10 +244,46 @@ function bspTextures(map) {
   });
   return { lm, texs };
 }
+// Untextured opaque surfaces (no texture found, as with official maps from Steam) differ only by their colour:
+// one mesh per area for all of them, the colour per vertex. Same picture, far fewer draw calls.
+const plainGroup = (g) => { const m = g.mat; return m.tex < 0 && !m.additive && !m.translucent && !m.alphatest && !g.blends && !g.decal && !(m.detail >= 0) && g.positions.length; };
+function mergePlain(list, T) {
+  let n = 0;
+  for (const g of list) n += g.positions.length / 3;
+  const pos = new Float32Array(n * 3), nrm = new Float32Array(n * 3), uv = new Float32Array(n * 2), uv2 = new Float32Array(n * 2), col = new Float32Array(n * 3);
+  let v = 0;
+  for (const g of list) {
+    const c = g.positions.length / 3;
+    pos.set(g.positions, v * 3); nrm.set(g.normals, v * 3); uv.set(g.uvs, v * 2); uv2.set(g.uv2s, v * 2);
+    for (let i = 0; i < c; i++) col.set(g.mat.color, (v + i) * 3);
+    v += c;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setAttribute('uv2', new THREE.BufferAttribute(uv2, 2));
+  geo.setAttribute('wcol', new THREE.BufferAttribute(col, 3));
+  geo.computeBoundingSphere();
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: bspVertex, fragmentShader: bspFragment, side: THREE.DoubleSide, defines: { VCOLOR: '' },
+    uniforms: {
+      map: { value: null }, hasMap: { value: false }, lightmap: { value: T.lm }, color: { value: new THREE.Vector3() }, alphaTest: { value: false },
+      alpha: { value: 1 }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist, map2: { value: null }, hasMap2: { value: false },
+      detail: { value: null }, detailMode: { value: -1 }, detailScale: { value: 4 }, detailFactor: { value: 1 },
+    },
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.userData.area = list[0].area || 0;
+  return mesh;
+}
 function makeBspMeshes(groups, T) {
-  const meshes = [];
+  const meshes = [], plain = new Map();
+  for (const g of groups) if (plainGroup(g)) { const a = g.area || 0; if (!plain.has(a)) plain.set(a, []); plain.get(a).push(g); }
+  for (const list of plain.values()) if (list.length > 1) meshes.push(mergePlain(list, T));
   for (const g of groups) {
     if (!g.positions.length) continue;
+    if (plainGroup(g) && plain.get(g.area || 0).length > 1) continue;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(g.positions, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(g.normals, 3));
@@ -334,9 +440,15 @@ function setCollisionView(on) {
 // props: studio models lit by the map's ambient cube at the prop
 const propVertex = `
   attribute vec3 vlight;
-  varying vec3 vN; varying vec2 vUv; varying float vDepth; varying vec3 vL;
+  uniform vec2 fadeR; uniform float fadeScale;  // fade start and end distance (end 0: never fades)
+  varying vec3 vN; varying vec2 vUv; varying float vDepth; varying vec3 vL; varying float vFade;
   void main() {
-    vN = normalize(mat3(modelMatrix) * normal); vUv = uv; vL = vlight;
+    vN = normalize(mat3(modelMatrix) * normal); vUv = uv; vL = vlight; vFade = 1.0;
+    if (fadeR.y > 0.0) {
+      float d = distance(cameraPosition, modelMatrix[3].xyz), e = fadeR.y * fadeScale, b = fadeR.x * fadeScale;
+      if (d > e) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } // past the fade end: not drawn
+      vFade = clamp((e - d) / max(e - b, 1.0), 0.0, 1.0);
+    }
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     vDepth = -mv.z;
     gl_Position = projectionMatrix * mv;
@@ -345,14 +457,17 @@ const propFragment = `
   uniform sampler2D map; uniform bool hasMap; uniform vec3 color; uniform vec3 tint; uniform bool alphaTest;
   uniform vec3 cube[6]; uniform vec3 fogColor; uniform float fogDist; uniform bool translucent; uniform bool baked;
   uniform vec3 dlDir[4]; uniform vec3 dlCol[4];  // world lights the model sees (direction toward the light, colour)
-  varying vec3 vN; varying vec2 vUv; varying float vDepth; varying vec3 vL;
+  uniform bool useDl;
+  varying vec3 vN; varying vec2 vUv; varying float vDepth; varying vec3 vL; varying float vFade;
+  ${FADE_DITHER}
   void main() {
+    if (fadeKeep(vFade) < 0.5) discard;
     vec4 t = hasMap ? texture2D(map, vUv) : vec4(1.0);
     if (alphaTest && t.a < 0.5) discard;
     vec3 albedo = (hasMap ? pow(t.rgb, vec3(2.2)) : color) * tint;
     vec3 n = normalize(vN), n2 = n * n;
     vec3 light = n2.x * (n.x > 0.0 ? cube[0] : cube[1]) + n2.y * (n.y > 0.0 ? cube[2] : cube[3]) + n2.z * (n.z > 0.0 ? cube[4] : cube[5]);
-    for (int i = 0; i < 4; i++) light += dlCol[i] * max(dot(n, dlDir[i]), 0.0);
+    if (useDl) for (int i = 0; i < 4; i++) light += dlCol[i] * max(dot(n, dlDir[i]), 0.0);
     // baked vertex light (static props): gamma-space bytes at half scale (overbright 2), like the game's shader
     if (baked) light = pow(vL * 2.0, vec3(2.2));
     vec3 c = albedo * light * 1.6;
@@ -386,6 +501,7 @@ function moverMatrix({ rot: r, pivot: pv, offset: off }) {
   const t0 = new THREE.Matrix4().makeTranslation(-pv[0], -pv[1], -pv[2]);
   return t1.multiply(m).multiply(t0);
 }
+const meshMaterial = (model, skinRow, me) => model.materials[skinRow[me.texture] ?? me.texture] || model.materials[me.texture] || { color: [0.35, 0.35, 0.35], tex: -1 };
 function makeProp(map, p, T, geoCache) {
   const obj = new THREE.Group();
   const m4 = angleMatrix4(p.angles);
@@ -434,7 +550,7 @@ function makeProp(map, p, T, geoCache) {
       geo.setAttribute('vlight', new THREE.BufferAttribute(vl, 3, true));
       geo.boundingSphere = shared.boundingSphere;
     }
-    const mat = model.materials[skinRow[me.texture] ?? me.texture] || model.materials[me.texture] || { color: [0.35, 0.35, 0.35], tex: -1 };
+    const mat = meshMaterial(model, skinRow, me);
     const tex = mat.tex >= 0 && T ? T.texs[mat.tex] : null;
     if (mat.additive) {
       // light shafts and glows add light; without their texture they would only be a dark blob
@@ -445,12 +561,145 @@ function makeProp(map, p, T, geoCache) {
       vertexShader: propVertex, fragmentShader: propFragment, side: THREE.DoubleSide,
       uniforms: { map: { value: tex }, hasMap: { value: !!tex }, color: { value: new THREE.Vector3(...(mat.color || [0.4, 0.4, 0.4])) },
         tint: { value: new THREE.Vector3(...(p.color || [255, 255, 255]).map((c) => c / 255)) }, alphaTest: { value: !!mat.alphatest },
-        cube: { value: cube }, baked: { value: !!vl }, dlDir: { value: dlDir }, dlCol: { value: dlCol }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist, translucent: { value: !!(mat.translucent && tex) } },
+        cube: { value: cube }, baked: { value: !!vl }, dlDir: { value: dlDir }, dlCol: { value: dlCol }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist, translucent: { value: !!(mat.translucent && tex) },
+        fadeR: { value: new THREE.Vector2(...(p.fade || [0, 0])) }, fadeScale: uniforms.fadeScale, useDl: uniforms.useDl },
       transparent: !!(mat.translucent && tex), depthWrite: !(mat.translucent && tex),
     });
     obj.add(new THREE.Mesh(geo, sm));
   });
   return obj;
+}
+
+
+// ---------------------------------------------------------------- static prop batches
+// Static props never move or change, so their triangles go into a few large meshes: one per texture, area and map
+// cell, with each vertex's light worked out here (the same ambient cube + world lights, or the baked light the prop
+// shader would use). A map's ~1000 props then cost a few hundred draw calls instead of thousands; the picture is
+// the same. Props that fade get their centre and fade distances on every vertex, for the same dithered fade.
+const BATCH_CELL = 4096;
+const batchVertex = `
+  attribute vec3 vlight;
+  #ifdef FADE
+  attribute vec4 fadeC; attribute float fadeB; // centre + fade end, fade start
+  uniform float fadeScale;
+  #endif
+  varying vec2 vUv; varying float vDepth; varying vec3 vL; varying float vFade;
+  void main() {
+    vUv = uv; vL = vlight; vFade = 1.0;
+    #ifdef FADE
+    float d = distance(cameraPosition, fadeC.xyz), e = fadeC.w * fadeScale, b = fadeB * fadeScale;
+    if (d > e) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+    vFade = clamp((e - d) / max(e - b, 1.0), 0.0, 1.0);
+    #endif
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vDepth = -mv.z;
+    gl_Position = projectionMatrix * mv;
+  }`;
+const batchFragment = `
+  uniform sampler2D map; uniform bool hasMap; uniform bool alphaTest; uniform vec3 fogColor; uniform float fogDist;
+  varying vec2 vUv; varying float vDepth; varying vec3 vL; varying float vFade;
+  ${FADE_DITHER}
+  void main() {
+    if (fadeKeep(vFade) < 0.5) discard;
+    vec4 t = hasMap ? texture2D(map, vUv) : vec4(1.0);
+    if (alphaTest && t.a < 0.5) discard;
+    vec3 albedo = hasMap ? pow(t.rgb, vec3(2.2)) : vec3(1.0);
+    vec3 c = albedo * pow(vL * 2.0, vec3(2.2)) * 1.6; // light (tint and untextured colour included), as the prop shader
+    c = c / (1.0 + c * 0.25);
+    c = pow(c, vec3(1.0 / 2.2));
+    float f = 1.0 - exp(-vDepth / fogDist);
+    gl_FragColor = vec4(mix(c, fogColor, clamp(f * f, 0.0, 0.85)), 1.0);
+  }`;
+const NO_BATCH = /[?&]nobatch\b/.test(location.search); // for comparing pictures in tests
+function canBatch(map, p) {
+  if (NO_BATCH) return false;
+  if (!p.isStatic || p.hidden || p.modelIndex < 0) return false;
+  const model = map.models[p.modelIndex];
+  if (!model || model.anim) return false;
+  const skinRow = model.skins[Math.min(p.skin || 0, model.skins.length - 1)] || [];
+  return model.meshes.every((me) => { const m = meshMaterial(model, skinRow, me); return !m.additive && !m.translucent; });
+}
+function buildStaticBatches(map, T, list) {
+  const batches = new Map(), mats = new Map();
+  const enc = (x) => Math.min(255, Math.round(Math.pow(Math.max(x, 0), 1 / 2.2) * 127.5)); // linear light -> vlight byte
+  for (const i of list) {
+    const p = map.props[i], model = map.models[p.modelIndex];
+    const skinRow = model.skins[Math.min(p.skin || 0, model.skins.length - 1)] || [];
+    const fade = p.fade ? 1 : 0;
+    const cell = `${Math.floor(p.origin[0] / BATCH_CELL)},${Math.floor(p.origin[1] / BATCH_CELL)}`;
+    model.meshes.forEach((me, k) => {
+      const mat = meshMaterial(model, skinRow, me), tex = mat.tex >= 0 && T ? T.texs[mat.tex] : null;
+      const mkey = `${tex ? tex.id : '-'}|${mat.alphatest ? 1 : 0}|${fade}`;
+      const key = `${mkey}|${p.area || 0}|${cell}`;
+      let b = batches.get(key);
+      if (!b) batches.set(key, b = { mkey, tex, alphaTest: !!mat.alphatest, fade, area: p.area || 0, parts: [], nv: 0, ni: 0 });
+      b.parts.push({ p, me, k, mat, tex });
+      b.nv += me.positions.length / 3; b.ni += me.index.length;
+    });
+  }
+  const out = [], n = new THREE.Vector3();
+  for (const b of batches.values()) {
+    const pos = new Float32Array(b.nv * 3), uv = new Float32Array(b.nv * 2), lit = new Uint8Array(b.nv * 3);
+    const idx = b.nv > 65535 ? new Uint32Array(b.ni) : new Uint16Array(b.ni);
+    const fc = b.fade ? new Float32Array(b.nv * 4) : null, fb = b.fade ? new Float32Array(b.nv) : null;
+    let v0 = 0, i0 = 0;
+    for (const { p, me, k, mat, tex } of b.parts) {
+      const m4 = angleMatrix4(p.angles), e = m4.elements, o = p.origin;
+      const P = me.positions, N = me.normals, nv = P.length / 3;
+      const tint = (p.color || [255, 255, 255]).map((c) => c / 255);
+      const col = tex ? [1, 1, 1] : mat.color || [0.4, 0.4, 0.4];
+      const g = [0, 1, 2].map((c) => tint[c] * col[c]); // folded into the light: albedo is the texture alone
+      const vl = p.vlight && p.vlight[k];
+      const cube = p.light ? [0, 1, 2, 3, 4, 5].map((f) => [p.light[f * 3], p.light[f * 3 + 1], p.light[f * 3 + 2]]) : DEFAULT_CUBE;
+      const dls = [];
+      if (p.dlights) for (let d = 0; d * 6 < p.dlights.length && d < 4; d++) dls.push(p.dlights.slice(d * 6, d * 6 + 6));
+      for (let v = 0; v < nv; v++) {
+        const x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2], w = v0 + v;
+        pos[w * 3] = e[0] * x + e[4] * y + e[8] * z + o[0];
+        pos[w * 3 + 1] = e[1] * x + e[5] * y + e[9] * z + o[1];
+        pos[w * 3 + 2] = e[2] * x + e[6] * y + e[10] * z + o[2];
+        uv[w * 2] = me.uvs[v * 2]; uv[w * 2 + 1] = me.uvs[v * 2 + 1];
+        for (let c = 0; c < 3; c++) {
+          let L;
+          if (vl) L = Math.pow(vl[v * 3 + c] / 127.5, 2.2);
+          else {
+            if (c === 0) {
+              const a = N[v * 3], bb = N[v * 3 + 1], cc = N[v * 3 + 2];
+              n.set(e[0] * a + e[4] * bb + e[8] * cc, e[1] * a + e[5] * bb + e[9] * cc, e[2] * a + e[6] * bb + e[10] * cc).normalize();
+            }
+            const x2 = n.x * n.x, y2 = n.y * n.y, z2 = n.z * n.z;
+            L = x2 * cube[n.x > 0 ? 0 : 1][c] + y2 * cube[n.y > 0 ? 2 : 3][c] + z2 * cube[n.z > 0 ? 4 : 5][c];
+            for (const d of dls) L += d[3 + c] * Math.max(n.x * d[0] + n.y * d[1] + n.z * d[2], 0);
+          }
+          lit[w * 3 + c] = enc(L * g[c]);
+        }
+        if (fc) { fc[w * 4] = o[0]; fc[w * 4 + 1] = o[1]; fc[w * 4 + 2] = o[2]; fc[w * 4 + 3] = p.fade[1]; fb[w] = p.fade[0]; }
+      }
+      const I = me.index;
+      for (let t = 0; t < I.length; t++) idx[i0 + t] = I[t] + v0;
+      v0 += nv; i0 += I.length;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setAttribute('vlight', new THREE.BufferAttribute(lit, 3, true));
+    if (fc) { geo.setAttribute('fadeC', new THREE.BufferAttribute(fc, 4)); geo.setAttribute('fadeB', new THREE.BufferAttribute(fb, 1)); }
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.computeBoundingSphere();
+    let sm = mats.get(b.mkey);
+    if (!sm) {
+      sm = new THREE.ShaderMaterial({
+        vertexShader: batchVertex, fragmentShader: batchFragment, side: THREE.DoubleSide, defines: b.fade ? { FADE: '' } : {},
+        uniforms: { map: { value: b.tex }, hasMap: { value: !!b.tex }, alphaTest: { value: b.alphaTest },
+          fogColor: uniforms.fogColor, fogDist: uniforms.fogDist, fadeScale: uniforms.fadeScale },
+      });
+      mats.set(b.mkey, sm);
+    }
+    const mesh = new THREE.Mesh(geo, sm);
+    mesh.userData.area = b.area;
+    out.push(mesh);
+  }
+  return out;
 }
 
 // spawn markers
@@ -520,7 +769,7 @@ function loadText(text, name) {
 async function loadBuffer(buf, name) {
   const u8 = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
   if (u8[0] === 0x56 && u8[1] === 0x42 && u8[2] === 0x53 && u8[3] === 0x50) { // VBSP
-    runWorker({ buffer: buf, maxTex: IS_IOS ? 512 : 1024, maxExtTex: IS_IOS ? 256 : 512, vpks: gameList() }, [buf], name);
+    runWorker({ buffer: buf, ...texLimits(), vpks: gameList() }, [buf], name);
     return;
   }
   loadText(await bytesToText(buf, name), name);
@@ -796,6 +1045,7 @@ function enterMap(map, name) {
     });
     scene.remove(S.group);
   }
+  ensureRenderer();
   S.map = map;
   S.mapName = name;
   S.world = new CollisionWorld(map.brushes);
@@ -827,8 +1077,16 @@ function enterMap(map, name) {
   }
   S.collObjs = null; S.collView = false; $('collBtn').classList.remove('on');
   // props
-  const geoCache = new Map();
-  S.propObjs = map.props.map((p) => { const o = makeProp(map, p, T, geoCache); o.visible = !p.hidden; o.userData.area = p.area || 0; S.group.add(o); return o; });
+  const geoCache = new Map(), batched = new Set();
+  map.props.forEach((p, i) => { if (canBatch(map, p)) batched.add(i); });
+  const batchMeshes = buildStaticBatches(map, T, batched);
+  for (const m of batchMeshes) S.group.add(m);
+  S.batchCount = batchMeshes.length;
+  // batched props keep a stand-in so prop indices still line up with the entity system's list
+  S.propObjs = map.props.map((p, i) => {
+    if (batched.has(i)) return new THREE.Object3D();
+    const o = makeProp(map, p, T, geoCache); o.visible = !p.hidden; o.userData.area = p.area || 0; S.group.add(o); return o;
+  });
   S.camArea = -1; S.areaObjs = null;
   S.P = { ...newPlayer(), cls: S.P.cls }; S.acc = 0; S.baseVel = [0, 0, 0];
   S.ents = new EntitySystem(map, {
@@ -874,7 +1132,9 @@ function enterMap(map, name) {
   }
   const b = map.bounds;
   const size = Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1], 2000);
-  uniforms.fogDist.value = Math.max(6000, size * 0.6);
+  S.fogBase = Math.max(6000, size * 0.6);
+  S.texCap = Q().tex; // texture cap this map was loaded with
+  applyQuality();
   S.spawnIdx = 0;
   if (map.spawns.length) goSpawn(0);
   else {
@@ -1484,7 +1744,7 @@ async function openOfficial(name) {
     const desc = await sc.vpkSource(null, touched);
     if (ac.signal.aborted) throw new DOMException('취소했습니다', 'AbortError');
     const buf = bytes.buffer;
-    worker = runWorker({ buffer: buf, steam: desc, maxTex: 1024, maxExtTex: 512, vpks: [] }, [buf], name + '.bsp', {
+    worker = runWorker({ buffer: buf, steam: desc, ...texLimits(), vpks: [] }, [buf], name + '.bsp', {
       onNet: (d) => status(`${name}: 모델·재질 받는 중… ${d.n}개 · ${mbStr(d.bytes)}`),
       onDone: async (d) => {
         try { await sc.noteMap(name, [...touched, ...(d.steamChunks || [])]); } catch (err) { console.warn('steam note', err); }
@@ -1577,7 +1837,20 @@ function updateSpeedo() {
 setSpeedo(SET.speedo);
 // Changes preview at once; 적용 saves, 확인 saves and closes, 취소 / X / Esc put back what was saved.
 let setSaved = { ...SET };
-function applySettingEffects() { setFov(); setSpeedo(SET.speedo, false); for (const f of settingShows) f(); }
+function applySettingEffects() { setFov(); setSpeedo(SET.speedo, false); applyQuality(); showQuality(); for (const f of settingShows) f(); }
+// quality buttons; MSAA and texture size wait for the next map, the rest changes now
+function showQuality() {
+  const k = qualityKey();
+  for (const b of document.querySelectorAll('#setQuality [data-q]')) b.classList.toggle('on', b.dataset.q === k);
+  const q = Q(), r = renderer.userData;
+  const later = S.map && (r.msaa !== q.msaa || (S.texCap && S.texCap !== q.tex));
+  $('qualityLater').style.display = later ? '' : 'none';
+}
+$('setQuality').onclick = (e) => {
+  const b = e.target.closest('[data-q]'); if (!b) return;
+  SET.quality = b.dataset.q; RES.scale = 1; RES.good = 0;
+  applyQuality(); showQuality();
+};
 function settingRow(key, min, max, step, onChange) {
   const range = $('set_' + key + 'R'), numIn = $('set_' + key + 'N');
   const show = () => { range.value = SET[key]; numIn.value = SET[key]; };
@@ -1656,7 +1929,8 @@ function showPos() {
   const yaw = Math.hypot(f.x, f.y) > 1e-4 ? Math.atan2(f.y, f.x) / DEG : ((S.yaw + 180) % 360 + 360) % 360 - 180;
   const pitch = -Math.asin(Math.max(-1, Math.min(1, f.z))) / DEG;
   const n = (x) => (Math.abs(x) < 0.005 ? 0 : x).toFixed(2);
-  $('info').textContent = `${fps} fps\npos:  ${n(c.x)} ${n(c.y)} ${n(c.z)}\nang:  ${n(pitch)} ${n(yaw)} 0.00\nvel:  ${n(S.mode === 'walk' ? S.vel.length() : 0)}`;
+  const res = Q().auto ? ` ×${renderer.getPixelRatio().toFixed(1)}` : '';
+  $('info').textContent = `${fps} fps${res}\npos:  ${n(c.x)} ${n(c.y)} ${n(c.z)}\nang:  ${n(pitch)} ${n(yaw)} 0.00\nvel:  ${n(S.mode === 'walk' ? S.vel.length() : 0)}`;
 }
 
 // ---------------------------------------------------------------- model animation
@@ -1688,8 +1962,9 @@ function updateAnims() {
 let last = performance.now(), fpsT = 0, frames = 0, fps = 0;
 function frame(now) {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const realDt = (now - last) / 1000, dt = Math.min(0.05, realDt); last = now;
   if (!S.map || $('hud').style.display === 'none') return;
+  autoResolution(realDt);
   if (!S.picking) step(dt);
   if (SET.speedo) updateSpeedo();
   for (const o of S.group.children) if (o.userData.spawn) o.visible = o.position.distanceToSquared(S.pos) > 140 * 140;
@@ -1697,11 +1972,11 @@ function frame(now) {
   updateAreas();
   updateAnims();
   renderer.render(scene, camera);
-  frames++; fpsT += dt;
+  frames++; fpsT += realDt; // real time: dt is capped, which would hide frame rates under 20
   if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; }
   showPos();
 }
 requestAnimationFrame(frame);
 
 // for automated checks
-window.__viewer = { S, loadText, loadBuffer, goSpawn, camera, renderer, scene, useAction, step, moveEnv };
+window.__viewer = { S, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, RES };
