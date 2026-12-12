@@ -3,7 +3,7 @@ import { CollisionWorld } from './vmf.js';
 import { EntitySystem } from './entities.js';
 import { loosePath, openVpks } from './vpk.js';
 import { poseAt, skinMesh, seqDuration } from './anim.js';
-import { pointArea } from './bsp.js';
+import { pointArea, pointLeaf, pvsRow } from './bsp.js';
 import { TICK, CLASSES, newPlayer, playerTick, clipBoxToBrush } from './movement.js';
 
 const $ = (id) => document.getElementById(id);
@@ -251,9 +251,11 @@ function mergePlain(list, T) {
   let n = 0;
   for (const g of list) n += g.positions.length / 3;
   const pos = new Float32Array(n * 3), nrm = new Float32Array(n * 3), uv = new Float32Array(n * 2), uv2 = new Float32Array(n * 2), col = new Float32Array(n * 3);
+  const sigs = list.some((g) => g.sigs) ? new Int32Array(n / 3).fill(-1) : null;
   let v = 0;
   for (const g of list) {
     const c = g.positions.length / 3;
+    if (sigs && g.sigs) sigs.set(g.sigs, v / 3);
     pos.set(g.positions, v * 3); nrm.set(g.normals, v * 3); uv.set(g.uvs, v * 2); uv2.set(g.uv2s, v * 2);
     for (let i = 0; i < c; i++) col.set(g.mat.color, (v + i) * 3);
     v += c;
@@ -275,6 +277,7 @@ function mergePlain(list, T) {
   });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.userData.area = list[0].area || 0;
+  if (sigs) mesh.userData.pvs = pvsIndex(geo, sigs);
   return mesh;
 }
 function makeBspMeshes(groups, T) {
@@ -311,6 +314,7 @@ function makeBspMeshes(groups, T) {
     });
     if (g.decal) { mat.polygonOffset = true; mat.polygonOffsetFactor = -1; mat.polygonOffsetUnits = -4; }
     const mesh = new THREE.Mesh(geo, mat);
+    if (g.sigs) mesh.userData.pvs = pvsIndex(geo, g.sigs);
     if (translucent) mesh.renderOrder = g.decal ? 2 : 1;
     mesh.userData.area = g.area || 0;
     meshes.push(mesh);
@@ -571,6 +575,62 @@ function makeProp(map, p, T, geoCache) {
 }
 
 
+
+// ---------------------------------------------------------------- PVS (what may be seen from where)
+// Each world triangle carries a signature: the list of BSP clusters it lies in (bsp.js). A mesh's triangles are
+// sorted by signature once; when the camera moves into another cluster, the ranges whose clusters its PVS row
+// includes are copied into the drawn index buffer. Draw calls stay as they are; walls hide the rest anyway, so the
+// picture does not change, but enclosed places send far fewer triangles.
+function pvsIndex(geo, triSigs, idx) {
+  const nt = triSigs.length, order = new Uint32Array(nt);
+  for (let i = 0; i < nt; i++) order[i] = i;
+  order.sort((a, b) => triSigs[a] - triSigs[b]);
+  const IA = geo.attributes.position.count > 65535 ? Uint32Array : Uint16Array;
+  const all = new IA(nt * 3), sig = [], start = [], count = [];
+  for (let k = 0; k < nt; k++) {
+    const t = order[k], sg = triSigs[t];
+    if (!sig.length || sig[sig.length - 1] !== sg) { sig.push(sg); start.push(k * 3); count.push(0); }
+    count[count.length - 1] += 3;
+    if (idx) { all[k * 3] = idx[t * 3]; all[k * 3 + 1] = idx[t * 3 + 1]; all[k * 3 + 2] = idx[t * 3 + 2]; }
+    else { all[k * 3] = t * 3; all[k * 3 + 1] = t * 3 + 1; all[k * 3 + 2] = t * 3 + 2; }
+  }
+  const attr = new THREE.BufferAttribute(all.slice(), 1);
+  attr.setUsage(THREE.DynamicDrawUsage);
+  geo.setIndex(attr);
+  return { all, attr, sig: Int32Array.from(sig), start: Uint32Array.from(start), count: Uint32Array.from(count) };
+}
+const NO_PVS = /[?&]nopvs\b/.test(location.search); // for comparing pictures in tests
+function updatePvs() {
+  const V = !NO_PVS && S.map && S.map.vis;
+  if (!V || !S.pvsMeshes || !S.pvsMeshes.length) return;
+  const p = camera.position, leaf = pointLeaf(V.tree, [p.x, p.y, p.z]);
+  const c = leaf >= 0 ? V.leafCluster[leaf] : -1; // -1: in solid or outside the map, draw everything
+  if (c === S.pvsCluster) return;
+  S.pvsCluster = c;
+  let seen = null;
+  if (c >= 0) {
+    const row = pvsRow(V, c);
+    seen = new Uint8Array(V.sigs.length);
+    V.sigs.forEach((cl, s) => { for (const x of cl) if (row[x >> 3] & (1 << (x & 7))) { seen[s] = 1; break; } });
+  }
+  let tris = 0;
+  for (const m of S.pvsMeshes) {
+    const P = m.userData.pvs, dst = P.attr.array;
+    let n = 0;
+    for (let r = 0; r < P.sig.length; r++) {
+      const sg = P.sig[r];
+      if (sg >= 0 && seen && !seen[sg]) continue;
+      dst.set(P.all.subarray(P.start[r], P.start[r] + P.count[r]), n);
+      n += P.count[r];
+    }
+    m.geometry.setDrawRange(0, n);
+    P.attr.clearUpdateRanges(); P.attr.addUpdateRange(0, n); P.attr.needsUpdate = true;
+    m.visible = n > 0;
+    tris += n / 3;
+  }
+  S.pvsTris = tris;
+}
+
 // ---------------------------------------------------------------- static prop batches
 // Static props never move or change, so their triangles go into a few large meshes: one per texture, area and map
 // cell, with each vertex's light worked out here (the same ambient cube + world lights, or the baked light the prop
@@ -640,7 +700,7 @@ function buildStaticBatches(map, T, list) {
   const out = [], n = new THREE.Vector3();
   for (const b of batches.values()) {
     const pos = new Float32Array(b.nv * 3), uv = new Float32Array(b.nv * 2), lit = new Uint8Array(b.nv * 3);
-    const idx = b.nv > 65535 ? new Uint32Array(b.ni) : new Uint16Array(b.ni);
+    const idx = b.nv > 65535 ? new Uint32Array(b.ni) : new Uint16Array(b.ni), tsig = new Int32Array(b.ni / 3);
     const fc = b.fade ? new Float32Array(b.nv * 4) : null, fb = b.fade ? new Float32Array(b.nv) : null;
     let v0 = 0, i0 = 0;
     for (const { p, me, k, mat, tex } of b.parts) {
@@ -677,6 +737,7 @@ function buildStaticBatches(map, T, list) {
       }
       const I = me.index;
       for (let t = 0; t < I.length; t++) idx[i0 + t] = I[t] + v0;
+      tsig.fill(p.sig ?? -1, i0 / 3, (i0 + I.length) / 3);
       v0 += nv; i0 += I.length;
     }
     const geo = new THREE.BufferGeometry();
@@ -697,6 +758,7 @@ function buildStaticBatches(map, T, list) {
     }
     const mesh = new THREE.Mesh(geo, sm);
     mesh.userData.area = b.area;
+    if (map.vis && tsig.some((x) => x >= 0)) mesh.userData.pvs = pvsIndex(geo, tsig, idx);
     out.push(mesh);
   }
   return out;
@@ -1088,6 +1150,8 @@ function enterMap(map, name) {
     const o = makeProp(map, p, T, geoCache); o.visible = !p.hidden; o.userData.area = p.area || 0; S.group.add(o); return o;
   });
   S.camArea = -1; S.areaObjs = null;
+  S.pvsMeshes = []; S.pvsCluster = -2;
+  S.group.traverse((o) => { if (o.userData.pvs) S.pvsMeshes.push(o); });
   S.P = { ...newPlayer(), cls: S.P.cls }; S.acc = 0; S.baseVel = [0, 0, 0];
   S.ents = new EntitySystem(map, {
     teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.prevPos.copy(S.pos); S.vel.set(0, 0, 0); S.viewOff = 0; S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
@@ -1970,6 +2034,7 @@ function frame(now) {
   for (const o of S.group.children) if (o.userData.spawn) o.visible = o.position.distanceToSquared(S.pos) > 140 * 140;
   if (S.sky) S.sky.position.copy(camera.position);
   updateAreas();
+  updatePvs();
   updateAnims();
   renderer.render(scene, camera);
   frames++; fpsT += realDt; // real time: dt is capped, which would hide frame rates under 20
@@ -1979,4 +2044,4 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // for automated checks
-window.__viewer = { S, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, RES };
+window.__viewer = { S, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, RES, updatePvs };
