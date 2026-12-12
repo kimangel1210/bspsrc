@@ -10,6 +10,8 @@ const $ = (id) => document.getElementById(id);
 // iOS: web pages get a tighter memory budget, and unknown extensions in accept= grey files out in the picker
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IN_ANDROID_APP = location.host === 'appassets.androidplatform.net';
+// Android browser (not the app): official maps need the app (Steam's servers refuse web pages), so point to it
+if (!IN_ANDROID_APP && /Android/i.test(navigator.userAgent)) document.getElementById('appPromo').style.display = '';
 if (IS_IOS) document.getElementById('file').removeAttribute('accept');
 document.addEventListener('gesturestart', (e) => e.preventDefault()); // no pinch zoom on iOS Safari
 // right-drag looks around on PC: keep the browser's context menu out of the way (except in text fields)

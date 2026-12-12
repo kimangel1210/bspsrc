@@ -351,7 +351,8 @@
   - `/relay?u=https://...`: CDN·웹 API를 대신 받아 준다(CORS 없음). Steam 호스트만 허용.
   - `/relay-ws`: `ws://127.0.0.1:포트/토큰/`을 준다. 그 주소로 온 연결을 Origin을 빼고 `wss://<cm>/cmsocket/`로 그대로 잇는다. *.steamserver.net만.
   - https 페이지에서 `ws://127.0.0.1`은 혼합 콘텐츠로 막히지 않는다(Chromium에서 확인, isSecureContext true). 매니페스트에 `usesCleartextTraffic`을 켰다.
-- 웹사이트에서는 쓸 수 없다(CORS, Origin). 웹에서는 `IN_ANDROID_APP`이 아니면 이 코드가 돌지 않는다.
+- 웹사이트에서는 쓸 수 없다(CORS, Origin). 웹에서는 `IN_ANDROID_APP`이 아니면 이 코드가 돌지 않는다. 사용자 결정(v1.7.0): 중계 서버는 두지 않고, Android 브라우저에서는 `#appPromo`로 앱 안내와 APK 링크를 보여 준다.
+- APK는 `claude/pages` 루트의 `VmfViewer.apk`로 함께 배포한다(맵·게임 데이터 없음). APK를 새로 빌드하면 웹 배포 때 이 파일도 바꿀 것.
 - 테스트: scratchpad의 `app/server.mjs`가 앱 흉내(정적 파일 + /relay + /relay-ws, 허용된 CM·CDN 호스트로 고정)를 내고, Playwright가 `--host-resolver-rules`로 appassets.androidplatform.net을 이 서버로 돌린다. Playwright `proxy` 옵션은 루프백도 프록시로 보내므로 relay-ws 주소를 appassets 호스트로 주거나 `--proxy-server`/`--proxy-bypass-list`를 직접 넘긴다. 저장소에는 아직 없다.
 - 아직 폰에서 확인 안 함: WebView가 워커의 `/relay` fetch를 shouldInterceptRequest로 넘기는지, 실제 속도.
 
