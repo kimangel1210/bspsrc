@@ -884,15 +884,18 @@ function setGame(entries, label, extra) {
   CONTENT.fs = null; CONTENT.gen++;
   if (!all.length) {
     el.className = '';
-    el.textContent = `${label ? label + ': ' : ''}TF2 VPK 파일을 찾지 못했습니다. "Team Fortress 2" 폴더나 그 안의 tf 폴더를 골라 주세요.`;
+    el.textContent = `${label ? label + ': ' : ''}TF2 VPK 파일을 찾지 못했습니다. "Team Fortress 2" 폴더를 골라 주세요.`;
     return;
   }
   const missing = [];
   if (vpks.length && !has(/^tf2_textures_dir/i)) missing.push('tf2_textures');
   if (vpks.length && !has(/^hl2_textures_dir/i)) missing.push('hl2 텍스처');
-  el.className = 'ok';
+  // tf picked instead of its parent: hl2 is next to it, not inside
+  const noHl2 = vpks.length && !has(/^hl2_/i) && !GAME.stored;
+  el.className = noHl2 ? 'warn' : 'ok';
   el.textContent = `${label ? label + ' · ' : ''}VPK ${vpks.length}개` + (loose ? ` · 낱개 파일 ${loose}개` : '') + ' 연결됨' +
-    (missing.length ? ` (없음: ${missing.join(', ')})` : '');
+    (missing.length ? ` (없음: ${missing.join(', ')})` : '') +
+    (noHl2 ? ' — hl2 폴더가 빠졌습니다. tf 폴더 말고 그 위의 "Team Fortress 2" 폴더를 다시 연결해 주세요.' : '');
   $('gameBtn').textContent = '다른 폴더 연결';
 }
 const gameList = () => GAME.files.concat(GAME.extra);
