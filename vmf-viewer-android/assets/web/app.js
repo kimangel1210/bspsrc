@@ -2335,6 +2335,7 @@ const TITLE_BGS = [
   { src: 'title/bg_jump_destination_v2.webp', map: 'jump_destination_v2', by: 'TF2RJweekly', focus: '68% 38%' },
   { src: 'title/bg_sp_a1_intro1.webp', map: 'sp_a1_intro1', by: 'SploxLabs', focus: '52% 45%' },
   { src: 'title/bg_c1a0.webp', map: 'c1a0', by: 'heyimgoingtoplaygames', focus: '45% 50%' },
+  { src: 'title/bg_jump_inimica.webp', map: 'jump_inimica', by: 'mmarc', focus: '55% 45%' },
 ];
 // slideshow: push in for 12 s, hold 8 s, then fade to another map (with one picture it just stays).
 // Coming back from a map starts afresh with a new pick.
