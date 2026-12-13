@@ -1,6 +1,9 @@
 // Patch notes shown from the title screen (패치 내역). Newest first; add an entry with every release.
 // Write what a user notices, not internal changes.
 export const CHANGELOG = [
+  { v: '1.11.1', date: '2026-12-13', items: [
+    '타이틀 오른쪽 위 버전 아래에 패치 내역',
+  ] },
   { v: '1.11.0', date: '2026-12-13', items: [
     '이름이 Spawnpoint로 바뀌고 타이틀 화면이 새로워졌습니다: 소스 맵 배경 그림, 마지막으로 본 장면이 담긴 최근 맵 카드, 타이틀 음악',
     '위쪽 버튼 줄 대신 일시정지 메뉴(Esc 또는 ☰)',
