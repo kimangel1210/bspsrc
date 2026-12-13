@@ -884,15 +884,18 @@ function setGame(entries, label, extra) {
   CONTENT.fs = null; CONTENT.gen++;
   if (!all.length) {
     el.className = '';
-    el.textContent = `${label ? label + ': ' : ''}TF2 VPK 파일을 찾지 못했습니다. "Team Fortress 2" 폴더나 그 안의 tf 폴더를 골라 주세요.`;
+    el.textContent = `${label ? label + ': ' : ''}TF2 VPK 파일을 찾지 못했습니다. "Team Fortress 2" 폴더를 골라 주세요.`;
     return;
   }
   const missing = [];
   if (vpks.length && !has(/^tf2_textures_dir/i)) missing.push('tf2_textures');
   if (vpks.length && !has(/^hl2_textures_dir/i)) missing.push('hl2 텍스처');
-  el.className = 'ok';
+  // tf picked instead of its parent: hl2 is next to it, not inside
+  const noHl2 = vpks.length && !has(/^hl2_/i) && !GAME.stored;
+  el.className = noHl2 ? 'warn' : 'ok';
   el.textContent = `${label ? label + ' · ' : ''}VPK ${vpks.length}개` + (loose ? ` · 낱개 파일 ${loose}개` : '') + ' 연결됨' +
-    (missing.length ? ` (없음: ${missing.join(', ')})` : '');
+    (missing.length ? ` (없음: ${missing.join(', ')})` : '') +
+    (noHl2 ? ' — hl2 폴더가 빠졌습니다. tf 폴더 말고 그 위의 "Team Fortress 2" 폴더를 다시 연결해 주세요.' : '');
   $('gameBtn').textContent = '다른 폴더 연결';
 }
 const gameList = () => GAME.files.concat(GAME.extra);
@@ -1904,6 +1907,7 @@ function prepareSteps() {
     const e = st.table.sound(surf, side);
     if (e) for (const w of e.waves) stepBuffer(st, w);
   }
+  for (const side of [0, 1]) for (const w of st.table.last(side).waves) stepBuffer(st, w);
 }
 // browsers start audio only after a user gesture: the first key or click in the map unlocks it
 function unlockAudio() {
@@ -1919,10 +1923,10 @@ function playStep(ev) {
   if (!audioCtx || SET.volume <= 0) return;
   const st = stepState();
   if (!st.table) return;
-  // a sound whose wav files are all missing (a partly kept copy, say) falls back to the default floor's
+  // a sound whose wav files are all missing (hl2 not linked, a partly kept copy) falls back to the default floor's, then to dirt
   let e = null;
-  for (const surf of [ev.surf, null]) {
-    const c = st.table.sound(surf, ev.side);
+  for (const surf of [ev.surf, null, 'last']) {
+    const c = surf === 'last' ? st.table.last(ev.side) : st.table.sound(surf, ev.side);
     if (c && c.waves.some((w) => st.bufs.get(w) !== null)) { e = c; break; }
   }
   if (!e) return;

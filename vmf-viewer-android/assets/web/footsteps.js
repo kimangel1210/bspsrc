@@ -67,6 +67,9 @@ export async function loadStepTable(readText) {
   };
   const waves = new Set();
   if (ok) for (const s of sounds.values()) for (const w of s.waves) waves.add(w);
-  else for (const s of [fallback.left, fallback.right]) for (const w of s.waves) waves.add(w);
-  return { sound, scripted: !!ok, files: files.concat([...waves]) };
+  for (const s of [fallback.left, fallback.right]) for (const w of s.waves) waves.add(w);
+  // the last resort when a floor's own sounds are not there (tf linked without hl2, whose VPKs hold most of them):
+  // TF2 keeps its own dirt steps
+  const last = (side) => (side ? fallback.left : fallback.right);
+  return { sound, last, scripted: !!ok, files: files.concat([...waves]) };
 }

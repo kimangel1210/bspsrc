@@ -32,6 +32,8 @@
   #start .note { max-width: 640px; margin: 0; font-size: 12px; color: var(--dim); text-align: center; }
   #start .path button { font-size: 12px; padding: 4px 10px; }
   #gameStatus.ok { color: #8fd18f; }
+  #gameStatus.warn { color: var(--accent); font-weight: 600; }
+  .pick-tip { max-width: 520px; font-size: 13px; margin: 2px 0 6px; padding: 7px 10px; border: 1px solid var(--accent); border-radius: 8px; color: var(--accent); background: rgba(232,162,58,.1); }
   #maps { width: 560px; max-width: 94vw; background: rgba(0,0,0,.25); border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
   #maps input { width: 100%; font: inherit; color: var(--text); background: rgba(255,255,255,.06); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; user-select: text; }
   #maps .list { max-height: 34vh; overflow: auto; margin-top: 8px; text-align: left; }
@@ -174,6 +176,7 @@
     <button id="addDirBtn" title="서버 콘텐츠 팩 등 models·materials 폴더가 든 폴더">콘텐츠 폴더 추가</button>
     <span id="gameStatus">TF2 폴더를 연결하지 않으면 공식 맵의 텍스처와 모델이 제대로 나오지 않을 수 있습니다.</span>
   </div>
+  <p class="pick-tip" id="pickTip">⚠ <b>"Team Fortress 2" 폴더 자체</b>를 골라 주세요. 그 안의 <b>tf 폴더만 고르면 안 됩니다</b>: 옆의 hl2 폴더에 있는 텍스처와 대부분의 발소리가 빠집니다.</p>
   <div class="row game" id="rememberAsk" style="display:none">앞으로 여는 맵과 그 맵에 쓰인 콘텐츠를 이 브라우저에 저장해서, 다음에 폴더 연결 없이 열 수 있게 할까요? (최대 4GB) <button id="rememberYes">기억하기</button><button id="rememberNo">이번만</button></div>
   <p class="note" id="addDirNote"><b>콘텐츠 폴더 추가</b>: TF2 폴더 밖에 있는 서버 콘텐츠 팩이나 커스텀 모델·텍스처 폴더(안에 models·materials 폴더가 있는 폴더)를 더 연결합니다. 맵 파일 밖에 따로 배포되는 차·무기 같은 모델이 "모델 없음"으로 나오지 않게 됩니다. TF2 폴더의 custom·download 폴더는 TF2 폴더 연결만으로 함께 읽습니다.</p>
   <div class="row game path" id="gamePathRow" style="display:none">
@@ -182,7 +185,7 @@
   <div id="bar"><i></i></div>
   <div id="status"></div>
   <button id="dlCancel" style="display:none">취소</button>
-  <div style="position:absolute;bottom:10px;right:14px;font-size:11px;opacity:.35">앱 v1.10.1</div>
+  <div style="position:absolute;bottom:10px;right:14px;font-size:11px;opacity:.35">앱 v1.10.2</div>
   <input type="file" id="vpkFiles" multiple hidden>
   <input type="file" id="vpkDir" webkitdirectory hidden>
   <input type="file" id="addDir" webkitdirectory hidden>
@@ -241,7 +244,7 @@
     <div class="vg-page" data-page="audio">
       <div class="vg-row"><label for="set_volumeN">효과음 볼륨</label>
         <div class="vg-slide"><input type="range" id="set_volumeR"><i class="ticks"></i></div><input type="number" id="set_volumeN"></div>
-      <p class="vg-note">발소리와 착지 소리입니다. TF2 폴더를 연결하면 게임의 소리 파일(sound_misc VPK)에서 읽어 옵니다. 연결하지 않으면 소리가 나지 않습니다.</p>
+      <p class="vg-note">발소리와 착지 소리입니다. "Team Fortress 2" 폴더를 연결하면 게임의 소리 파일에서 바닥 재질마다 다른 소리를 읽어 옵니다. tf 폴더만 연결하면 흙 소리만 나고, 연결하지 않으면 소리가 나지 않습니다.</p>
     </div>
     <div class="vg-page" data-page="move">
       <div class="vg-row"><label>공기 가속</label>
