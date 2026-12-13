@@ -1452,7 +1452,14 @@ document.addEventListener('onpointerrawupdate' in window ? 'pointerrawupdate' : 
 document.addEventListener('pointerlockchange', () => {
   if (locked()) { $('hint').style.opacity = 0; return; }
   // the browser takes the first Esc to release the mouse: treat that as "open the menu", like TF2's Esc
-  if (inMap() && !S.picking && !S.settingsOpen && !S.paused && !S.scorePinned && document.hasFocus()) openPause();
+  // (not right after resuming: a lock the browser drops at once must not reopen the menu)
+  if (inMap() && !S.picking && !S.settingsOpen && !S.paused && !S.scorePinned && document.hasFocus() &&
+    !(performance.now() - (S.resumedAt || -1e9) < 800)) openPause();
+});
+addEventListener('keyup', (e) => {
+  if (e.code !== 'Escape' || !S.relockOnEscUp) return;
+  S.relockOnEscUp = false;
+  if (inMap() && !S.paused && !S.picking && !S.settingsOpen) lockMouse();
 });
 if (FINE_POINTER) { $('hint').innerHTML = '클릭: 마우스로 둘러보기 · <b>Esc</b>: 메뉴'; document.body.classList.add('fine'); }
 // desktop: keyboard
@@ -2215,7 +2222,7 @@ function openPause() {
 }
 function closePause(relock) {
   if (!S.paused) return;
-  S.paused = false;
+  S.paused = false; S.resumedAt = performance.now();
   $('pause').classList.remove('on');
   closePops();
   if (relock && FINE_POINTER) lockMouse();
@@ -2270,7 +2277,9 @@ $('pauseBtn').onclick = () => openPause();
 function pauseKey(e) {
   if (document.querySelector('#pause .tpop.on')) { if (e.code === 'Escape') { e.preventDefault(); closePops(); } return; }
   const items = pauseItems(), cur = items.findIndex((el) => el.classList.contains('sel'));
-  if (e.code === 'Escape') { e.preventDefault(); closePause(true); }
+  // Esc again resumes. Take the mouse back when the key comes up: asked for on keydown, the browser's own Esc
+  // handling released it again at once and the menu came straight back
+  if (e.code === 'Escape') { e.preventDefault(); closePause(false); S.relockOnEscUp = FINE_POINTER; }
   else if (e.code === 'ArrowDown') { e.preventDefault(); selectPause(cur + 1); }
   else if (e.code === 'ArrowUp') { e.preventDefault(); selectPause(cur - 1); }
   else if ((e.code === 'Enter' || e.code === 'NumpadEnter') && cur >= 0) { e.preventDefault(); items[cur].click(); }
