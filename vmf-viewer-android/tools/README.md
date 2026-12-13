@@ -5,7 +5,9 @@
 
 | 스크립트 | 확인하는 것 | 실행 | 기대값(v1.6.1) |
 |---|---|---|---|
-| `movetest.mjs` | 이동 공식 숫자(브라우저 없이 node만) | `node movetest.mjs` | 속도 240, 점프 약 55, 2단 점프 약 110, 16 계단 오름/24 못 오름, 뒤로 216, 느린 입력 20으로 전진, 빠른 착지는 240으로 (HANDOFF 참고) |
+| `movetest.mjs` | 이동 공식 숫자(브라우저 없이 node만) | `node movetest.mjs` | 50° 경사 2초에 약 953 미끄러져 내려감(예전 -21은 경사로 버그), 속도 240, 점프 약 55, 2단 점프 약 110, 16 계단 오름/24 못 오름, 뒤로 216, 느린 입력 20으로 전진, 빠른 착지는 240으로 (HANDOFF 참고) |
+| `ramptest.mjs` | 경사로 버그: 20~70° 경사로에 여러 속도·각도로 날아들어 미끄러지다 갑자기 멈추는 횟수(게임 데이터 불필요) | `node ramptest.mjs` | `{"walkable":0,"surf":0,"runs":858}`, 종료 코드 0 (v1.9.0 코드는 376번 멈춤) |
+| `surftest.mjs` | 실제 서프 맵의 가장 긴 경사로 60개를 양방향으로 서핑(공기 가속 150) | `node surftest.mjs surf_utopia_v3.bsp` | runs 98, dead stops 4(전부 경사로 끝 벽에 부딪힌 것), 거리 약 104000 (이전 코드 14번 멈춤, 약 85000) |
 | `footsteptest.js` | 소리 VPK 연결 후 예제 맵에서 걸을 때 발소리 재생 | `node footsteptest.js $W hl2_sound_misc_dir.vpk hl2_sound_misc_002.vpk` (TF2 소리는 `tf2_sound_misc_dir.vpk` + `_007`) | 4초 걷기에 8~9번 재생, 오류 0 |
 | `maplisttest.js` | 타이틀 맵 목록: 폴더 연결 → 목록·검색 → 열기 → 새로고침 후 저장된 맵 열기, 기억 여부 묻기 | `node maplisttest.js $W 가짜TF2폴더` (`tf/maps`, `tf/download/maps`에 `sample.vmfz`를 `.bsp` 이름으로 복사, `tf/tf2_misc_dir.vpk` 더미 파일) | 목록 3개, (기억하기를 누른 뒤) 새로고침 후 연 맵만 열림, 오류 0 |
 | `storetest.js` | 저장(v1.6.6): 옛 `tf2-content` 자동 삭제, 이번만/기억하기, 새로고침 후 폴더 없이 텍스처, 설정 → 저장된 데이터 지우기 | `node storetest.js $W 가짜TF2폴더` (`tf/maps/*.bsp`에 테스트 BSP, `tf/tf2_misc_dir.vpk`에 그 맵의 vmt·vtf, `tf/tf2_sound_misc_dir.vpk`에 dirt1~4.wav. bspsrc-decompiler 테스트 리소스의 `gmod_tooltextures.bsp`로 만들 수 있다) | 저장된 콘텐츠 8개, 폴더 연결 때와 같은 텍스처 수, 지운 뒤 0 MB, 오류 0 |

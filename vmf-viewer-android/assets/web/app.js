@@ -26,7 +26,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 1, quality: '' }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 1, quality: '', airAuto: true, airAccel: 10 }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -785,7 +785,7 @@ const EYE = { stand: 68, duck: 45 };
 const S = {
   map: null, world: null, group: null,
   pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0,
-  mode: 'walk', ducking: false, onGround: false, viewOff: 0, gyro: false, spawnIdx: 0,
+  mode: 'walk', ducking: false, onGround: false, eyeZ: null, eyeOfs: 0, gyro: false, spawnIdx: 0,
   move: { x: 0, y: 0 }, keys: new Set(), up: false, down: false, tpCooldown: 0,
   P: newPlayer(), prevPos: new THREE.Vector3(), acc: 0, baseVel: [0, 0, 0], team: 0, picking: false,
 };
@@ -1114,6 +1114,7 @@ function enterMap(map, name) {
   ensureRenderer();
   S.map = map;
   S.mapName = name;
+  applyAir();
   S.world = new CollisionWorld(map.brushes);
   S.waterWorld = map.water && map.water.length ? new CollisionWorld(map.water) : null;
   S.group = new THREE.Group();
@@ -1158,7 +1159,7 @@ function enterMap(map, name) {
   S.group.traverse((o) => { if (o.userData.pvs) S.pvsMeshes.push(o); });
   S.P = { ...newPlayer(), cls: S.P.cls }; S.acc = 0; S.baseVel = [0, 0, 0];
   S.ents = new EntitySystem(map, {
-    teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.prevPos.copy(S.pos); S.vel.set(0, 0, 0); S.viewOff = 0; S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
+    teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.prevPos.copy(S.pos); S.vel.set(0, 0, 0); S.eyeZ = null; S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
     // trigger_push: base velocity while touching (like the engine), or one kick for "once" pushes
     push: (dir, speed, once) => {
       if (S.mode !== 'walk') return;
@@ -1230,7 +1231,7 @@ function goSpawn(i) {
   if (!list.length) return;
   S.spawnIdx = (i + list.length) % list.length;
   const sp = list[S.spawnIdx];
-  S.pos.set(sp.origin[0], sp.origin[1], sp.origin[2] + 1); S.viewOff = 0;
+  S.pos.set(sp.origin[0], sp.origin[1], sp.origin[2] + 1); S.eyeZ = null;
   S.vel.set(0, 0, 0);
   S.yaw = sp.yaw; S.pitch = 0; S.P = { ...newPlayer(), cls: S.P.cls }; S.P.eye = S.P.cls.eye; S.prevPos.copy(S.pos); S.acc = 0;
   if (S.gyro) S.gyroOffset = null;
@@ -1295,7 +1296,7 @@ $('collBtn').onclick = () => { if (S.map) setCollisionView(!S.collView); };
 $('infoBtn').onclick = () => { if (S.map) showScore(!S.scorePinned, true); };
 $('modeBtn').onclick = () => {
   S.mode = S.mode === 'walk' ? 'fly' : 'walk';
-  S.vel.set(0, 0, 0);
+  S.vel.set(0, 0, 0); S.eyeZ = null;
   if (S.mode === 'walk' && !free(S.pos.x, S.pos.y, S.pos.z)) { S.mode = 'fly'; updateModeUi(); toast('벽 안에서는 걷기 모드를 켤 수 없어요'); return; }
   updateModeUi();
   toast(S.mode === 'walk' ? '걷기 모드 (충돌·중력·트리거)' : '비행 모드 (벽 통과, 트리거 무시)');
@@ -1553,7 +1554,7 @@ function useAction() {
   toast(e ? (e.cls.includes('button') ? '버튼을 눌렀어요' : '문을 작동했어요') : '가까이에 누를 수 있는 게 없어요', 1200);
 }
 
-const STEP = 18;
+const STEP = 18, EYE_CHASE = 150; // Source smooths the view over steps: it follows at 150 units/s, never more than a step behind
 
 function lookQuat() {
   if (S.gyro && gyroHave) {
@@ -1605,16 +1606,13 @@ function step(dt) {
   let ticks = 0;
   while (S.acc >= TICK && ticks < 10) {
     S.prevPos.copy(S.pos);
-    const dz = playerTick(S.P, S.pos, S.vel, inp, moveEnv);
-    if (dz) S.viewOff -= dz;
+    playerTick(S.P, S.pos, S.vel, inp, moveEnv);
     S.acc -= TICK; ticks++;
   }
   if (ticks === 10) S.acc = 0;
+  const riding = S.baseVel && (S.baseVel[0] || S.baseVel[1] || S.baseVel[2]);
   S.baseVel = [0, 0, 0];
   S.onGround = S.P.onGround; S.ducking = S.P.ducking;
-  // the eye catches up with step-ups and step-downs over ~0.1 s (Source smooths the view the same way)
-  S.viewOff = Math.max(-STEP, Math.min(STEP, S.viewOff)) * Math.exp(-dt / 0.045);
-  if (Math.abs(S.viewOff) < 0.01) S.viewOff = 0;
 
   // fell out of the map
   if (S.pos.z < S.map.bounds.min[2] - 2000) { goSpawn(S.spawnIdx); toast('맵 밖으로 떨어져서 스폰으로 돌아왔어요'); }
@@ -1625,7 +1623,15 @@ function step(dt) {
   for (const ev of S.P.events) playStep(ev);
   S.P.events.length = 0;
   const rp = S.prevPos.clone().lerp(S.pos, Math.min(1, S.acc / TICK));
-  camera.position.set(rp.x, rp.y, rp.z + S.P.eye + S.viewOff);
+  // on the ground the eye chases the feet at a steady speed (stairs and ramps glide instead of jumping); in the air,
+  // on a moving platform or while the eye height changes (ducking) it follows exactly, like Source
+  if (S.P.onGround && !riding && S.eyeZ !== null && S.eyeOfs === S.P.eye && S.eyeZ !== rp.z) {
+    const up = rp.z > S.eyeZ;
+    S.eyeZ += (up ? 1 : -1) * EYE_CHASE * dt;
+    S.eyeZ = up ? Math.max(rp.z - STEP, Math.min(rp.z, S.eyeZ)) : Math.min(rp.z + STEP, Math.max(rp.z, S.eyeZ));
+  } else S.eyeZ = rp.z;
+  S.eyeOfs = S.P.eye;
+  camera.position.set(rp.x, rp.y, S.eyeZ + S.P.eye);
 }
 
 // area culling like the engine: draw only the camera's area and the areas joined to it by areaportals
@@ -1906,7 +1912,21 @@ function updateSpeedo() {
 setSpeedo(SET.speedo);
 // Changes preview at once; 적용 saves, 확인 saves and closes, 취소 / X / Esc put back what was saved.
 let setSaved = { ...SET };
-function applySettingEffects() { setFov(); setSpeedo(SET.speedo, false); applyQuality(); showQuality(); for (const f of settingShows) f(); }
+function applySettingEffects() { setFov(); setSpeedo(SET.speedo, false); applyQuality(); showQuality(); for (const f of settingShows) f(); showAir(); }
+// sv_airaccelerate: surf servers run 150, TF2 itself 10
+const airAccelAuto = () => (/(^|[\\/])surf_/i.test(S.mapName || '') ? 150 : 10);
+function applyAir() { moveEnv.airAccel = SET.airAuto ? airAccelAuto() : SET.airAccel; }
+function showAir() {
+  applyAir();
+  for (const b of document.querySelectorAll('#setAirMode [data-a]')) b.classList.toggle('on', (b.dataset.a === 'auto') === SET.airAuto);
+  for (const id of ['set_airAccelR', 'set_airAccelN']) { $(id).disabled = SET.airAuto; if (SET.airAuto) $(id).value = moveEnv.airAccel; }
+}
+$('setAirMode').onclick = (e) => {
+  const b = e.target.closest('[data-a]'); if (!b) return;
+  if (SET.airAuto && b.dataset.a === 'manual') SET.airAccel = airAccelAuto(); // start from what was in use
+  SET.airAuto = b.dataset.a === 'auto';
+  airShow(); showAir();
+};
 // quality buttons; MSAA and texture size wait for the next map, the rest changes now
 function showQuality() {
   const k = qualityKey();
@@ -1941,6 +1961,9 @@ const settingShows = [
   settingRow('fov', 20, 90, 1, setFov),
   settingRow('volume', 0, 1, 0.05),
 ];
+const airShow = settingRow('airAccel', 1, 1000, 1, applyAir);
+settingShows.push(airShow);
+showAir();
 $('setSpeedo').onchange = (e) => setSpeedo(e.target.checked, false);
 $('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); applySettingEffects(); };
 $('setApply').onclick = () => { saveSettings(); setSaved = { ...SET }; };

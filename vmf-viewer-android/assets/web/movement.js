@@ -35,12 +35,61 @@ const WATER_SPEED_SCALE = 0.8, WATER_SINK = 60, SWIM_UP = 100, WATERJUMP_UP = 25
 // trace = { fraction, normal, startSolid, allSolid }
 function brushPlanes(b) {
   if (b._tp) return b._tp;
-  // the brush's own sides plus its bounding box sides (axial bevels: a box never slips past a corner)
   const tp = b.planes.map((p) => [p.n[0], p.n[1], p.n[2], p.d]);
+  // its bounding box sides (a plain box brush is only its bounds), then the bevels
   tp.push([1, 0, 0, b.max[0]], [-1, 0, 0, -b.min[0]], [0, 1, 0, b.max[1]], [0, -1, 0, -b.min[1]], [0, 0, 1, b.max[2]], [0, 0, -1, -b.min[2]]);
+  addBevels(tp);
   b._tp = tp;
   return tp;
 }
+/**
+ * Add the bevel planes a box sweep needs (like the map compiler does for world brushes): the box sides at the
+ * brush's bounds, and along every slanted edge the planes made from the edge and each axis. Without them the
+ * pushed-out sides meet in sharp corners that stick out past the real shape, and a box sliding over a seam
+ * catches on them.
+ */
+function addBevels(tp) {
+  const E = 0.01, n0 = tp.length;
+  const verts = [];
+  for (let i = 0; i < n0; i++) for (let j = i + 1; j < n0; j++) for (let k = j + 1; k < n0; k++) {
+    const a = tp[i], b = tp[j], c = tp[k];
+    const bc = cross(b, c), det = a[0] * bc[0] + a[1] * bc[1] + a[2] * bc[2];
+    if (Math.abs(det) < 1e-9) continue;
+    const ca = cross(c, a), ab = cross(a, b);
+    const v = [0, 1, 2].map((q) => (a[3] * bc[q] + b[3] * ca[q] + c[3] * ab[q]) / det);
+    if (tp.every((p) => p[0] * v[0] + p[1] * v[1] + p[2] * v[2] <= p[3] + E) &&
+        !verts.some((w) => Math.abs(w[0] - v[0]) + Math.abs(w[1] - v[1]) + Math.abs(w[2] - v[2]) < E)) verts.push(v);
+  }
+  if (verts.length < 4) return;
+  const has = (n, d) => tp.some((p) => p[0] * n[0] + p[1] * n[1] + p[2] * n[2] > 1 - 1e-5 && Math.abs(p[3] - d) < E);
+  const support = (n) => { let m = -Infinity; for (const v of verts) m = Math.max(m, n[0] * v[0] + n[1] * v[1] + n[2] * v[2]); return m; };
+  for (let k = 0; k < 3; k++) for (const s of [1, -1]) {
+    const n = [0, 0, 0]; n[k] = s;
+    const d = support(n);
+    if (!has(n, d)) tp.push([n[0], n[1], n[2], d]);
+  }
+  for (let i = 0; i < n0; i++) for (let j = i + 1; j < n0; j++) {
+    const on = verts.filter((v) => Math.abs(tp[i][0] * v[0] + tp[i][1] * v[1] + tp[i][2] * v[2] - tp[i][3]) < E &&
+                                   Math.abs(tp[j][0] * v[0] + tp[j][1] * v[1] + tp[j][2] * v[2] - tp[j][3]) < E);
+    if (on.length < 2) continue; // the two sides only meet at a corner, not along an edge
+    let e = cross(tp[i], tp[j]); const el = Math.hypot(e[0], e[1], e[2]);
+    if (el < 1e-6) continue;
+    e = [e[0] / el, e[1] / el, e[2] / el];
+    for (let k = 0; k < 3; k++) {
+      const ax = [0, 0, 0]; ax[k] = 1;
+      let n = cross(e, ax); const nl = Math.hypot(n[0], n[1], n[2]);
+      if (nl < 1e-3) continue; // edge runs along this axis: the axial bevels cover it
+      n = [n[0] / nl, n[1] / nl, n[2] / nl];
+      for (const s of [1, -1]) {
+        const m = [n[0] * s, n[1] * s, n[2] * s], p = on[0];
+        const d = m[0] * p[0] + m[1] * p[1] + m[2] * p[2];
+        if (support(m) > d + E) continue; // the plane through this edge would cut the brush
+        if (!has(m, d)) tp.push([m[0], m[1], m[2], d]);
+      }
+    }
+  }
+}
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 export function clipBoxToBrush(b, s, e, h, tr) {
   let enter = -1, leave = 1, clip = null, startOut = false, getOut = false;
   for (const p of brushPlanes(b)) {
@@ -82,7 +131,8 @@ const hullOf = (P) => (P.ducking ? HULL.duck : HULL.stand);
  * One movement tick.
  * P    player state (see newPlayer), pos {x,y,z} and vel {x,y,z} are THREE.Vector3-like
  * inp  { fwd: -1..1, side: -1..1 (right +), jump: bool, duck: bool, yaw, pitch (deg, + looks down) }
- * env  { trace(fromFeet, toFeet, half) -> {fraction, normal, startSolid, allSolid}, inWater(p) -> bool, baseVel: [x,y,z] }
+ * env  { trace(fromFeet, toFeet, half) -> {fraction, normal, startSolid, allSolid}, inWater(p) -> bool, baseVel: [x,y,z],
+ *        airAccel (sv_airaccelerate, default 10) }
  * Returns the height change to smooth for the eye (stairs).
  */
 export function playerTick(P, pos, vel, inp, env, dt = TICK) {
@@ -221,6 +271,12 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
       if (t.fraction === 1) break;
       timeLeft -= timeLeft * t.fraction;
       if (planes.length >= 5) { v = [0, 0, 0]; break; }
+      // the same plane again (rounding left us touching it): nudge off it rather than call it a crease, which
+      // would stop us dead (the engine's own "ramp bug")
+      if (planes.some((q) => q[0] * t.normal[0] + q[1] * t.normal[1] + q[2] * t.normal[2] > 0.99)) {
+        for (let k = 0; k < 3; k++) v[k] += t.normal[k] * 0.01;
+        continue;
+      }
       planes.push(t.normal);
       if (planes.length === 1 && !P.onGround) {
         v = clipVelocity(orig, planes[0]); orig = v.slice();
@@ -299,7 +355,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   }
   function airMove() {
     const { dir, speed } = wish(false);
-    airAccelerate(dir, speed, AIR_ACCEL);
+    airAccelerate(dir, speed, env.airAccel || AIR_ACCEL);
     v[0] += bv[0]; v[1] += bv[1];
     tryPlayerMove();
     v[0] -= bv[0]; v[1] -= bv[1];

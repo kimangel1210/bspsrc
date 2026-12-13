@@ -225,7 +225,7 @@
   <div id="settings"><div class="vg" role="dialog" aria-label="설정">
     <div class="vg-title"><span class="vg-icon"></span>설정<button class="vg-x" id="setX" aria-label="닫기"></button></div>
     <div class="vg-tabs">
-      <button data-tab="mouse" id="tabMouse">마우스</button><button data-tab="video">화면</button><button data-tab="hud">HUD</button><button data-tab="audio">소리</button><button data-tab="touch">터치</button><button data-tab="store" id="tabStore">저장</button>
+      <button data-tab="mouse" id="tabMouse">마우스</button><button data-tab="video">화면</button><button data-tab="hud">HUD</button><button data-tab="audio">소리</button><button data-tab="touch">터치</button><button data-tab="move">이동</button><button data-tab="store" id="tabStore">저장</button>
     </div>
     <div class="vg-page" data-page="mouse">
       <div class="vg-row"><label for="set_sensN">마우스 감도</label>
@@ -250,6 +250,13 @@
       <div class="vg-row"><label for="set_volumeN">효과음 볼륨</label>
         <div class="vg-slide"><input type="range" id="set_volumeR"><i class="ticks"></i></div><input type="number" id="set_volumeN"></div>
       <p class="vg-note">발소리와 착지 소리입니다. TF2 폴더를 연결하면 게임의 소리 파일(sound_misc VPK)에서 읽어 옵니다. 연결하지 않으면 소리가 나지 않습니다.</p>
+    </div>
+    <div class="vg-page" data-page="move">
+      <div class="vg-row"><label>공기 가속</label>
+        <div id="setAirMode" class="vg-seg"><button data-a="auto">자동</button><button data-a="manual">직접 입력</button></div></div>
+      <div class="vg-row"><label for="set_airAccelN">값 (sv_airaccelerate)</label>
+        <div class="vg-slide"><input type="range" id="set_airAccelR"><i class="ticks"></i></div><input type="number" id="set_airAccelN"></div>
+      <p class="vg-note" id="airNote">공중에서 좌우로 방향을 틀 때 속도가 붙는 정도입니다. 자동이면 맵 이름이 surf_로 시작할 때 서프 서버처럼 150, 아니면 TF2 기본값 10을 씁니다.</p>
     </div>
     <div class="vg-page" data-page="touch">
       <div class="vg-row"><label for="set_touchN">터치 감도</label>
