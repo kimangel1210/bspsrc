@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.kimangel.vmfviewer"
-    android:versionCode="17"
-    android:versionName="1.10.3">
+    android:versionCode="18"
+    android:versionName="1.11.0">
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
     <!-- official maps: downloaded from Valve's Steam servers -->
     <uses-permission android:name="android.permission.INTERNET" />
     <application
-        android:label="Source 맵 뷰어"
+        android:label="Spawnpoint"
         android:icon="@drawable/icon"
         android:hardwareAccelerated="true"
         android:allowBackup="false"
