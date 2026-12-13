@@ -224,6 +224,12 @@
   #pMenu .ti.sel em { color: var(--accent); }
   body:not(.fine) #pMenu .tl.fine, body:not(.fine) #pMenu .fine, body.fine #pMenu .ti.touch { display: none; }
   #pause .tpop { position: fixed; }
+  #spawnList .sgroup { margin-bottom: 10px; }
+  #spawnList h4 { margin: 0 0 6px; font: 700 16px SpOswald, sans-serif; letter-spacing: .2em; color: var(--dim); }
+  #spawnList h4.red { color: #ff7b6d; } #spawnList h4.blu { color: #86b2ff; }
+  #spawnList button { margin: 0 6px 6px 0; border-radius: 0; padding: 8px 14px; backdrop-filter: none; background: rgba(10,11,13,.5); }
+  #spawnList button small { margin-left: 8px; font-size: 11px; color: var(--dim); }
+  #spawnList button.on { border-color: var(--accent); color: var(--accent); }
   .ctrl { border-collapse: collapse; font-size: 13px; width: 100%; }
   .ctrl td { padding: 4px 8px; border-bottom: 1px solid rgba(255,255,255,.06); }
   .ctrl td:first-child { color: var(--accent); white-space: nowrap; width: 1%; }
@@ -376,7 +382,7 @@
       <div class="pcol">
         <div class="ti" data-p="resume"><span class="k">계속하기</span></div>
         <div class="ti" data-p="class"><span class="k">병과 변경</span><span class="tl" id="pClass"></span></div>
-        <div class="ti" data-p="spawn"><span class="k">스폰으로 돌아가기</span><span class="tl" id="pSpawn"></span></div>
+        <div class="ti" data-p="spawn"><span class="k">스폰 선택</span><span class="tl" id="pSpawn"></span></div>
         <div class="gap"></div>
         <div class="ti" data-p="mode"><span class="k">이동: <em id="pMode"></em></span><span class="tl" id="pModeTl"></span></div>
         <div class="ti" data-p="coll"><span class="k">충돌 보기: <em id="pColl"></em></span><span class="tl fine">V</span></div>
@@ -392,6 +398,11 @@
         <div class="ti" data-p="title"><span class="k">타이틀로 나가기</span></div>
       </div>
     </nav>
+    <div class="tpop" id="spawnPop"><div class="tbox">
+      <div class="thead"><span>스폰 선택</span><button class="tx" data-close aria-label="닫기">✕</button></div>
+      <div id="spawnList"></div>
+      <p class="tp" style="margin:8px 0 0">한 구역에 모인 스폰 지점은 하나로 묶었습니다. 다른 팀 스폰을 고르면 팀도 바뀝니다.</p>
+    </div></div>
     <div class="tpop" id="ctrlPop"><div class="tbox">
       <div class="thead"><span>조작법</span><button class="tx" data-close aria-label="닫기">✕</button></div>
       <table class="ctrl" id="ctrlTable"></table>

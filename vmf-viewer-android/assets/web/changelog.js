@@ -1,6 +1,9 @@
 // Patch notes shown from the title screen (패치 내역). Newest first; add an entry with every release.
 // Write what a user notices, not internal changes.
 export const CHANGELOG = [
+  { v: '1.11.3', date: '2026-12-13', items: [
+    '스폰 선택: 메뉴에서 태어날 곳을 고릅니다. 한 구역에 모인 스폰 지점은 하나로 묶어 "RED 스폰 1, 2 · BLU 스폰 1, 2"처럼 보여 줍니다 (R: 다음 구역)',
+  ] },
   { v: '1.11.2', date: '2026-12-13', items: [
     '메뉴에서 연 맵 정보 창이 닫기를 눌러도 안 닫히던 문제 수정',
     '설정은 ✕나 Esc로 닫아도 저장됩니다 (되돌리려면 취소)',
