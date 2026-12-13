@@ -1904,6 +1904,7 @@ function prepareSteps() {
     const e = st.table.sound(surf, side);
     if (e) for (const w of e.waves) stepBuffer(st, w);
   }
+  for (const side of [0, 1]) for (const w of st.table.last(side).waves) stepBuffer(st, w);
 }
 // browsers start audio only after a user gesture: the first key or click in the map unlocks it
 function unlockAudio() {
@@ -1919,10 +1920,10 @@ function playStep(ev) {
   if (!audioCtx || SET.volume <= 0) return;
   const st = stepState();
   if (!st.table) return;
-  // a sound whose wav files are all missing (a partly kept copy, say) falls back to the default floor's
+  // a sound whose wav files are all missing (hl2 not linked, a partly kept copy) falls back to the default floor's, then to dirt
   let e = null;
-  for (const surf of [ev.surf, null]) {
-    const c = st.table.sound(surf, ev.side);
+  for (const surf of [ev.surf, null, 'last']) {
+    const c = surf === 'last' ? st.table.last(ev.side) : st.table.sound(surf, ev.side);
     if (c && c.waves.some((w) => st.bufs.get(w) !== null)) { e = c; break; }
   }
   if (!e) return;
