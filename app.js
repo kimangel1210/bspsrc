@@ -1224,6 +1224,7 @@ function enterMap(map, name) {
   S.texCap = Q().tex; // texture cap this map was loaded with
   applyQuality();
   S.spawnIdx = 0;
+  S.spawnGroups = spawnGroups(map);
   if (map.spawns.length) goSpawn(0);
   else {
     S.mode = 'fly';
@@ -1246,6 +1247,25 @@ function enterMap(map, name) {
   clearTimeout(enterMap.hintT); enterMap.hintT = setTimeout(() => { $('hint').style.opacity = 0; }, 4000);
 }
 
+// spawn groups: a team's spawn points that stand together (one spawn room) count as one place to pick.
+// Same team, same BSP area (doors with areaportals split areas) and chained within 1024 units of each other.
+function spawnGroups(map) {
+  const sp = map.spawns, parent = sp.map((_, i) => i);
+  const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const area = sp.map((p) => (map.areas ? pointArea(map.areas, [p.origin[0], p.origin[1], p.origin[2] + 16]) : 0));
+  for (let i = 0; i < sp.length; i++) for (let j = i + 1; j < sp.length; j++) {
+    if (sp[i].team !== sp[j].team || area[i] !== area[j]) continue;
+    const a = sp[i].origin, b = sp[j].origin;
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 1024 && Math.abs(a[2] - b[2]) < 256) parent[find(i)] = find(j);
+  }
+  const byRoot = new Map();
+  sp.forEach((_, i) => { const r = find(i); if (!byRoot.has(r)) byRoot.set(r, []); byRoot.get(r).push(i); });
+  const groups = [...byRoot.values()].sort((x, y) => x[0] - y[0]).map((idx) => ({ team: sp[idx[0]].team, idx }));
+  const nth = {};
+  for (const g of groups) { nth[g.team] = (nth[g.team] || 0) + 1; g.label = `${g.team || '공용'} 스폰 ${nth[g.team]}`; }
+  return groups;
+}
+const spawnGroupOf = (i) => (S.spawnGroups || []).find((g) => g.idx.includes(i));
 function goSpawn(i) {
   const list = S.map.spawns;
   if (!list.length) return;
@@ -1330,8 +1350,15 @@ function toggleMode() {
 function nextSpawn() {
   if (!S.map) return;
   if (!S.map.spawns.length) { toast('이 맵에는 스폰 지점이 없어요'); return; }
-  const sp = goSpawn(S.spawnIdx + 1);
-  toast(`${sp.team || '스폰'} ${S.spawnIdx + 1}/${S.map.spawns.length}`);
+  const gs = S.spawnGroups, cur = gs.indexOf(spawnGroupOf(S.spawnIdx));
+  useSpawnGroup(gs[(cur + 1) % gs.length]);
+}
+// go to a spawn group (picking the other team's spawn switches the team too, so its doors and walls let you out)
+function useSpawnGroup(g) {
+  goSpawn(g.idx[0]);
+  const t = g.team === 'RED' ? 2 : g.team === 'BLU' ? 3 : 0;
+  if (t && t !== S.team) { S.team = t; S.ents.playerTeam = t; }
+  toast(`${g.label}${g.idx.length > 1 ? ` (${g.idx.length}곳)` : ''}`);
   updatePauseUi();
 }
 async function toggleGyro() {
@@ -2167,7 +2194,8 @@ function updatePauseUi() {
   const team = teamOf(S.team);
   $('pClass').textContent = `${team ? team + ' · ' : ''}${S.P.cls.name}${FINE_POINTER ? ' · ,' : ''}`;
   const n = S.map.spawns.length;
-  $('pSpawn').textContent = n ? `스폰 ${n}곳 중 ${S.spawnIdx + 1}번${FINE_POINTER ? ' · R' : ''}` : '스폰 지점 없음';
+  const g = spawnGroupOf(S.spawnIdx);
+  $('pSpawn').textContent = n ? `지금: ${g ? g.label : '스폰'}${FINE_POINTER ? ' · R: 다음' : ''}` : '스폰 지점 없음';
   $('pMode').textContent = S.mode === 'walk' ? '걷기' : '비행';
   $('pModeTl').textContent = `누르면 ${S.mode === 'walk' ? '비행' : '걷기'}${FINE_POINTER ? ' · F' : ''}`;
   $('pColl').textContent = S.collView ? '켬' : '끔';
@@ -2198,13 +2226,29 @@ function selectPause(i) {
   items.forEach((el, k) => el.classList.toggle('sel', k === Math.max(0, Math.min(items.length - 1, i))));
 }
 const CONTROLS_PC = [['W A S D', '이동'], ['Space', '점프'], ['C', '앉기'], ['Shift', '비행 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'],
-  ['F', '걷기 ↔ 비행'], ['R', '다음 스폰'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['Esc', '메뉴']];
+  ['F', '걷기 ↔ 비행'], ['R', '다음 스폰 구역'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['Esc', '메뉴']];
 const CONTROLS_TOUCH = [['왼쪽 절반', '누른 자리가 조이스틱 중심: 끌어서 이동'], ['오른쪽 절반', '끌어서 둘러보기'], ['점프 / 앉기', '비행 중에는 위로 / 아래로'],
   ['사용', '조준점의 버튼·문 작동'], ['☰', '메뉴'], ['자이로', '메뉴에서 켜면 폰을 기울여 둘러보기']];
 const PAUSE_ACTIONS = {
   resume: () => closePause(true),
   class: () => { closePause(false); openPicker(false); },
-  spawn: () => { if (S.map.spawns.length) goSpawn(S.spawnIdx); closePause(true); },
+  spawn: () => {
+    const gs = S.spawnGroups || [];
+    if (!gs.length) { toast('이 맵에는 스폰 지점이 없어요'); return; }
+    const cur = spawnGroupOf(S.spawnIdx);
+    const teams = [...new Set(gs.map((g) => g.team))];
+    let pick = cur;
+    $('spawnList').innerHTML = teams.map((t) => `<div class="sgroup"><h4 class="${t === 'RED' ? 'red' : t === 'BLU' ? 'blu' : ''}">${t || '공용'}</h4><div class="opts">` +
+      gs.filter((g) => g.team === t).map((g) => `<button data-sg="${gs.indexOf(g)}" class="${g === cur ? 'on' : ''}">${esc(g.label.replace(/^(RED|BLU|공용) /, ''))}<small>${g.idx.length}곳</small></button>`).join('') + '</div></div>').join('');
+    const go = () => { if (pick) { useSpawnGroup(pick); closePause(true); } };
+    // like the old options dialogs: click selects, 이동 (or a double click) applies
+    for (const b of $('spawnList').querySelectorAll('[data-sg]')) {
+      b.onclick = () => { pick = gs[Number(b.dataset.sg)]; for (const o of $('spawnList').querySelectorAll('[data-sg]')) o.classList.toggle('on', o === b); };
+      b.ondblclick = go;
+    }
+    $('spawnGo').onclick = go;
+    openPop('spawnPop');
+  },
   mode: () => toggleMode(),
   coll: () => toggleColl(),
   markers: () => setMarkers(!SET.markers),
@@ -2289,6 +2333,9 @@ $('tRecent').addEventListener('click', (e) => {
 // part a phone held upright keeps).
 const TITLE_BGS = [
   { src: 'title/bg_jump_destination_v2.webp', map: 'jump_destination_v2', by: 'TF2RJweekly', focus: '68% 38%' },
+  { src: 'title/bg_sp_a1_intro1.webp', map: 'sp_a1_intro1', by: 'SploxLabs', focus: '52% 45%' },
+  { src: 'title/bg_c1a0.webp', map: 'c1a0', by: 'heyimgoingtoplaygames', focus: '45% 50%' },
+  { src: 'title/bg_jump_inimica.webp', map: 'jump_inimica', by: 'mmarc', focus: '55% 45%' },
 ];
 // slideshow: push in for 12 s, hold 8 s, then fade to another map (with one picture it just stays).
 // Coming back from a map starts afresh with a new pick.
@@ -2381,10 +2428,14 @@ addEventListener('keydown', (e) => {
 }, true);
 
 // title music: plays while the title is up and its volume is above zero; browsers start it on the first tap or key
+// While the page is in the background the music is stopped: Android pauses the app's WebView when the file
+// picker opens, and the starved audio thread crackles (and nobody hears the title from another app anyway)
+const pageAway = () => document.hidden || (IN_ANDROID_APP && !document.hasFocus());
 function applyMusic() {
   if (!TITLE) return;
   $('musicBtn').classList.toggle('off', !(SET.music > 0));
   TITLE.music.setLevel(SET.music * 0.8);
+  if (pageAway()) { if (TITLE.music.playing) TITLE.music.stop(0.15); return; }
   if (SET.music > 0 && titleShown()) TITLE.music.start(TITLE.music.playing ? 0.3 : 3);
   else if (TITLE.music.playing) TITLE.music.stop(titleShown() ? 0.5 : 2);
 }
@@ -2398,6 +2449,11 @@ const wakeMusic = () => {
   applyMusic();
 };
 addEventListener('pointerdown', wakeMusic, true);
+document.addEventListener('visibilitychange', applyMusic);
+addEventListener('blur', applyMusic); addEventListener('focus', applyMusic);
+// the app's file picker covers the page: fade out before it opens
+$('openBtn').addEventListener('click', () => { if (IN_ANDROID_APP && TITLE.music.playing) TITLE.music.stop(0.15); });
+$('file').addEventListener('cancel', applyMusic);
 addEventListener('keydown', wakeMusic, true);
 applyMusic();
 // patch notes: '패치 내역' under the version; an orange dot until the notes of this version were opened

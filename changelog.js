@@ -1,6 +1,13 @@
 // Patch notes shown from the title screen (패치 내역). Newest first; add an entry with every release.
 // Write what a user notices, not internal changes.
 export const CHANGELOG = [
+  { v: '1.11.3', date: '2026-12-13', items: [
+    '스폰 선택: 메뉴에서 태어날 곳을 고릅니다. 한 구역에 모인 스폰 지점은 하나로 묶어 "RED 스폰 1, 2 · BLU 스폰 1, 2"처럼 보여 줍니다 (R: 다음 구역)',
+    '스폰 선택 창은 옛 밸브 설정 창 스타일',
+    '앱에서 파일 탐색기를 열 때 타이틀 음악이 지지직거리던 문제 수정 (앱이 뒤로 가면 음악을 멈춥니다)',
+    '타이틀 배경 3장 추가: sp_a1_intro1 (SploxLabs), c1a0 (heyimgoingtoplaygames), jump_inimica (mmarc)',
+    '타이틀 음악을 실시간 합성 대신 64초 반복 음악 파일로 재생 (CPU를 쓰지 않아 끊김이 없습니다)',
+  ] },
   { v: '1.11.2', date: '2026-12-13', items: [
     '메뉴에서 연 맵 정보 창이 닫기를 눌러도 안 닫히던 문제 수정',
     '설정은 ✕나 Esc로 닫아도 저장됩니다 (되돌리려면 취소)',
