@@ -4,6 +4,7 @@ import { EntitySystem } from './entities.js';
 import { loosePath, openVpks } from './vpk.js';
 import { poseAt, skinMesh, seqDuration } from './anim.js';
 import { pointArea, pointLeaf, pvsRow } from './bsp.js';
+import { loadStepTable } from './footsteps.js';
 import { TICK, CLASSES, newPlayer, playerTick, clipBoxToBrush } from './movement.js';
 
 const $ = (id) => document.getElementById(id);
@@ -935,7 +936,11 @@ async function storeContent(name, used, blob) {
   const mc = MAPS.index.cache[mapKey(name)];
   if (mc) mc.t = now;
   const dir = await contentDir();
-  const want = [...new Set(used.concat(STEP_FILES.flat()))];
+  // with the map: the footstep scripts and sounds, so footsteps work without the folder too
+  let stepFiles = [];
+  if (!GAME.stored) { const fs = await contentFs(); if (fs) stepFiles = (await loadStepTable(fsText(fs))).files.filter((p) => fs.get(p)); }
+  else stepFiles = Object.keys(CONTENT.index).filter((p) => /^(scripts|sound)\//.test(p)); // keep what was copied before
+  const want = [...new Set(used.concat(stepFiles))];
   let added = 0;
   for (const p of want) {
     const have = CONTENT.index[p];
@@ -1115,6 +1120,7 @@ function enterMap(map, name) {
   S.map = map;
   S.mapName = name;
   applyAir();
+  setTimeout(prepareSteps, 0); // the floor materials of this map: decode their footsteps ahead
   S.world = new CollisionWorld(map.brushes);
   S.waterWorld = map.water && map.water.length ? new CollisionWorld(map.water) : null;
   S.group = new THREE.Group();
@@ -1839,61 +1845,80 @@ if (IN_ANDROID_APP) {
   initOfficial();
 }
 
-// ---------------------------------------------------------------- footsteps (TF2 soundscript Dirt.StepLeft / StepRight)
-// read from the linked TF2 content (sound VPKs or loose files); without it the viewer stays silent
-const STEP_FILES = [['dirt1.wav', 'dirt3.wav'], ['dirt2.wav', 'dirt4.wav']].map((l) => l.map((f) => 'sound/player/footsteps/' + f));
-var audioCtx = null, stepBufs = null, stepLoading = null; // var: setGame may run before this line
-function resetSteps() { stepBufs = null; stepLoading = null; }
-async function stepSource() {
-  const list = GAME.sound.concat(gameList().filter((f) => f.path && f.path.startsWith('sound/')));
-  return list.length ? openVpks(list) : null;
+// ---------------------------------------------------------------- footsteps: the floor material's own sounds (footsteps.js)
+// read from the linked TF2 content (VPKs or loose files); without it the viewer stays silent
+var audioCtx = null, steps = null; // var: setGame may run before this line
+function resetSteps() { steps = null; }
+const fsText = (fs) => async (p) => { const e = fs.get(p); return e ? new TextDecoder('latin1').decode(await e.read()) : null; };
+async function contentFs() {
+  if (!CONTENT.fs) { const list = gameList().concat(GAME.sound); if (list.length) CONTENT.fs = await openVpks(list).catch(() => null); }
+  return CONTENT.fs;
 }
-async function footstepEntries() {
-  const fs = await stepSource().catch(() => null), out = [];
-  if (!fs) return out;
-  for (const p of STEP_FILES.flat()) {
-    const e = fs.get(p);
-    if (e) out.push({ name: p.split('/').pop(), file: new Blob([await e.read()]), path: p, prio: 'tf' });
+// the footstep table and decoded sounds, built once per linked content
+function stepState() {
+  if (steps) return steps;
+  const st = steps = { table: null, fs: null, bufs: new Map() };
+  (async () => {
+    const fs = await contentFs();
+    if (!fs || steps !== st) return;
+    const table = await loadStepTable(fsText(fs));
+    if (steps !== st) return;
+    st.fs = fs; st.table = table;
+    prepareSteps();
+  })().catch((err) => console.warn('footsteps', err));
+  return st;
+}
+// decode a wav once; the map holds the promise, then the buffer (null when missing or unreadable)
+function stepBuffer(st, p) {
+  if (!st.bufs.has(p)) {
+    st.bufs.set(p, (async () => {
+      const e = st.fs.get(p);
+      return e ? audioCtx.decodeAudioData((await e.read()).slice().buffer) : null;
+    })().catch((err) => { console.warn('footstep', p, err); return null; }).then((b) => { st.bufs.set(p, b); return b; }));
   }
-  return out;
+  return st.bufs.get(p);
 }
-function loadSteps() {
-  if (stepLoading) return stepLoading;
-  stepLoading = (async () => {
-    const fs = await stepSource().catch(() => null);
-    if (!fs) return null;
-    const bufs = [];
-    for (const side of STEP_FILES) {
-      const got = [];
-      for (const p of side) {
-        const e = fs.get(p);
-        if (!e) continue;
-        try { got.push(await audioCtx.decodeAudioData((await e.read()).slice().buffer)); } catch (err) { console.warn('footstep', p, err); }
-      }
-      bufs.push(got);
-    }
-    stepBufs = bufs[0].length || bufs[1].length ? bufs : null;
-    return stepBufs;
-  })();
-  return stepLoading;
+// decode ahead the sounds of every floor material in this map (and water), so the first step is not silent
+function prepareSteps() {
+  const st = steps;
+  if (!audioCtx || !st || !st.table || !S.map) return;
+  const surfs = new Set([null, 'water', 'wade']);
+  for (const b of S.map.brushes.concat(...(S.map.bodies || []).map((x) => x.brushes))) {
+    if (b.surf) surfs.add(b.surf);
+    if (b.surfs) for (const x of b.surfs) if (x) surfs.add(x);
+  }
+  for (const surf of surfs) for (const side of [0, 1]) {
+    const e = st.table.sound(surf, side);
+    if (e) for (const w of e.waves) stepBuffer(st, w);
+  }
 }
 // browsers start audio only after a user gesture: the first key or click in the map unlocks it
 function unlockAudio() {
   if (!audioCtx) { try { audioCtx = new AudioContext(); } catch { return; } }
   if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-  loadSteps();
+  stepState();
+  prepareSteps();
 }
 addEventListener('keydown', unlockAudio, true);
 addEventListener('pointerdown', unlockAudio, true);
+// a step, jump or landing: one of the material's sounds for that foot, at the game's volume and a random pitch
 function playStep(ev) {
-  if (!audioCtx || !stepBufs || SET.volume <= 0) return;
-  const pool = stepBufs[ev.side] && stepBufs[ev.side].length ? stepBufs[ev.side] : stepBufs[ev.side ^ 1];
-  if (!pool || !pool.length) return;
+  if (!audioCtx || SET.volume <= 0) return;
+  const st = stepState();
+  if (!st.table) return;
+  const e = st.table.sound(ev.surf, ev.side);
+  if (!e || !e.waves.length) return;
+  const w = e.waves[Math.floor(Math.random() * e.waves.length)];
+  const buf = st.bufs.get(w);
+  if (!(buf instanceof AudioBuffer)) { if (buf === undefined) stepBuffer(st, w); return; }
   const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
-  src.buffer = pool[Math.floor(Math.random() * pool.length)];
+  src.buffer = buf;
+  src.playbackRate.value = (e.pitch[0] + Math.random() * (e.pitch[1] - e.pitch[0])) / 100;
   gain.gain.value = ev.vol * SET.volume;
   src.connect(gain).connect(audioCtx.destination);
   src.start();
+  (S.stepLog || (S.stepLog = [])).push({ surf: ev.surf, type: ev.type, wave: w.split('/').pop() }); // for tests
+  if (S.stepLog.length > 50) S.stepLog.shift();
 }
 
 // ---------------------------------------------------------------- speedometer and settings window

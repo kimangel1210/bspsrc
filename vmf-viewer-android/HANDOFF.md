@@ -113,7 +113,7 @@
   - 게임 데이터이므로 공개 저장소(bspsrc)에는 넣지 않는다.
 - 2fort 확인용: `tf2_misc_dir` + `misc_003/007/012/018`, `tf2_textures_dir` + `textures_062/082/086`.
 - 보르네오 레일과 수레: `tf2_misc_020`.
-- 재질별 발소리: 발소리 wav 92개는 `tf2_sound_misc_007`(78개)과 `hl2_sound_misc_002`(14개). 스크립트는 `tf2_misc_000`(game_sounds_player, surfaceproperties_tf/manifest)과 `tf2_misc_017`(game_sounds_footsteps), 기본 재질표 `scripts/surfaceproperties.txt`는 `hl2_misc_000`. 소리·HL2 목차도 vpkindex에 있다.
+- 재질별 발소리: wav는 `tf2_sound_misc_007`과 `hl2_sound_misc_002`(바닥 소리 전부. 나머지 5개는 아이템·유탄 재질이라 맵 바닥과 무관). 스크립트는 `tf2_misc_000`(surfaceproperties_tf·manifest, game_sounds_physics)과 `tf2_misc_017`(game_sounds_footsteps), 기본 재질표 `scripts/surfaceproperties.txt`는 `hl2_misc_000`. 소리·HL2 목차도 vpkindex에 있다. 번호 VPK만 열면 목록이 안 보인다(목록은 `_dir.vpk`에 있음).
 - 익명 서버 depot 232250에는 소리 목차와 `.sound.cache`만 있고 소리 번호 VPK는 없다 → 앱도 TF2 폴더를 연결해야 발소리가 난다.
 - 사용자에게 받은 파일은 세션 업로드 폴더(`/mnt/user-data/uploads/...`)에 있었다. 새 세션에서는 다시 받아야 한다.
 
@@ -384,7 +384,13 @@
 - 남은 한계: 디스플레이스먼트로 만든 휘어진 서프 경사로는 삼각형 이음매가 오목한 곳에서 여전히 조금씩 걸린다(합성 테스트 34 → 11번). 소스 엔진도 같아서 서프 맵은 보통 브러시로 만든다.
 - **시점:** 계단·경사에서 눈은 발을 초당 150유닛으로 따라가고 최대 18유닛까지 뒤처진다(소스 SmoothViewOnStairs와 같은 방식). 공중, 움직이는 발판 위, 앉는 중에는 바로 따라간다. `S.eyeZ`. `playerTick`이 돌려주는 높이 변화는 이제 안 쓴다.
 - **공기 가속(sv_airaccelerate):** 설정 → 이동 탭. 자동이면 맵 파일 이름이 `surf_`로 시작할 때 150, 아니면 10. 직접 입력은 1~1000. `SET.airAuto`, `SET.airAccel` → `moveEnv.airAccel`.
-- 재질별 발소리는 같은 합의의 다음 단계(파일은 위 "TF2 VPK 위치"). 재질은 월드 텍스처의 $surfaceprop, 디스플레이스먼트는 $surfaceprop/$surfaceprop2 섞임 비율, 프롭은 모델 재질, 얕은 물은 물 튀는 소리, 점프·착지도 재질별.
+
+## 재질별 발소리 (같은 합의, 2026-12-13)
+- 게임 파일에서 읽는다(뷰어에 게임 데이터를 넣지 않음). `footsteps.js loadStepTable`: `scripts/surfaceproperties_manifest.txt`가 나열한 파일을 순서대로 읽어 재질별 stepleft/stepright(`base` 상속, 뒤 정의가 키별로 덮어씀), `game_sounds_footsteps.txt` 다음 `game_sounds_physics.txt`에서 `*.StepLeft/Right` 소리의 wav 목록과 pitch(먼저 정의된 것). 유리·고무 같은 몇 재질은 physics 쪽에만 있다. 없는 재질은 default(콘크리트). 스크립트가 없으면(소리 VPK만 연결) 예전처럼 모두 흙 소리.
+- 재질 정하기(bsp.js `assignSurfaces`): 브러시 면마다 brushside의 texinfo → 재질 이름 → vmt의 `$surfaceprop`(patch는 include에서 물려받음) → `b.surfs[면]`. 디스플레이스먼트 충돌 삼각형은 세 꼭짓점 섞임 합이 1.5 넘으면 `$surfaceprop2` → `b.surf`. 프롭 충돌체는 MDL 헤더 surfacepropindex(+308) → `b.surf`. 텍스처 없이 연 공식 맵은 재질을 모른다(어차피 소리도 없음). VMF 맵은 아직 안 함.
+- 이동(movement.js): `clipBoxToBrush`가 맞은 브러시와 면 번호를 `tr.brush/tr.side`에 남기고, `surfaceOf(tr)`가 재질을 준다(베벨 면이면 가장 비슷한 방향의 면). `categorizePosition`이 땅에 설 때 `P.surf`. 이벤트 `{type: step|jump|land, vol, side, surf}`. 점프는 1.0, 착지는 기존 0.5/0.85/1. 발목 물은 `water`(걷기 0.2/뛰기 0.5, 0.4/0.3초 간격), 무릎(키의 20%) 물은 `wade`(0.65, 0.6초). 음량은 게임처럼 스크립트 volume이 아니라 이 값, 높낮이는 스크립트 pitch 범위에서 무작위.
+- 재생(app.js): `stepState` → 표, wav는 처음 쓸 때 한 번 디코드(`stepBuffer`). 맵을 열 때와 소리 잠금 해제 때 그 맵 재질들의 소리를 미리 디코드(`prepareSteps`). 기억하기는 맵과 함께 표가 쓰는 스크립트와 wav(약 120개)를 저장한다.
+- 확인: badwater에서 흙 바닥 → dirt1~4, 금속 프롭 → metal, 유리 → glass_sheet_step, 점프도 같은 재질(`tools/surfsteptest.js`). 면 번호 대응은 브러시 105개 중 103개 일치(2개는 위를 향한 면이 둘인 브러시라 정상).
 
 ## 남은 일·아이디어
 - func_tracktrain을 path_track 경로를 따라 움직이기(수레 밀기).

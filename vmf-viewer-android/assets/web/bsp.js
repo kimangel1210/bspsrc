@@ -216,6 +216,45 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     return m;
   }
 
+  // a material's $surfaceprop and $surfaceprop2 (patch materials inherit them from what they include)
+  const surfCache = new Map();
+  async function surfOfMaterial(name, depth = 0) {
+    if (!name || depth > 5) return null;
+    if (surfCache.has(name)) return surfCache.get(name);
+    let r = null;
+    try {
+      const txt = await pakText(`materials/${name}.vmt`);
+      const root = txt && parseKeyValues(txt).children[0];
+      if (root) {
+        const low = (v) => (v ? String(v).toLowerCase() : null);
+        if (root.name === 'patch') {
+          const inc = (root.kv.include || '').toLowerCase().replace(/\\/g, '/').replace(/^materials\//, '').replace(/\.vmt$/, '');
+          const base = inc ? await surfOfMaterial(inc, depth + 1) : null;
+          const ins = Object.assign({}, ...root.children.filter((c) => c.name === 'insert' || c.name === 'replace').map((c) => c.kv));
+          r = { s1: low(ins.$surfaceprop) || (base && base.s1), s2: low(ins.$surfaceprop2) || (base && base.s2) };
+        } else r = { s1: low(root.kv.$surfaceprop), s2: low(root.kv.$surfaceprop2) };
+      }
+    } catch (err) { r = null; }
+    surfCache.set(name, r);
+    return r;
+  }
+  async function assignSurfaces() {
+    const all = out.brushes.concat(...out.bodies.map((b) => b.brushes));
+    for (const b of all) {
+      if (b.sideMats) {
+        const surfs = [];
+        for (const n of b.sideMats) { const r = await surfOfMaterial(n); surfs.push((r && r.s1) || null); }
+        if (surfs.some((x) => x)) b.surfs = surfs;
+        delete b.sideMats;
+      } else if (b.surfMat) {
+        const r = await surfOfMaterial(b.surfMat[0]);
+        b.surf = (r && (b.surfMat[1] ? r.s2 || r.s1 : r.s1)) || null;
+        delete b.surfMat;
+      }
+    }
+    for (const w of out.water) delete w.sideMats;
+  }
+
   // ---- collect visible faces
   const items = [], itemOfFace = new Map(), skyTris = [];
   // faces the leaves still list get drawn by the engine even when their material is nodraw (yellow)
@@ -411,7 +450,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
 
   // ---- build per-material geometry
   const groups = new Map();
-  const dispColl = [], dispBases = [];
+  const dispColl = [], dispBases = [], dispMat = []; // dispMat: per collision triangle [material, second-texture side]
   const bmin = [Infinity, Infinity, Infinity], bmax = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < items.length; i++) {
     if (i % 400 === 0) onProgress(0.3 + 0.6 * i / items.length);
@@ -484,7 +523,11 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           const [p1, p2] = flip ? [y, z] : [z, y];
           emit(pts[x], pts[p2], pts[p1], flat[x], flat[p2], flat[p1], lms[x], lms[p2], lms[p1], bls[x], bls[p2], bls[p1]);
           // displacements collide by their own surface (the brush under them does not follow the terrain)
-          if (it.body < 0 && !(ti.flags & 0x80)) for (const q of [pts[x], pts[p2], pts[p1]]) dispColl.push(q[0] + origin[0], q[1] + origin[1], q[2] + origin[2]);
+          if (it.body < 0 && !(ti.flags & 0x80)) {
+            for (const q of [pts[x], pts[p2], pts[p1]]) dispColl.push(q[0] + origin[0], q[1] + origin[1], q[2] + origin[2]);
+            // its floor material: $surfaceprop2 where the second texture is blended in more than halfway (like the game)
+            dispMat.push([td.name, bls[x] + bls[p2] + bls[p1] > 1.5]);
+          }
         }
       }
     } else {
@@ -528,19 +571,20 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const brushPlanes = (bi, origin) => {
     const o = brL.ofs + bi * 12;
     const first = dv.getInt32(o, true), num = dv.getInt32(o + 4, true);
-    const planes = [];
+    const planes = [], sideMats = [];
     const mn = [-Infinity, -Infinity, -Infinity], mx = [Infinity, Infinity, Infinity];
     for (let k = 0; k < num; k++) {
-      const pn = dv.getUint16(bsL.ofs + (first + k) * 8, true);
+      const pn = dv.getUint16(bsL.ofs + (first + k) * 8, true), sti = dv.getInt16(bsL.ofs + (first + k) * 8 + 2, true);
       const n = planeN(pn), d = planeD(pn) + dot3(n, origin);
       planes.push({ n, d });
+      sideMats.push(sti >= 0 ? texdata(texinfo(sti).td).name : '');
       for (let a = 0; a < 3; a++) {
         if (n[a] === 1 && n[(a + 1) % 3] === 0 && n[(a + 2) % 3] === 0) mx[a] = Math.min(mx[a], d);
         if (n[a] === -1 && n[(a + 1) % 3] === 0 && n[(a + 2) % 3] === 0) mn[a] = Math.max(mn[a], -d);
       }
     }
     if (!isFinite(mn[0] + mn[1] + mn[2] + mx[0] + mx[1] + mx[2])) return null;
-    return { planes, min: mn, max: mx };
+    return { planes, min: mn, max: mx, sideMats };
   };
   const contents = (bi) => dv.getInt32(brL.ofs + bi * 12 + 8, true);
   // a displacement's flat base quad lies on one side of the brush it was made from
@@ -588,7 +632,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   for (let i = 0; i < out.dispTris.length; i += 9) {
     const t = out.dispTris, a = [t[i], t[i + 1], t[i + 2]], b = [t[i + 3], t[i + 4], t[i + 5]], c = [t[i + 6], t[i + 7], t[i + 8]];
     const pr = triPrism(a, b, c, 12);
-    if (pr) { pr.k = 'disp'; out.brushes.push(pr); }
+    if (pr) { pr.k = 'disp'; pr.surfMat = dispMat[i / 9]; out.brushes.push(pr); }
   }
   for (const b of out.bodies) {
     b.min = [Infinity, Infinity, Infinity]; b.max = [-Infinity, -Infinity, -Infinity];
@@ -650,7 +694,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           idx = out.models.length;
           if (files[3]) { try { const ph = parsePhy(files[3]); if (ph) phyOf.set(idx, ph.hulls); } catch (err) { /* box fallback */ } }
           else noPhy.add(idx); // the game gives such a prop no collision at all (rails, decorations)
-          out.models.push({ name: p.model, meshes: m.meshes, skins: m.skins, materials, hullMin: m.hullMin, hullMax: m.hullMax, anim: m.anim, checksum: m.checksum });
+          out.models.push({ name: p.model, meshes: m.meshes, skins: m.skins, materials, surf: m.surfaceprop, hullMin: m.hullMin, hullMax: m.hullMax, anim: m.anim, checksum: m.checksum });
         } catch (err) { idx = -1; }
       }
       modelCache.set(p.model, idx);
@@ -689,7 +733,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           const a = [0, 0, 0]; a[k] = 1; planes.push({ n: a, d: max[k] });
           const b = [0, 0, 0]; b[k] = -1; planes.push({ n: b, d: -min[k] });
         }
-        out.brushes.push({ min, max, planes, prop: p.model });
+        out.brushes.push({ min, max, planes, prop: p.model, surf: m.surf || null });
         out.stats.phyHulls++;
       }
       continue;
@@ -706,7 +750,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     // a box is only a fair stand-in for small, solid props; big architectural models (bridge covers,
     // building shells) are hollow, and maps clip them with their own brushes anyway
     if (Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) > 256) continue;
-    out.brushes.push({ prop: p.model, min: mn, max: mx, planes: [
+    out.brushes.push({ prop: p.model, surf: m.surf || null, min: mn, max: mx, planes: [
       { n: [1, 0, 0], d: mx[0] }, { n: [-1, 0, 0], d: -mn[0] }, { n: [0, 1, 0], d: mx[1] },
       { n: [0, -1, 0], d: -mn[1] }, { n: [0, 0, 1], d: mx[2] }, { n: [0, 0, -1], d: -mn[2] }] });
   }
@@ -717,6 +761,9 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   out.stats.models = out.models.length;
   out.stats.textures = out.textures.length;
   out.missing = { models: [...missing.models].sort(), materials: [...missing.materials].sort(), textures: [...missing.textures].sort() };
+
+  // ---- floor materials (surfaceproperties names) of the collision sides, for footsteps
+  try { await assignSurfaces(); } catch (err) { out.stats.warnings.push('surfaces: ' + err.message); }
 
   // ---- prop lighting from the leaf ambient cubes
   try { lightProps(); } catch (err) { out.stats.warnings.push('prop lighting: ' + err.message); }

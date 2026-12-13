@@ -7,7 +7,7 @@ const cstr = (u8, o) => { let e = o; while (e < u8.length && u8[e]) e++; return 
 /**
  * @param mdl, vvd, vtx  Uint8Array file contents
  * @returns {{ meshes: {positions: Float32Array, normals: Float32Array, uvs: Float32Array, index: Uint32Array, texture: number}[],
- *             textures: string[], cdtextures: string[], skins: number[][], hullMin: number[], hullMax: number[] }}
+ *             textures: string[], cdtextures: string[], skins: number[][], surfaceprop: string, hullMin: number[], hullMax: number[] }}
  */
 export function parseModel(mdl, vvd, vtx, bodygroup = 0) {
   const m = new DataView(mdl.buffer, mdl.byteOffset, mdl.byteLength);
@@ -20,6 +20,7 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0) {
   const numTex = i32(204), texIdx = i32(208), numCd = i32(212), cdIdx = i32(216);
   const numSkinRef = i32(220), numSkinFam = i32(224), skinIdx = i32(228);
   const numBodyParts = i32(232), bodyPartIdx = i32(236);
+  const surfIdx = i32(308), surfaceprop = surfIdx > 0 && surfIdx < mdl.length ? cstr(mdl, surfIdx).toLowerCase() : '';
   const textures = [];
   for (let i = 0; i < numTex; i++) { const o = texIdx + i * 64; textures.push(cstr(mdl, o + i32(o)).toLowerCase().replace(/\\/g, '/')); }
   const cdtextures = [];
@@ -117,7 +118,7 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0) {
   const valid = (a) => a.every(Number.isFinite) && (a[0] || a[1] || a[2]);
   let anim = null;
   if (skinned) { try { anim = parseSkeleton(mdl, m); } catch (err) { anim = null; } }
-  return { meshes, textures, cdtextures, skins, hullMin: valid(hullMin) ? hullMin : viewMin, hullMax: valid(hullMax) ? hullMax : viewMax, version, anim, checksum: m.getUint32(8, true) };
+  return { meshes, textures, cdtextures, skins, surfaceprop, hullMin: valid(hullMin) ? hullMin : viewMin, hullMax: valid(hullMax) ? hullMax : viewMax, version, anim, checksum: m.getUint32(8, true) };
 }
 
 // ---------------------------------------------------------------- skeleton and sequences

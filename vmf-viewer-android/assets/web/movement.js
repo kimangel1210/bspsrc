@@ -90,9 +90,22 @@ function addBevels(tp) {
   }
 }
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+/** The floor material (surfaceproperties name) a trace hit, or null for the default. A bevel plane counts as the
+ *  brush side facing the most like it. */
+export function surfaceOf(tr) {
+  const b = tr.brush;
+  if (!b) return null;
+  if (!b.surfs) return b.surf || null;
+  if (tr.side >= 0 && tr.side < b.surfs.length) return b.surfs[tr.side];
+  let best = -2, s = null;
+  b.planes.forEach((p, i) => { const d = p.n[0] * tr.normal[0] + p.n[1] * tr.normal[1] + p.n[2] * tr.normal[2]; if (d > best) { best = d; s = b.surfs[i]; } });
+  return s;
+}
 export function clipBoxToBrush(b, s, e, h, tr) {
-  let enter = -1, leave = 1, clip = null, startOut = false, getOut = false;
-  for (const p of brushPlanes(b)) {
+  let enter = -1, leave = 1, clip = null, clipI = -1, startOut = false, getOut = false;
+  const tp = brushPlanes(b);
+  for (let i = 0; i < tp.length; i++) {
+    const p = tp[i];
     const dist = p[3] + Math.abs(p[0]) * h[0] + Math.abs(p[1]) * h[1] + Math.abs(p[2]) * h[2];
     const d1 = p[0] * s[0] + p[1] * s[1] + p[2] * s[2] - dist;
     const d2 = p[0] * e[0] + p[1] * e[1] + p[2] * e[2] - dist;
@@ -100,7 +113,7 @@ export function clipBoxToBrush(b, s, e, h, tr) {
     if (d1 > 0) startOut = true;
     if (d1 > 0 && (d2 >= DIST_EPS || d2 >= d1)) return false; // completely in front of this side
     if (d1 <= 0 && d2 <= 0) continue;
-    if (d1 > d2) { const f = (d1 - DIST_EPS) / (d1 - d2); if (f > enter) { enter = f; clip = p; } }
+    if (d1 > d2) { const f = (d1 - DIST_EPS) / (d1 - d2); if (f > enter) { enter = f; clip = p; clipI = i; } }
     else { const f = (d1 + DIST_EPS) / (d1 - d2); if (f < leave) leave = f; }
   }
   if (!startOut) {
@@ -111,6 +124,7 @@ export function clipBoxToBrush(b, s, e, h, tr) {
   if (enter < leave && enter > -1 && enter < tr.fraction) {
     tr.fraction = Math.max(0, enter);
     tr.normal = [clip[0], clip[1], clip[2]];
+    tr.brush = b; tr.side = clipI;
     return true;
   }
   return false;
@@ -122,7 +136,7 @@ export function newPlayer() {
     onGround: false, ducking: false, oldJump: false, airDashed: false, water: 0, waterJump: 0, eye: 68, cls: CLASSES[1],
     // ducking: hull ducked (FL_DUCKING), in a transition (m_bDucking), seconds since the transition began, eye fraction
     inTrans: false, duckT: 1, duckFrac: 0, oldDuck: false, duckTimer: 0, airDucks: 0,
-    fallVel: 0, punch: 0, punchVel: 0, stepTime: 0, stepSide: 0, events: [],
+    fallVel: 0, punch: 0, punchVel: 0, stepTime: 0, stepSide: 0, events: [], surf: null,
   };
 }
 const hullOf = (P) => (P.ducking ? HULL.duck : HULL.stand);
@@ -364,6 +378,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     if (P.water >= 2 || v[2] > NON_JUMP_VELOCITY) { P.onGround = false; return; }
     const t = trace(o, [o[0], o[1], o[2] - 2]);
     P.onGround = t.fraction < 1 && !t.allSolid && t.normal[2] >= WALKABLE;
+    if (P.onGround) P.surf = surfaceOf(t);
     if (P.onGround && t.fraction > 0) o = t.end;
   }
   function checkJump() {
@@ -383,6 +398,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     if (spd > capSpd) for (let k = 0; k < 3; k++) v[k] *= capSpd / spd;
     P.onGround = false;
     v[2] = JUMP_SPEED;
+    stepEvent('jump', 1);
   }
   // TF2 CTFGameMovement::Duck: DuckOverrides, then OnDuck / OnUnDuck
   function duck() {
@@ -446,7 +462,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
       if (vol > 0) {
         P.punch = P.fallVel * 0.013;
         P.stepTime = 0.4;
-        P.events.push({ type: 'land', vol, side: P.stepSide });
+        stepEvent('land', vol);
       }
     }
     P.fallVel = 0;
@@ -459,16 +475,28 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     P.punchVel -= P.punch * Math.min(2, Math.max(0, PUNCH_SPRING * dt));
     P.punch = Math.max(-89, Math.min(89, P.punch));
   }
-  // footsteps (TF2 CTFPlayer::GetStepSoundVelocities / SetStepSoundTime), on dry ground only for now
+  // footsteps (TF2 CTFPlayer::GetStepSoundVelocities / SetStepSoundTime). Ankle-deep water splashes, knee-deep
+  // water wades (Source UpdateStepSound); otherwise the floor's own material
   function stepSound() {
-    if (P.stepTime > 0 || !P.onGround || P.water > 0) return;
+    if (P.stepTime > 0 || !P.onGround || P.water > 1) return;
     const speed = Math.hypot(v[0], v[1], v[2]), ground2 = Math.hypot(v[0], v[1]);
     const walkV = maxSpeed * (P.ducking ? 0.25 : 0.3), runV = maxSpeed * (P.ducking ? 0.3 : 0.8);
     if (speed < walkV || ground2 <= 0.0001) return;
     const walking = speed < runV;
+    const wet = wetness();
+    if (wet === 'wade') { P.stepTime = 0.6; stepEvent('step', 0.65, 'wade'); return; }
+    if (wet === 'water') { P.stepTime = walking ? 0.4 : 0.3; stepEvent('step', walking ? 0.2 : 0.5, 'water'); return; }
     P.stepTime = (400 - 200 * Math.min(1, Math.max(0, (maxSpeed - 200) / 250))) / 1000 + (walking ? 0.1 : 0) + (P.ducking ? 0.1 : 0);
+    stepEvent('step', walking ? 0.25 : 0.55);
+  }
+  function wetness() {
+    if (P.water !== 1 || !env.inWater) return null;
+    return env.inWater([o[0], o[1], o[2] + hullOf(P)[2] * 2 * 0.2]) ? 'wade' : 'water';
+  }
+  // one sound from the left or right foot, alternating (Source PlayStepSound)
+  function stepEvent(type, vol, surf) {
     P.stepSide ^= 1;
-    P.events.push({ type: 'step', vol: walking ? 0.25 : 0.55, side: P.stepSide });
+    P.events.push({ type, vol, side: P.stepSide, surf: surf || wetness() || P.surf || null });
   }
   function categorizeWater() {
     P.water = 0;
