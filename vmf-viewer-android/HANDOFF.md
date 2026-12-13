@@ -400,6 +400,6 @@
 ## 남은 일·아이디어
 - func_tracktrain을 path_track 경로를 따라 움직이기(수레 밀기).
 - 2fort와 보르네오에는 NODRAW 노란 면과 infodecal이 없어서 실제 맵으로 확인하지 못했다.
-- APK 1.9.0(versionCode 13)은 웹 v1.9.0의 PVS 커밋(20231fe) 기준이다. 웹 v1.9.0(앱 전용 최적화 스위치 포함)은 배포됨, 사이트의 VmfViewer.apk도 1.9.0. 다음 APK 갱신 때 claude/web 최신으로 맞출 것.
+- APK 1.10.0(versionCode 14)과 사이트 v1.10.0은 claude/web의 v1.10.0 커밋(9819c42) 기준으로 배포됨(경사로·서프, 재질별 발소리, 뼈 하나짜리 모델). 사이트의 VmfViewer.apk도 1.10.0. 다음 APK는 versionCode 15.
 - 웹에서 공식 맵 받기(Cloudflare Workers 중계)는 사용자가 보류함(2026-12-13): 계정·한도·Valve 차단 위험, PC는 텍스처 없는 보기라 이득이 적음. 그 전 APK 1.6.8(versionCode 9)은 웹 v1.6.8 기준이다. 그 전 APK v1.5는 웹 v1.5.2 기준이었다. 이후 웹 변경은 사용자가 요청할 때 위 절차로 옮긴다.
 - 백로그(요청 전): 뷰모델, 엔티티 지원 조사 도구, 테스터의 cl_showpos 비교 피드백.
