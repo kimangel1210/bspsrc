@@ -2199,23 +2199,36 @@ $('tRecent').addEventListener('click', (e) => {
 const TITLE_BGS = [
   { src: 'title/bg_jump_destination_v2.webp', map: 'jump_destination_v2', by: 'TF2RJweekly', focus: '68% 38%' },
 ];
-const titleBg = TITLE_BGS[Math.floor(Math.random() * TITLE_BGS.length)];
-$('tBg').style.backgroundImage = `url(${titleBg.src})`;
-$('tBg').style.backgroundPosition = $('tBg').style.transformOrigin = titleBg.focus;
-$('tCredit').innerHTML = `<b>${esc(titleBg.map)}</b> · 스크린샷 ${esc(titleBg.by)}`;
-function pushIn() {
-  const bg = $('tBg');
-  bg.classList.remove('go');
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  void bg.offsetWidth; // restart the animation
-  bg.classList.add('go');
+// slideshow: push in for 12 s, hold 8 s, then fade to another map (with one picture it just stays).
+// Coming back from a map starts afresh with a new pick.
+const BG = { i: -1, timer: 0 };
+function showBg(fresh) {
+  clearTimeout(BG.timer);
+  let i = Math.floor(Math.random() * TITLE_BGS.length);
+  if (TITLE_BGS.length > 1 && i === BG.i) i = (i + 1) % TITLE_BGS.length;
+  const box = $('tBg'), old = [...box.children];
+  if (fresh || i !== BG.i) {
+    BG.i = i;
+    const bg = TITLE_BGS[i], el = document.createElement('div');
+    el.className = 'tbgl' + (fresh ? ' in' : '');
+    el.style.backgroundImage = `url(${bg.src})`;
+    el.style.backgroundPosition = el.style.transformOrigin = bg.focus;
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) el.classList.add('go');
+    box.appendChild(el);
+    if (fresh) old.forEach((o) => o.remove());
+    else { void el.offsetWidth; el.classList.add('in'); setTimeout(() => old.forEach((o) => o.remove()), 2600); }
+    $('tCredit').innerHTML = `<b>${esc(bg.map)}</b> · 스크린샷 ${esc(bg.by)}`;
+  }
+  if (TITLE_BGS.length > 1) BG.timer = setTimeout(() => { if (titleShown()) showBg(false); }, 12000 + 8000);
 }
+const pushIn = () => showBg(true);
 const titleShown = () => $('start').style.display !== 'none';
 function leaveTitle(name) {
   noteRecent(name);
   THUMB.t = performance.now() - 5000; // first picture about 3 s in
   closePops();
   $('start').style.display = 'none';
+  clearTimeout(BG.timer);
   document.body.classList.add('inmap');
   applyMusic();
 }
