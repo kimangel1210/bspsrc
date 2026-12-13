@@ -18,7 +18,7 @@
 4. 커밋·푸시하면 Pages가 1~2분 뒤 갱신된다.
 
 **APK 갱신 (사용자가 요청할 때만)**
-- `assets/web`의 JS와 `title/` 폴더(배경 그림·로고 글꼴)를 `claude/android`로 복사한다. `index.html`은 복사한 뒤 PWA 줄(manifest, apple-* meta, icon link)을 지우고 라벨을 `앱 vX.Y`로 바꾼다.
+- `assets/web`의 JS와 `title/` 폴더(배경 그림·로고 글꼴·music.m4a)를 `claude/android`로 복사한다. `index.html`은 복사한 뒤 PWA 줄(manifest, apple-* meta, icon link)을 지우고 라벨을 `앱 vX.Y`로 바꾼다.
 - `sw.js`, `manifest.webmanifest`, `icon-*.png`는 APK에 넣지 않는다.
 - `AndroidManifest.xml`의 `versionCode`·`versionName`을 올린 뒤 `./build.sh`를 실행하면 `VmfViewer.apk`가 생긴다. APK는 .gitignore에 걸려 있어서 저장소에 올리지 않고 사용자에게 파일로 직접 보낸다.
 - 필요한 도구: Ubuntu의 `android-sdk-build-tools`, `android-sdk-platform-23`, `apksigner`, `zipalign`, JDK. Gradle은 안 쓴다.
@@ -402,14 +402,14 @@
 ## 남은 일·아이디어
 - func_tracktrain을 path_track 경로를 따라 움직이기(수레 밀기).
 - 2fort와 보르네오에는 NODRAW 노란 면과 infodecal이 없어서 실제 맵으로 확인하지 못했다.
-- APK 1.11.2(versionCode 20, 앱 이름 Spawnpoint)과 사이트 v1.11.2 배포됨(PC 웹도 정적 프롭 묶기·PVS). v1.10.2: 발소리 흙 소리 최후 대체, "Team Fortress 2 폴더 자체를 연결" 강조. 사용자 발소리 문제의 원인은 tf 폴더만 연결해 hl2 VPK가 없던 것. 다음 APK는 versionCode 21.
+- APK 1.11.3(versionCode 21, 앱 이름 Spawnpoint)과 사이트 v1.11.3 배포됨(PC 웹도 정적 프롭 묶기·PVS). v1.10.2: 발소리 흙 소리 최후 대체, "Team Fortress 2 폴더 자체를 연결" 강조. 사용자 발소리 문제의 원인은 tf 폴더만 연결해 hl2 VPK가 없던 것. 다음 APK는 versionCode 22.
 - 웹에서 공식 맵 받기(Cloudflare Workers 중계)는 사용자가 보류함(2026-12-13): 계정·한도·Valve 차단 위험, PC는 텍스처 없는 보기라 이득이 적음. 그 전 APK 1.6.8(versionCode 9)은 웹 v1.6.8 기준이다. 그 전 APK v1.5는 웹 v1.5.2 기준이었다. 이후 웹 변경은 사용자가 요청할 때 위 절차로 옮긴다.
 - 백로그(요청 전): 뷰모델, 엔티티 지원 조사 도구, 테스터의 cl_showpos 비교 피드백.
 
 ## 타이틀 화면 Spawnpoint (v1.11.0 배포)
 - 이름은 **Spawnpoint**(밸브 상표 Source·TF2·Valve·Hammer는 이름에 쓰지 않는다). 부제 `info_player_start`, 소개 "소스 맵을 탐험해 보세요".
 - 밸브 메인 메뉴 문법(V2 시안): 왼쪽 위 Oswald 로고(얇은 SPAWN + 굵은 POINT, `title/oswald-*.woff2`는 라틴만 남긴 서브셋, OFL), 상자 없는 글자 메뉴, 메뉴마다 작은 상태 줄(문제면 주황), 선택은 주황 ▸. 방향키·Enter, 마우스 올리면 선택.
-- 배경: 유명 소스 맵을 공간감 있게 보여 주는 스크린샷들(`app.js`의 `TITLE_BGS`. 무작위로 하나를 골라 12초 다가가고 8초 멈춘 뒤 다른 맵으로 2.5초 동안 서서히 넘어간다. 한 장뿐이면 그대로 멈춰 있다). 지금은 `title/bg_jump_destination_v2.webp`(원작자 TF2RJweekly, 허락받음, AI로 2560×1440 업스케일) 하나뿐이고, 사용자가 나중에 더 준다. 새 배경은 작가 허락을 받은 것만 넣고, 2560×1440 webp(100KB 안팎)로 만든다. `focus`는 소실점 위치로, 12초 동안 그쪽으로 1.16배 다가가고 멈추며, 폰 세로에서는 그 부분이 남게 잘린다. 오른쪽 아래에 "맵 이름 · 스크린샷 작가"를 표시한다.
+- 배경: 유명 소스 맵을 공간감 있게 보여 주는 스크린샷들(`app.js`의 `TITLE_BGS`. 무작위로 하나를 골라 12초 다가가고 8초 멈춘 뒤 다른 맵으로 2.5초 동안 서서히 넘어간다. 한 장뿐이면 그대로 멈춰 있다). 지금 4장, 모두 작가 허락받음: jump_destination_v2(TF2RJweekly), sp_a1_intro1(SploxLabs, 유튜브 720p 프레임), c1a0(heyimgoingtoplaygames, 유튜브 프레임에서 HUD를 잘라 냄), jump_inimica(mmarc, 사용자의 커스텀 HUD JumpHUD의 `materials/console/background_*.vtf`, DXT1 4096×2048을 16:9로 되돌림). 작은 그림은 realesrgan-x4plus(lavapipe)로 4배 키운 뒤 줄인다. 사용자가 나중에 더 준다. 새 배경은 작가 허락을 받은 것만 넣고, 2560×1440 webp(100KB 안팎)로 만든다. `focus`는 소실점 위치로, 12초 동안 그쪽으로 1.16배 다가가고 멈추며, 폰 세로에서는 그 부분이 남게 잘린다. 오른쪽 아래에 "맵 이름 · 스크린샷 작가"를 표시한다.
 - 메뉴: 사이트 = 맵 파일 열기 / 맵 목록(팝업) / 예제 맵(sample.vmfz 있을 때) / TF2 폴더 연결(팝업: 폴더 자체를 고르라는 경고, 경로 복사, 폴더 고르기) / 설정. 앱 = 공식 맵 받기(팝업) / 맵 파일 열기 / 예제 맵 / 설정. 콘텐츠 폴더 추가는 설정 → 콘텐츠 탭.
 - 최근 맵 카드: localStorage `spawnpoint.recent`(6개)와 `spawnpoint.thumb:<맵>`(320×180 JPEG). 맵 안에서 8초마다, 그리고 타이틀로 나올 때 화면을 찍는다.
 - 타이틀 음악 `music.js`: `title/music.m4a`(64초, AAC 80k) 반복 재생. 사용자가 고른 1번 드론을 오프라인 렌더해 끝 8초를 처음 8초 위에 등전력 크로스페이드한 이음새 없는 루프(만든 스크립트는 저장소 밖, 다시 만들 때 같은 방식으로). AudioBufferSourceNode loop, AAC 앞 무음은 loopStart로 건너뜀. 첫 탭·키 입력 때 켜지고(브라우저 자동재생 제한), 맵에 들어가거나 페이지가 뒤로 가면 꺼지고 AudioContext를 멈춘다. 설정 → 소리 → 타이틀 음악 볼륨, 오른쪽 위 ♪ 버튼으로 끄기.
