@@ -2425,10 +2425,14 @@ addEventListener('keydown', (e) => {
 }, true);
 
 // title music: plays while the title is up and its volume is above zero; browsers start it on the first tap or key
+// While the page is in the background the music is stopped: Android pauses the app's WebView when the file
+// picker opens, and the starved audio thread crackles (and nobody hears the title from another app anyway)
+const pageAway = () => document.hidden || (IN_ANDROID_APP && !document.hasFocus());
 function applyMusic() {
   if (!TITLE) return;
   $('musicBtn').classList.toggle('off', !(SET.music > 0));
   TITLE.music.setLevel(SET.music * 0.8);
+  if (pageAway()) { if (TITLE.music.playing) TITLE.music.stop(0.15); return; }
   if (SET.music > 0 && titleShown()) TITLE.music.start(TITLE.music.playing ? 0.3 : 3);
   else if (TITLE.music.playing) TITLE.music.stop(titleShown() ? 0.5 : 2);
 }
@@ -2442,6 +2446,11 @@ const wakeMusic = () => {
   applyMusic();
 };
 addEventListener('pointerdown', wakeMusic, true);
+document.addEventListener('visibilitychange', applyMusic);
+addEventListener('blur', applyMusic); addEventListener('focus', applyMusic);
+// the app's file picker covers the page: fade out before it opens
+$('openBtn').addEventListener('click', () => { if (IN_ANDROID_APP && TITLE.music.playing) TITLE.music.stop(0.15); });
+$('file').addEventListener('cancel', applyMusic);
 addEventListener('keydown', wakeMusic, true);
 applyMusic();
 // patch notes: '패치 내역' under the version; an orange dot until the notes of this version were opened
