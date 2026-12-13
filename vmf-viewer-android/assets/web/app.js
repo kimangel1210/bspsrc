@@ -7,6 +7,7 @@ import { pointArea, pointLeaf, pvsRow } from './bsp.js';
 import { loadStepTable } from './footsteps.js';
 import { TICK, CLASSES, newPlayer, playerTick, clipBoxToBrush } from './movement.js';
 import { titleMusic } from './music.js';
+import { CHANGELOG } from './changelog.js';
 
 const $ = (id) => document.getElementById(id);
 // iOS: web pages get a tighter memory budget, and unknown extensions in accept= grey files out in the picker
@@ -2397,6 +2398,17 @@ const wakeMusic = () => {
 addEventListener('pointerdown', wakeMusic, true);
 addEventListener('keydown', wakeMusic, true);
 applyMusic();
+// patch notes: '패치 내역' under the version; an orange dot until the notes of this version were opened
+const SEEN_KEY = 'spawnpoint.seenVersion';
+$('notesList').innerHTML = CHANGELOG.map((r) => `<section><h4>v${esc(r.v)} <small>${esc(r.date)}</small></h4><ul>${r.items.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></section>`).join('');
+$('notesBtn').classList.toggle('new', localStorage.getItem(SEEN_KEY) !== CHANGELOG[0].v);
+$('notesBtn').onclick = (e) => {
+  e.preventDefault();
+  openPop('notesPop'); $('notesList').scrollTop = 0;
+  try { localStorage.setItem(SEEN_KEY, CHANGELOG[0].v); } catch {}
+  $('notesBtn').classList.remove('new');
+};
+
 renderRecent(); pushIn(); selectTitle(0);
 
 window.__viewer = { S, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, RES, updatePvs };
