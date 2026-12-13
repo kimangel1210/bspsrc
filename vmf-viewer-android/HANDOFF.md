@@ -402,7 +402,7 @@
 ## 남은 일·아이디어
 - func_tracktrain을 path_track 경로를 따라 움직이기(수레 밀기).
 - 2fort와 보르네오에는 NODRAW 노란 면과 infodecal이 없어서 실제 맵으로 확인하지 못했다.
-- APK 1.11.1(versionCode 19, 앱 이름 Spawnpoint)과 사이트 v1.11.1(패치 내역) 배포됨(PC 웹도 정적 프롭 묶기·PVS). v1.10.2: 발소리 흙 소리 최후 대체, "Team Fortress 2 폴더 자체를 연결" 강조. 사용자 발소리 문제의 원인은 tf 폴더만 연결해 hl2 VPK가 없던 것. 다음 APK는 versionCode 20.
+- APK 1.11.2(versionCode 20, 앱 이름 Spawnpoint)과 사이트 v1.11.2 배포됨(PC 웹도 정적 프롭 묶기·PVS). v1.10.2: 발소리 흙 소리 최후 대체, "Team Fortress 2 폴더 자체를 연결" 강조. 사용자 발소리 문제의 원인은 tf 폴더만 연결해 hl2 VPK가 없던 것. 다음 APK는 versionCode 21.
 - 웹에서 공식 맵 받기(Cloudflare Workers 중계)는 사용자가 보류함(2026-12-13): 계정·한도·Valve 차단 위험, PC는 텍스처 없는 보기라 이득이 적음. 그 전 APK 1.6.8(versionCode 9)은 웹 v1.6.8 기준이다. 그 전 APK v1.5는 웹 v1.5.2 기준이었다. 이후 웹 변경은 사용자가 요청할 때 위 절차로 옮긴다.
 - 백로그(요청 전): 뷰모델, 엔티티 지원 조사 도구, 테스터의 cl_showpos 비교 피드백.
 
