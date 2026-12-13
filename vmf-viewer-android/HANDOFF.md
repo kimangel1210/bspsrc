@@ -18,7 +18,7 @@
 4. 커밋·푸시하면 Pages가 1~2분 뒤 갱신된다.
 
 **APK 갱신 (사용자가 요청할 때만)**
-- `assets/web`의 JS를 `claude/android`로 복사한다. `index.html`은 복사한 뒤 PWA 줄(manifest, apple-* meta, icon link)을 지우고 라벨을 `앱 vX.Y`로 바꾼다.
+- `assets/web`의 JS와 `title/` 폴더(배경 그림·로고 글꼴)를 `claude/android`로 복사한다. `index.html`은 복사한 뒤 PWA 줄(manifest, apple-* meta, icon link)을 지우고 라벨을 `앱 vX.Y`로 바꾼다.
 - `sw.js`, `manifest.webmanifest`, `icon-*.png`는 APK에 넣지 않는다.
 - `AndroidManifest.xml`의 `versionCode`·`versionName`을 올린 뒤 `./build.sh`를 실행하면 `VmfViewer.apk`가 생긴다. APK는 .gitignore에 걸려 있어서 저장소에 올리지 않고 사용자에게 파일로 직접 보낸다.
 - 필요한 도구: Ubuntu의 `android-sdk-build-tools`, `android-sdk-platform-23`, `apksigner`, `zipalign`, JDK. Gradle은 안 쓴다.
@@ -405,3 +405,13 @@
 - APK 1.10.3(versionCode 17)과 사이트 v1.10.3 배포됨(PC 웹도 정적 프롭 묶기·PVS). v1.10.2: 발소리 흙 소리 최후 대체, "Team Fortress 2 폴더 자체를 연결" 강조. 사용자 발소리 문제의 원인은 tf 폴더만 연결해 hl2 VPK가 없던 것. 다음 APK는 versionCode 18.
 - 웹에서 공식 맵 받기(Cloudflare Workers 중계)는 사용자가 보류함(2026-12-13): 계정·한도·Valve 차단 위험, PC는 텍스처 없는 보기라 이득이 적음. 그 전 APK 1.6.8(versionCode 9)은 웹 v1.6.8 기준이다. 그 전 APK v1.5는 웹 v1.5.2 기준이었다. 이후 웹 변경은 사용자가 요청할 때 위 절차로 옮긴다.
 - 백로그(요청 전): 뷰모델, 엔티티 지원 조사 도구, 테스터의 cl_showpos 비교 피드백.
+
+## 타이틀 화면 Spawnpoint (v1.11.0, 코드 완료, 배포 전)
+- 이름은 **Spawnpoint**(밸브 상표 Source·TF2·Valve·Hammer는 이름에 쓰지 않는다). 부제 `info_player_start`, 소개 "소스 맵을 탐험해 보세요".
+- 밸브 메인 메뉴 문법(V2 시안): 왼쪽 위 Oswald 로고(얇은 SPAWN + 굵은 POINT, `title/oswald-*.woff2`는 라틴만 남긴 서브셋, OFL), 상자 없는 글자 메뉴, 메뉴마다 작은 상태 줄(문제면 주황), 선택은 주황 ▸. 방향키·Enter, 마우스 올리면 선택.
+- 배경 `title/hero.webp`: 원작자 허락을 받은 그림을 AI로 2560×1440 업스케일. 12초 동안 소실점(68% 38%) 쪽으로 1.16배 다가가고 멈춘다. **크레딧(`#tCredit`)은 사용자가 원작자 이름·맵 이름·링크를 주면 넣는다.**
+- 메뉴: 사이트 = 맵 파일 열기 / 맵 목록(팝업) / 예제 맵(sample.vmfz 있을 때) / TF2 폴더 연결(팝업: 폴더 자체를 고르라는 경고, 경로 복사, 폴더 고르기) / 설정. 앱 = 공식 맵 받기(팝업) / 맵 파일 열기 / 예제 맵 / 설정. 콘텐츠 폴더 추가는 설정 → 콘텐츠 탭.
+- 최근 맵 카드: localStorage `spawnpoint.recent`(6개)와 `spawnpoint.thumb:<맵>`(320×180 JPEG). 맵 안에서 8초마다, 그리고 타이틀로 나올 때 화면을 찍는다.
+- 타이틀 음악 `music.js`: 파일 없이 Web Audio로 합성하는 낮은 드론(사용자가 고른 1번). 첫 탭·키 입력 때 켜지고(브라우저 자동재생 제한), 맵에 들어가면 2초 동안 꺼지고 AudioContext를 멈춘다. 설정 → 소리 → 타이틀 음악 볼륨, 오른쪽 위 ♪ 버튼으로 끄기.
+- 설정창은 `#hud` 밖(body)으로 옮겨 타이틀에서도 연다. 폰 세로는 타이틀만 세로 배치를 쓰고, 맵 안에서만 "가로로 돌려 주세요"가 뜬다(`body.inmap`).
+- 아직 안 한 것: 배경을 "마지막으로 본 맵"으로 바꾸는 설정(PC는 실시간 렌더, 폰은 마지막 화면 사진), 예시 배경 추가, 앱 이름·아이콘 변경(APK 배포 때).
