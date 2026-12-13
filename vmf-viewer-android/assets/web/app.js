@@ -28,7 +28,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 1, music: 0.6, quality: '', airAuto: true, airAccel: 10 }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 1, music: 0.6, showFps: false, showPos: false, markers: true, quality: '', airAuto: true, airAccel: 10 }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -433,7 +433,6 @@ function collisionMesh(brushes, kindOf) {
 }
 function setCollisionView(on) {
   S.collView = on;
-  $('collBtn').classList.toggle('on', on);
   if (on && !S.collObjs) {
     S.collObjs = [];
     const world = collisionMesh(S.map.brushes, (br) => br.k || (br.prop ? 'prop' : 'world'));
@@ -521,7 +520,10 @@ function makeProp(map, p, T, geoCache) {
   obj.userData.base = m4.clone();
   const model = p.modelIndex >= 0 ? map.models[p.modelIndex] : null;
   if (!model) {
-    obj.add(new THREE.Mesh(placeholderGeo, placeholderMat), new THREE.LineSegments(placeholderEdges, placeholderLine));
+    const box = new THREE.Mesh(placeholderGeo, placeholderMat), edges = new THREE.LineSegments(placeholderEdges, placeholderLine);
+    box.visible = edges.visible = SET.markers;
+    box.userData.marker = edges.userData.marker = true; // shown or hidden with the markers setting (setMarkers)
+    obj.add(box, edges);
     obj.userData.placeholder = true;
     return obj;
   }
@@ -1158,7 +1160,7 @@ function enterMap(map, name) {
     m.renderOrder = -5; m.frustumCulled = false;
     S.skyMask = m; S.group.add(m);
   }
-  S.collObjs = null; S.collView = false; $('collBtn').classList.remove('on');
+  S.collObjs = null; S.collView = false;
   // props
   const geoCache = new Map(), batched = new Set();
   map.props.forEach((p, i) => { if (canBatch(map, p)) batched.add(i); });
@@ -1239,7 +1241,8 @@ function enterMap(map, name) {
   toast(map.kind === 'bsp'
     ? `${name} · 면 ${st.faces} · 텍스처 ${st.textures}${vpkInfo} · 움직이는 엔티티 ${movers}${propInfo}`
     : `${name} · 브러시 ${st.solids} · 면 ${st.faces} · 움직이는 엔티티 ${movers}${propInfo}`, 4000);
-  setTimeout(() => { $('hint').style.opacity = 0; }, 6000);
+  $('hint').style.opacity = 1;
+  clearTimeout(enterMap.hintT); enterMap.hintT = setTimeout(() => { $('hint').style.opacity = 0; }, 4000);
 }
 
 function goSpawn(i) {
@@ -1265,8 +1268,10 @@ function openPicker(onOpen) {
   let team = hasTeams ? (S.team || last.team || 2) : 0;
   let cls = (CLASSES.find((c) => c.id === (onOpen ? last.cls : S.P.cls.id)) || CLASSES[1]).id;
   el.querySelector('.teams').style.display = hasTeams ? '' : 'none';
+  $('pickMap').textContent = (S.mapName || '').replace(/\.(bsp|vmf)$/i, '');
+  $('pickFoot').innerHTML = FINE_POINTER ? '<b>1–9</b> 병과 · <b>Enter</b> 시작 · 맵 안에서는 메뉴 → 병과 변경' : '병과를 누르면 시작 · 맵 안에서는 ☰ → 병과 변경';
   const box = el.querySelector('.classes');
-  box.innerHTML = CLASSES.map((c) => `<button data-cls="${c.id}">${c.name}<small>속도 ${c.speed}${c.doubleJump ? ' · 2단 점프' : ''}</small></button>`).join('');
+  box.innerHTML = CLASSES.map((c, i) => `<button data-cls="${c.id}"><span class="n">${i + 1}</span>${c.name}<small>속도 ${c.speed}${c.doubleJump ? ' · 2단' : ''}</small></button>`).join('');
   const mark = () => {
     for (const b of el.querySelectorAll('[data-team]')) b.classList.toggle('on', Number(b.dataset.team) === team);
     for (const b of box.querySelectorAll('[data-cls]')) b.classList.toggle('on', b.dataset.cls === cls);
@@ -1287,12 +1292,12 @@ function openPicker(onOpen) {
   for (const b of el.querySelectorAll('[data-team]')) b.onclick = () => { team = Number(b.dataset.team); mark(); };
   for (const b of box.querySelectorAll('[data-cls]')) b.onclick = () => { cls = b.dataset.cls; mark(); done(); };
   S.pickDone = done;
+  S.pickNum = (n) => { const c = CLASSES[n - 1]; if (c) { cls = c.id; mark(); done(); } };
   mark();
   if (document.pointerLockElement) document.exitPointerLock();
   S.keys.clear(); S.picking = true;
   el.style.display = 'flex';
 }
-$('classBtn').onclick = () => { if (S.map) openPicker(false); };
 
 // ---------------------------------------------------------------- HUD buttons
 function toast(t, ms = 1600) {
@@ -1301,28 +1306,34 @@ function toast(t, ms = 1600) {
   clearTimeout(toast.t); toast.t = setTimeout(() => { el.style.opacity = 0; }, ms);
 }
 function updateModeUi() {
-  $('modeBtn').textContent = S.mode === 'walk' ? '걷기' : '비행';
-  $('modeBtn').classList.toggle('on', S.mode === 'fly');
   $('upBtn').textContent = S.mode === 'walk' ? '점프' : '위로';
   $('downBtn').textContent = S.mode === 'walk' ? '앉기' : '아래로';
-  $('gyroBtn').classList.toggle('on', S.gyro);
+  updatePauseUi();
 }
-$('menuBtn').onclick = () => { if (document.pointerLockElement) document.exitPointerLock(); showTitle(); };
-$('collBtn').onclick = () => { if (S.map) setCollisionView(!S.collView); };
-$('infoBtn').onclick = () => { if (S.map) showScore(!S.scorePinned, true); };
-$('modeBtn').onclick = () => {
+const toggleColl = () => { if (S.map) { setCollisionView(!S.collView); updatePauseUi(); } };
+// markers: the spawn boxes and the boxes standing in for props whose model is missing
+function setMarkers(on) {
+  SET.markers = on; saveSettings();
+  if (S.group) S.group.traverse((o) => { if (o.userData.marker) o.visible = on; });
+  updatePauseUi();
+  toast(on ? '마커 표시: 스폰 위치와 모델 없는 프롭' : '마커 숨김');
+}
+function toggleMode() {
+  if (!S.map) return;
   S.mode = S.mode === 'walk' ? 'fly' : 'walk';
   S.vel.set(0, 0, 0); S.eyeZ = null;
   if (S.mode === 'walk' && !free(S.pos.x, S.pos.y, S.pos.z)) { S.mode = 'fly'; updateModeUi(); toast('벽 안에서는 걷기 모드를 켤 수 없어요'); return; }
   updateModeUi();
   toast(S.mode === 'walk' ? '걷기 모드 (충돌·중력·트리거)' : '비행 모드 (벽 통과, 트리거 무시)');
-};
-$('spawnBtn').onclick = () => {
+}
+function nextSpawn() {
+  if (!S.map) return;
   if (!S.map.spawns.length) { toast('이 맵에는 스폰 지점이 없어요'); return; }
   const sp = goSpawn(S.spawnIdx + 1);
   toast(`${sp.team || '스폰'} ${S.spawnIdx + 1}/${S.map.spawns.length}`);
-};
-$('gyroBtn').onclick = async () => {
+  updatePauseUi();
+}
+async function toggleGyro() {
   if (!S.gyro && typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) {
     try { if (await DeviceOrientationEvent.requestPermission() !== 'granted') return; } catch { return; }
   }
@@ -1331,10 +1342,10 @@ $('gyroBtn').onclick = async () => {
   if (!S.gyro) { S.pitch = 0; }
   updateModeUi();
   toast(S.gyro ? '자이로 켜짐: 폰을 돌려서 둘러보세요' : '자이로 꺼짐');
-};
+}
 function holdButton(el, key) {
-  el.addEventListener('pointerdown', (e) => { e.preventDefault(); S[key] = true; el.setPointerCapture(e.pointerId); });
-  const off = () => { S[key] = false; };
+  el.addEventListener('pointerdown', (e) => { e.preventDefault(); S[key] = true; el.setPointerCapture(e.pointerId); el.classList.add('down'); });
+  const off = () => { S[key] = false; el.classList.remove('down'); };
   el.addEventListener('pointerup', off); el.addEventListener('pointercancel', off);
 }
 holdButton($('upBtn'), 'up');
@@ -1411,16 +1422,17 @@ document.addEventListener('onpointerrawupdate' in window ? 'pointerrawupdate' : 
   if (!S.gyro) S.pitch = Math.max(-89, Math.min(89, S.pitch + e.movementY * sens));
 });
 document.addEventListener('pointerlockchange', () => {
-  if (locked()) { toast('마우스로 둘러보기 · Esc: 설정', 1800); return; }
+  if (locked()) { $('hint').style.opacity = 0; return; }
   // the browser takes the first Esc to release the mouse: treat that as "open the menu", like TF2's Esc
-  if (inMap() && !S.picking && !S.settingsOpen && document.hasFocus()) openSettings();
+  if (inMap() && !S.picking && !S.settingsOpen && !S.paused && !S.scorePinned && document.hasFocus()) openPause();
 });
-if (FINE_POINTER) $('hint').textContent = '클릭: 마우스로 둘러보기 · WASD 이동 · Space 점프 · C 앉기 · E 사용 · F 비행 · V 충돌 · Tab 정보 · , 병과 · P 속도계 · Esc 설정';
+if (FINE_POINTER) { $('hint').innerHTML = '클릭: 마우스로 둘러보기 · <b>Esc</b>: 메뉴'; document.body.classList.add('fine'); }
 // desktop: keyboard
 const inMap = () => S.map && $('hud').style.display !== 'none';
 addEventListener('keydown', (e) => {
   if (S.picking) {
     if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') { e.preventDefault(); if (S.pickDone) S.pickDone(); }
+    else if (/^(Digit|Numpad)[1-9]$/.test(e.code) && S.pickNum) S.pickNum(Number(e.code.slice(-1)));
     else if (e.code === 'Escape' && S.pickDone) S.pickDone();
     return;
   }
@@ -1428,8 +1440,10 @@ addEventListener('keydown', (e) => {
     if (e.code === 'Escape') { e.preventDefault(); closeSettings(); }
     return;
   }
-  if (e.code === 'Escape' && inMap()) { openSettings(); return; }
-  if (e.code === 'Comma' && inMap()) { $('classBtn').click(); return; }
+  if (S.paused) { pauseKey(e); return; }
+  if (e.code === 'Escape' && S.scorePinned) { showScore(false); return; }
+  if (e.code === 'Escape' && inMap()) { openPause(); return; }
+  if (e.code === 'Comma' && inMap()) { openPicker(false); return; }
   if (e.code === 'KeyP' && inMap() && !e.repeat) { setSpeedo(!SET.speedo); return; }
   S.keys.add(e.code);
   if (inMap() && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
@@ -1437,8 +1451,10 @@ addEventListener('keydown', (e) => {
     if (e.code === 'Tab' || e.code === 'Space' || e.code === 'Enter') e.preventDefault();
     if (e.code === 'Tab') showScore(true);
   }
-  if (e.code === 'KeyF') $('modeBtn').click(); if (e.code === 'KeyR') $('spawnBtn').click(); if (e.code === 'KeyE') useAction();
-  if (e.code === 'KeyV' && inMap() && !e.repeat) $('collBtn').click();
+  if (!inMap()) return;
+  if (e.code === 'KeyF') toggleMode(); if (e.code === 'KeyR') nextSpawn(); if (e.code === 'KeyE') useAction();
+  if (e.code === 'KeyV' && !e.repeat) toggleColl();
+  if (e.code === 'KeyM' && !e.repeat) setMarkers(!SET.markers);
 });
 addEventListener('keyup', (e) => { S.keys.delete(e.code); if (e.code === 'Tab') showScore(false); });
 addEventListener('blur', () => { S.keys.clear(); showScore(false); });
@@ -1450,12 +1466,12 @@ let scoreTimer = 0;
 function showScore(on, pin = false) {
   const el = $('score');
   if (!pin && S.scorePinned) return; // Tab does not close the pinned panel
-  if (!on || !S.map) { el.style.display = 'none'; clearInterval(scoreTimer); scoreTimer = 0; S.scorePinned = false; $('infoBtn').classList.remove('on'); return; }
+  if (!on || !S.map) { el.style.display = 'none'; clearInterval(scoreTimer); scoreTimer = 0; S.scorePinned = false; return; }
   S.scorePinned = pin;
   el.classList.toggle('pinned', pin);
-  $('infoBtn').classList.toggle('on', pin);
   el.innerHTML = '<div id="scoreTop"></div>' + missingHtml(pin);
   if (pin) for (const b of el.querySelectorAll("[data-copy]")) b.onclick = (ev) => { ev.preventDefault(); copyMissing(b.dataset.copy); };
+  if (pin) for (const b of el.querySelectorAll('[data-close-score]')) b.onclick = () => showScore(false);
   el.style.display = 'block';
   renderScore();
   clearInterval(scoreTimer);
@@ -1464,15 +1480,15 @@ function showScore(on, pin = false) {
 const MISSING_KINDS = [['models', '모델'], ['materials', '머티리얼(.vmt)'], ['textures', '텍스처(.vtf)']];
 function missingHtml(full) {
   const ms = S.map.missing;
-  if (!ms) return `<div class="foot">${full ? '다시 누르면 닫힙니다' : 'Tab에서 손을 떼면 닫힙니다'}</div>`;
+  if (!ms) return `<div class="foot">${full ? '<button data-close-score>닫기</button>' : 'Tab에서 손을 떼면 닫힙니다'}</div>`;
   const total = MISSING_KINDS.reduce((n, [k]) => n + ms[k].length, 0);
-  if (!full) return `<div class="foot">${total ? `빠진 콘텐츠 ${total}개 · ` : ''}Tab에서 손을 떼면 닫힙니다 · 고정해서 보려면 "정보" 버튼</div>`;
-  if (!total) return '<div class="miss"><b>빠진 콘텐츠 없음</b></div><div class="foot">다시 누르면 닫힙니다</div>';
+  if (!full) return `<div class="foot">${total ? `빠진 콘텐츠 ${total}개 · ` : ''}Tab에서 손을 떼면 닫힙니다 · 고정해서 보려면 메뉴 → 맵 정보</div>`;
+  if (!total) return '<div class="miss"><b>빠진 콘텐츠 없음</b></div><div class="foot"><button data-close-score>닫기</button></div>';
   const vpkNote = S.map.stats.vpk ? '' : ' (TF2 폴더를 연결하지 않아서 게임 기본 콘텐츠도 빠진 것으로 나옵니다)';
   return `<div class="miss"><b>빠진 콘텐츠 ${total}개</b>${vpkNote} <button data-copy="all">전체 복사</button>` +
     MISSING_KINDS.filter(([k]) => ms[k].length).map(([k, label]) =>
       `<details><summary>${label} ${ms[k].length} <button data-copy="${k}">복사</button></summary><pre>${ms[k].map(esc).join('\n')}</pre></details>`).join('') +
-    '</div><div class="foot">다시 누르면 닫힙니다</div>';
+    '</div><div class="foot"><button data-close-score>닫기</button></div>';
 }
 function copyMissing(kind) {
   const ms = S.map.missing;
@@ -2032,6 +2048,9 @@ const airShow = settingRow('airAccel', 1, 1000, 1, applyAir);
 settingShows.push(airShow);
 showAir();
 $('setSpeedo').onchange = (e) => setSpeedo(e.target.checked, false);
+$('setFps').onchange = (e) => { SET.showFps = e.target.checked; };
+$('setPos').onchange = (e) => { SET.showPos = e.target.checked; };
+settingShows.push(() => { $('setFps').checked = SET.showFps; $('setPos').checked = SET.showPos; });
 $('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); applySettingEffects(); };
 $('setApply').onclick = () => { saveSettings(); setSaved = { ...SET }; };
 $('setOk').onclick = () => { saveSettings(); setSaved = { ...SET }; closeSettings(true); };
@@ -2045,12 +2064,6 @@ function showTab(t) {
   for (const pg of document.querySelectorAll('#settings [data-page]')) pg.classList.toggle('on', pg.dataset.page === t);
 }
 for (const b of document.querySelectorAll('#settings [data-tab]')) b.onclick = () => showTab(b.dataset.tab);
-$('settingsBtn').onclick = () => (S.settingsOpen ? closeSettings() : openSettings());
-// the top bar stays usable above the settings window: pressing another button there closes it
-document.querySelector('#hud .top').addEventListener('click', (e) => {
-  const b = e.target.closest && e.target.closest('button');
-  if (b && b.id !== 'settingsBtn' && S.settingsOpen) closeSettings();
-}, true);
 function openSettings() {
   if (S.settingsOpen) return;
   if (document.pointerLockElement) document.exitPointerLock();
@@ -2068,7 +2081,6 @@ function openSettings() {
   if (storeTab) updateStoreUi();
   showTab(setTab);
   $('settings').style.display = 'flex';
-  $('settingsBtn').classList.add('on');
 }
 // closing without 확인 / 적용 drops the unsaved changes
 function closeSettings(relock = false) {
@@ -2077,22 +2089,23 @@ function closeSettings(relock = false) {
   Object.assign(SET, setSaved);
   applySettingEffects();
   $('settings').style.display = 'none';
-  $('settingsBtn').classList.remove('on');
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   // back to the game straight away (the browser may refuse right after Esc: then a click locks it again)
-  if (relock && FINE_POINTER && inMap()) lockMouse();
+  if (relock && FINE_POINTER && inMap() && !S.paused) lockMouse();
   if (!inMap()) applyMusic();
 }
 
 // like TF2's cl_showpos: the eye (camera) position, view angles (pitch + is down) and speed
 const showPosV = new THREE.Vector3();
 function showPos() {
+  if (!SET.showFps && !SET.showPos) { if ($('info').textContent) $('info').textContent = ''; return; }
   const c = camera.position, f = showPosV.set(0, 0, -1).applyQuaternion(camera.quaternion);
   const yaw = Math.hypot(f.x, f.y) > 1e-4 ? Math.atan2(f.y, f.x) / DEG : ((S.yaw + 180) % 360 + 360) % 360 - 180;
   const pitch = -Math.asin(Math.max(-1, Math.min(1, f.z))) / DEG;
   const n = (x) => (Math.abs(x) < 0.005 ? 0 : x).toFixed(2);
   const res = Q().auto ? ` ×${renderer.getPixelRatio().toFixed(1)}` : '';
-  $('info').textContent = `${fps} fps${res}\npos:  ${n(c.x)} ${n(c.y)} ${n(c.z)}\nang:  ${n(pitch)} ${n(yaw)} 0.00\nvel:  ${n(S.mode === 'walk' ? S.vel.length() : 0)}`;
+  const pos = `pos:  ${n(c.x)} ${n(c.y)} ${n(c.z)}\nang:  ${n(pitch)} ${n(yaw)} 0.00\nvel:  ${n(S.mode === 'walk' ? S.vel.length() : 0)}`;
+  $('info').textContent = (SET.showFps ? `${fps} fps${res}` : '') + (SET.showFps && SET.showPos ? '\n' : '') + (SET.showPos ? pos : '');
 }
 
 // ---------------------------------------------------------------- model animation
@@ -2129,7 +2142,7 @@ function frame(now) {
   autoResolution(realDt);
   if (!S.picking) step(dt);
   if (SET.speedo) updateSpeedo();
-  for (const o of S.group.children) if (o.userData.spawn) o.visible = o.position.distanceToSquared(S.pos) > 140 * 140;
+  for (const o of S.group.children) if (o.userData.spawn) o.visible = SET.markers && o.position.distanceToSquared(S.pos) > 140 * 140;
   if (S.sky) S.sky.position.copy(camera.position);
   updateAreas();
   updatePvs();
@@ -2143,6 +2156,81 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // for automated checks
+
+// ---------------------------------------------------------------- pause menu (Esc / ☰)
+// The title's menu over the dimmed game. The world keeps going (doors, trains); only the player stops.
+function updatePauseUi() {
+  if (!S.map) return;
+  const team = teamOf(S.team);
+  $('pClass').textContent = `${team ? team + ' · ' : ''}${S.P.cls.name}${FINE_POINTER ? ' · ,' : ''}`;
+  const n = S.map.spawns.length;
+  $('pSpawn').textContent = n ? `스폰 ${n}곳 중 ${S.spawnIdx + 1}번${FINE_POINTER ? ' · R' : ''}` : '스폰 지점 없음';
+  $('pMode').textContent = S.mode === 'walk' ? '걷기' : '비행';
+  $('pModeTl').textContent = `누르면 ${S.mode === 'walk' ? '비행' : '걷기'}${FINE_POINTER ? ' · F' : ''}`;
+  $('pColl').textContent = S.collView ? '켬' : '끔';
+  $('pMarkers').textContent = SET.markers ? '켬' : '끔';
+  $('pGyro').textContent = S.gyro ? '켬' : '끔';
+  $('pMap').textContent = (S.mapName || '').replace(/\.(bsp|vmf)$/i, '');
+}
+function openPause() {
+  if (!inMap() || S.paused || S.picking) return;
+  if (document.pointerLockElement) document.exitPointerLock();
+  S.keys.clear(); S.move.x = S.move.y = 0; S.up = S.down = false;
+  showScore(false);
+  S.paused = true;
+  updatePauseUi();
+  $('pause').classList.add('on');
+  selectPause(0);
+}
+function closePause(relock) {
+  if (!S.paused) return;
+  S.paused = false;
+  $('pause').classList.remove('on');
+  closePops();
+  if (relock && FINE_POINTER) lockMouse();
+}
+const pauseItems = () => [...document.querySelectorAll('#pMenu .ti')].filter((el) => el.offsetParent !== null);
+function selectPause(i) {
+  const items = pauseItems();
+  items.forEach((el, k) => el.classList.toggle('sel', k === Math.max(0, Math.min(items.length - 1, i))));
+}
+const CONTROLS_PC = [['W A S D', '이동'], ['Space', '점프'], ['C', '앉기'], ['Shift', '비행 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'],
+  ['F', '걷기 ↔ 비행'], ['R', '다음 스폰'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['Esc', '메뉴']];
+const CONTROLS_TOUCH = [['왼쪽 절반', '누른 자리가 조이스틱 중심: 끌어서 이동'], ['오른쪽 절반', '끌어서 둘러보기'], ['점프 / 앉기', '비행 중에는 위로 / 아래로'],
+  ['사용', '조준점의 버튼·문 작동'], ['☰', '메뉴'], ['자이로', '메뉴에서 켜면 폰을 기울여 둘러보기']];
+const PAUSE_ACTIONS = {
+  resume: () => closePause(true),
+  class: () => { closePause(false); openPicker(false); },
+  spawn: () => { if (S.map.spawns.length) goSpawn(S.spawnIdx); closePause(true); },
+  mode: () => toggleMode(),
+  coll: () => toggleColl(),
+  markers: () => setMarkers(!SET.markers),
+  gyro: () => toggleGyro().then(updatePauseUi),
+  info: () => { closePause(false); showScore(true, true); },
+  controls: () => {
+    $('ctrlTable').innerHTML = (FINE_POINTER ? CONTROLS_PC : CONTROLS_TOUCH).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('');
+    openPop('ctrlPop');
+  },
+  settings: () => openSettings(),
+  title: () => { closePause(false); showTitle(); },
+};
+for (const el of document.querySelectorAll('#pMenu [data-p]')) el.addEventListener('click', () => PAUSE_ACTIONS[el.dataset.p]());
+$('pause').addEventListener('pointerover', (e) => {
+  const el = e.target.closest && e.target.closest('#pMenu .ti');
+  if (el && e.pointerType === 'mouse') selectPause(pauseItems().indexOf(el));
+});
+$('pauseBtn').onclick = () => openPause();
+function pauseKey(e) {
+  if (document.querySelector('#pause .tpop.on')) { if (e.code === 'Escape') { e.preventDefault(); closePops(); } return; }
+  const items = pauseItems(), cur = items.findIndex((el) => el.classList.contains('sel'));
+  if (e.code === 'Escape') { e.preventDefault(); closePause(true); }
+  else if (e.code === 'ArrowDown') { e.preventDefault(); selectPause(cur + 1); }
+  else if (e.code === 'ArrowUp') { e.preventDefault(); selectPause(cur - 1); }
+  else if ((e.code === 'Enter' || e.code === 'NumpadEnter') && cur >= 0) { e.preventDefault(); items[cur].click(); }
+  else if (e.code === 'KeyF') toggleMode();
+  else if (e.code === 'KeyV' && !e.repeat) toggleColl();
+  else if (e.code === 'KeyM' && !e.repeat) setMarkers(!SET.markers);
+}
 
 // ---------------------------------------------------------------- title screen
 // Menu on the left (arrow keys / Enter or the mouse), recent maps as cards along the bottom with a picture of
@@ -2233,6 +2321,8 @@ function leaveTitle(name) {
   applyMusic();
 }
 function showTitle() {
+  if (S.paused) closePause(false);
+  showScore(false);
   if (S.map) { renderer.render(scene, camera); grabThumb(performance.now()); } // the view as it was left
   $('hud').style.display = 'none';
   $('start').style.display = '';
