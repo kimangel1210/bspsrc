@@ -2333,7 +2333,8 @@ $('tRecent').addEventListener('click', (e) => {
 // part a phone held upright keeps).
 const TITLE_BGS = [
   { src: 'title/bg_jump_destination_v2.webp', map: 'jump_destination_v2', by: 'TF2RJweekly', focus: '68% 38%' },
-  { src: 'title/bg_portal2_overgrown.webp', map: 'sp_a1_intro1', by: 'SploxLabs', focus: '52% 45%' },
+  { src: 'title/bg_sp_a1_intro1.webp', map: 'sp_a1_intro1', by: 'SploxLabs', focus: '52% 45%' },
+  { src: 'title/bg_c1a0.webp', map: 'c1a0', by: 'heyimgoingtoplaygames', focus: '45% 50%' },
 ];
 // slideshow: push in for 12 s, hold 8 s, then fade to another map (with one picture it just stays).
 // Coming back from a map starts afresh with a new pick.
