@@ -29,7 +29,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 1, music: 0.6, showFps: false, showPos: false, markers: true, quality: '', airAuto: true, airAccel: 10 }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: true, quality: '', airAuto: true, airAccel: 10 }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -1438,11 +1438,11 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (S.settingsOpen) {
-    if (e.code === 'Escape') { e.preventDefault(); closeSettings(); }
+    if (e.code === 'Escape') { e.preventDefault(); closeSettings(false, true); }
     return;
   }
   if (S.paused) { pauseKey(e); return; }
-  if (e.code === 'Escape' && S.scorePinned) { showScore(false); return; }
+  if (e.code === 'Escape' && S.scorePinned) { showScore(false, false, true); return; }
   if (e.code === 'Escape' && inMap()) { openPause(); return; }
   if (e.code === 'Comma' && inMap()) { openPicker(false); return; }
   if (e.code === 'KeyP' && inMap() && !e.repeat) { setSpeedo(!SET.speedo); return; }
@@ -1464,15 +1464,15 @@ document.addEventListener('click', (e) => { const b = e.target.closest && e.targ
 
 // ---------------------------------------------------------------- Tab: map info (like the scoreboard)
 let scoreTimer = 0;
-function showScore(on, pin = false) {
+function showScore(on, pin = false, force = false) {
   const el = $('score');
-  if (!pin && S.scorePinned) return; // Tab does not close the pinned panel
+  if (!pin && S.scorePinned && !force) return; // letting go of Tab does not close the pinned panel
   if (!on || !S.map) { el.style.display = 'none'; clearInterval(scoreTimer); scoreTimer = 0; S.scorePinned = false; return; }
   S.scorePinned = pin;
   el.classList.toggle('pinned', pin);
   el.innerHTML = '<div id="scoreTop"></div>' + missingHtml(pin);
   if (pin) for (const b of el.querySelectorAll("[data-copy]")) b.onclick = (ev) => { ev.preventDefault(); copyMissing(b.dataset.copy); };
-  if (pin) for (const b of el.querySelectorAll('[data-close-score]')) b.onclick = () => showScore(false);
+  if (pin) for (const b of el.querySelectorAll('[data-close-score]')) b.onclick = () => showScore(false, false, true);
   el.style.display = 'block';
   renderScore();
   clearInterval(scoreTimer);
@@ -2054,9 +2054,9 @@ $('setPos').onchange = (e) => { SET.showPos = e.target.checked; };
 settingShows.push(() => { $('setFps').checked = SET.showFps; $('setPos').checked = SET.showPos; });
 $('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); applySettingEffects(); };
 $('setApply').onclick = () => { saveSettings(); setSaved = { ...SET }; };
-$('setOk').onclick = () => { saveSettings(); setSaved = { ...SET }; closeSettings(true); };
-$('setCancel').onclick = () => closeSettings(true);
-$('setX').onclick = () => closeSettings(true);
+$('setOk').onclick = () => closeSettings(true, true);
+$('setCancel').onclick = () => closeSettings(true, false);
+$('setX').onclick = () => closeSettings(true, true);
 // tabs, like the old Valve options dialog
 let setTab = FINE_POINTER ? 'mouse' : 'video';
 function showTab(t) {
@@ -2084,10 +2084,12 @@ function openSettings() {
   $('settings').style.display = 'flex';
 }
 // closing without 확인 / 적용 drops the unsaved changes
-function closeSettings(relock = false) {
+// 확인, ✕ and Esc keep the changes (saved in this browser, so they survive a restart); only 취소 puts them back
+function closeSettings(relock = false, keep = true) {
   if (!S.settingsOpen) return;
   S.settingsOpen = false;
-  Object.assign(SET, setSaved);
+  if (!keep) Object.assign(SET, setSaved);
+  saveSettings();
   applySettingEffects();
   $('settings').style.display = 'none';
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
@@ -2177,7 +2179,7 @@ function openPause() {
   if (!inMap() || S.paused || S.picking) return;
   if (document.pointerLockElement) document.exitPointerLock();
   S.keys.clear(); S.move.x = S.move.y = 0; S.up = S.down = false;
-  showScore(false);
+  showScore(false, false, true);
   S.paused = true;
   updatePauseUi();
   $('pause').classList.add('on');
@@ -2323,7 +2325,7 @@ function leaveTitle(name) {
 }
 function showTitle() {
   if (S.paused) closePause(false);
-  showScore(false);
+  showScore(false, false, true);
   if (S.map) { renderer.render(scene, camera); grabThumb(performance.now()); } // the view as it was left
   $('hud').style.display = 'none';
   $('start').style.display = '';
