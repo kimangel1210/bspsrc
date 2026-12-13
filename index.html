@@ -67,6 +67,18 @@
   #tTop { position: absolute; right: max(14px, env(safe-area-inset-right)); top: max(10px, env(safe-area-inset-top)); display: flex; gap: 10px; align-items: center;
     font-size: 11px; color: rgba(255,255,255,.4); }
   #tTop button { padding: 2px 8px; font-size: 13px; border-radius: 6px; background: rgba(0,0,0,.3); color: rgba(255,255,255,.7); }
+  #tTop { align-items: flex-start; }
+  #tTop .tver { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; padding-top: 3px; }
+  #notesBtn { color: rgba(233,236,239,.7); text-decoration: none; letter-spacing: 1px; border-bottom: 1px solid rgba(233,236,239,.25); position: relative; }
+  #notesBtn:hover { color: var(--accent); border-color: var(--accent); }
+  #notesBtn.new::before { content: ""; position: absolute; left: -10px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--accent); }
+  #notesList { max-height: min(62vh, 560px); overflow: auto; touch-action: pan-y; padding-right: 4px; }
+  #notesList section { margin-bottom: 14px; }
+  #notesList h4 { margin: 0 0 4px; font-size: 14px; display: flex; gap: 10px; align-items: baseline; }
+  #notesList h4 small { font-weight: 400; font-size: 12px; color: var(--dim); }
+  #notesList section:first-child h4 { color: var(--accent); }
+  #notesList ul { margin: 0; padding-left: 18px; color: rgba(233,236,239,.85); font-size: 13px; }
+  #notesList li { margin: 2px 0; }
   #tTop button.off { text-decoration: line-through; color: rgba(255,255,255,.35); }
   #tCredit { position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: 12px; font-size: 11px; letter-spacing: 1px; color: rgba(255,255,255,.45); text-shadow: 0 1px 2px #000; }
   #tCredit b { font-weight: 400; color: rgba(255,255,255,.7); }
@@ -308,7 +320,7 @@
   </nav>
   <div id="tLoad"><div id="status"></div><div id="bar"><i></i></div><button id="dlCancel" style="display:none">취소</button></div>
   <div id="tRecent"></div>
-  <div id="tTop"><button id="musicBtn" aria-label="타이틀 음악">♪</button><span>v1.11.0</span></div>
+  <div id="tTop"><button id="musicBtn" aria-label="타이틀 음악">♪</button><div class="tver"><span id="verLabel">v1.11.1</span><a id="notesBtn" href="#">패치 내역</a></div></div>
   <div id="tCredit"></div>
 
   <div class="tpop" id="mapsPop"><div class="tbox">
@@ -318,6 +330,11 @@
       <div class="list"><div id="mapRecent"></div><div id="mapAll"></div></div>
       <p id="mapNote"></p>
     </div>
+  </div></div>
+
+  <div class="tpop" id="notesPop"><div class="tbox">
+    <div class="thead"><span>패치 내역</span><button class="tx" data-close aria-label="닫기">✕</button></div>
+    <div id="notesList"></div>
   </div></div>
 
   <div class="tpop" id="folderPop"><div class="tbox">
