@@ -6,6 +6,7 @@ import { poseAt, skinMesh, seqDuration } from './anim.js';
 import { pointArea, pointLeaf, pvsRow } from './bsp.js';
 import { loadStepTable } from './footsteps.js';
 import { TICK, CLASSES, newPlayer, playerTick, clipBoxToBrush } from './movement.js';
+import { titleMusic } from './music.js';
 
 const $ = (id) => document.getElementById(id);
 // iOS: web pages get a tighter memory budget, and unknown extensions in accept= grey files out in the picker
@@ -22,12 +23,12 @@ if ('serviceWorker' in navigator && !IN_ANDROID_APP && (location.protocol === 'h
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 // hide the demo button when the sample map is not bundled
-fetch('./sample.vmfz', { method: 'HEAD' }).then((r) => { if (!r.ok) $('demoBtn').style.display = 'none'; }).catch(() => { $('demoBtn').style.display = 'none'; });
+fetch('./sample.vmfz', { method: 'HEAD' }).then((r) => { if (!r.ok) $('demoBtn').classList.add('gone'); }).catch(() => { $('demoBtn').classList.add('gone'); });
 const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 1, quality: '', airAuto: true, airAccel: 10 }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 1, music: 0.6, showFps: false, showPos: false, markers: true, quality: '', airAuto: true, airAccel: 10 }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -432,7 +433,6 @@ function collisionMesh(brushes, kindOf) {
 }
 function setCollisionView(on) {
   S.collView = on;
-  $('collBtn').classList.toggle('on', on);
   if (on && !S.collObjs) {
     S.collObjs = [];
     const world = collisionMesh(S.map.brushes, (br) => br.k || (br.prop ? 'prop' : 'world'));
@@ -520,7 +520,10 @@ function makeProp(map, p, T, geoCache) {
   obj.userData.base = m4.clone();
   const model = p.modelIndex >= 0 ? map.models[p.modelIndex] : null;
   if (!model) {
-    obj.add(new THREE.Mesh(placeholderGeo, placeholderMat), new THREE.LineSegments(placeholderEdges, placeholderLine));
+    const box = new THREE.Mesh(placeholderGeo, placeholderMat), edges = new THREE.LineSegments(placeholderEdges, placeholderLine);
+    box.visible = edges.visible = SET.markers;
+    box.userData.marker = edges.userData.marker = true; // shown or hidden with the markers setting (setMarkers)
+    obj.add(box, edges);
     obj.userData.placeholder = true;
     return obj;
   }
@@ -886,6 +889,7 @@ function setGame(entries, label, extra) {
   if (!all.length) {
     el.className = '';
     el.textContent = `${label ? label + ': ' : ''}TF2 VPK 파일을 찾지 못했습니다. "Team Fortress 2" 폴더를 골라 주세요.`;
+    gameLine('VPK를 찾지 못했습니다', 'warn');
     return;
   }
   const missing = [];
@@ -897,8 +901,11 @@ function setGame(entries, label, extra) {
   el.textContent = `${label ? label + ' · ' : ''}VPK ${vpks.length}개` + (loose ? ` · 낱개 파일 ${loose}개` : '') + ' 연결됨' +
     (missing.length ? ` (없음: ${missing.join(', ')})` : '') +
     (noHl2 ? ' — hl2 폴더가 빠졌습니다. tf 폴더 말고 그 위의 "Team Fortress 2" 폴더를 다시 연결해 주세요.' : '');
-  $('gameBtn').textContent = '다른 폴더 연결';
+  $('gameBtn').textContent = '다른 폴더 고르기';
+  gameLine(noHl2 ? 'hl2 폴더가 빠졌습니다 · 다시 연결해 주세요' : `✓ ${label && !extra ? label : 'Team Fortress 2'} 연결됨`, noHl2 ? 'warn' : 'ok');
 }
+// the short line under 'TF2 폴더 연결' on the title (the full text is in the folder window)
+function gameLine(t, cls = '') { const l = $('gameLine'); l.textContent = t; l.className = 'tl ' + cls; }
 const gameList = () => GAME.files.concat(GAME.extra);
 
 // ---- keeping what opened maps used, for the next visit without the folder (OPFS, the browser's private storage).
@@ -990,7 +997,7 @@ async function clearStore() {
   CONTENT.index = {}; CONTENT.next = 0;
   MAPS.index.cache = {};
   await saveMapsIndex(); // the names list and recent maps are tiny and stay
-  if (GAME.stored) { GAME.files = []; GAME.extra = []; GAME.stored = false; $('gameBtn').textContent = 'TF2 폴더 연결'; }
+  if (GAME.stored) { GAME.files = []; GAME.extra = []; GAME.stored = false; $('gameBtn').textContent = '폴더 고르기'; gameLine(''); }
   renderMapList(); updateStoreUi();
 }
 function updateStoreUi() {
@@ -1050,6 +1057,7 @@ async function loadStoredGame() {
   setGame(entries, '저장된 콘텐츠');
   GAME.stored = true;
   $('gameStatus').textContent = `저장된 콘텐츠 ${entries.length}개 (${gb(storedBytes())}) 사용 중 · 처음 여는 맵은 TF2 폴더를 연결해야 텍스처가 나옵니다`;
+  gameLine(`저장된 콘텐츠 ${gb(storedBytes())} 사용 중`, '');
 }
 // Browsers cannot open a picker at an arbitrary path (and Chrome's folder-access API refuses
 // Program Files, where Steam installs by default), so we use the plain folder picker and put the
@@ -1079,7 +1087,6 @@ $('gameBtn').onclick = () => {
 // phones and tablets have no TF2 install: the user picks the VPK files themselves (iOS);
 // the Android app does not ask for game files at all
 if (IS_IOS) $('gameBtn').textContent = 'TF2 VPK 파일 연결';
-if (IN_ANDROID_APP) $('gameBtn').closest('.row').style.display = 'none';
 $('vpkDir').onchange = () => {
   const files = [...$('vpkDir').files];
   const top = files.length ? files[0].webkitRelativePath.split('/')[0] : '';
@@ -1087,19 +1094,20 @@ $('vpkDir').onchange = () => {
   setGame(gameEntries(files), top);
   setFolderMaps(files);
   $('vpkDir').value = '';
+  if (gameList().length) closePops();
   // ask right away whether to keep what opened maps use, for the next visit (until the user decides for good)
   $('rememberAsk').style.display = OPFS_OK && storePref() === null && gameList().length ? '' : 'none';
 };
 $('vpkFiles').onchange = () => { GAME.extra = []; setGame(gameEntries([...$('vpkFiles').files]), ''); $('vpkFiles').value = ''; };
 // extra loose content (a server's content pack, a custom folder elsewhere): searched first, like tf/custom
-if (IS_IOS || IN_ANDROID_APP || !('webkitdirectory' in $('addDir'))) { $('addDirBtn').style.display = 'none'; $('addDirNote').style.display = 'none'; }
+const ADD_DIR_OK = !IS_IOS && !IN_ANDROID_APP && 'webkitdirectory' in $('addDir');
 $('addDirBtn').onclick = () => $('addDir').click();
 $('addDir').onchange = () => {
   const files = [...$('addDir').files];
   const entries = gameEntries(files, 'custom');
   const top = files.length ? files[0].webkitRelativePath.split('/')[0] : '';
-  if (!entries.length) { $('gameStatus').className = ''; $('gameStatus').textContent = `${top}: models나 materials 폴더 안의 파일을 찾지 못했습니다.`; }
-  else { GAME.stored = false; setGame(entries, `+ ${top}`, true); }
+  if (!entries.length) $('addDirStatus').textContent = `${top}: models나 materials 폴더 안의 파일을 찾지 못했습니다.`;
+  else { GAME.stored = false; setGame(entries, `+ ${top}`, true); $('addDirStatus').textContent = `${top}: 파일 ${entries.length}개를 더 연결했습니다.`; }
   $('addDir').value = '';
 };
 
@@ -1152,7 +1160,7 @@ function enterMap(map, name) {
     m.renderOrder = -5; m.frustumCulled = false;
     S.skyMask = m; S.group.add(m);
   }
-  S.collObjs = null; S.collView = false; $('collBtn').classList.remove('on');
+  S.collObjs = null; S.collView = false;
   // props
   const geoCache = new Map(), batched = new Set();
   map.props.forEach((p, i) => { if (canBatch(map, p)) batched.add(i); });
@@ -1222,7 +1230,7 @@ function enterMap(map, name) {
     S.pitch = 45;
   }
   updateModeUi();
-  $('start').style.display = 'none';
+  leaveTitle(name);
   $('hud').style.display = 'block';
   status('');
   openPicker(true);
@@ -1233,7 +1241,8 @@ function enterMap(map, name) {
   toast(map.kind === 'bsp'
     ? `${name} · 면 ${st.faces} · 텍스처 ${st.textures}${vpkInfo} · 움직이는 엔티티 ${movers}${propInfo}`
     : `${name} · 브러시 ${st.solids} · 면 ${st.faces} · 움직이는 엔티티 ${movers}${propInfo}`, 4000);
-  setTimeout(() => { $('hint').style.opacity = 0; }, 6000);
+  $('hint').style.opacity = 1;
+  clearTimeout(enterMap.hintT); enterMap.hintT = setTimeout(() => { $('hint').style.opacity = 0; }, 4000);
 }
 
 function goSpawn(i) {
@@ -1259,8 +1268,10 @@ function openPicker(onOpen) {
   let team = hasTeams ? (S.team || last.team || 2) : 0;
   let cls = (CLASSES.find((c) => c.id === (onOpen ? last.cls : S.P.cls.id)) || CLASSES[1]).id;
   el.querySelector('.teams').style.display = hasTeams ? '' : 'none';
+  $('pickMap').textContent = (S.mapName || '').replace(/\.(bsp|vmf)$/i, '');
+  $('pickFoot').innerHTML = FINE_POINTER ? '<b>1–9</b> 병과 · <b>Enter</b> 시작 · 맵 안에서는 메뉴 → 병과 변경' : '병과를 누르면 시작 · 맵 안에서는 ☰ → 병과 변경';
   const box = el.querySelector('.classes');
-  box.innerHTML = CLASSES.map((c) => `<button data-cls="${c.id}">${c.name}<small>속도 ${c.speed}${c.doubleJump ? ' · 2단 점프' : ''}</small></button>`).join('');
+  box.innerHTML = CLASSES.map((c, i) => `<button data-cls="${c.id}"><span class="n">${i + 1}</span>${c.name}<small>속도 ${c.speed}${c.doubleJump ? ' · 2단' : ''}</small></button>`).join('');
   const mark = () => {
     for (const b of el.querySelectorAll('[data-team]')) b.classList.toggle('on', Number(b.dataset.team) === team);
     for (const b of box.querySelectorAll('[data-cls]')) b.classList.toggle('on', b.dataset.cls === cls);
@@ -1281,12 +1292,12 @@ function openPicker(onOpen) {
   for (const b of el.querySelectorAll('[data-team]')) b.onclick = () => { team = Number(b.dataset.team); mark(); };
   for (const b of box.querySelectorAll('[data-cls]')) b.onclick = () => { cls = b.dataset.cls; mark(); done(); };
   S.pickDone = done;
+  S.pickNum = (n) => { const c = CLASSES[n - 1]; if (c) { cls = c.id; mark(); done(); } };
   mark();
   if (document.pointerLockElement) document.exitPointerLock();
   S.keys.clear(); S.picking = true;
   el.style.display = 'flex';
 }
-$('classBtn').onclick = () => { if (S.map) openPicker(false); };
 
 // ---------------------------------------------------------------- HUD buttons
 function toast(t, ms = 1600) {
@@ -1295,28 +1306,34 @@ function toast(t, ms = 1600) {
   clearTimeout(toast.t); toast.t = setTimeout(() => { el.style.opacity = 0; }, ms);
 }
 function updateModeUi() {
-  $('modeBtn').textContent = S.mode === 'walk' ? '걷기' : '비행';
-  $('modeBtn').classList.toggle('on', S.mode === 'fly');
   $('upBtn').textContent = S.mode === 'walk' ? '점프' : '위로';
   $('downBtn').textContent = S.mode === 'walk' ? '앉기' : '아래로';
-  $('gyroBtn').classList.toggle('on', S.gyro);
+  updatePauseUi();
 }
-$('menuBtn').onclick = () => { if (document.pointerLockElement) document.exitPointerLock(); $('start').style.display = 'flex'; $('hud').style.display = 'none'; };
-$('collBtn').onclick = () => { if (S.map) setCollisionView(!S.collView); };
-$('infoBtn').onclick = () => { if (S.map) showScore(!S.scorePinned, true); };
-$('modeBtn').onclick = () => {
+const toggleColl = () => { if (S.map) { setCollisionView(!S.collView); updatePauseUi(); } };
+// markers: the spawn boxes and the boxes standing in for props whose model is missing
+function setMarkers(on) {
+  SET.markers = on; saveSettings();
+  if (S.group) S.group.traverse((o) => { if (o.userData.marker) o.visible = on; });
+  updatePauseUi();
+  toast(on ? '마커 표시: 스폰 위치와 모델 없는 프롭' : '마커 숨김');
+}
+function toggleMode() {
+  if (!S.map) return;
   S.mode = S.mode === 'walk' ? 'fly' : 'walk';
   S.vel.set(0, 0, 0); S.eyeZ = null;
   if (S.mode === 'walk' && !free(S.pos.x, S.pos.y, S.pos.z)) { S.mode = 'fly'; updateModeUi(); toast('벽 안에서는 걷기 모드를 켤 수 없어요'); return; }
   updateModeUi();
   toast(S.mode === 'walk' ? '걷기 모드 (충돌·중력·트리거)' : '비행 모드 (벽 통과, 트리거 무시)');
-};
-$('spawnBtn').onclick = () => {
+}
+function nextSpawn() {
+  if (!S.map) return;
   if (!S.map.spawns.length) { toast('이 맵에는 스폰 지점이 없어요'); return; }
   const sp = goSpawn(S.spawnIdx + 1);
   toast(`${sp.team || '스폰'} ${S.spawnIdx + 1}/${S.map.spawns.length}`);
-};
-$('gyroBtn').onclick = async () => {
+  updatePauseUi();
+}
+async function toggleGyro() {
   if (!S.gyro && typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) {
     try { if (await DeviceOrientationEvent.requestPermission() !== 'granted') return; } catch { return; }
   }
@@ -1325,10 +1342,10 @@ $('gyroBtn').onclick = async () => {
   if (!S.gyro) { S.pitch = 0; }
   updateModeUi();
   toast(S.gyro ? '자이로 켜짐: 폰을 돌려서 둘러보세요' : '자이로 꺼짐');
-};
+}
 function holdButton(el, key) {
-  el.addEventListener('pointerdown', (e) => { e.preventDefault(); S[key] = true; el.setPointerCapture(e.pointerId); });
-  const off = () => { S[key] = false; };
+  el.addEventListener('pointerdown', (e) => { e.preventDefault(); S[key] = true; el.setPointerCapture(e.pointerId); el.classList.add('down'); });
+  const off = () => { S[key] = false; el.classList.remove('down'); };
   el.addEventListener('pointerup', off); el.addEventListener('pointercancel', off);
 }
 holdButton($('upBtn'), 'up');
@@ -1405,16 +1422,17 @@ document.addEventListener('onpointerrawupdate' in window ? 'pointerrawupdate' : 
   if (!S.gyro) S.pitch = Math.max(-89, Math.min(89, S.pitch + e.movementY * sens));
 });
 document.addEventListener('pointerlockchange', () => {
-  if (locked()) { toast('마우스로 둘러보기 · Esc: 설정', 1800); return; }
+  if (locked()) { $('hint').style.opacity = 0; return; }
   // the browser takes the first Esc to release the mouse: treat that as "open the menu", like TF2's Esc
-  if (inMap() && !S.picking && !S.settingsOpen && document.hasFocus()) openSettings();
+  if (inMap() && !S.picking && !S.settingsOpen && !S.paused && !S.scorePinned && document.hasFocus()) openPause();
 });
-if (FINE_POINTER) $('hint').textContent = '클릭: 마우스로 둘러보기 · WASD 이동 · Space 점프 · C 앉기 · E 사용 · F 비행 · V 충돌 · Tab 정보 · , 병과 · P 속도계 · Esc 설정';
+if (FINE_POINTER) { $('hint').innerHTML = '클릭: 마우스로 둘러보기 · <b>Esc</b>: 메뉴'; document.body.classList.add('fine'); }
 // desktop: keyboard
 const inMap = () => S.map && $('hud').style.display !== 'none';
 addEventListener('keydown', (e) => {
   if (S.picking) {
     if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') { e.preventDefault(); if (S.pickDone) S.pickDone(); }
+    else if (/^(Digit|Numpad)[1-9]$/.test(e.code) && S.pickNum) S.pickNum(Number(e.code.slice(-1)));
     else if (e.code === 'Escape' && S.pickDone) S.pickDone();
     return;
   }
@@ -1422,8 +1440,10 @@ addEventListener('keydown', (e) => {
     if (e.code === 'Escape') { e.preventDefault(); closeSettings(); }
     return;
   }
-  if (e.code === 'Escape' && inMap()) { openSettings(); return; }
-  if (e.code === 'Comma' && inMap()) { $('classBtn').click(); return; }
+  if (S.paused) { pauseKey(e); return; }
+  if (e.code === 'Escape' && S.scorePinned) { showScore(false); return; }
+  if (e.code === 'Escape' && inMap()) { openPause(); return; }
+  if (e.code === 'Comma' && inMap()) { openPicker(false); return; }
   if (e.code === 'KeyP' && inMap() && !e.repeat) { setSpeedo(!SET.speedo); return; }
   S.keys.add(e.code);
   if (inMap() && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
@@ -1431,8 +1451,10 @@ addEventListener('keydown', (e) => {
     if (e.code === 'Tab' || e.code === 'Space' || e.code === 'Enter') e.preventDefault();
     if (e.code === 'Tab') showScore(true);
   }
-  if (e.code === 'KeyF') $('modeBtn').click(); if (e.code === 'KeyR') $('spawnBtn').click(); if (e.code === 'KeyE') useAction();
-  if (e.code === 'KeyV' && inMap() && !e.repeat) $('collBtn').click();
+  if (!inMap()) return;
+  if (e.code === 'KeyF') toggleMode(); if (e.code === 'KeyR') nextSpawn(); if (e.code === 'KeyE') useAction();
+  if (e.code === 'KeyV' && !e.repeat) toggleColl();
+  if (e.code === 'KeyM' && !e.repeat) setMarkers(!SET.markers);
 });
 addEventListener('keyup', (e) => { S.keys.delete(e.code); if (e.code === 'Tab') showScore(false); });
 addEventListener('blur', () => { S.keys.clear(); showScore(false); });
@@ -1444,12 +1466,12 @@ let scoreTimer = 0;
 function showScore(on, pin = false) {
   const el = $('score');
   if (!pin && S.scorePinned) return; // Tab does not close the pinned panel
-  if (!on || !S.map) { el.style.display = 'none'; clearInterval(scoreTimer); scoreTimer = 0; S.scorePinned = false; $('infoBtn').classList.remove('on'); return; }
+  if (!on || !S.map) { el.style.display = 'none'; clearInterval(scoreTimer); scoreTimer = 0; S.scorePinned = false; return; }
   S.scorePinned = pin;
   el.classList.toggle('pinned', pin);
-  $('infoBtn').classList.toggle('on', pin);
   el.innerHTML = '<div id="scoreTop"></div>' + missingHtml(pin);
   if (pin) for (const b of el.querySelectorAll("[data-copy]")) b.onclick = (ev) => { ev.preventDefault(); copyMissing(b.dataset.copy); };
+  if (pin) for (const b of el.querySelectorAll('[data-close-score]')) b.onclick = () => showScore(false);
   el.style.display = 'block';
   renderScore();
   clearInterval(scoreTimer);
@@ -1458,15 +1480,15 @@ function showScore(on, pin = false) {
 const MISSING_KINDS = [['models', '모델'], ['materials', '머티리얼(.vmt)'], ['textures', '텍스처(.vtf)']];
 function missingHtml(full) {
   const ms = S.map.missing;
-  if (!ms) return `<div class="foot">${full ? '다시 누르면 닫힙니다' : 'Tab에서 손을 떼면 닫힙니다'}</div>`;
+  if (!ms) return `<div class="foot">${full ? '<button data-close-score>닫기</button>' : 'Tab에서 손을 떼면 닫힙니다'}</div>`;
   const total = MISSING_KINDS.reduce((n, [k]) => n + ms[k].length, 0);
-  if (!full) return `<div class="foot">${total ? `빠진 콘텐츠 ${total}개 · ` : ''}Tab에서 손을 떼면 닫힙니다 · 고정해서 보려면 "정보" 버튼</div>`;
-  if (!total) return '<div class="miss"><b>빠진 콘텐츠 없음</b></div><div class="foot">다시 누르면 닫힙니다</div>';
+  if (!full) return `<div class="foot">${total ? `빠진 콘텐츠 ${total}개 · ` : ''}Tab에서 손을 떼면 닫힙니다 · 고정해서 보려면 메뉴 → 맵 정보</div>`;
+  if (!total) return '<div class="miss"><b>빠진 콘텐츠 없음</b></div><div class="foot"><button data-close-score>닫기</button></div>';
   const vpkNote = S.map.stats.vpk ? '' : ' (TF2 폴더를 연결하지 않아서 게임 기본 콘텐츠도 빠진 것으로 나옵니다)';
   return `<div class="miss"><b>빠진 콘텐츠 ${total}개</b>${vpkNote} <button data-copy="all">전체 복사</button>` +
     MISSING_KINDS.filter(([k]) => ms[k].length).map(([k, label]) =>
       `<details><summary>${label} ${ms[k].length} <button data-copy="${k}">복사</button></summary><pre>${ms[k].map(esc).join('\n')}</pre></details>`).join('') +
-    '</div><div class="foot">다시 누르면 닫힙니다</div>';
+    '</div><div class="foot"><button data-close-score>닫기</button></div>';
 }
 function copyMissing(kind) {
   const ms = S.map.missing;
@@ -1729,10 +1751,15 @@ async function openMapByName(n) {
 }
 function renderMapList() {
   if (IN_ANDROID_APP) return renderOfficial();
-  const box = $('maps');
   const ix = MAPS.index;
-  if (!ix.list.length && !ix.recent.length) { box.style.display = 'none'; return; }
-  box.style.display = '';
+  const cached = Object.keys(ix.cache).length;
+  $('mapsLine').textContent = MAPS.folder.size ? `${MAPS.folder.size}개` : ix.list.length ? `${ix.list.length}개 · 저장된 맵 ${cached}개만 열 수 있음` : '';
+  renderRecent();
+  if (!ix.list.length && !ix.recent.length) {
+    $('mapRecent').innerHTML = ''; $('mapAll').innerHTML = '';
+    $('mapNote').textContent = 'TF2 폴더를 연결하면 그 안의 맵(tf/maps, tf/download/maps)이 여기에 나옵니다.';
+    return;
+  }
   const avail = (n) => MAPS.folder.has(n) || !!ix.cache[n];
   const q = $('mapSearch').value.trim().toLowerCase();
   const item = (n, d) => `<button data-map="${esc(n)}" class="${avail(n) ? '' : 'off'}" title="${avail(n) ? '' : 'TF2 폴더를 다시 연결하면 열 수 있습니다'}">` +
@@ -1747,7 +1774,9 @@ function renderMapList() {
 $('mapSearch').oninput = renderMapList;
 $('maps').addEventListener('click', (e) => {
   const b = e.target.closest('[data-map]');
-  if (b) IN_ANDROID_APP ? openOfficial(b.dataset.map) : openMapByName(b.dataset.map);
+  if (!b) return;
+  closePops();
+  IN_ANDROID_APP ? openOfficial(b.dataset.map) : openMapByName(b.dataset.map);
 });
 if (!IN_ANDROID_APP) loadMapsIndex().then(loadStoredGame);
 
@@ -1778,8 +1807,8 @@ async function refreshOfficial() {
 }
 function renderOfficial() {
   const sc = OFFICIAL.sc;
-  $('maps').style.display = '';
   const list = sc ? sc.maps() : [], online = navigator.onLine;
+  renderRecent();
   const q = $('mapSearch').value.trim().toLowerCase();
   const shown = list.filter((m) => !q || m.name.includes(q));
   const haveN = list.filter((m) => m.have).length;
@@ -1792,6 +1821,9 @@ function renderOfficial() {
     }).join('')
     : `<h3>${!online ? '인터넷에 연결하면 공식 맵 목록을 받아 옵니다' : OFFICIAL.err ? '공식 맵 목록을 받지 못했습니다: ' + esc(OFFICIAL.err) : '공식 맵 목록을 받는 중…'}</h3>`;
   $('mapNote').textContent = '맵과 모델은 Valve의 Steam 서버(TF2 전용 서버 콘텐츠)에서 받습니다. 텍스처는 포함되지 않습니다.';
+  const ol = $('officialLine');
+  ol.textContent = list.length ? `${list.length}개${haveN ? ` · 받은 맵 ${haveN}개` : ''}` : !online ? '인터넷 연결이 필요합니다' : OFFICIAL.err ? '목록을 받지 못했습니다' : '목록 받는 중…';
+  ol.className = 'tl' + (OFFICIAL.err && !list.length ? ' warn' : '');
 }
 function officialBusy(job) {
   OFFICIAL.job = job;
@@ -1962,7 +1994,7 @@ function updateSpeedo() {
 setSpeedo(SET.speedo);
 // Changes preview at once; 적용 saves, 확인 saves and closes, 취소 / X / Esc put back what was saved.
 let setSaved = { ...SET };
-function applySettingEffects() { setFov(); setSpeedo(SET.speedo, false); applyQuality(); showQuality(); for (const f of settingShows) f(); showAir(); }
+function applySettingEffects() { applyMusic(); setFov(); setSpeedo(SET.speedo, false); applyQuality(); showQuality(); for (const f of settingShows) f(); showAir(); }
 // sv_airaccelerate: surf servers run 150, TF2 itself 10
 const airAccelAuto = () => (/(^|[\\/])surf_/i.test(S.mapName || '') ? 150 : 10);
 function applyAir() { moveEnv.airAccel = SET.airAuto ? airAccelAuto() : SET.airAccel; }
@@ -2010,11 +2042,15 @@ const settingShows = [
   settingRow('touch', 0.2, 3, 0.05),
   settingRow('fov', 20, 90, 1, setFov),
   settingRow('volume', 0, 1, 0.05),
+  settingRow('music', 0, 1, 0.05, () => applyMusic()),
 ];
 const airShow = settingRow('airAccel', 1, 1000, 1, applyAir);
 settingShows.push(airShow);
 showAir();
 $('setSpeedo').onchange = (e) => setSpeedo(e.target.checked, false);
+$('setFps').onchange = (e) => { SET.showFps = e.target.checked; };
+$('setPos').onchange = (e) => { SET.showPos = e.target.checked; };
+settingShows.push(() => { $('setFps').checked = SET.showFps; $('setPos').checked = SET.showPos; });
 $('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); applySettingEffects(); };
 $('setApply').onclick = () => { saveSettings(); setSaved = { ...SET }; };
 $('setOk').onclick = () => { saveSettings(); setSaved = { ...SET }; closeSettings(true); };
@@ -2028,12 +2064,6 @@ function showTab(t) {
   for (const pg of document.querySelectorAll('#settings [data-page]')) pg.classList.toggle('on', pg.dataset.page === t);
 }
 for (const b of document.querySelectorAll('#settings [data-tab]')) b.onclick = () => showTab(b.dataset.tab);
-$('settingsBtn').onclick = () => (S.settingsOpen ? closeSettings() : openSettings());
-// the top bar stays usable above the settings window: pressing another button there closes it
-document.querySelector('#hud .top').addEventListener('click', (e) => {
-  const b = e.target.closest && e.target.closest('button');
-  if (b && b.id !== 'settingsBtn' && S.settingsOpen) closeSettings();
-}, true);
 function openSettings() {
   if (S.settingsOpen) return;
   if (document.pointerLockElement) document.exitPointerLock();
@@ -2043,13 +2073,14 @@ function openSettings() {
   $('rawNote').style.display = FINE_POINTER && rawMouse === false ? '' : 'none';
   $('tabMouse').style.display = FINE_POINTER ? '' : 'none';
   if (!FINE_POINTER && setTab === 'mouse') setTab = 'video';
+  $('tabContent').style.display = ADD_DIR_OK ? '' : 'none';
+  if (!ADD_DIR_OK && setTab === 'content') setTab = 'video';
   const storeTab = OPFS_OK || IN_ANDROID_APP;
   $('tabStore').style.display = storeTab ? '' : 'none';
   if (!storeTab && setTab === 'store') setTab = 'video';
   if (storeTab) updateStoreUi();
   showTab(setTab);
   $('settings').style.display = 'flex';
-  $('settingsBtn').classList.add('on');
 }
 // closing without 확인 / 적용 drops the unsaved changes
 function closeSettings(relock = false) {
@@ -2058,21 +2089,23 @@ function closeSettings(relock = false) {
   Object.assign(SET, setSaved);
   applySettingEffects();
   $('settings').style.display = 'none';
-  $('settingsBtn').classList.remove('on');
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   // back to the game straight away (the browser may refuse right after Esc: then a click locks it again)
-  if (relock && FINE_POINTER) lockMouse();
+  if (relock && FINE_POINTER && inMap() && !S.paused) lockMouse();
+  if (!inMap()) applyMusic();
 }
 
 // like TF2's cl_showpos: the eye (camera) position, view angles (pitch + is down) and speed
 const showPosV = new THREE.Vector3();
 function showPos() {
+  if (!SET.showFps && !SET.showPos) { if ($('info').textContent) $('info').textContent = ''; return; }
   const c = camera.position, f = showPosV.set(0, 0, -1).applyQuaternion(camera.quaternion);
   const yaw = Math.hypot(f.x, f.y) > 1e-4 ? Math.atan2(f.y, f.x) / DEG : ((S.yaw + 180) % 360 + 360) % 360 - 180;
   const pitch = -Math.asin(Math.max(-1, Math.min(1, f.z))) / DEG;
   const n = (x) => (Math.abs(x) < 0.005 ? 0 : x).toFixed(2);
   const res = Q().auto ? ` ×${renderer.getPixelRatio().toFixed(1)}` : '';
-  $('info').textContent = `${fps} fps${res}\npos:  ${n(c.x)} ${n(c.y)} ${n(c.z)}\nang:  ${n(pitch)} ${n(yaw)} 0.00\nvel:  ${n(S.mode === 'walk' ? S.vel.length() : 0)}`;
+  const pos = `pos:  ${n(c.x)} ${n(c.y)} ${n(c.z)}\nang:  ${n(pitch)} ${n(yaw)} 0.00\nvel:  ${n(S.mode === 'walk' ? S.vel.length() : 0)}`;
+  $('info').textContent = (SET.showFps ? `${fps} fps${res}` : '') + (SET.showFps && SET.showPos ? '\n' : '') + (SET.showPos ? pos : '');
 }
 
 // ---------------------------------------------------------------- model animation
@@ -2109,12 +2142,13 @@ function frame(now) {
   autoResolution(realDt);
   if (!S.picking) step(dt);
   if (SET.speedo) updateSpeedo();
-  for (const o of S.group.children) if (o.userData.spawn) o.visible = o.position.distanceToSquared(S.pos) > 140 * 140;
+  for (const o of S.group.children) if (o.userData.spawn) o.visible = SET.markers && o.position.distanceToSquared(S.pos) > 140 * 140;
   if (S.sky) S.sky.position.copy(camera.position);
   updateAreas();
   updatePvs();
   updateAnims();
   renderer.render(scene, camera);
+  if (S.map && now - THUMB.t > 8000) grabThumb(now);
   frames++; fpsT += realDt; // real time: dt is capped, which would hide frame rates under 20
   if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; }
   showPos();
@@ -2122,4 +2156,247 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // for automated checks
-window.__viewer = { S, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, RES, updatePvs };
+
+// ---------------------------------------------------------------- pause menu (Esc / ☰)
+// The title's menu over the dimmed game. The world keeps going (doors, trains); only the player stops.
+function updatePauseUi() {
+  if (!S.map) return;
+  const team = teamOf(S.team);
+  $('pClass').textContent = `${team ? team + ' · ' : ''}${S.P.cls.name}${FINE_POINTER ? ' · ,' : ''}`;
+  const n = S.map.spawns.length;
+  $('pSpawn').textContent = n ? `스폰 ${n}곳 중 ${S.spawnIdx + 1}번${FINE_POINTER ? ' · R' : ''}` : '스폰 지점 없음';
+  $('pMode').textContent = S.mode === 'walk' ? '걷기' : '비행';
+  $('pModeTl').textContent = `누르면 ${S.mode === 'walk' ? '비행' : '걷기'}${FINE_POINTER ? ' · F' : ''}`;
+  $('pColl').textContent = S.collView ? '켬' : '끔';
+  $('pMarkers').textContent = SET.markers ? '켬' : '끔';
+  $('pGyro').textContent = S.gyro ? '켬' : '끔';
+  $('pMap').textContent = (S.mapName || '').replace(/\.(bsp|vmf)$/i, '');
+}
+function openPause() {
+  if (!inMap() || S.paused || S.picking) return;
+  if (document.pointerLockElement) document.exitPointerLock();
+  S.keys.clear(); S.move.x = S.move.y = 0; S.up = S.down = false;
+  showScore(false);
+  S.paused = true;
+  updatePauseUi();
+  $('pause').classList.add('on');
+  selectPause(0);
+}
+function closePause(relock) {
+  if (!S.paused) return;
+  S.paused = false;
+  $('pause').classList.remove('on');
+  closePops();
+  if (relock && FINE_POINTER) lockMouse();
+}
+const pauseItems = () => [...document.querySelectorAll('#pMenu .ti')].filter((el) => el.offsetParent !== null);
+function selectPause(i) {
+  const items = pauseItems();
+  items.forEach((el, k) => el.classList.toggle('sel', k === Math.max(0, Math.min(items.length - 1, i))));
+}
+const CONTROLS_PC = [['W A S D', '이동'], ['Space', '점프'], ['C', '앉기'], ['Shift', '비행 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'],
+  ['F', '걷기 ↔ 비행'], ['R', '다음 스폰'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['Esc', '메뉴']];
+const CONTROLS_TOUCH = [['왼쪽 절반', '누른 자리가 조이스틱 중심: 끌어서 이동'], ['오른쪽 절반', '끌어서 둘러보기'], ['점프 / 앉기', '비행 중에는 위로 / 아래로'],
+  ['사용', '조준점의 버튼·문 작동'], ['☰', '메뉴'], ['자이로', '메뉴에서 켜면 폰을 기울여 둘러보기']];
+const PAUSE_ACTIONS = {
+  resume: () => closePause(true),
+  class: () => { closePause(false); openPicker(false); },
+  spawn: () => { if (S.map.spawns.length) goSpawn(S.spawnIdx); closePause(true); },
+  mode: () => toggleMode(),
+  coll: () => toggleColl(),
+  markers: () => setMarkers(!SET.markers),
+  gyro: () => toggleGyro().then(updatePauseUi),
+  info: () => { closePause(false); showScore(true, true); },
+  controls: () => {
+    $('ctrlTable').innerHTML = (FINE_POINTER ? CONTROLS_PC : CONTROLS_TOUCH).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('');
+    openPop('ctrlPop');
+  },
+  settings: () => openSettings(),
+  title: () => { closePause(false); showTitle(); },
+};
+for (const el of document.querySelectorAll('#pMenu [data-p]')) el.addEventListener('click', () => PAUSE_ACTIONS[el.dataset.p]());
+$('pause').addEventListener('pointerover', (e) => {
+  const el = e.target.closest && e.target.closest('#pMenu .ti');
+  if (el && e.pointerType === 'mouse') selectPause(pauseItems().indexOf(el));
+});
+$('pauseBtn').onclick = () => openPause();
+function pauseKey(e) {
+  if (document.querySelector('#pause .tpop.on')) { if (e.code === 'Escape') { e.preventDefault(); closePops(); } return; }
+  const items = pauseItems(), cur = items.findIndex((el) => el.classList.contains('sel'));
+  if (e.code === 'Escape') { e.preventDefault(); closePause(true); }
+  else if (e.code === 'ArrowDown') { e.preventDefault(); selectPause(cur + 1); }
+  else if (e.code === 'ArrowUp') { e.preventDefault(); selectPause(cur - 1); }
+  else if ((e.code === 'Enter' || e.code === 'NumpadEnter') && cur >= 0) { e.preventDefault(); items[cur].click(); }
+  else if (e.code === 'KeyF') toggleMode();
+  else if (e.code === 'KeyV' && !e.repeat) toggleColl();
+  else if (e.code === 'KeyM' && !e.repeat) setMarkers(!SET.markers);
+}
+
+// ---------------------------------------------------------------- title screen
+// Menu on the left (arrow keys / Enter or the mouse), recent maps as cards along the bottom with a picture of
+// where the user last stood, the background art pushing in slowly, and the title music (music.js).
+var TITLE = null; // var: applySettingEffects may call applyMusic before this runs
+const THUMB = { t: 0, key: '' };
+const RECENT_KEY = 'spawnpoint.recent', THUMB_KEY = 'spawnpoint.thumb:';
+const DEMO_NAME = 'jump_sketchy2_rc1.vmf';
+const readRecent = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY)) || []; } catch { return []; } };
+function noteRecent(name) {
+  const key = mapKey(name), base = key.replace(/\.(bsp|vmf)$/, '');
+  const official = IN_ANDROID_APP && OFFICIAL.sc && OFFICIAL.sc.maps().some((m) => m.name === base);
+  const src = name === DEMO_NAME ? 'demo' : official ? 'official' : 'file';
+  const list = [{ key, label: base, src }, ...readRecent().filter((r) => r.key !== key)];
+  for (const r of list.slice(6)) localStorage.removeItem(THUMB_KEY + r.key);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 6))); } catch {}
+  THUMB.key = key;
+}
+// a small picture of the current view for the recent card; must run right after renderer.render
+const thumbCanvas = document.createElement('canvas');
+function grabThumb(now) {
+  THUMB.t = now;
+  if (!THUMB.key || S.picking) return;
+  const src = renderer.domElement, w = thumbCanvas.width = 320, h = thumbCanvas.height = 180;
+  const k = Math.max(w / src.width, h / src.height), sw = w / k, sh = h / k;
+  try {
+    thumbCanvas.getContext('2d').drawImage(src, (src.width - sw) / 2, (src.height - sh) / 2, sw, sh, 0, 0, w, h);
+    localStorage.setItem(THUMB_KEY + THUMB.key, thumbCanvas.toDataURL('image/jpeg', 0.72));
+  } catch { /* storage full: the card keeps its old picture */ }
+}
+function renderRecent() {
+  if (!TITLE) return; // called from the map list before this section ran
+  const list = readRecent();
+  const avail = (r) => r.src === 'demo' ? !$('demoBtn').classList.contains('gone')
+    : r.src === 'official' ? true : IN_ANDROID_APP ? false : MAPS.folder.has(r.key) || !!MAPS.index.cache[r.key];
+  $('tRecent').innerHTML = list.length ? '<span class="rl">Recent</span>' + list.map((r) => {
+    const th = localStorage.getItem(THUMB_KEY + r.key);
+    return `<div class="rc${avail(r) ? '' : ' off'}" data-key="${esc(r.key)}" title="${avail(r) ? '' : esc(IN_ANDROID_APP ? '파일로 연 맵은 맵 파일 열기로 다시 고르세요' : 'TF2 폴더를 다시 연결하면 열 수 있습니다')}">` +
+      `<div class="th"${th ? ` style="background-image:url(${th})"` : ''}></div><div class="nm">${esc(r.label)}</div></div>`;
+  }).join('') : '';
+}
+$('tRecent').addEventListener('click', (e) => {
+  const c = e.target.closest('.rc'); if (!c) return;
+  const r = readRecent().find((x) => x.key === c.dataset.key); if (!r) return;
+  if (r.src === 'demo') $('demoBtn').click();
+  else if (r.src === 'official') openOfficial(r.label);
+  else if (IN_ANDROID_APP) status(`${r.label}: 파일로 연 맵입니다. 맵 파일 열기로 다시 골라 주세요.`);
+  else openMapByName(r.key);
+});
+
+// title backgrounds: well-known maps shown with a sense of space, each used with its author's permission.
+// One is picked at random per visit; focus is the vanishing point the picture pushes in towards (and the
+// part a phone held upright keeps).
+const TITLE_BGS = [
+  { src: 'title/bg_jump_destination_v2.webp', map: 'jump_destination_v2', by: 'TF2RJweekly', focus: '68% 38%' },
+];
+// slideshow: push in for 12 s, hold 8 s, then fade to another map (with one picture it just stays).
+// Coming back from a map starts afresh with a new pick.
+const BG = { i: -1, timer: 0 };
+function showBg(fresh) {
+  clearTimeout(BG.timer);
+  let i = Math.floor(Math.random() * TITLE_BGS.length);
+  if (TITLE_BGS.length > 1 && i === BG.i) i = (i + 1) % TITLE_BGS.length;
+  const box = $('tBg'), old = [...box.children];
+  if (fresh || i !== BG.i) {
+    BG.i = i;
+    const bg = TITLE_BGS[i], el = document.createElement('div');
+    el.className = 'tbgl' + (fresh ? ' in' : '');
+    el.style.backgroundImage = `url(${bg.src})`;
+    el.style.backgroundPosition = el.style.transformOrigin = bg.focus;
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) el.classList.add('go');
+    box.appendChild(el);
+    if (fresh) old.forEach((o) => o.remove());
+    else { void el.offsetWidth; el.classList.add('in'); setTimeout(() => old.forEach((o) => o.remove()), 2600); }
+    $('tCredit').innerHTML = `<b>${esc(bg.map)}</b> · 스크린샷 ${esc(bg.by)}`;
+  }
+  if (TITLE_BGS.length > 1) BG.timer = setTimeout(() => { if (titleShown()) showBg(false); }, 12000 + 8000);
+}
+const pushIn = () => showBg(true);
+const titleShown = () => $('start').style.display !== 'none';
+function leaveTitle(name) {
+  noteRecent(name);
+  THUMB.t = performance.now() - 5000; // first picture about 3 s in
+  closePops();
+  $('start').style.display = 'none';
+  clearTimeout(BG.timer);
+  document.body.classList.add('inmap');
+  applyMusic();
+}
+function showTitle() {
+  if (S.paused) closePause(false);
+  showScore(false);
+  if (S.map) { renderer.render(scene, camera); grabThumb(performance.now()); } // the view as it was left
+  $('hud').style.display = 'none';
+  $('start').style.display = '';
+  document.body.classList.remove('inmap');
+  renderRecent(); pushIn(); selectTitle(0);
+  applyMusic();
+}
+
+// popups (map list, TF2 folder)
+function openPop(id) { closePops(); $(id).classList.add('on'); }
+function closePops() { for (const p of document.querySelectorAll('.tpop.on')) p.classList.remove('on'); }
+for (const p of document.querySelectorAll('.tpop')) p.addEventListener('click', (e) => { if (e.target === p || e.target.closest('[data-close]')) closePops(); });
+
+const ACTIONS = {
+  official: () => { $('mapsTitle').textContent = '공식 맵'; openPop('mapsPop'); },
+  maps: () => { $('mapsTitle').textContent = '맵 목록'; openPop('mapsPop'); if (FINE_POINTER) $('mapSearch').focus(); },
+  folder: () => openPop('folderPop'),
+  settings: () => openSettings(),
+};
+for (const el of document.querySelectorAll('#tMenu [data-act]')) if (ACTIONS[el.dataset.act]) el.addEventListener('click', ACTIONS[el.dataset.act]);
+if (IS_IOS) $('folderLabel').textContent = 'TF2 VPK 파일 연결';
+
+// keyboard: up/down through the menu, down again into the recent cards, left/right along them, Enter
+const titleItems = () => [...document.querySelectorAll('#tMenu .ti, #tRecent .rc')].filter((el) => el.offsetParent !== null);
+function selectTitle(i) {
+  const items = titleItems();
+  for (const el of items) el.classList.remove('sel');
+  if (!items.length) return;
+  const el = items[Math.max(0, Math.min(items.length - 1, i))];
+  el.classList.add('sel');
+  if (el.classList.contains('rc')) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+$('start').addEventListener('pointerover', (e) => {
+  const el = e.target.closest && e.target.closest('#tMenu .ti, #tRecent .rc');
+  if (el && e.pointerType === 'mouse') selectTitle(titleItems().indexOf(el));
+});
+addEventListener('keydown', (e) => {
+  if (!titleShown() || S.settingsOpen || S.picking) return;
+  if (document.querySelector('.tpop.on')) { if (e.code === 'Escape') { e.preventDefault(); closePops(); } return; }
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  const items = titleItems(), cur = items.findIndex((el) => el.classList.contains('sel'));
+  const menuN = items.filter((el) => el.classList.contains('ti')).length;
+  const inCards = cur >= menuN;
+  let to = null;
+  if (e.code === 'ArrowDown') to = cur < 0 ? 0 : inCards ? cur : cur + 1;
+  else if (e.code === 'ArrowUp') to = cur < 0 ? 0 : inCards ? menuN - 1 : cur - 1;
+  else if (e.code === 'ArrowRight' && inCards) to = cur + 1;
+  else if (e.code === 'ArrowLeft' && inCards) to = cur - 1;
+  else if ((e.code === 'Enter' || e.code === 'NumpadEnter') && cur >= 0) { e.preventDefault(); items[cur].click(); return; }
+  if (to === null) return;
+  e.preventDefault();
+  selectTitle(to);
+}, true);
+
+// title music: plays while the title is up and its volume is above zero; browsers start it on the first tap or key
+function applyMusic() {
+  if (!TITLE) return;
+  $('musicBtn').classList.toggle('off', !(SET.music > 0));
+  TITLE.music.setLevel(SET.music * 0.8);
+  if (SET.music > 0 && titleShown()) TITLE.music.start(TITLE.music.playing ? 0.3 : 3);
+  else if (TITLE.music.playing) TITLE.music.stop(titleShown() ? 0.5 : 2);
+}
+TITLE = { music: titleMusic(), lastMusic: SET.music || SETTINGS_DEFAULT.music };
+$('musicBtn').onclick = () => {
+  if (SET.music > 0) { TITLE.lastMusic = SET.music; SET.music = 0; } else SET.music = TITLE.lastMusic;
+  saveSettings(); settingShows.forEach((f) => f()); applyMusic();
+};
+const wakeMusic = () => {
+  if (TITLE.music.running) { removeEventListener('pointerdown', wakeMusic, true); removeEventListener('keydown', wakeMusic, true); return; }
+  applyMusic();
+};
+addEventListener('pointerdown', wakeMusic, true);
+addEventListener('keydown', wakeMusic, true);
+applyMusic();
+renderRecent(); pushIn(); selectTitle(0);
+
+window.__viewer = { S, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, RES, updatePvs };
