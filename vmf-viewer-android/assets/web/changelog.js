@@ -1,6 +1,11 @@
 // Patch notes shown from the title screen (패치 내역). Newest first; add an entry with every release.
 // Write what a user notices, not internal changes.
 export const CHANGELOG = [
+  { v: '1.11.2', date: '2026-12-13', items: [
+    '메뉴에서 연 맵 정보 창이 닫기를 눌러도 안 닫히던 문제 수정',
+    '설정은 ✕나 Esc로 닫아도 저장됩니다 (되돌리려면 취소)',
+    '효과음 기본 볼륨 0.5',
+  ] },
   { v: '1.11.1', date: '2026-12-13', items: [
     '타이틀 오른쪽 위 버전 아래에 패치 내역',
   ] },
