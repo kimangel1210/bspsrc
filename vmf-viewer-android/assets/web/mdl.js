@@ -1,6 +1,8 @@
 // Source studio model loader (MDL v44-v49 + VVD + VTX, LOD 0).
 // Returns triangle meshes in model (bind pose) space with the material names they use; models with more than
 // one bone also get each vertex's bone weights and their skeleton and sequences (see anim.js for posing).
+// A model with a single bone is posed here once: its vertices are moved by that bone (first sequence, first frame).
+import { poseAt } from './anim.js';
 
 const cstr = (u8, o) => { let e = o; while (e < u8.length && u8[e]) e++; return new TextDecoder('latin1').decode(u8.subarray(o, e)); };
 
@@ -118,7 +120,28 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0) {
   const valid = (a) => a.every(Number.isFinite) && (a[0] || a[1] || a[2]);
   let anim = null;
   if (skinned) { try { anim = parseSkeleton(mdl, m); } catch (err) { anim = null; } }
+  // one bone: the engine still draws every vertex through it. Usually it is identity, but some models (Badwater's
+  // pit lid) are built standing and laid flat by their bone
+  if (numBones === 1) { try { bakeBone(meshes, poseAt(parseSkeleton(mdl, m), 0, 0)); } catch (err) { /* keep bind pose */ } }
   return { meshes, textures, cdtextures, skins, surfaceprop, hullMin: valid(hullMin) ? hullMin : viewMin, hullMax: valid(hullMax) ? hullMax : viewMax, version, anim, checksum: m.getUint32(8, true) };
+}
+
+function bakeBone(meshes, M) {
+  let off = 0;
+  for (let k = 0; k < 12; k++) off = Math.max(off, Math.abs(M[k] - (k % 5 === 0 ? 1 : 0)));
+  if (off < 1e-4 || !M.every(Number.isFinite)) return;
+  for (const me of meshes) {
+    const P = me.positions, N = me.normals;
+    for (let i = 0; i < P.length; i += 3) {
+      const x = P[i], y = P[i + 1], z = P[i + 2], a = N[i], b = N[i + 1], c = N[i + 2];
+      for (let r = 0; r < 3; r++) {
+        P[i + r] = M[r * 4] * x + M[r * 4 + 1] * y + M[r * 4 + 2] * z + M[r * 4 + 3];
+        N[i + r] = M[r * 4] * a + M[r * 4 + 1] * b + M[r * 4 + 2] * c;
+      }
+      const l = Math.hypot(N[i], N[i + 1], N[i + 2]) || 1;
+      N[i] /= l; N[i + 1] /= l; N[i + 2] /= l;
+    }
+  }
 }
 
 // ---------------------------------------------------------------- skeleton and sequences
