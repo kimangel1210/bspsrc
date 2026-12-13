@@ -4,6 +4,7 @@ import { EntitySystem } from './entities.js';
 import { loosePath, openVpks } from './vpk.js';
 import { poseAt, skinMesh, seqDuration } from './anim.js';
 import { pointArea, pointLeaf, pvsRow } from './bsp.js';
+import { loadStepTable } from './footsteps.js';
 import { TICK, CLASSES, newPlayer, playerTick, clipBoxToBrush } from './movement.js';
 
 const $ = (id) => document.getElementById(id);
@@ -26,7 +27,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 1, quality: '' }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 1, quality: '', airAuto: true, airAccel: 10 }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -785,7 +786,7 @@ const EYE = { stand: 68, duck: 45 };
 const S = {
   map: null, world: null, group: null,
   pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0,
-  mode: 'walk', ducking: false, onGround: false, viewOff: 0, gyro: false, spawnIdx: 0,
+  mode: 'walk', ducking: false, onGround: false, eyeZ: null, eyeOfs: 0, gyro: false, spawnIdx: 0,
   move: { x: 0, y: 0 }, keys: new Set(), up: false, down: false, tpCooldown: 0,
   P: newPlayer(), prevPos: new THREE.Vector3(), acc: 0, baseVel: [0, 0, 0], team: 0, picking: false,
 };
@@ -935,7 +936,11 @@ async function storeContent(name, used, blob) {
   const mc = MAPS.index.cache[mapKey(name)];
   if (mc) mc.t = now;
   const dir = await contentDir();
-  const want = [...new Set(used.concat(STEP_FILES.flat()))];
+  // with the map: the footstep scripts and sounds, so footsteps work without the folder too
+  let stepFiles = [];
+  if (!GAME.stored) { const fs = await contentFs(); if (fs) stepFiles = (await loadStepTable(fsText(fs))).files.filter((p) => fs.get(p)); }
+  else stepFiles = Object.keys(CONTENT.index).filter((p) => /^(scripts|sound)\//.test(p)); // keep what was copied before
+  const want = [...new Set(used.concat(stepFiles))];
   let added = 0;
   for (const p of want) {
     const have = CONTENT.index[p];
@@ -1114,6 +1119,8 @@ function enterMap(map, name) {
   ensureRenderer();
   S.map = map;
   S.mapName = name;
+  applyAir();
+  setTimeout(prepareSteps, 0); // the floor materials of this map: decode their footsteps ahead
   S.world = new CollisionWorld(map.brushes);
   S.waterWorld = map.water && map.water.length ? new CollisionWorld(map.water) : null;
   S.group = new THREE.Group();
@@ -1158,7 +1165,7 @@ function enterMap(map, name) {
   S.group.traverse((o) => { if (o.userData.pvs) S.pvsMeshes.push(o); });
   S.P = { ...newPlayer(), cls: S.P.cls }; S.acc = 0; S.baseVel = [0, 0, 0];
   S.ents = new EntitySystem(map, {
-    teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.prevPos.copy(S.pos); S.vel.set(0, 0, 0); S.viewOff = 0; S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
+    teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.prevPos.copy(S.pos); S.vel.set(0, 0, 0); S.eyeZ = null; S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
     // trigger_push: base velocity while touching (like the engine), or one kick for "once" pushes
     push: (dir, speed, once) => {
       if (S.mode !== 'walk') return;
@@ -1230,7 +1237,7 @@ function goSpawn(i) {
   if (!list.length) return;
   S.spawnIdx = (i + list.length) % list.length;
   const sp = list[S.spawnIdx];
-  S.pos.set(sp.origin[0], sp.origin[1], sp.origin[2] + 1); S.viewOff = 0;
+  S.pos.set(sp.origin[0], sp.origin[1], sp.origin[2] + 1); S.eyeZ = null;
   S.vel.set(0, 0, 0);
   S.yaw = sp.yaw; S.pitch = 0; S.P = { ...newPlayer(), cls: S.P.cls }; S.P.eye = S.P.cls.eye; S.prevPos.copy(S.pos); S.acc = 0;
   if (S.gyro) S.gyroOffset = null;
@@ -1295,7 +1302,7 @@ $('collBtn').onclick = () => { if (S.map) setCollisionView(!S.collView); };
 $('infoBtn').onclick = () => { if (S.map) showScore(!S.scorePinned, true); };
 $('modeBtn').onclick = () => {
   S.mode = S.mode === 'walk' ? 'fly' : 'walk';
-  S.vel.set(0, 0, 0);
+  S.vel.set(0, 0, 0); S.eyeZ = null;
   if (S.mode === 'walk' && !free(S.pos.x, S.pos.y, S.pos.z)) { S.mode = 'fly'; updateModeUi(); toast('벽 안에서는 걷기 모드를 켤 수 없어요'); return; }
   updateModeUi();
   toast(S.mode === 'walk' ? '걷기 모드 (충돌·중력·트리거)' : '비행 모드 (벽 통과, 트리거 무시)');
@@ -1553,7 +1560,7 @@ function useAction() {
   toast(e ? (e.cls.includes('button') ? '버튼을 눌렀어요' : '문을 작동했어요') : '가까이에 누를 수 있는 게 없어요', 1200);
 }
 
-const STEP = 18;
+const STEP = 18, EYE_CHASE = 150; // Source smooths the view over steps: it follows at 150 units/s, never more than a step behind
 
 function lookQuat() {
   if (S.gyro && gyroHave) {
@@ -1605,16 +1612,13 @@ function step(dt) {
   let ticks = 0;
   while (S.acc >= TICK && ticks < 10) {
     S.prevPos.copy(S.pos);
-    const dz = playerTick(S.P, S.pos, S.vel, inp, moveEnv);
-    if (dz) S.viewOff -= dz;
+    playerTick(S.P, S.pos, S.vel, inp, moveEnv);
     S.acc -= TICK; ticks++;
   }
   if (ticks === 10) S.acc = 0;
+  const riding = S.baseVel && (S.baseVel[0] || S.baseVel[1] || S.baseVel[2]);
   S.baseVel = [0, 0, 0];
   S.onGround = S.P.onGround; S.ducking = S.P.ducking;
-  // the eye catches up with step-ups and step-downs over ~0.1 s (Source smooths the view the same way)
-  S.viewOff = Math.max(-STEP, Math.min(STEP, S.viewOff)) * Math.exp(-dt / 0.045);
-  if (Math.abs(S.viewOff) < 0.01) S.viewOff = 0;
 
   // fell out of the map
   if (S.pos.z < S.map.bounds.min[2] - 2000) { goSpawn(S.spawnIdx); toast('맵 밖으로 떨어져서 스폰으로 돌아왔어요'); }
@@ -1625,7 +1629,15 @@ function step(dt) {
   for (const ev of S.P.events) playStep(ev);
   S.P.events.length = 0;
   const rp = S.prevPos.clone().lerp(S.pos, Math.min(1, S.acc / TICK));
-  camera.position.set(rp.x, rp.y, rp.z + S.P.eye + S.viewOff);
+  // on the ground the eye chases the feet at a steady speed (stairs and ramps glide instead of jumping); in the air,
+  // on a moving platform or while the eye height changes (ducking) it follows exactly, like Source
+  if (S.P.onGround && !riding && S.eyeZ !== null && S.eyeOfs === S.P.eye && S.eyeZ !== rp.z) {
+    const up = rp.z > S.eyeZ;
+    S.eyeZ += (up ? 1 : -1) * EYE_CHASE * dt;
+    S.eyeZ = up ? Math.max(rp.z - STEP, Math.min(rp.z, S.eyeZ)) : Math.min(rp.z + STEP, Math.max(rp.z, S.eyeZ));
+  } else S.eyeZ = rp.z;
+  S.eyeOfs = S.P.eye;
+  camera.position.set(rp.x, rp.y, S.eyeZ + S.P.eye);
 }
 
 // area culling like the engine: draw only the camera's area and the areas joined to it by areaportals
@@ -1833,61 +1845,80 @@ if (IN_ANDROID_APP) {
   initOfficial();
 }
 
-// ---------------------------------------------------------------- footsteps (TF2 soundscript Dirt.StepLeft / StepRight)
-// read from the linked TF2 content (sound VPKs or loose files); without it the viewer stays silent
-const STEP_FILES = [['dirt1.wav', 'dirt3.wav'], ['dirt2.wav', 'dirt4.wav']].map((l) => l.map((f) => 'sound/player/footsteps/' + f));
-var audioCtx = null, stepBufs = null, stepLoading = null; // var: setGame may run before this line
-function resetSteps() { stepBufs = null; stepLoading = null; }
-async function stepSource() {
-  const list = GAME.sound.concat(gameList().filter((f) => f.path && f.path.startsWith('sound/')));
-  return list.length ? openVpks(list) : null;
+// ---------------------------------------------------------------- footsteps: the floor material's own sounds (footsteps.js)
+// read from the linked TF2 content (VPKs or loose files); without it the viewer stays silent
+var audioCtx = null, steps = null; // var: setGame may run before this line
+function resetSteps() { steps = null; }
+const fsText = (fs) => async (p) => { const e = fs.get(p); return e ? new TextDecoder('latin1').decode(await e.read()) : null; };
+async function contentFs() {
+  if (!CONTENT.fs) { const list = gameList().concat(GAME.sound); if (list.length) CONTENT.fs = await openVpks(list).catch(() => null); }
+  return CONTENT.fs;
 }
-async function footstepEntries() {
-  const fs = await stepSource().catch(() => null), out = [];
-  if (!fs) return out;
-  for (const p of STEP_FILES.flat()) {
-    const e = fs.get(p);
-    if (e) out.push({ name: p.split('/').pop(), file: new Blob([await e.read()]), path: p, prio: 'tf' });
+// the footstep table and decoded sounds, built once per linked content
+function stepState() {
+  if (steps) return steps;
+  const st = steps = { table: null, fs: null, bufs: new Map() };
+  (async () => {
+    const fs = await contentFs();
+    if (!fs || steps !== st) return;
+    const table = await loadStepTable(fsText(fs));
+    if (steps !== st) return;
+    st.fs = fs; st.table = table;
+    prepareSteps();
+  })().catch((err) => console.warn('footsteps', err));
+  return st;
+}
+// decode a wav once; the map holds the promise, then the buffer (null when missing or unreadable)
+function stepBuffer(st, p) {
+  if (!st.bufs.has(p)) {
+    st.bufs.set(p, (async () => {
+      const e = st.fs.get(p);
+      return e ? audioCtx.decodeAudioData((await e.read()).slice().buffer) : null;
+    })().catch((err) => { console.warn('footstep', p, err); return null; }).then((b) => { st.bufs.set(p, b); return b; }));
   }
-  return out;
+  return st.bufs.get(p);
 }
-function loadSteps() {
-  if (stepLoading) return stepLoading;
-  stepLoading = (async () => {
-    const fs = await stepSource().catch(() => null);
-    if (!fs) return null;
-    const bufs = [];
-    for (const side of STEP_FILES) {
-      const got = [];
-      for (const p of side) {
-        const e = fs.get(p);
-        if (!e) continue;
-        try { got.push(await audioCtx.decodeAudioData((await e.read()).slice().buffer)); } catch (err) { console.warn('footstep', p, err); }
-      }
-      bufs.push(got);
-    }
-    stepBufs = bufs[0].length || bufs[1].length ? bufs : null;
-    return stepBufs;
-  })();
-  return stepLoading;
+// decode ahead the sounds of every floor material in this map (and water), so the first step is not silent
+function prepareSteps() {
+  const st = steps;
+  if (!audioCtx || !st || !st.table || !S.map) return;
+  const surfs = new Set([null, 'water', 'wade']);
+  for (const b of S.map.brushes.concat(...(S.map.bodies || []).map((x) => x.brushes))) {
+    if (b.surf) surfs.add(b.surf);
+    if (b.surfs) for (const x of b.surfs) if (x) surfs.add(x);
+  }
+  for (const surf of surfs) for (const side of [0, 1]) {
+    const e = st.table.sound(surf, side);
+    if (e) for (const w of e.waves) stepBuffer(st, w);
+  }
 }
 // browsers start audio only after a user gesture: the first key or click in the map unlocks it
 function unlockAudio() {
   if (!audioCtx) { try { audioCtx = new AudioContext(); } catch { return; } }
   if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-  loadSteps();
+  stepState();
+  prepareSteps();
 }
 addEventListener('keydown', unlockAudio, true);
 addEventListener('pointerdown', unlockAudio, true);
+// a step, jump or landing: one of the material's sounds for that foot, at the game's volume and a random pitch
 function playStep(ev) {
-  if (!audioCtx || !stepBufs || SET.volume <= 0) return;
-  const pool = stepBufs[ev.side] && stepBufs[ev.side].length ? stepBufs[ev.side] : stepBufs[ev.side ^ 1];
-  if (!pool || !pool.length) return;
+  if (!audioCtx || SET.volume <= 0) return;
+  const st = stepState();
+  if (!st.table) return;
+  const e = st.table.sound(ev.surf, ev.side);
+  if (!e || !e.waves.length) return;
+  const w = e.waves[Math.floor(Math.random() * e.waves.length)];
+  const buf = st.bufs.get(w);
+  if (!(buf instanceof AudioBuffer)) { if (buf === undefined) stepBuffer(st, w); return; }
   const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
-  src.buffer = pool[Math.floor(Math.random() * pool.length)];
+  src.buffer = buf;
+  src.playbackRate.value = (e.pitch[0] + Math.random() * (e.pitch[1] - e.pitch[0])) / 100;
   gain.gain.value = ev.vol * SET.volume;
   src.connect(gain).connect(audioCtx.destination);
   src.start();
+  (S.stepLog || (S.stepLog = [])).push({ surf: ev.surf, type: ev.type, wave: w.split('/').pop() }); // for tests
+  if (S.stepLog.length > 50) S.stepLog.shift();
 }
 
 // ---------------------------------------------------------------- speedometer and settings window
@@ -1906,7 +1937,21 @@ function updateSpeedo() {
 setSpeedo(SET.speedo);
 // Changes preview at once; 적용 saves, 확인 saves and closes, 취소 / X / Esc put back what was saved.
 let setSaved = { ...SET };
-function applySettingEffects() { setFov(); setSpeedo(SET.speedo, false); applyQuality(); showQuality(); for (const f of settingShows) f(); }
+function applySettingEffects() { setFov(); setSpeedo(SET.speedo, false); applyQuality(); showQuality(); for (const f of settingShows) f(); showAir(); }
+// sv_airaccelerate: surf servers run 150, TF2 itself 10
+const airAccelAuto = () => (/(^|[\\/])surf_/i.test(S.mapName || '') ? 150 : 10);
+function applyAir() { moveEnv.airAccel = SET.airAuto ? airAccelAuto() : SET.airAccel; }
+function showAir() {
+  applyAir();
+  for (const b of document.querySelectorAll('#setAirMode [data-a]')) b.classList.toggle('on', (b.dataset.a === 'auto') === SET.airAuto);
+  for (const id of ['set_airAccelR', 'set_airAccelN']) { $(id).disabled = SET.airAuto; if (SET.airAuto) $(id).value = moveEnv.airAccel; }
+}
+$('setAirMode').onclick = (e) => {
+  const b = e.target.closest('[data-a]'); if (!b) return;
+  if (SET.airAuto && b.dataset.a === 'manual') SET.airAccel = airAccelAuto(); // start from what was in use
+  SET.airAuto = b.dataset.a === 'auto';
+  airShow(); showAir();
+};
 // quality buttons; MSAA and texture size wait for the next map, the rest changes now
 function showQuality() {
   const k = qualityKey();
@@ -1941,6 +1986,9 @@ const settingShows = [
   settingRow('fov', 20, 90, 1, setFov),
   settingRow('volume', 0, 1, 0.05),
 ];
+const airShow = settingRow('airAccel', 1, 1000, 1, applyAir);
+settingShows.push(airShow);
+showAir();
 $('setSpeedo').onchange = (e) => setSpeedo(e.target.checked, false);
 $('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); applySettingEffects(); };
 $('setApply').onclick = () => { saveSettings(); setSaved = { ...SET }; };
