@@ -2237,9 +2237,16 @@ const PAUSE_ACTIONS = {
     if (!gs.length) { toast('이 맵에는 스폰 지점이 없어요'); return; }
     const cur = spawnGroupOf(S.spawnIdx);
     const teams = [...new Set(gs.map((g) => g.team))];
-    $('spawnList').innerHTML = teams.map((t) => `<div class="sgroup"><h4 class="${t === 'RED' ? 'red' : t === 'BLU' ? 'blu' : ''}">${t || '공용'}</h4>` +
-      gs.filter((g) => g.team === t).map((g) => `<button data-sg="${gs.indexOf(g)}" class="${g === cur ? 'on' : ''}">${esc(g.label.replace(/^(RED|BLU|공용) /, ''))}<small>${g.idx.length}곳</small></button>`).join('') + '</div>').join('');
-    for (const b of $('spawnList').querySelectorAll('[data-sg]')) b.onclick = () => { useSpawnGroup(gs[Number(b.dataset.sg)]); closePause(true); };
+    let pick = cur;
+    $('spawnList').innerHTML = teams.map((t) => `<div class="sgroup"><h4 class="${t === 'RED' ? 'red' : t === 'BLU' ? 'blu' : ''}">${t || '공용'}</h4><div class="opts">` +
+      gs.filter((g) => g.team === t).map((g) => `<button data-sg="${gs.indexOf(g)}" class="${g === cur ? 'on' : ''}">${esc(g.label.replace(/^(RED|BLU|공용) /, ''))}<small>${g.idx.length}곳</small></button>`).join('') + '</div></div>').join('');
+    const go = () => { if (pick) { useSpawnGroup(pick); closePause(true); } };
+    // like the old options dialogs: click selects, 이동 (or a double click) applies
+    for (const b of $('spawnList').querySelectorAll('[data-sg]')) {
+      b.onclick = () => { pick = gs[Number(b.dataset.sg)]; for (const o of $('spawnList').querySelectorAll('[data-sg]')) o.classList.toggle('on', o === b); };
+      b.ondblclick = go;
+    }
+    $('spawnGo').onclick = go;
     openPop('spawnPop');
   },
   mode: () => toggleMode(),
