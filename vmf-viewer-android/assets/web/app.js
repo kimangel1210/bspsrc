@@ -881,7 +881,7 @@ function setGame(entries, label, extra) {
   const vpks = all.filter((f) => !f.path), loose = all.length - vpks.length;
   const has = (re) => vpks.some((f) => re.test(f.name));
   const el = $('gameStatus');
-  CONTENT.fs = null;
+  CONTENT.fs = null; CONTENT.gen++;
   if (!all.length) {
     el.className = '';
     el.textContent = `${label ? label + ': ' : ''}TF2 VPK 파일을 찾지 못했습니다. "Team Fortress 2" 폴더나 그 안의 tf 폴더를 골라 주세요.`;
@@ -914,7 +914,7 @@ function setStorePref(on) {
   updateStoreUi();
 }
 // content/index.json: path -> { f: file name in content/, s: size, t: last used }
-const CONTENT = { index: {}, next: 0, fs: null, queue: Promise.resolve(), last: null, mapBlob: null };
+const CONTENT = { index: {}, next: 0, fs: null, gen: 0, queue: Promise.resolve(), last: null, mapBlob: null };
 async function contentDir() { const root = await navigator.storage.getDirectory(); return root.getDirectoryHandle('content', { create: true }); }
 async function saveContentIndex() {
   try {
@@ -946,8 +946,8 @@ async function storeContent(name, used, blob) {
     const have = CONTENT.index[p];
     if (have) { have.t = now; continue; }
     if (GAME.stored) continue; // without the folder there is nothing new to copy
-    if (!CONTENT.fs) CONTENT.fs = await openVpks(gameList().concat(GAME.sound)).catch(() => null);
-    const e = CONTENT.fs && CONTENT.fs.get(p);
+    const cfs = await contentFs();
+    const e = cfs && cfs.get(p);
     if (!e) continue;
     const f = 'c' + (CONTENT.next++).toString(36);
     const w = await (await dir.getFileHandle(f, { create: true })).createWritable();
@@ -1851,21 +1851,34 @@ var audioCtx = null, steps = null; // var: setGame may run before this line
 function resetSteps() { steps = null; }
 const fsText = (fs) => async (p) => { const e = fs.get(p); return e ? new TextDecoder('latin1').decode(await e.read()) : null; };
 async function contentFs() {
-  if (!CONTENT.fs) { const list = gameList().concat(GAME.sound); if (list.length) CONTENT.fs = await openVpks(list).catch(() => null); }
+  if (!CONTENT.fs) {
+    const list = gameList().concat(GAME.sound), gen = CONTENT.gen;
+    if (!list.length) return null;
+    const fs = await openVpks(list).catch((err) => { console.warn('content', err); return null; });
+    if (gen !== CONTENT.gen) return null; // the linked content changed meanwhile: this one is stale
+    CONTENT.fs = fs;
+  }
   return CONTENT.fs;
 }
-// the footstep table and decoded sounds, built once per linked content
+// footsteps read only what they need (sound and misc VPKs, loose sounds and scripts), like before v1.10:
+// opening every texture VPK as well is slower and one more thing that can fail
+async function stepFs() {
+  const list = GAME.sound.concat(gameList().filter((f) => (f.path ? /^(sound|scripts)\//.test(f.path) : /_misc_/i.test(f.name))));
+  return list.length ? openVpks(list) : null;
+}
+// the footstep table and decoded sounds, built once per linked content (tried again on the next step if it failed)
 function stepState() {
   if (steps) return steps;
   const st = steps = { table: null, fs: null, bufs: new Map() };
   (async () => {
-    const fs = await contentFs();
-    if (!fs || steps !== st) return;
+    const fs = await stepFs();
+    if (steps !== st) return;
+    if (!fs) { steps = null; return; }
     const table = await loadStepTable(fsText(fs));
     if (steps !== st) return;
     st.fs = fs; st.table = table;
     prepareSteps();
-  })().catch((err) => console.warn('footsteps', err));
+  })().catch((err) => { console.warn('footsteps', err); if (steps === st) steps = null; });
   return st;
 }
 // decode a wav once; the map holds the promise, then the buffer (null when missing or unreadable)
@@ -1906,11 +1919,18 @@ function playStep(ev) {
   if (!audioCtx || SET.volume <= 0) return;
   const st = stepState();
   if (!st.table) return;
-  const e = st.table.sound(ev.surf, ev.side);
-  if (!e || !e.waves.length) return;
-  const w = e.waves[Math.floor(Math.random() * e.waves.length)];
+  // a sound whose wav files are all missing (a partly kept copy, say) falls back to the default floor's
+  let e = null;
+  for (const surf of [ev.surf, null]) {
+    const c = st.table.sound(surf, ev.side);
+    if (c && c.waves.some((w) => st.bufs.get(w) !== null)) { e = c; break; }
+  }
+  if (!e) return;
+  const ready = e.waves.filter((w) => st.bufs.get(w) instanceof AudioBuffer);
+  for (const w of e.waves) if (!st.bufs.has(w)) stepBuffer(st, w);
+  if (!ready.length) return;
+  const w = ready[Math.floor(Math.random() * ready.length)];
   const buf = st.bufs.get(w);
-  if (!(buf instanceof AudioBuffer)) { if (buf === undefined) stepBuffer(st, w); return; }
   const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
   src.buffer = buf;
   src.playbackRate.value = (e.pitch[0] + Math.random() * (e.pitch[1] - e.pitch[0])) / 100;

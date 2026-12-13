@@ -125,6 +125,12 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     }
   }
   out.stats.entities = out.entities.length;
+  // a prop's "lightingorigin" names an entity: the game lights the model as if it stood there
+  const byName = new Map(out.entities.filter((e) => e.name).map((e) => [e.name, e]));
+  for (const e of out.entities) {
+    const lo = e.prop >= 0 && e.kv.lightingorigin && byName.get(e.kv.lightingorigin.toLowerCase());
+    if (lo) out.props[e.prop].lightingOrigin = lo.origin;
+  }
   placeTrains(out.entities, out.props);
   onProgress(0.05);
 
