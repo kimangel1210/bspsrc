@@ -2193,6 +2193,16 @@ $('tRecent').addEventListener('click', (e) => {
   else openMapByName(r.key);
 });
 
+// title backgrounds: well-known maps shown with a sense of space, each used with its author's permission.
+// One is picked at random per visit; focus is the vanishing point the picture pushes in towards (and the
+// part a phone held upright keeps).
+const TITLE_BGS = [
+  { src: 'title/bg_jump_destination_v2.webp', map: 'jump_destination_v2', by: 'TF2RJweekly', focus: '68% 38%' },
+];
+const titleBg = TITLE_BGS[Math.floor(Math.random() * TITLE_BGS.length)];
+$('tBg').style.backgroundImage = `url(${titleBg.src})`;
+$('tBg').style.backgroundPosition = $('tBg').style.transformOrigin = titleBg.focus;
+$('tCredit').innerHTML = `<b>${esc(titleBg.map)}</b> · 스크린샷 ${esc(titleBg.by)}`;
 function pushIn() {
   const bg = $('tBg');
   bg.classList.remove('go');
