@@ -401,6 +401,6 @@
 ## 남은 일·아이디어
 - func_tracktrain을 path_track 경로를 따라 움직이기(수레 밀기).
 - 2fort와 보르네오에는 NODRAW 노란 면과 infodecal이 없어서 실제 맵으로 확인하지 못했다.
-- APK 1.10.1(versionCode 15)과 사이트 v1.10.1 배포됨(claude/web v1.10.1 커밋 49bb82d: 발소리 불러오기 수정, 동적 프롭 lightingorigin). 사이트의 VmfViewer.apk도 1.10.1. 다음 APK는 versionCode 16. 사용자가 PC 웹에서도 PVS·정적 프롭 묶기를 켤지는 아직 답 없음.
+- APK 1.10.2(versionCode 16)과 사이트 v1.10.2 배포됨(발소리 흙 소리 최후 대체, "Team Fortress 2 폴더 자체를 연결" 강조 문구와 tf만 연결 시 경고). 사용자 발소리 문제의 원인은 tf 폴더만 연결해 hl2 VPK가 없던 것. 다음 APK는 versionCode 17. PC 웹 PVS·프롭 묶기 여부는 아직 답 없음.
 - 웹에서 공식 맵 받기(Cloudflare Workers 중계)는 사용자가 보류함(2026-12-13): 계정·한도·Valve 차단 위험, PC는 텍스처 없는 보기라 이득이 적음. 그 전 APK 1.6.8(versionCode 9)은 웹 v1.6.8 기준이다. 그 전 APK v1.5는 웹 v1.5.2 기준이었다. 이후 웹 변경은 사용자가 요청할 때 위 절차로 옮긴다.
 - 백로그(요청 전): 뷰모델, 엔티티 지원 조사 도구, 테스터의 cl_showpos 비교 피드백.
