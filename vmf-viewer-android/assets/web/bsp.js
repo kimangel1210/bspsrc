@@ -291,21 +291,22 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     if (m.tex < 0 && !m.water) {
       // no texture: what it is made of, for a drawn pattern in its place ($surfaceprop, then the texture's name)
       let sp = null; try { sp = await surfOfMaterial(name.replace(/\.vmt$/, '')); } catch {}
-      m.kind = surfaceKind(((sp && sp.s1) || '') + ' ' + name);
+      m.kind = surfaceKind(((sp && sp.s1) || '') + ' ' + name, 0);
+      if (!m.kind) { m.kind = 4; m.kindGuess = true; } // nothing to go by: plain concrete-like stains
     }
     matCache.set(name, m);
     return m;
   }
 
   // pattern kinds for untextured surfaces: 0 none, 1 wood, 2 brick, 3 metal, 4 concrete, 5 rock, 6 dirt, 7 grass, 8 tile
-  function surfaceKind(s) {
+  function surfaceKind(s, fallback = 4) {
     s = s.toLowerCase();
     if (/^(tools|dev)\//.test(s.split(' ').pop()) || /nodraw|skybox|toolsblack/.test(s)) return 0;
     const K = [[1, /wood|plank|crate|lumber|barn|log/], [2, /brick/], [8, /tile|ceramic/], [7, /grass|foliage|moss/],
       [5, /rock|stone|cliff|boulder|cobble/], [6, /dirt|sand|gravel|mud|ground|soil|snow/],
       [3, /metal|steel|iron|chain|grate|pipe|vent|tin|rust|duct|roof/], [4, /concrete|plaster|cement|stucco|wall|floor/]];
     for (const [k, re] of K) if (re.test(s)) return k;
-    return 4;
+    return fallback;
   }
   // a material's $surfaceprop and $surfaceprop2 (patch materials inherit them from what they include)
   const surfCache = new Map();
@@ -785,7 +786,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           idx = out.models.length;
           if (files[3]) { try { const ph = parsePhy(files[3]); if (ph) phyOf.set(idx, ph.hulls); } catch (err) { /* box fallback */ } }
           else noPhy.add(idx); // the game gives such a prop no collision at all (rails, decorations)
-          out.models.push({ name: p.model, meshes: m.meshes, skins: m.skins, materials, surf: m.surfaceprop, hullMin: m.hullMin, hullMax: m.hullMax, anim: m.anim, checksum: m.checksum });
+          out.models.push({ name: p.model, meshes: m.meshes, skins: m.skins, materials, surf: m.surfaceprop, surfKind: surfaceKind(String(m.surfaceprop || '') + ' ' + p.model, 0), hullMin: m.hullMin, hullMax: m.hullMax, anim: m.anim, checksum: m.checksum });
         } catch (err) { idx = -1; }
       }
       modelCache.set(p.model, idx);
