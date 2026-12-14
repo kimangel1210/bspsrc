@@ -2386,7 +2386,7 @@ function updatePauseUi() {
   $('pColl').textContent = S.collView ? '켬' : '끔';
   $('pMarkers').textContent = SET.markers ? '켬' : '끔';
   $('pGyro').textContent = S.gyro ? '켬' : '끔';
-  $('pFull').textContent = isFullscreen() ? '켬' : '끔';
+  if ($('pFull')) $('pFull').textContent = isFullscreen() ? '켬' : '끔'; // no full screen item in the app
   $('pMap').textContent = (S.mapName || '').replace(/\.(bsp|vmf)$/i, '');
 }
 function openPause() {
