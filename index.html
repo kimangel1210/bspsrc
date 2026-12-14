@@ -245,6 +245,11 @@
   .ctrl td:first-child { color: var(--accent); white-space: nowrap; width: 1%; }
   /* phones and short screens: two columns of big rows, easy to tap */
   .fullnote { font-size: 14px; line-height: 1.6; margin: 8px 0; color: rgba(233,236,239,.85); max-width: 380px; }
+  .pinfo { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-left: 10px; vertical-align: 2px;
+    border-radius: 50%; border: 1px solid rgba(255,255,255,.45); background: rgba(255,255,255,.06); color: rgba(255,255,255,.8);
+    font: italic 700 12px/1 Georgia, serif; padding: 0; cursor: pointer; }
+  .pinfo::after { content: ""; position: absolute; inset: -12px; } /* bigger touch target */
+  .pinfo { position: relative; }
   .fullnote b { color: var(--accent); font-weight: 600; }
   #pause { overflow-y: auto; }
   @media (max-height: 560px) {
@@ -350,7 +355,7 @@
   </nav>
   <div id="tLoad"><div id="status"></div><div id="bar"><i></i></div><button id="dlCancel" style="display:none">취소</button></div>
   <div id="tRecent"></div>
-  <div id="tTop"><button id="musicBtn" aria-label="타이틀 음악">♪</button><div class="tver"><span id="verLabel">v1.11.4</span><a id="notesBtn" href="#">패치 내역</a></div></div>
+  <div id="tTop"><button id="musicBtn" aria-label="타이틀 음악">♪</button><div class="tver"><span id="verLabel">v1.11.5</span><a id="notesBtn" href="#">패치 내역</a></div></div>
   <div id="tCredit"></div>
 
   <div class="tpop" id="mapsPop"><div class="tbox">
@@ -418,7 +423,7 @@
         <div class="gap"></div>
         <div class="ti" data-p="info"><span class="k">맵 정보</span><span class="tl fine">Tab</span></div>
         <div class="ti" data-p="controls"><span class="k">조작법</span></div>
-        <div class="ti touch" data-p="full" id="pFullItem"><span class="k">전체 화면: <em id="pFull"></em></span><span class="tl">주소창 없이 보기</span></div>
+        <div class="ti touch" data-p="full" id="pFullItem"><span class="k">전체 화면: <em id="pFull"></em><button class="pinfo" id="pFullInfo" aria-label="전체 화면 안내">i</button></span><span class="tl">주소창 없이 보기</span></div>
         <div class="ti" data-p="settings"><span class="k">설정</span></div>
         <div class="gap"></div>
         <div class="ti" data-p="title"><span class="k">타이틀로 나가기</span></div>
@@ -434,8 +439,9 @@
     </div></div>
     <div class="tpop" id="fullPop"><div class="tbox">
       <div class="thead"><span>전체 화면</span><button class="tx" data-close aria-label="닫기">✕</button></div>
-      <p class="fullnote">아이폰 사파리는 웹페이지를 전체 화면으로 띄우지 못해요.</p>
-      <p class="fullnote"><b>공유 버튼 → 홈 화면에 추가</b>로 Spawnpoint를 홈 화면에 두고 거기서 열면, 주소창 없이 화면 전체를 써요.</p>
+      <p class="fullnote">안드로이드 크롬에서는 이 메뉴로 주소창을 숨길 수 있어요.</p>
+      <p class="fullnote">사파리(아이폰·아이패드)는 웹페이지 전체 화면을 지원하지 않거나 일부만 지원해서, 눌러도 주소창이 남을 수 있어요.</p>
+      <p class="fullnote">그럴 땐 <b>공유 버튼 → 홈 화면에 추가</b>로 Spawnpoint를 홈 화면에 두고 거기서 열면, 주소창 없이 화면 전체를 써요.</p>
     </div></div>
     <div class="tpop" id="ctrlPop"><div class="tbox">
       <div class="thead"><span>조작법</span><button class="tx" data-close aria-label="닫기">✕</button></div>
