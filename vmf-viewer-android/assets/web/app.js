@@ -2371,13 +2371,19 @@ const TITLE_BGS = [
   { src: 'title/bg_c1a0.webp', map: 'c1a0', by: 'heyimgoingtoplaygames', focus: '45% 50%' },
   { src: 'title/bg_jump_inimica.webp', map: 'jump_inimica', by: 'mmarc', focus: '55% 45%' },
 ];
-// slideshow: push in for 12 s, hold 8 s, then fade to another map (with one picture it just stays).
-// Coming back from a map starts afresh with a new pick.
-const BG = { i: -1, timer: 0 };
+// slideshow: push in for 12 s, hold 8 s, then fade to the next map (with one picture it just stays).
+const BG = { i: -1, timer: 0, queue: [] };
 function showBg(fresh) {
   clearTimeout(BG.timer);
-  let i = Math.floor(Math.random() * TITLE_BGS.length);
-  if (TITLE_BGS.length > 1 && i === BG.i) i = (i + 1) % TITLE_BGS.length;
+  // a random first picture, then every other one in turn; after a full round, a new random start
+  // (not the picture just shown). Coming back from a map carries on with the round.
+  if (!BG.queue.length) {
+    const n = TITLE_BGS.length;
+    let start = Math.floor(Math.random() * n);
+    if (n > 1 && start === BG.i) start = (start + 1 + Math.floor(Math.random() * (n - 1))) % n;
+    BG.queue = Array.from({ length: n }, (_, k) => (start + k) % n);
+  }
+  const i = BG.queue.shift();
   const box = $('tBg'), old = [...box.children];
   if (fresh || i !== BG.i) {
     BG.i = i;
