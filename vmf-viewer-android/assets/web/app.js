@@ -210,10 +210,51 @@ const bspFragment = `
   uniform bool alphaTest; uniform float alpha; uniform vec3 fogColor; uniform float fogDist;
   uniform sampler2D map2; uniform bool hasMap2;  // WorldVertexTransition: second texture, mixed by vertex alpha
   uniform sampler2D detail; uniform int detailMode; uniform float detailScale; uniform float detailFactor;
+  uniform int kind;
   varying vec2 vUv; varying vec2 vUv2; varying float vDepth; varying float vBlend;
   #ifdef VCOLOR
   varying vec3 vCol;
   #endif
+  float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+  float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
+  float fbm(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a * vnoise(p); p *= 2.03; a *= 0.5; } return s; }
+  float edge(float x, float w) { float d = min(fract(x), 1.0 - fract(x)); return 1.0 - smoothstep(0.0, w, d); }
+  // brightness multiplier (about 1) of a drawn pattern, in texture tiles (uv 0..1 is one tile of the real texture)
+  vec3 pattern(int k, vec2 uv, vec3 base) {
+    float m = 1.0; vec3 col = base;
+    if (k == 1) {            // wood: planks along u, grain, dark seams
+      float row = floor(uv.y * 4.0);
+      float g = vnoise(vec2(uv.x * 3.0 + h21(vec2(row, 1.0)) * 9.0, uv.y * 60.0)) * 0.6 + vnoise(vec2(uv.x * 1.2, uv.y * 14.0 + row)) * 0.4;
+      m = 0.86 + 0.2 * g + (h21(vec2(row, 7.0)) - 0.5) * 0.16;
+      m *= 1.0 - 0.45 * edge(uv.y * 4.0, 0.035);
+      m *= 1.0 - 0.3 * edge(uv.x * 1.0 + h21(vec2(row, 3.0)), 0.01);
+    } else if (k == 2) {     // brick: running bond, light mortar
+      float row = floor(uv.y * 8.0);
+      vec2 b = vec2(uv.x * 4.0 + mod(row, 2.0) * 0.5, uv.y * 8.0);
+      float mortar = max(edge(b.x, 0.05), edge(b.y, 0.09));
+      m = 0.88 + (h21(floor(b)) - 0.5) * 0.22 + (fbm(uv * 24.0) - 0.5) * 0.18;
+      col = mix(base * m, mix(vec3(dot(base, vec3(0.33))), vec3(0.75), 0.4) * 1.0, mortar);
+      return col;
+    } else if (k == 3) {     // metal: brushed along u, panel seams, rust blotches
+      m = 0.94 + 0.08 * vnoise(vec2(uv.x * 4.0, uv.y * 120.0)) + (fbm(uv * 3.0) - 0.5) * 0.2;
+      m *= 1.0 - 0.35 * max(edge(uv.x * 2.0, 0.012), edge(uv.y * 2.0, 0.012));
+    } else if (k == 4) {     // concrete, plaster: soft stains and speckle
+      m = 0.9 + (fbm(uv * 3.0) - 0.5) * 0.28 + (h21(floor(uv * 256.0)) - 0.5) * 0.06;
+    } else if (k == 5) {     // rock: strong, ridged
+      float r = abs(fbm(uv * 4.0) - 0.5) * 2.0;
+      m = 0.72 + 0.45 * fbm(uv * 6.0 + 3.0) - 0.25 * (1.0 - smoothstep(0.0, 0.12, r));
+    } else if (k == 6) {     // dirt, sand, gravel
+      m = 0.85 + (fbm(uv * 5.0) - 0.5) * 0.35 + (h21(floor(uv * 180.0)) - 0.5) * 0.18;
+    } else if (k == 7) {     // grass: green speckle
+      float n = fbm(uv * 10.0); m = 0.8 + 0.4 * n;
+      col = mix(base, base * vec3(0.85, 1.12, 0.8), h21(floor(uv * 220.0)) * 0.6);
+    } else if (k == 8) {     // tile: grout grid
+      m = 0.96 + (h21(floor(uv * 4.0)) - 0.5) * 0.1;
+      m *= 1.0 - 0.4 * max(edge(uv.x * 4.0, 0.03), edge(uv.y * 4.0, 0.03));
+    }
+    return col * m;
+  }
   void main() {
     vec4 t = hasMap ? texture2D(map, vUv) : vec4(1.0);
     if (hasMap2) t.rgb = mix(t.rgb, texture2D(map2, vUv).rgb, clamp(vBlend, 0.0, 1.0));
@@ -230,6 +271,11 @@ const bspFragment = `
     vec3 albedo = vCol;                                             // merged untextured surfaces: colour per vertex
     #else
     vec3 albedo = hasMap ? pow(t.rgb, vec3(2.2)) : color;          // texdata reflectivity is already linear
+    if (!hasMap && kind > 0) {
+      vec2 fw = fwidth(vUv);                                         // fade the pattern out where it would shimmer
+      float near = 1.0 - smoothstep(0.004, 0.02, max(fw.x, fw.y));
+      albedo = mix(albedo, pattern(kind, vUv, albedo), near);
+    }
     #endif
     vec3 light = pow(texture2D(lightmap, vUv2).rgb, vec3(2.2)) * 4.0;
     vec3 c = albedo * light * 1.6;
@@ -264,7 +310,9 @@ function bspTextures(map) {
 }
 // Untextured opaque surfaces (no texture found, as with official maps from Steam) differ only by their colour:
 // one mesh per area for all of them, the colour per vertex. Same picture, far fewer draw calls.
-const plainGroup = (g) => { const m = g.mat; return m.tex < 0 && !m.additive && !m.translucent && !m.alphatest && !g.blends && !g.decal && !(m.detail >= 0) && g.positions.length; };
+// ?pattern (trial): untextured surfaces get a drawn pattern by what they are made of
+const PATTERN = new URLSearchParams(location.search).has('pattern');
+const plainGroup = (g) => { const m = g.mat; return !(PATTERN && m.kind) && m.tex < 0 && !m.additive && !m.translucent && !m.alphatest && !g.blends && !g.decal && !(m.detail >= 0) && g.positions.length; };
 function mergePlain(list, T) {
   let n = 0;
   for (const g of list) n += g.positions.length / 3;
@@ -328,7 +376,7 @@ function makeBspMeshes(groups, T) {
       transparent: translucent, depthWrite: !translucent,
       uniforms: {
         map: { value: m.tex >= 0 ? T.texs[m.tex] : null }, hasMap: { value: m.tex >= 0 }, lightmap: { value: T.lm },
-        color: { value: new THREE.Vector3(...m.color) }, alphaTest: { value: !!m.alphatest },
+        color: { value: new THREE.Vector3(...m.color) }, alphaTest: { value: !!m.alphatest }, kind: { value: PATTERN ? m.kind || 0 : 0 },
         alpha: { value: translucent && m.tex < 0 ? 0.6 : 1 }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist,
         map2: { value: g.blends && m.tex2 >= 0 ? T.texs[m.tex2] : null }, hasMap2: { value: !!(g.blends && m.tex2 >= 0) },
         detail: { value: m.detail >= 0 ? T.texs[m.detail] : null }, detailMode: { value: m.detail >= 0 ? m.detailMode : -1 },

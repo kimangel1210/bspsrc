@@ -288,10 +288,25 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         }
       }
     } catch (err) { /* broken vmt: keep colour */ }
+    if (m.tex < 0 && !m.water) {
+      // no texture: what it is made of, for a drawn pattern in its place ($surfaceprop, then the texture's name)
+      let sp = null; try { sp = await surfOfMaterial(name.replace(/\.vmt$/, '')); } catch {}
+      m.kind = surfaceKind(((sp && sp.s1) || '') + ' ' + name);
+    }
     matCache.set(name, m);
     return m;
   }
 
+  // pattern kinds for untextured surfaces: 0 none, 1 wood, 2 brick, 3 metal, 4 concrete, 5 rock, 6 dirt, 7 grass, 8 tile
+  function surfaceKind(s) {
+    s = s.toLowerCase();
+    if (/^(tools|dev)\//.test(s.split(' ').pop()) || /nodraw|skybox|toolsblack/.test(s)) return 0;
+    const K = [[1, /wood|plank|crate|lumber|barn|log/], [2, /brick/], [8, /tile|ceramic/], [7, /grass|foliage|moss/],
+      [5, /rock|stone|cliff|boulder|cobble/], [6, /dirt|sand|gravel|mud|ground|soil|snow/],
+      [3, /metal|steel|iron|chain|grate|pipe|vent|tin|rust|duct|roof/], [4, /concrete|plaster|cement|stucco|wall|floor/]];
+    for (const [k, re] of K) if (re.test(s)) return k;
+    return 4;
+  }
   // a material's $surfaceprop and $surfaceprop2 (patch materials inherit them from what they include)
   const surfCache = new Map();
   async function surfOfMaterial(name, depth = 0) {
