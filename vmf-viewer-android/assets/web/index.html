@@ -155,7 +155,13 @@
   #pauseBtn i { display: block; height: 2px; background: rgba(255,255,255,.75); }
   body.fine #pauseBtn { opacity: .5; width: 34px; height: 28px; padding: 0 9px; }
   body.fine #pauseBtn:hover { opacity: .9; }
-  body.fine #actions { display: none; }
+  body.fine #actions, body.fine #quick { display: none; }
+  #quick { position: absolute; left: calc(max(16px, env(safe-area-inset-left)) + 52px); top: max(12px, env(safe-area-inset-top)); z-index: 2; display: flex; gap: 6px; pointer-events: auto; }
+  #quick button { height: 36px; padding: 0 12px; border-radius: 8px; background: rgba(10,11,13,.45); border: 1px solid rgba(255,255,255,.14); color: rgba(255,255,255,.85); font-size: 13px; }
+  #quick button.on { color: var(--accent); border-color: rgba(232,162,58,.6); background: rgba(232,162,58,.14); }
+  body:not(.fine) #toast { top: calc(max(12px, env(safe-area-inset-top)) + 46px); }
+  #pause.quick { background: rgba(8,9,11,.35); }
+  #pause.quick .plogo, #pause.quick #pMenu { visibility: hidden; }
   #cross { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; }
   #cross:before, #cross:after { content: ""; position: absolute; background: rgba(255,255,255,.8); box-shadow: 0 0 2px #000; }
   #cross:before { left: 6px; top: 0; width: 2px; height: 14px; }
@@ -384,6 +390,7 @@
   <div id="look"></div>
   <div id="cross"></div>
   <button id="pauseBtn" aria-label="메뉴"><i></i><i></i><i></i></button>
+  <div id="quick"><button id="qNoclip">노클립</button><button id="qSpawn">스폰</button><button id="qSettings">설정</button></div>
   <span id="info"></span>
   <div id="actions">
     <button id="upBtn">점프</button>
@@ -402,7 +409,7 @@
         <div class="ti" data-p="class"><span class="k">병과 변경</span><span class="tl" id="pClass"></span></div>
         <div class="ti" data-p="spawn"><span class="k">스폰 선택</span><span class="tl" id="pSpawn"></span></div>
         <div class="gap"></div>
-        <div class="ti" data-p="mode"><span class="k">이동: <em id="pMode"></em></span><span class="tl" id="pModeTl"></span></div>
+        <div class="ti" data-p="mode"><span class="k">노클립: <em id="pMode"></em></span><span class="tl" id="pModeTl"></span></div>
         <div class="ti" data-p="coll"><span class="k">충돌 보기: <em id="pColl"></em></span><span class="tl fine">V</span></div>
         <div class="ti" data-p="markers"><span class="k">마커: <em id="pMarkers"></em></span><span class="tl">스폰 위치·모델 없는 프롭 상자<span class="fine"> · M</span></span></div>
         <div class="ti touch" data-p="gyro"><span class="k">자이로: <em id="pGyro"></em></span><span class="tl">폰을 기울여 둘러보기</span></div>
