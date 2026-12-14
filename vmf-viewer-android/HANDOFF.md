@@ -426,7 +426,7 @@
 - 텍스처가 없는 맵 면·모델(공식 맵 받기, 게임 연결 안 함)에 재질 종류별 절차적 무늬. 설정 화면 탭 "텍스처 없는 곳에 무늬"(SET.patterns, 기본 켬, 맵을 열 때 읽음). 테스트 사진 비교용 `?nopattern`.
 - 종류: bsp.js `surfaceKind`(1 나무, 2 벽돌, 3 금속, 4 콘크리트, 5 바위, 6 흙, 7 풀, 8 타일). $surfaceprop 다음 재질 이름으로 판단. 못 알아보면 면은 4(kindGuess), 모델은 모델 surfaceprop(`surfKind`)로 다시.
 - 면은 맵의 텍스처 평균색(reflectivity) 위에 무늬. 모델은 평균색 정보가 없어서 `KIND_COLOR`(직접 정한 색). 무늬 GLSL은 `PATTERN_GLSL` 하나를 bsp·prop·batch 셰이더가 같이 씀. uv 0..1이 실제 텍스처 한 장. fwidth로 먼 곳은 지워 지글거림 방지.
-- 무늬가 있는 면은 무늬 없는 면 합치기(plainGroup)에서 빠진다(그리기 호출이 늘어남, 폰 성능 확인 필요).
+- 합쳐 그리는 무늬 없는 면(mergePlain)은 무늬 종류를 정점 속성 `pkind`로 가진다. 2fort 메시 수: 무늬 끔 394, 켬 452(모델 묶음이 종류별로 나뉨). 처음 구현처럼 합치기에서 빼면 748이었다.
 
 ## 남은 일·아이디어
 - func_tracktrain을 path_track 경로를 따라 움직이기(수레 밀기).

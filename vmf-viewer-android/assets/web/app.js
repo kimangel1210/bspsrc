@@ -193,13 +193,13 @@ function makeMesh(buf, translucent) {
 const bspVertex = `
   attribute vec2 uv2; attribute float blend;
   #ifdef VCOLOR
-  attribute vec3 wcol; varying vec3 vCol;
+  attribute vec3 wcol; attribute float pkind; varying vec3 vCol; varying float vKind;
   #endif
   varying vec2 vUv; varying vec2 vUv2; varying float vDepth; varying float vBlend;
   void main() {
     vUv = uv; vUv2 = uv2; vBlend = blend;
     #ifdef VCOLOR
-    vCol = wcol;
+    vCol = wcol; vKind = pkind;
     #endif
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     vDepth = -mv.z;
@@ -265,7 +265,7 @@ const bspFragment = `
   uniform int kind;
   varying vec2 vUv; varying vec2 vUv2; varying float vDepth; varying float vBlend;
   #ifdef VCOLOR
-  varying vec3 vCol;
+  varying vec3 vCol; varying float vKind;
   #endif
   ${PATTERN_GLSL}
   void main() {
@@ -282,6 +282,8 @@ const bspFragment = `
     }
     #ifdef VCOLOR
     vec3 albedo = vCol;                                             // merged untextured surfaces: colour per vertex
+    int k = int(vKind + 0.5);
+    if (k > 0) { vec2 fw = fwidth(vUv); albedo = mix(albedo, pattern(k, vUv, albedo), 1.0 - smoothstep(0.004, 0.02, max(fw.x, fw.y))); }
     #else
     vec3 albedo = hasMap ? pow(t.rgb, vec3(2.2)) : color;          // texdata reflectivity is already linear
     if (!hasMap && kind > 0) {
@@ -323,11 +325,11 @@ function bspTextures(map) {
 }
 // Untextured opaque surfaces (no texture found, as with official maps from Steam) differ only by their colour:
 // one mesh per area for all of them, the colour per vertex. Same picture, far fewer draw calls.
-const plainGroup = (g) => { const m = g.mat; return !(patternOn() && m.kind) && m.tex < 0 && !m.additive && !m.translucent && !m.alphatest && !g.blends && !g.decal && !(m.detail >= 0) && g.positions.length; };
+const plainGroup = (g) => { const m = g.mat; return m.tex < 0 && !m.additive && !m.translucent && !m.alphatest && !g.blends && !g.decal && !(m.detail >= 0) && g.positions.length; };
 function mergePlain(list, T) {
   let n = 0;
   for (const g of list) n += g.positions.length / 3;
-  const pos = new Float32Array(n * 3), nrm = new Float32Array(n * 3), uv = new Float32Array(n * 2), uv2 = new Float32Array(n * 2), col = new Float32Array(n * 3);
+  const pos = new Float32Array(n * 3), nrm = new Float32Array(n * 3), uv = new Float32Array(n * 2), uv2 = new Float32Array(n * 2), col = new Float32Array(n * 3), kind = new Float32Array(n);
   const sigs = list.some((g) => g.sigs) ? new Int32Array(n / 3).fill(-1) : null;
   let v = 0;
   for (const g of list) {
@@ -335,6 +337,7 @@ function mergePlain(list, T) {
     if (sigs && g.sigs) sigs.set(g.sigs, v / 3);
     pos.set(g.positions, v * 3); nrm.set(g.normals, v * 3); uv.set(g.uvs, v * 2); uv2.set(g.uv2s, v * 2);
     for (let i = 0; i < c; i++) col.set(g.mat.color, (v + i) * 3);
+    if (patternOn() && g.mat.kind) kind.fill(g.mat.kind, v, v + c); // drawn pattern per vertex (all the same in a face)
     v += c;
   }
   const geo = new THREE.BufferGeometry();
@@ -343,6 +346,7 @@ function mergePlain(list, T) {
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geo.setAttribute('uv2', new THREE.BufferAttribute(uv2, 2));
   geo.setAttribute('wcol', new THREE.BufferAttribute(col, 3));
+  geo.setAttribute('pkind', new THREE.BufferAttribute(kind, 1));
   geo.computeBoundingSphere();
   const mat = new THREE.ShaderMaterial({
     vertexShader: bspVertex, fragmentShader: bspFragment, side: THREE.DoubleSide, defines: { VCOLOR: '' },
