@@ -2208,6 +2208,7 @@ function updatePauseUi() {
   $('pColl').textContent = S.collView ? '켬' : '끔';
   $('pMarkers').textContent = SET.markers ? '켬' : '끔';
   $('pGyro').textContent = S.gyro ? '켬' : '끔';
+  $('pFull').textContent = isFullscreen() ? '켬' : '끔';
   $('pMap').textContent = (S.mapName || '').replace(/\.(bsp|vmf)$/i, '');
 }
 function openPause() {
@@ -2268,6 +2269,23 @@ const PAUSE_ACTIONS = {
   settings: () => openSettings(),
   title: () => { closePause(false); showTitle(); },
 };
+// Full screen hides the browser's own bars on a phone. iPhone Safari cannot do it for a page: there the item tells
+// how to put the site on the home screen, which opens it full screen (manifest display: fullscreen).
+const FS_ROOT = document.documentElement;
+const STANDALONE = matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches || navigator.standalone === true;
+const CAN_FS = !!(FS_ROOT.requestFullscreen || FS_ROOT.webkitRequestFullscreen) && !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+function isFullscreen() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+if (IN_ANDROID_APP || STANDALONE) $('pFullItem').remove();
+PAUSE_ACTIONS.full = () => {
+  if (!CAN_FS) { openPop('fullPop'); return; }
+  let r;
+  try {
+    if (isFullscreen()) r = (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    else r = (FS_ROOT.requestFullscreen || FS_ROOT.webkitRequestFullscreen).call(FS_ROOT, { navigationUI: 'hide' });
+  } catch {}
+  if (r && r.catch) r.catch(() => toast('이 브라우저는 전체 화면을 막았어요'));
+};
+for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { if (S.paused) updatePauseUi(); });
 for (const el of document.querySelectorAll('#pMenu [data-p]')) el.addEventListener('click', () => PAUSE_ACTIONS[el.dataset.p]());
 $('pause').addEventListener('pointerover', (e) => {
   const el = e.target.closest && e.target.closest('#pMenu .ti');
