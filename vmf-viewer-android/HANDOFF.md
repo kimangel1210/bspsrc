@@ -402,8 +402,12 @@
 ## 물 (Water 셰이더, 2026-12-14, 배포 전)
 - bsp.js: Water 재질에서 $fogcolor/$fogstart/$fogend, $refractamount, $refracttint, $reflecttint, $normalmap(애니메이션 프레임, 256px 이하·32장 넘으면 한 장 걸러), $bottommaterial(물속 안개), $envmap(맵 안 큐브맵, 64px 이하로 6면)을 읽어 `m.water`와 `map.waterTex`로 넘긴다. 맵 패치 재질(`maps/<맵>/water/...`가 `water/water_2fort` include)도 처리. 게임 파일이 없으면 `water/…`·`…/water_…` 이름은 기본값 물로 그린다.
 - app.js `makeWaterMesh`/`renderWithWater`: 물은 레이어 1. 물이 보이면 물 없이 그린 화면을 렌더 타깃(색+깊이)에 그리고, 화면에 깊이째 복사한 뒤 물만 덧그린다. 셰이더: 노멀 프레임 15fps 교차, $bumptransform Sine(16·24초) 이동, Fresnel, 굴절(물 앞 물체는 굴절 안 함), 들여다보는 물 두께로 $fog 탁해짐, 큐브맵은 6면 평균색으로 반사. 앱 화질 '낮음'은 굴절 없이 반투명.
+- 물은 렌더 레이어 2(`WATER_LAYER`). 레이어 1은 닫힌 areaportal 뒤 물체를 숨기는 데 쓴다(겹치면 물이 장면 패스에 섞여 피드백 루프 오류).
+- 멀티샘플 렌더 타깃의 깊이 텍스처는 GPU에 따라 비어 온다(EXT_multisampled_render_to_texture). 그래서 굴절용 사본은 늘 멀티샘플 없이: MSAA면 화면은 평소대로, 사본은 절반 해상도로 한 번 더 그린다. MSAA가 없으면 사본을 깊이째 화면에 복사.
+- 물 면은 한쪽만(FrontSide): 윗면은 위에서, $bottommaterial 아랫면은 물속에서만 보인다. 양면이면 위에서 아랫면 안개색이 덮인다.
+- 굴절은 게임처럼 화면 좌표를 normal.xy × $refractamount만큼 민다. 실제 2fort 스크린샷(사용자 제공)과 비슷: 바닥 모래가 비치고 크게 일렁임.
 - 카메라가 물 브러시 안이면 전체 안개를 $bottommaterial 안개색·거리(fogEnd×0.15)로 바꾼다.
-- 테스트: 스크래치패드 `wgame/tf/materials/water`(게임 vmt·tfwater001_normal.vtf, 저장소에 넣지 않음)를 #vpkDir로 연결하고 cp_2fort. 실제 2fort 물 스크린샷은 아직 못 받아 색은 미조정.
+- 테스트: 스크래치패드 `wgame/tf/materials/water`(게임 vmt·tfwater001_normal.vtf, 저장소에 넣지 않음)를 #vpkDir로 연결하고 cp_2fort. 
 
 ## 남은 일·아이디어
 - func_tracktrain을 path_track 경로를 따라 움직이기(수레 밀기).

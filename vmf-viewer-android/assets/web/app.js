@@ -351,8 +351,10 @@ function makeBspMeshes(groups, T) {
 // the depth of water looked through ($fogcolor from $fogstart to $fogend), and the map's cube map reflected more the
 // flatter the view (Fresnel). Seen from below, the settings of its $bottommaterial.
 // Refraction needs the picture and depth behind the water: when water is on screen the frame is drawn without it
-// into WATER.rt, copied to the screen with its depth, and the water drawn over it (layer 1). The low quality level
+// into WATER.rt, copied to the screen with its depth, and the water drawn over it (WATER_LAYER;
+// layer 1 is what closed area portals hide). The low quality level
 // skips that and draws see-through water.
+const WATER_LAYER = 2;
 const WATER = { rt: null, size: new THREE.Vector2(), blit: null, time: { value: 0 }, meshes: [] };
 const waterShared = {
   time: WATER.time, sceneTex: { value: null }, sceneDepth: { value: null }, screenSize: { value: new THREE.Vector2(1, 1) },
@@ -404,7 +406,7 @@ const waterFragment = `
     vec3 c; float alpha = 1.0;
     if (refractOn) {
       vec2 suv = gl_FragCoord.xy / screenSize;
-      vec2 uv2 = suv + n.xy * refractAmt * 0.06 * clamp(400.0 / vDepth, 0.15, 1.0);
+      vec2 uv2 = suv + n.xy * refractAmt;   // as the game: the screen position moved by normal.xy × $refractamount
       float sd = linDepth(texture(sceneDepth, uv2).r);
       if (sd < vDepth) { uv2 = suv; sd = linDepth(texture(sceneDepth, suv).r); } // that spot is in front of the water
       float thick = max(sd - vDepth, 0.0) * length(toEye) / max(vDepth, 1.0);       // water looked through
@@ -426,7 +428,7 @@ function makeWaterMesh(geo, g, T) {
   const env = cube ? cube.env : [0, 1, 2, 3, 4, 5].map((i) => i === 4 ? new THREE.Vector3(SKY.r, SKY.g, SKY.b) : i === 5 ? v3(w.fogColor) : new THREE.Vector3(SKY.r, SKY.g, SKY.b).lerp(v3(w.fogColor), 0.5));
   const u = w.under || w;
   const mat = new THREE.ShaderMaterial({
-    vertexShader: waterVertex, fragmentShader: waterFragment, side: THREE.DoubleSide, transparent: true, depthWrite: false,
+    vertexShader: waterVertex, fragmentShader: waterFragment, side: THREE.FrontSide, // the top is seen from above, the $bottommaterial face below it from under water transparent: true, depthWrite: false,
     uniforms: {
       ...waterShared, nFrames: { value: nt ? nt.tex : WATER.noFrames || (WATER.noFrames = new THREE.DataArrayTexture(new Uint8Array(4), 1, 1, 1)) },
       nCount: { value: nt ? nt.n : 1 }, hasN: { value: !!nt },
@@ -437,7 +439,7 @@ function makeWaterMesh(geo, g, T) {
     },
   });
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.layers.set(1);
+  mesh.layers.set(WATER_LAYER);
   mesh.renderOrder = 1;
   if (g.sigs && CULL) mesh.userData.pvs = pvsIndex(geo, g.sigs);
   mesh.userData.area = g.area || 0;
@@ -451,17 +453,21 @@ function renderWithWater() {
   const refract = visible && Q().name !== QUALITY.low.name;
   waterShared.refractOn.value = refract;
   if (!refract) {
-    camera.layers.enable(1); renderer.render(scene, camera); camera.layers.disable(1);
+    camera.layers.enable(WATER_LAYER); renderer.render(scene, camera); camera.layers.disable(WATER_LAYER);
     return;
   }
+  // Depth from a multisampled target does not come back on every GPU (EXT_multisampled_render_to_texture keeps
+  // none), so the copy behind the water is never multisampled. With antialiasing on, the screen is drawn as usual
+  // and the copy separately at half size; without, the copy is drawn once and put on the screen with its depth.
+  const msaa = !!renderer.userData.msaa;
   renderer.getDrawingBufferSize(WATER.size);
+  if (msaa) WATER.size.multiplyScalar(0.5).floor();
   if (!WATER.rt || WATER.rt.width !== WATER.size.x || WATER.rt.height !== WATER.size.y) {
-    if (WATER.rt) WATER.rt.dispose();
-    WATER.rt = new THREE.WebGLRenderTarget(WATER.size.x, WATER.size.y, { samples: renderer.userData.msaa ? 4 : 0, depthTexture: new THREE.DepthTexture(WATER.size.x, WATER.size.y) });
-    WATER.rt.depthTexture.type = THREE.UnsignedIntType;
+    if (WATER.rt) { WATER.rt.depthTexture.dispose(); WATER.rt.dispose(); }
+    WATER.rt = new THREE.WebGLRenderTarget(WATER.size.x, WATER.size.y, { depthTexture: new THREE.DepthTexture(WATER.size.x, WATER.size.y) });
     waterShared.sceneTex.value = WATER.rt.texture; waterShared.sceneDepth.value = WATER.rt.depthTexture;
-    waterShared.screenSize.value.copy(WATER.size);
   }
+  renderer.getDrawingBufferSize(waterShared.screenSize.value);
   if (!WATER.blit) {
     const m = new THREE.ShaderMaterial({
       uniforms: { tColor: waterShared.sceneTex, tDepth: waterShared.sceneDepth },
@@ -477,10 +483,11 @@ function renderWithWater() {
   renderer.setRenderTarget(WATER.rt);
   renderer.render(scene, camera);
   renderer.setRenderTarget(null);
-  renderer.render(WATER.blit.scene, WATER.blit.cam);
+  if (msaa) renderer.render(scene, camera);
+  else renderer.render(WATER.blit.scene, WATER.blit.cam);
   const bg = scene.background; scene.background = null;
   renderer.autoClear = false;
-  camera.layers.set(1);
+  camera.layers.set(WATER_LAYER);
   renderer.render(scene, camera);
   camera.layers.set(0);
   renderer.autoClear = true; scene.background = bg;
@@ -1884,7 +1891,7 @@ function updateAreas() {
   }
   if (!S.areaObjs) { S.areaObjs = []; S.group.traverse((o) => { if (o.userData.area) S.areaObjs.push(o); }); }
   for (const o of S.areaObjs) {
-    const layer = !reach || reach.has(o.userData.area) ? 0 : 1;
+    const layer = !reach || reach.has(o.userData.area) ? (o.userData.water ? WATER_LAYER : 0) : 1;
     o.traverse((c) => c.layers.set(layer));
   }
 }
