@@ -1,6 +1,10 @@
 // Patch notes shown from the title screen (패치 내역). Newest first; add an entry with every release.
 // Write what a user notices, not internal changes.
 export const CHANGELOG = [
+  { v: '1.11.6', date: '2026-12-14', items: [
+    '텍스처가 없을 때(공식 맵 받기, TF2 폴더 연결 안 함) 면과 모델에 나무·벽돌·금속·타일 같은 재질에 맞춘 무늬와 색을 그립니다. 진짜 텍스처가 아니라 비슷하게 꾸민 것이고, 설정 → 화면에서 끌 수 있습니다',
+    '앱: 시작 화면이 멈추거나 공식 맵이 "처리 중"에서 멈추던 문제 수정',
+  ] },
   { v: '1.11.5', date: '2026-12-14', items: [
     '물: 게임의 Water 셰이더처럼 물결 애니메이션, 굴절(바닥이 일렁여 보임), 깊이에 따른 탁함, 비스듬히 볼수록 강한 반사. 물속에서는 시야가 물 색으로 뿌옇게 (게임 파일을 연결하면 맵의 물 설정 그대로)',
     '타이틀 배경은 첫 장만 무작위, 그다음부터는 모든 사진을 한 번씩 돌아가며',
