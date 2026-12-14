@@ -29,7 +29,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, quality: '', airAuto: true, airAccel: 10 }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10 }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -205,9 +205,10 @@ const bspVertex = `
     vDepth = -mv.z;
     gl_Position = projectionMatrix * mv;
   }`;
-// ?pattern (trial): untextured surfaces get a drawn pattern by what they are made of
-const PATTERN = new URLSearchParams(location.search).has('pattern');
-// drawn patterns for untextured surfaces (?pattern trial): brightness and colour by material kind (bsp.js surfaceKind)
+// Surfaces and models without a texture (official maps from Steam, no TF2 linked) get a drawn pattern and, for models,
+// a colour by what they are made of (setting "텍스처 없는 곳에 무늬", read when a map opens; ?nopattern for test pictures)
+const patternOn = () => SET.patterns !== false && !/[?&]nopattern\b/.test(location.search);
+// drawn patterns for untextured surfaces: brightness and colour by material kind (bsp.js surfaceKind)
 const PATTERN_GLSL = `
   float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
   float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -253,7 +254,7 @@ const PATTERN_GLSL = `
 // colour of an untextured model part by kind (a model texture's own average colour is not in any file we have)
 const KIND_COLOR = [null, [0.42, 0.28, 0.17], [0.48, 0.24, 0.17], [0.42, 0.43, 0.45], [0.52, 0.5, 0.47], [0.43, 0.41, 0.38], [0.44, 0.35, 0.24], [0.3, 0.4, 0.2], [0.66, 0.66, 0.63]];
 function modelKind(model, mat) {
-  if (!PATTERN || mat.tex >= 0 || !mat.kind) return 0;
+  if (!patternOn() || mat.tex >= 0 || !mat.kind) return 0;
   return mat.kindGuess && model.surfKind ? model.surfKind : mat.kind;
 }
 const bspFragment = `
@@ -322,7 +323,7 @@ function bspTextures(map) {
 }
 // Untextured opaque surfaces (no texture found, as with official maps from Steam) differ only by their colour:
 // one mesh per area for all of them, the colour per vertex. Same picture, far fewer draw calls.
-const plainGroup = (g) => { const m = g.mat; return !(PATTERN && m.kind) && m.tex < 0 && !m.additive && !m.translucent && !m.alphatest && !g.blends && !g.decal && !(m.detail >= 0) && g.positions.length; };
+const plainGroup = (g) => { const m = g.mat; return !(patternOn() && m.kind) && m.tex < 0 && !m.additive && !m.translucent && !m.alphatest && !g.blends && !g.decal && !(m.detail >= 0) && g.positions.length; };
 function mergePlain(list, T) {
   let n = 0;
   for (const g of list) n += g.positions.length / 3;
@@ -386,7 +387,7 @@ function makeBspMeshes(groups, T) {
       transparent: translucent, depthWrite: !translucent,
       uniforms: {
         map: { value: m.tex >= 0 ? T.texs[m.tex] : null }, hasMap: { value: m.tex >= 0 }, lightmap: { value: T.lm },
-        color: { value: new THREE.Vector3(...m.color) }, alphaTest: { value: !!m.alphatest }, kind: { value: PATTERN ? m.kind || 0 : 0 },
+        color: { value: new THREE.Vector3(...m.color) }, alphaTest: { value: !!m.alphatest }, kind: { value: patternOn() ? m.kind || 0 : 0 },
         alpha: { value: translucent && m.tex < 0 ? 0.6 : 1 }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist,
         map2: { value: g.blends && m.tex2 >= 0 ? T.texs[m.tex2] : null }, hasMap2: { value: !!(g.blends && m.tex2 >= 0) },
         detail: { value: m.detail >= 0 ? T.texs[m.detail] : null }, detailMode: { value: m.detail >= 0 ? m.detailMode : -1 },
@@ -2322,8 +2323,9 @@ settingShows.push(airShow);
 showAir();
 $('setSpeedo').onchange = (e) => setSpeedo(e.target.checked, false);
 $('setFps').onchange = (e) => { SET.showFps = e.target.checked; };
+$('setPattern').onchange = (e) => { SET.patterns = e.target.checked; };
 $('setPos').onchange = (e) => { SET.showPos = e.target.checked; };
-settingShows.push(() => { $('setFps').checked = SET.showFps; $('setPos').checked = SET.showPos; });
+settingShows.push(() => { $('setPattern').checked = SET.patterns !== false; $('setFps').checked = SET.showFps; $('setPos').checked = SET.showPos; });
 $('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); applySettingEffects(); };
 $('setApply').onclick = () => { saveSettings(); setSaved = { ...SET }; };
 $('setOk').onclick = () => closeSettings(true, true);
