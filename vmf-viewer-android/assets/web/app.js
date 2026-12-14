@@ -2463,7 +2463,8 @@ PAUSE_ACTIONS.full = () => {
   } catch {}
   if (r && r.catch) r.catch(() => toast('이 브라우저는 전체 화면을 막았어요'));
 };
-$('pFullInfo').addEventListener('click', (e) => { e.stopPropagation(); openPop('fullPop'); });
+// the app and a home-screen web app have no full screen item (removed above), so no info button either
+if ($('pFullInfo')) $('pFullInfo').addEventListener('click', (e) => { e.stopPropagation(); openPop('fullPop'); });
 for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { if (S.paused) updatePauseUi(); });
 for (const el of document.querySelectorAll('#pMenu [data-p]')) el.addEventListener('click', () => PAUSE_ACTIONS[el.dataset.p]());
 $('pause').addEventListener('pointerover', (e) => {
