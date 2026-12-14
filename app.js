@@ -29,11 +29,13 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: true, quality: '', airAuto: true, airAccel: 10 }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, quality: '', airAuto: true, airAccel: 10 }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
-  return { ...SETTINGS_DEFAULT, ...v };
+  // markers used to be on by default and every save stored that: turn them off once for everyone
+  if (v.markers && !v.markersV2) v.markers = false;
+  return { ...SETTINGS_DEFAULT, ...v, markersV2: true };
 })();
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(SET)); } catch {} }
 
@@ -1343,9 +1345,9 @@ function toggleMode() {
   if (!S.map) return;
   S.mode = S.mode === 'walk' ? 'fly' : 'walk';
   S.vel.set(0, 0, 0); S.eyeZ = null;
-  if (S.mode === 'walk' && !free(S.pos.x, S.pos.y, S.pos.z)) { S.mode = 'fly'; updateModeUi(); toast('벽 안에서는 걷기 모드를 켤 수 없어요'); return; }
+  if (S.mode === 'walk' && !free(S.pos.x, S.pos.y, S.pos.z)) { S.mode = 'fly'; updateModeUi(); toast('벽 안에서는 노클립을 끌 수 없어요'); return; }
   updateModeUi();
-  toast(S.mode === 'walk' ? '걷기 모드 (충돌·중력·트리거)' : '비행 모드 (벽 통과, 트리거 무시)');
+  toast(S.mode === 'walk' ? '노클립 끔 (충돌·중력·트리거)' : '노클립 켬 (벽 통과, 트리거 무시)');
 }
 function nextSpawn() {
   if (!S.map) return;
@@ -1550,7 +1552,7 @@ function renderScore() {
     row('맵', esc(S.mapName || '')),
     row('형식', m.kind === 'bsp' ? 'BSP (컴파일된 맵)' : 'VMF (원본 맵)'),
     timer ? row('셋업 남은 시간', `<b>${timer}</b>`) : '',
-    row('위치', `${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)} · ${S.mode === 'walk' ? '걷기' : '비행'}`),
+    row('위치', `${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)} · ${S.mode === 'walk' ? '걷기' : '노클립'}`),
     row('스폰 지점', Object.entries(spawns).map(([t, n]) => `${esc(teamName[t] || t)} ${n}`).join(' · ') || '없음'),
     row('거점 · 깃발 · 수레', `${cls('team_control_point')} · ${cls('item_teamflag')} · ${cls('func_tracktrain')}`),
     row('문 · 움직이는 것', `${m.bodies.filter((b) => b.kind === 'mover').length}`),
@@ -2024,7 +2026,7 @@ function updateSpeedo() {
   const v = S.mode === 'walk' ? Math.round(Math.hypot(S.vel.x, S.vel.y)) : -2;
   if (v === speedoShown) return;
   speedoShown = v;
-  $('speedo').textContent = v >= 0 ? String(v) : '비행';
+  $('speedo').textContent = v >= 0 ? String(v) : '노클립';
 }
 setSpeedo(SET.speedo);
 // Changes preview at once; 적용 saves, 확인 saves and closes, 취소 / X / Esc put back what was saved.
@@ -2203,11 +2205,13 @@ function updatePauseUi() {
   const n = S.map.spawns.length;
   const g = spawnGroupOf(S.spawnIdx);
   $('pSpawn').textContent = n ? `지금: ${g ? g.label : '스폰'}${FINE_POINTER ? ' · R: 다음' : ''}` : '스폰 지점 없음';
-  $('pMode').textContent = S.mode === 'walk' ? '걷기' : '비행';
-  $('pModeTl').textContent = `누르면 ${S.mode === 'walk' ? '비행' : '걷기'}${FINE_POINTER ? ' · F' : ''}`;
+  $('pMode').textContent = S.mode === 'walk' ? '끔' : '켬';
+  $('pModeTl').textContent = `벽 통과, 중력 없이 날기${FINE_POINTER ? ' · F' : ''}`;
+  $('qNoclip').classList.toggle('on', S.mode !== 'walk');
   $('pColl').textContent = S.collView ? '켬' : '끔';
   $('pMarkers').textContent = SET.markers ? '켬' : '끔';
   $('pGyro').textContent = S.gyro ? '켬' : '끔';
+  $('pFull').textContent = isFullscreen() ? '켬' : '끔';
   $('pMap').textContent = (S.mapName || '').replace(/\.(bsp|vmf)$/i, '');
 }
 function openPause() {
@@ -2223,7 +2227,7 @@ function openPause() {
 function closePause(relock) {
   if (!S.paused) return;
   S.paused = false; S.resumedAt = performance.now();
-  $('pause').classList.remove('on');
+  $('pause').classList.remove('on', 'quick');
   closePops();
   if (relock && FINE_POINTER) lockMouse();
 }
@@ -2232,9 +2236,9 @@ function selectPause(i) {
   const items = pauseItems();
   items.forEach((el, k) => el.classList.toggle('sel', k === Math.max(0, Math.min(items.length - 1, i))));
 }
-const CONTROLS_PC = [['W A S D', '이동'], ['Space', '점프'], ['C', '앉기'], ['Shift', '비행 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'],
-  ['F', '걷기 ↔ 비행'], ['R', '다음 스폰 구역'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['Esc', '메뉴']];
-const CONTROLS_TOUCH = [['왼쪽 절반', '누른 자리가 조이스틱 중심: 끌어서 이동'], ['오른쪽 절반', '끌어서 둘러보기'], ['점프 / 앉기', '비행 중에는 위로 / 아래로'],
+const CONTROLS_PC = [['W A S D', '이동'], ['Space', '점프'], ['C', '앉기'], ['Shift', '노클립 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'],
+  ['F', '노클립 켜기·끄기'], ['R', '다음 스폰 구역'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['Esc', '메뉴']];
+const CONTROLS_TOUCH = [['왼쪽 절반', '누른 자리가 조이스틱 중심: 끌어서 이동'], ['오른쪽 절반', '끌어서 둘러보기'], ['점프 / 앉기', '노클립 중에는 위로 / 아래로'], ['노클립 · 스폰 · 설정', '왼쪽 위, 메뉴 버튼 옆'],
   ['사용', '조준점의 버튼·문 작동'], ['☰', '메뉴'], ['자이로', '메뉴에서 켜면 폰을 기울여 둘러보기']];
 const PAUSE_ACTIONS = {
   resume: () => closePause(true),
@@ -2268,12 +2272,33 @@ const PAUSE_ACTIONS = {
   settings: () => openSettings(),
   title: () => { closePause(false); showTitle(); },
 };
+// Full screen hides the browser's own bars on a phone. iPhone Safari cannot do it for a page: there the item tells
+// how to put the site on the home screen, which opens it full screen (manifest display: fullscreen).
+const FS_ROOT = document.documentElement;
+const STANDALONE = matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches || navigator.standalone === true;
+const CAN_FS = !!(FS_ROOT.requestFullscreen || FS_ROOT.webkitRequestFullscreen) && !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+function isFullscreen() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+if (IN_ANDROID_APP || STANDALONE) $('pFullItem').remove();
+PAUSE_ACTIONS.full = () => {
+  if (!CAN_FS) { openPop('fullPop'); return; }
+  let r;
+  try {
+    if (isFullscreen()) r = (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    else r = (FS_ROOT.requestFullscreen || FS_ROOT.webkitRequestFullscreen).call(FS_ROOT, { navigationUI: 'hide' });
+  } catch {}
+  if (r && r.catch) r.catch(() => toast('이 브라우저는 전체 화면을 막았어요'));
+};
+for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { if (S.paused) updatePauseUi(); });
 for (const el of document.querySelectorAll('#pMenu [data-p]')) el.addEventListener('click', () => PAUSE_ACTIONS[el.dataset.p]());
 $('pause').addEventListener('pointerover', (e) => {
   const el = e.target.closest && e.target.closest('#pMenu .ti');
   if (el && e.pointerType === 'mouse') selectPause(pauseItems().indexOf(el));
 });
 $('pauseBtn').onclick = () => openPause();
+// phones: the things used most sit next to the menu button instead of inside the pause menu
+$('qNoclip').onclick = () => toggleMode();
+$('qSpawn').onclick = () => { openPause(); $('pause').classList.add('quick'); PAUSE_ACTIONS.spawn(); if (!$('spawnPop').classList.contains('on')) closePause(false); };
+$('qSettings').onclick = () => openSettings();
 function pauseKey(e) {
   if (document.querySelector('#pause .tpop.on')) { if (e.code === 'Escape') { e.preventDefault(); closePops(); } return; }
   const items = pauseItems(), cur = items.findIndex((el) => el.classList.contains('sel'));
@@ -2393,7 +2418,7 @@ function showTitle() {
 // popups (map list, TF2 folder)
 function openPop(id) { closePops(); $(id).classList.add('on'); }
 function closePops() { for (const p of document.querySelectorAll('.tpop.on')) p.classList.remove('on'); }
-for (const p of document.querySelectorAll('.tpop')) p.addEventListener('click', (e) => { if (e.target === p || e.target.closest('[data-close]')) closePops(); });
+for (const p of document.querySelectorAll('.tpop')) p.addEventListener('click', (e) => { if (e.target === p || e.target.closest('[data-close]')) { closePops(); if ($('pause').classList.contains('quick')) closePause(false); } });
 
 const ACTIONS = {
   official: () => { $('mapsTitle').textContent = '공식 맵'; openPop('mapsPop'); },

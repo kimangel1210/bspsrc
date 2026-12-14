@@ -155,7 +155,13 @@
   #pauseBtn i { display: block; height: 2px; background: rgba(255,255,255,.75); }
   body.fine #pauseBtn { opacity: .5; width: 34px; height: 28px; padding: 0 9px; }
   body.fine #pauseBtn:hover { opacity: .9; }
-  body.fine #actions { display: none; }
+  body.fine #actions, body.fine #quick { display: none; }
+  #quick { position: absolute; left: calc(max(16px, env(safe-area-inset-left)) + 52px); top: max(12px, env(safe-area-inset-top)); z-index: 2; display: flex; gap: 6px; pointer-events: auto; }
+  #quick button { height: 36px; padding: 0 12px; border-radius: 8px; background: rgba(10,11,13,.45); border: 1px solid rgba(255,255,255,.14); color: rgba(255,255,255,.85); font-size: 13px; }
+  #quick button.on { color: var(--accent); border-color: rgba(232,162,58,.6); background: rgba(232,162,58,.14); }
+  body:not(.fine) #toast { top: calc(max(12px, env(safe-area-inset-top)) + 46px); }
+  #pause.quick { background: rgba(8,9,11,.35); }
+  #pause.quick .plogo, #pause.quick #pMenu { visibility: hidden; }
   #cross { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; }
   #cross:before, #cross:after { content: ""; position: absolute; background: rgba(255,255,255,.8); box-shadow: 0 0 2px #000; }
   #cross:before { left: 6px; top: 0; width: 2px; height: 14px; }
@@ -238,6 +244,9 @@
   .ctrl td { padding: 4px 8px; border-bottom: 1px solid rgba(255,255,255,.06); }
   .ctrl td:first-child { color: var(--accent); white-space: nowrap; width: 1%; }
   /* phones and short screens: two columns of big rows, easy to tap */
+  .fullnote { font-size: 14px; line-height: 1.6; margin: 8px 0; color: rgba(233,236,239,.85); max-width: 380px; }
+  .fullnote b { color: var(--accent); font-weight: 600; }
+  #pause { overflow-y: auto; }
   @media (max-height: 560px) {
     #pause { padding-top: max(5vh, env(safe-area-inset-top)); }
     .plogo .w { font-size: 30px; } .plogo .rule { margin: 6px 0 4px; }
@@ -248,6 +257,17 @@
     #pMenu .tl, #pMenu .gap { display: none; }
     #pMenu .ti.sel::before { top: 50%; transform: translateY(-50%); }
   }
+  /* phone landscape with the browser's bar showing: three short columns of four */
+  @media (max-height: 400px) {
+    #pause { padding-top: max(10px, env(safe-area-inset-top)); padding-bottom: 8px; }
+    .plogo .w { font-size: 22px; } .plogo .rule { margin: 4px 0 2px; width: 150px; }
+    #pMenu { display: grid; grid-auto-flow: column; grid-template-rows: repeat(4, auto); justify-content: start; row-gap: 2px; column-gap: 26px; margin-top: 8px; }
+    #pMenu .pcol { display: contents; }
+    #pMenu .gap { display: none; }
+    #pMenu .ti { height: 34px; min-width: 0; padding-right: 8px; }
+    #pMenu .k { font-size: 15px; white-space: nowrap; }
+  }
+  @media (max-height: 300px) { #pMenu { grid-template-rows: repeat(3, auto); } .plogo .m { display: none; } }
   #score { display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); min-width: 360px; max-width: 90vw;
     background: rgba(16,18,21,.88); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; font-size: 14px; }
   #score table { border-collapse: collapse; width: 100%; }
@@ -330,7 +350,7 @@
   </nav>
   <div id="tLoad"><div id="status"></div><div id="bar"><i></i></div><button id="dlCancel" style="display:none">취소</button></div>
   <div id="tRecent"></div>
-  <div id="tTop"><button id="musicBtn" aria-label="타이틀 음악">♪</button><div class="tver"><span id="verLabel">v1.11.3</span><a id="notesBtn" href="#">패치 내역</a></div></div>
+  <div id="tTop"><button id="musicBtn" aria-label="타이틀 음악">♪</button><div class="tver"><span id="verLabel">v1.11.4</span><a id="notesBtn" href="#">패치 내역</a></div></div>
   <div id="tCredit"></div>
 
   <div class="tpop" id="mapsPop"><div class="tbox">
@@ -370,6 +390,7 @@
   <div id="look"></div>
   <div id="cross"></div>
   <button id="pauseBtn" aria-label="메뉴"><i></i><i></i><i></i></button>
+  <div id="quick"><button id="qNoclip">노클립</button><button id="qSpawn">스폰</button><button id="qSettings">설정</button></div>
   <span id="info"></span>
   <div id="actions">
     <button id="upBtn">점프</button>
@@ -388,7 +409,7 @@
         <div class="ti" data-p="class"><span class="k">병과 변경</span><span class="tl" id="pClass"></span></div>
         <div class="ti" data-p="spawn"><span class="k">스폰 선택</span><span class="tl" id="pSpawn"></span></div>
         <div class="gap"></div>
-        <div class="ti" data-p="mode"><span class="k">이동: <em id="pMode"></em></span><span class="tl" id="pModeTl"></span></div>
+        <div class="ti" data-p="mode"><span class="k">노클립: <em id="pMode"></em></span><span class="tl" id="pModeTl"></span></div>
         <div class="ti" data-p="coll"><span class="k">충돌 보기: <em id="pColl"></em></span><span class="tl fine">V</span></div>
         <div class="ti" data-p="markers"><span class="k">마커: <em id="pMarkers"></em></span><span class="tl">스폰 위치·모델 없는 프롭 상자<span class="fine"> · M</span></span></div>
         <div class="ti touch" data-p="gyro"><span class="k">자이로: <em id="pGyro"></em></span><span class="tl">폰을 기울여 둘러보기</span></div>
@@ -397,6 +418,7 @@
         <div class="gap"></div>
         <div class="ti" data-p="info"><span class="k">맵 정보</span><span class="tl fine">Tab</span></div>
         <div class="ti" data-p="controls"><span class="k">조작법</span></div>
+        <div class="ti touch" data-p="full" id="pFullItem"><span class="k">전체 화면: <em id="pFull"></em></span><span class="tl">주소창 없이 보기</span></div>
         <div class="ti" data-p="settings"><span class="k">설정</span></div>
         <div class="gap"></div>
         <div class="ti" data-p="title"><span class="k">타이틀로 나가기</span></div>
@@ -409,6 +431,11 @@
         <p class="vg-note">한 구역에 모인 스폰 지점은 하나로 묶었습니다. 다른 팀 스폰을 고르면 팀도 바뀝니다.</p>
       </div>
       <div class="vg-foot"><span class="grow"></span><button id="spawnGo">이동</button><button data-close>취소</button></div>
+    </div></div>
+    <div class="tpop" id="fullPop"><div class="tbox">
+      <div class="thead"><span>전체 화면</span><button class="tx" data-close aria-label="닫기">✕</button></div>
+      <p class="fullnote">아이폰 사파리는 웹페이지를 전체 화면으로 띄우지 못해요.</p>
+      <p class="fullnote"><b>공유 버튼 → 홈 화면에 추가</b>로 Spawnpoint를 홈 화면에 두고 거기서 열면, 주소창 없이 화면 전체를 써요.</p>
     </div></div>
     <div class="tpop" id="ctrlPop"><div class="tbox">
       <div class="thead"><span>조작법</span><button class="tx" data-close aria-label="닫기">✕</button></div>

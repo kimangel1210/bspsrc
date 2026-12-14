@@ -1,6 +1,13 @@
 // Patch notes shown from the title screen (패치 내역). Newest first; add an entry with every release.
 // Write what a user notices, not internal changes.
 export const CHANGELOG = [
+  { v: '1.11.4', date: '2026-12-14', items: [
+    '폰: 메뉴 버튼 옆에 노클립 · 스폰 · 설정 버튼 (일시정지 메뉴를 열지 않고 바로)',
+    '"이동: 걷기/비행"을 "노클립: 끔/켬"으로',
+    '마커(스폰 위치·모델 없는 프롭 상자)는 기본으로 꺼 둡니다',
+    '폰 일시정지 메뉴에 전체 화면 (아이폰은 홈 화면에 추가 안내)',
+    '브라우저 주소창 때문에 화면이 낮은 폰에서도 일시정지 메뉴가 다 보이게',
+  ] },
   { v: '1.11.3', date: '2026-12-13', items: [
     '스폰 선택: 메뉴에서 태어날 곳을 고릅니다. 한 구역에 모인 스폰 지점은 하나로 묶어 "RED 스폰 1, 2 · BLU 스폰 1, 2"처럼 보여 줍니다 (R: 다음 구역)',
     '스폰 선택 창은 옛 밸브 설정 창 스타일',
