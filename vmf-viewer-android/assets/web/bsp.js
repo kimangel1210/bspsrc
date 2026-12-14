@@ -105,7 +105,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     kind: 'bsp', version, groups: [], textures: [], lightmap: null, brushes: [], bodies: [], entities: [], props: [], models: [],
     spawns: [], destinations: {}, sun: null,
     stats: { faces: 0, displacements: 0, entities: 0, textures: 0, brushes: 0, props: 0, models: 0, missingModels: 0, extTextures: 0, dispBrushes: 0, phyHulls: 0, nodrawFaces: 0, overlays: 0, decals: 0, warnings: [] },
-    missing: { models: [], materials: [], textures: [] }, sky: null, skyFaces: null, water: [],
+    missing: { models: [], materials: [], textures: [] }, sky: null, skyFaces: null, water: [], waterTex: [],
   };
   const modelEnt = new Map();
   for (const node of parseKeyValues(entText).children) {
@@ -144,6 +144,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const matCache = new Map();
   async function resolveMaterial(name, depth = 0) {
     if (depth > 5) return null;
+    name = name.replace(/\.vmt$/, ''); // some maps name their textures with the extension
     const txt = await pakText(`materials/${name}.vmt`);
     if (!txt) return null;
     const root = parseKeyValues(txt).children[0];
@@ -154,6 +155,9 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       let inc = (kv.include || '').toLowerCase().replace(/\\/g, '/').replace(/^materials\//, '').replace(/\.vmt$/, '');
       const base = inc ? await resolveMaterial(inc, depth + 1) : null;
       const ins = Object.assign({}, ...root.children.filter((c) => c.name === 'insert' || c.name === 'replace').map((c) => c.kv));
+      // a water patch (cubemap baked in by vbsp) whose base material is not here: still water, with plain settings
+      if (!base && /(^|\/)water/.test(inc)) return { ...layers({}, true), base: null, translucent: true, alphatest: false, water: { ...waterParams({}), envmap: ins.$envmap ? norm(ins.$envmap) : null }, shader: 'water' };
+      if (base && base.water && ins.$envmap) base.water = { ...base.water, envmap: norm(ins.$envmap) };
       if (!base) return ins.$basetexture ? { ...layers(ins, true), base: norm(ins.$basetexture), translucent: ins.$translucent === '1', alphatest: ins.$alphatest === '1', additive: ins.$additive === '1', water: false } : null;
       if (ins.$basetexture) base.base = norm(ins.$basetexture);
       Object.assign(base, Object.fromEntries(Object.entries(layers(ins)).filter(([, v]) => v !== undefined)));
@@ -162,9 +166,28 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       return base;
     }
     return { ...layers(kv, true), base: kv.$basetexture ? norm(kv.$basetexture) : null, translucent: kv.$translucent === '1' || shader === 'water',
-      alphatest: kv.$alphatest === '1', water: shader === 'water', shader,
+      alphatest: kv.$alphatest === '1', water: shader === 'water' ? waterParams(kv) : false, shader,
       // light shafts, glows, sprites: added on top of what is behind, never solid black
       additive: kv.$additive === '1', unlit: /^(unlitgeneric|sprite|spritecard|unlittwotexture)$/.test(shader) };
+  }
+  // Water shader settings. Colours are "{r g b}" (0-255) or "[r g b]" (0-1).
+  function waterParams(kv) {
+    const col = (v, d) => {
+      if (!v) return d;
+      const n = String(v).replace(/[{}[\]]/g, ' ').trim().split(/\s+/).map(Number);
+      if (n.length < 3 || n.some((x) => !isFinite(x))) return d;
+      return /\{/.test(v) ? n.slice(0, 3).map((x) => x / 255) : n.slice(0, 3);
+    };
+    const num = (k, d) => (kv[k] !== undefined && isFinite(+kv[k]) ? +kv[k] : d);
+    return {
+      fogColor: col(kv.$fogcolor, [0.2, 0.17, 0.06]), fogStart: num('$fogstart', 0), fogEnd: num('$fogend', 400),
+      refract: num('$refractamount', 0.3), refractTint: col(kv.$refracttint, [1, 1, 1]),
+      reflect: num('$reflectamount', 0.5), reflectTint: col(kv.$reflecttint, [1, 1, 1]),
+      normal: kv.$normalmap ? norm(kv.$normalmap) : kv.$bumpmap ? norm(kv.$bumpmap) : null,
+      bottom: kv.$bottommaterial ? norm(kv.$bottommaterial).replace(/\.vmt$/, '') : null,
+      envmap: kv.$envmap && !/^env_cubemap$/i.test(kv.$envmap) ? norm(kv.$envmap) : null,
+      scroll: kv.$bumptransform ? null : undefined,
+    };
   }
   // the extra texture layers of a vmt: $detail and the second texture of WorldVertexTransition.
   // full: fill in Source's defaults; otherwise only what the keys set (for patch materials)
@@ -194,15 +217,62 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     texIndex.set(path, t);
     return t;
   }
+  // Water: the animated normal map as frames (every second one, at most 256 px), the map's baked cube map as six
+  // faces for reflection, and the fog of the material seen from below ($bottommaterial).
+  const waterTexCache = new Map();
+  async function waterFrames(path) {
+    if (waterTexCache.has(path)) return waterTexCache.get(path);
+    let r = -1;
+    const e = get(`materials/${path}.vtf`);
+    if (e) {
+      try {
+        const bytes = await e.read();
+        const first = decodeVtf(bytes, 256, 0);
+        if (first) {
+          const step = first.frames > 32 ? 2 : 1, n = Math.ceil(first.frames / step);
+          const data = new Uint8Array(first.w * first.h * 4 * n);
+          for (let f = 0; f < n; f++) { const img = f ? decodeVtf(bytes, 256, f * step) : first; if (img) data.set(img.data, f * first.w * first.h * 4); }
+          r = out.waterTex.length; out.waterTex.push({ kind: 'frames', w: first.w, h: first.h, n, data });
+        }
+      } catch (err) { r = -1; }
+    } else missing.textures.add(path);
+    waterTexCache.set(path, r);
+    return r;
+  }
+  async function cubeFaces(path) {
+    if (waterTexCache.has('cube:' + path)) return waterTexCache.get('cube:' + path);
+    let r = -1;
+    const e = get(`materials/${path}.vtf`) || get(`materials/${path}.hdr.vtf`);
+    if (e) {
+      try {
+        const bytes = await e.read();
+        const faces = [];
+        for (let f = 0; f < 6; f++) { const img = decodeVtf(bytes, 64, 0, f); if (img && img.faces >= 6) faces.push(img); }
+        if (faces.length === 6) { r = out.waterTex.length; out.waterTex.push({ kind: 'cube', w: faces[0].w, h: faces[0].h, faces: faces.map((f) => f.data) }); }
+      } catch (err) { r = -1; }
+    }
+    waterTexCache.set('cube:' + path, r);
+    return r;
+  }
+  async function waterMaterial(w) {
+    const out2 = { ...w, normalTex: w.normal ? await waterFrames(w.normal) : -1, envTex: w.envmap ? await cubeFaces(w.envmap) : -1, under: null };
+    if (w.bottom) {
+      try { const b = await resolveMaterial(w.bottom); if (b && b.water) out2.under = { fogColor: b.water.fogColor, fogStart: b.water.fogStart, fogEnd: b.water.fogEnd, refractTint: b.water.refractTint }; } catch {}
+    }
+    delete out2.normal; delete out2.envmap; delete out2.bottom; delete out2.scroll;
+    return out2;
+  }
   async function materialFor(name, refl) {
     if (matCache.has(name)) return matCache.get(name);
     let m = { color: refl.map((v) => Math.min(1, Math.max(0, v))), tex: -1, translucent: false, alphatest: false };
     try {
-      const r = await resolveMaterial(name);
+      let r = await resolveMaterial(name);
       if (!r && !name.startsWith('tools/') && !name.startsWith('maps/')) missing.materials.add(name);
+      // without the game's files, water materials (water/…) still draw as water, with the shader's defaults
+      if (!r && /(^|\/)water(\/|_)/.test(name.replace(/\.vmt$/, ''))) r = { ...layers({}, true), base: null, translucent: true, alphatest: false, water: waterParams({}), shader: 'water' };
       if (r) {
         m.translucent = r.translucent; m.alphatest = r.alphatest; m.additive = !!r.additive; m.unlit = !!r.unlit;
-        if (r.water) { m.color = [0.16, 0.32, 0.42]; m.translucent = true; }
+        if (r.water) { m.color = [0.16, 0.32, 0.42]; m.translucent = true; m.water = await waterMaterial(r.water); }
         if (r.base) {
           const t = await loadTexture(r.base);
           m.tex = t.idx; if (t.w) { m.tw = t.w; m.th = t.h; }
@@ -1194,7 +1264,7 @@ function imageSize(fmt, w, h) {
 }
 
 /** Decode the largest mip level not bigger than maxSize. Returns {w, h, data: RGBA Uint8Array, alpha} or null. */
-export function decodeVtf(bytes, maxSize = 1024) {
+export function decodeVtf(bytes, maxSize = 1024, frame = 0, face = 0) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (dv.getUint32(0, true) !== 0x00465456) return null; // "VTF\0"
   const minor = dv.getUint32(8, true);
@@ -1224,6 +1294,8 @@ export function decodeVtf(bytes, maxSize = 1024) {
   for (let m = mips - 1; m > level; m--) off += imageSize(fmt, Math.max(1, W >> m), Math.max(1, H >> m)) * frames * faces * Math.max(1, depth >> m);
   const w = Math.max(1, W >> level), h = Math.max(1, H >> level);
   const size = imageSize(fmt, w, h);
+  // within a mip level: frames, each with its faces (cube maps), each with its depth slices
+  off += (Math.min(frame, frames - 1) * faces + Math.min(face, faces - 1)) * size * Math.max(1, depth >> level);
   if (off + size > bytes.byteLength) return null;
   const src = bytes.subarray(off, off + size);
   const rgba = new Uint8Array(w * h * 4);
@@ -1243,7 +1315,7 @@ export function decodeVtf(bytes, maxSize = 1024) {
     case FMT.A8: for (let i = 0; i < w * h; i++) px(i * 4, 255, 255, 255, src[i]); break;
     default: return null;
   }
-  return { w, h, data: rgba, alpha };
+  return { w, h, data: rgba, alpha, frames, faces };
 }
 
 function decodeDxt(src, w, h, fmt, out) {

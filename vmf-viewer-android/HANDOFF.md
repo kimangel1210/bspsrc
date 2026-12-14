@@ -399,6 +399,12 @@
 - 원인: mdl.js는 뼈가 2개 이상인 모델만 뼈로 자세를 잡고, 뼈 하나짜리는 정점을 그대로 썼다. 게임은 뼈 하나여도 그 뼈를 거쳐 그린다. 이 모델은 세운 채로 만들어져 있고 뼈가 90° 눕힌다(정점은 y=0 평면, 헤더 hull은 z≈0으로 납작).
 - 고침: 뼈 하나짜리는 첫 시퀀스 첫 프레임의 뼈 행렬(`poseAt(…, 0, 0)`)을 정점·법선에 한 번 적용한다(항등이면 건너뜀). badwater의 뼈 하나짜리 모델 86개 모두 적용 뒤에도 자기 hull 안에 있다. 모델 파일은 `tf2_misc_002`.
 
+## 물 (Water 셰이더, 2026-12-14, 배포 전)
+- bsp.js: Water 재질에서 $fogcolor/$fogstart/$fogend, $refractamount, $refracttint, $reflecttint, $normalmap(애니메이션 프레임, 256px 이하·32장 넘으면 한 장 걸러), $bottommaterial(물속 안개), $envmap(맵 안 큐브맵, 64px 이하로 6면)을 읽어 `m.water`와 `map.waterTex`로 넘긴다. 맵 패치 재질(`maps/<맵>/water/...`가 `water/water_2fort` include)도 처리. 게임 파일이 없으면 `water/…`·`…/water_…` 이름은 기본값 물로 그린다.
+- app.js `makeWaterMesh`/`renderWithWater`: 물은 레이어 1. 물이 보이면 물 없이 그린 화면을 렌더 타깃(색+깊이)에 그리고, 화면에 깊이째 복사한 뒤 물만 덧그린다. 셰이더: 노멀 프레임 15fps 교차, $bumptransform Sine(16·24초) 이동, Fresnel, 굴절(물 앞 물체는 굴절 안 함), 들여다보는 물 두께로 $fog 탁해짐, 큐브맵은 6면 평균색으로 반사. 앱 화질 '낮음'은 굴절 없이 반투명.
+- 카메라가 물 브러시 안이면 전체 안개를 $bottommaterial 안개색·거리(fogEnd×0.15)로 바꾼다.
+- 테스트: 스크래치패드 `wgame/tf/materials/water`(게임 vmt·tfwater001_normal.vtf, 저장소에 넣지 않음)를 #vpkDir로 연결하고 cp_2fort. 실제 2fort 물 스크린샷은 아직 못 받아 색은 미조정.
+
 ## 남은 일·아이디어
 - func_tracktrain을 path_track 경로를 따라 움직이기(수레 밀기).
 - 2fort와 보르네오에는 NODRAW 노란 면과 infodecal이 없어서 실제 맵으로 확인하지 못했다.
