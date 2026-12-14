@@ -310,8 +310,11 @@ function makeBspMeshes(groups, T) {
       continue;
     }
     const translucent = !!m.translucent;
+    // Brush faces have one side, like in the game: drawing the back too made glass flush against a wall
+    // flicker through it (its back face lies exactly on the wall). Fences and grates ($alphatest, often $nocull)
+    // keep both sides.
     const mat = new THREE.ShaderMaterial({
-      vertexShader: bspVertex, fragmentShader: bspFragment, side: THREE.DoubleSide,
+      vertexShader: bspVertex, fragmentShader: bspFragment, side: m.alphatest ? THREE.DoubleSide : THREE.FrontSide,
       transparent: translucent, depthWrite: !translucent,
       uniforms: {
         map: { value: m.tex >= 0 ? T.texs[m.tex] : null }, hasMap: { value: m.tex >= 0 }, lightmap: { value: T.lm },
@@ -2288,6 +2291,7 @@ PAUSE_ACTIONS.full = () => {
   } catch {}
   if (r && r.catch) r.catch(() => toast('이 브라우저는 전체 화면을 막았어요'));
 };
+$('pFullInfo').addEventListener('click', (e) => { e.stopPropagation(); openPop('fullPop'); });
 for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { if (S.paused) updatePauseUi(); });
 for (const el of document.querySelectorAll('#pMenu [data-p]')) el.addEventListener('click', () => PAUSE_ACTIONS[el.dataset.p]());
 $('pause').addEventListener('pointerover', (e) => {
