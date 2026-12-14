@@ -399,7 +399,7 @@
 - 원인: mdl.js는 뼈가 2개 이상인 모델만 뼈로 자세를 잡고, 뼈 하나짜리는 정점을 그대로 썼다. 게임은 뼈 하나여도 그 뼈를 거쳐 그린다. 이 모델은 세운 채로 만들어져 있고 뼈가 90° 눕힌다(정점은 y=0 평면, 헤더 hull은 z≈0으로 납작).
 - 고침: 뼈 하나짜리는 첫 시퀀스 첫 프레임의 뼈 행렬(`poseAt(…, 0, 0)`)을 정점·법선에 한 번 적용한다(항등이면 건너뜀). badwater의 뼈 하나짜리 모델 86개 모두 적용 뒤에도 자기 hull 안에 있다. 모델 파일은 `tf2_misc_002`.
 
-## 물 (Water 셰이더, 2026-12-14, 배포 전)
+## 물 (Water 셰이더, v1.11.5 배포)
 - bsp.js: Water 재질에서 $fogcolor/$fogstart/$fogend, $refractamount, $refracttint, $reflecttint, $normalmap(애니메이션 프레임, 256px 이하·32장 넘으면 한 장 걸러), $bottommaterial(물속 안개), $envmap(맵 안 큐브맵, 64px 이하로 6면)을 읽어 `m.water`와 `map.waterTex`로 넘긴다. 맵 패치 재질(`maps/<맵>/water/...`가 `water/water_2fort` include)도 처리. 게임 파일이 없으면 `water/…`·`…/water_…` 이름은 기본값 물로 그린다.
 - app.js `makeWaterMesh`/`renderWithWater`: 물은 레이어 1. 물이 보이면 물 없이 그린 화면을 렌더 타깃(색+깊이)에 그리고, 화면에 깊이째 복사한 뒤 물만 덧그린다. 셰이더: 노멀 프레임 15fps 교차, $bumptransform Sine(16·24초) 이동, Fresnel, 굴절(물 앞 물체는 굴절 안 함), 들여다보는 물 두께로 $fog 탁해짐, 큐브맵은 6면 평균색으로 반사. 앱 화질 '낮음'은 굴절 없이 반투명.
 - 물은 렌더 레이어 2(`WATER_LAYER`). 레이어 1은 닫힌 areaportal 뒤 물체를 숨기는 데 쓴다(겹치면 물이 장면 패스에 섞여 피드백 루프 오류).
@@ -412,7 +412,7 @@
 ## 남은 일·아이디어
 - func_tracktrain을 path_track 경로를 따라 움직이기(수레 밀기).
 - 2fort와 보르네오에는 NODRAW 노란 면과 infodecal이 없어서 실제 맵으로 확인하지 못했다.
-- APK 1.11.4(versionCode 22, 앱 이름 Spawnpoint)과 사이트 v1.11.4 배포됨(PC 웹도 정적 프롭 묶기·PVS). v1.10.2: 발소리 흙 소리 최후 대체, "Team Fortress 2 폴더 자체를 연결" 강조. 사용자 발소리 문제의 원인은 tf 폴더만 연결해 hl2 VPK가 없던 것. 다음 APK는 versionCode 23.
+- APK 1.11.5(versionCode 23, 앱 이름 Spawnpoint)과 사이트 v1.11.5 배포됨(물 셰이더·타이틀 순서·전체 화면 ⓘ·유리 z-fight 수정)(PC 웹도 정적 프롭 묶기·PVS). v1.10.2: 발소리 흙 소리 최후 대체, "Team Fortress 2 폴더 자체를 연결" 강조. 사용자 발소리 문제의 원인은 tf 폴더만 연결해 hl2 VPK가 없던 것. 다음 APK는 versionCode 24.
 - 웹에서 공식 맵 받기(Cloudflare Workers 중계)는 사용자가 보류함(2026-12-13): 계정·한도·Valve 차단 위험, PC는 텍스처 없는 보기라 이득이 적음. 그 전 APK 1.6.8(versionCode 9)은 웹 v1.6.8 기준이다. 그 전 APK v1.5는 웹 v1.5.2 기준이었다. 이후 웹 변경은 사용자가 요청할 때 위 절차로 옮긴다.
 - 백로그(요청 전): 뷰모델, 엔티티 지원 조사 도구, 테스터의 cl_showpos 비교 피드백.
 
