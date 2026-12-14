@@ -40,6 +40,7 @@ self.onmessage = async (e) => {
       for (const p of map.props) if (p.vlight) for (const c of p.vlight) bufs.push(c.buffer);
       bufs.push(map.lightmap.data.buffer);
       if (map.skyFaces) bufs.push(map.skyFaces.buffer);
+      for (const w of map.waterTex) for (const d of w.kind === 'cube' ? w.faces : [w.data]) bufs.push(d.buffer);
     } else {
       map = buildMap(e.data.text, progress);
       const sets = [map, ...map.bodies.filter((b) => b.render).map((b) => b.render)];

@@ -251,7 +251,16 @@ function bspTextures(map) {
     tex.generateMipmaps = true; tex.anisotropy = aniso; tex.needsUpdate = true;
     return tex;
   });
-  return { lm, texs };
+  // water: normal map frames as an array texture; a baked cube map only as its six average colours (they are tiny
+  // and blurry anyway: 16-32 px)
+  const water = (map.waterTex || []).map((w) => {
+    if (w.kind === 'cube') return { env: w.faces.map((d) => { const c = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) { c[0] += d[i]; c[1] += d[i + 1]; c[2] += d[i + 2]; } const n = d.length / 4 * 255; return new THREE.Vector3(c[0] / n, c[1] / n, c[2] / n); }) };
+    const t = new THREE.DataArrayTexture(w.data, w.w, w.h, w.n);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true; t.anisotropy = aniso; t.needsUpdate = true;
+    return { tex: t, n: w.n };
+  });
+  return { lm, texs, water };
 }
 // Untextured opaque surfaces (no texture found, as with official maps from Steam) differ only by their colour:
 // one mesh per area for all of them, the colour per vertex. Same picture, far fewer draw calls.
@@ -305,13 +314,17 @@ function makeBspMeshes(groups, T) {
     if (g.blends) geo.setAttribute('blend', new THREE.BufferAttribute(g.blends, 1));
     geo.computeBoundingSphere();
     const m = g.mat;
+    if (m.water) { meshes.push(makeWaterMesh(geo, g, T)); continue; }
     if (m.additive) {
       if (m.tex >= 0) { const am = new THREE.Mesh(geo, additiveMaterial(T.texs[m.tex])); am.renderOrder = 3; am.userData.area = g.area || 0; meshes.push(am); }
       continue;
     }
     const translucent = !!m.translucent;
+    // Brush faces have one side, like in the game: drawing the back too made glass flush against a wall
+    // flicker through it (its back face lies exactly on the wall). Fences and grates ($alphatest, often $nocull)
+    // keep both sides.
     const mat = new THREE.ShaderMaterial({
-      vertexShader: bspVertex, fragmentShader: bspFragment, side: THREE.DoubleSide,
+      vertexShader: bspVertex, fragmentShader: bspFragment, side: m.alphatest ? THREE.DoubleSide : THREE.FrontSide,
       transparent: translucent, depthWrite: !translucent,
       uniforms: {
         map: { value: m.tex >= 0 ? T.texs[m.tex] : null }, hasMap: { value: m.tex >= 0 }, lightmap: { value: T.lm },
@@ -330,6 +343,164 @@ function makeBspMeshes(groups, T) {
     meshes.push(mesh);
   }
   return meshes;
+}
+
+// ---------------------------------------------------------------- water
+// Source's Water shader, as 2fort uses it: an animated normal map ($normalmap frames at 30 fps, moved about by the
+// Sine proxies of $bumptransform), the view below the surface bent by it ($refractamount), murk that thickens with
+// the depth of water looked through ($fogcolor from $fogstart to $fogend), and the map's cube map reflected more the
+// flatter the view (Fresnel). Seen from below, the settings of its $bottommaterial.
+// Refraction needs the picture and depth behind the water: when water is on screen the frame is drawn without it
+// into WATER.rt, copied to the screen with its depth, and the water drawn over it (WATER_LAYER;
+// layer 1 is what closed area portals hide). The low quality level
+// skips that and draws see-through water.
+const WATER_LAYER = 2;
+const WATER = { rt: null, size: new THREE.Vector2(), blit: null, time: { value: 0 }, meshes: [] };
+const waterShared = {
+  time: WATER.time, sceneTex: { value: null }, sceneDepth: { value: null }, screenSize: { value: new THREE.Vector2(1, 1) },
+  cNear: { value: 2 }, cFar: { value: 80000 }, refractOn: { value: false },
+};
+const waterVertex = `
+  varying vec2 vUv; varying vec3 vWorld; varying float vDepth;
+  void main() {
+    vUv = uv;
+    vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz;
+    vec4 mv = viewMatrix * w; vDepth = -mv.z;
+    gl_Position = projectionMatrix * mv;
+  }`;
+const waterFragment = `
+  precision highp sampler2DArray;
+  uniform sampler2DArray nFrames; uniform float nCount; uniform bool hasN;
+  uniform float time; uniform sampler2D sceneTex; uniform sampler2D sceneDepth; uniform vec2 screenSize;
+  uniform float cNear; uniform float cFar; uniform bool refractOn;
+  uniform vec3 wFog; uniform vec2 wFogRange; uniform vec3 uFog; uniform vec2 uFogRange; uniform vec3 uTint;
+  uniform float refractAmt; uniform vec3 refrTint; uniform vec3 reflTint; uniform vec3 env[6];
+  uniform vec3 fogColor; uniform float fogDist;
+  varying vec2 vUv; varying vec3 vWorld; varying float vDepth;
+  float linDepth(float d) { float z = d * 2.0 - 1.0; return 2.0 * cNear * cFar / (cFar + cNear - z * (cFar - cNear)); }
+  vec3 waveNormal(vec2 uv) {
+    if (hasN) {
+      float t = time * 15.0;   // every second frame of the 30 fps animation, blended
+      float f0 = mod(floor(t), nCount), f1 = mod(f0 + 1.0, nCount);
+      vec3 a = texture(nFrames, vec3(uv, f0)).xyz, b = texture(nFrames, vec3(uv, f1)).xyz;
+      return mix(a, b, fract(t)) * 2.0 - 1.0;
+    }
+    vec2 p = vWorld.xy;        // no texture: a few moving waves instead
+    float x = sin(p.x * 0.09 + time * 1.3) * 0.07 + sin((p.x + p.y) * 0.062 - time * 0.9) * 0.06 + sin(p.y * 0.22 + p.x * 0.14 + time * 2.1) * 0.04;
+    float y = cos(p.y * 0.082 + time * 1.1) * 0.07 + cos((p.x - p.y) * 0.054 + time * 0.8) * 0.06 + cos(p.x * 0.24 - p.y * 0.1 - time * 1.9) * 0.04;
+    return vec3(x, y, 1.0);
+  }
+  void main() {
+    vec2 drift = vec2(-0.5 * sin(6.2832 * time / 16.0), 0.5 * sin(6.2832 * time / 24.0));
+    vec3 n = waveNormal(vUv + drift);
+    n = normalize(vec3(n.xy, max(n.z, 0.25)));
+    bool below = cameraPosition.z < vWorld.z;
+    vec3 N = below ? vec3(n.xy, -n.z) : n;
+    vec3 toEye = cameraPosition - vWorld;
+    vec3 V = normalize(toEye);
+    float F = 0.02 + 0.98 * pow(1.0 - clamp(dot(V, N), 0.0, 1.0), 5.0);
+    vec3 R = reflect(-V, N), rp = max(R, 0.0), rn = max(-R, 0.0);
+    vec3 envC = env[0] * rp.x * rp.x + env[1] * rn.x * rn.x + env[2] * rp.y * rp.y + env[3] * rn.y * rn.y + env[4] * rp.z * rp.z + env[5] * rn.z * rn.z;
+    vec3 fogC = below ? uFog : wFog;
+    vec2 range = below ? uFogRange : wFogRange;
+    vec3 c; float alpha = 1.0;
+    if (refractOn) {
+      vec2 suv = gl_FragCoord.xy / screenSize;
+      vec2 uv2 = suv + n.xy * refractAmt;   // as the game: the screen position moved by normal.xy × $refractamount
+      float sd = linDepth(texture(sceneDepth, uv2).r);
+      if (sd < vDepth) { uv2 = suv; sd = linDepth(texture(sceneDepth, suv).r); } // that spot is in front of the water
+      float thick = max(sd - vDepth, 0.0) * length(toEye) / max(vDepth, 1.0);       // water looked through
+      float murk = clamp((thick - range.x) / max(range.y - range.x, 1.0), 0.0, 1.0);
+      vec3 refr = mix(texture(sceneTex, uv2).rgb * (below ? uTint : refrTint), fogC, murk);
+      c = below ? refr : mix(refr, envC * reflTint, F);
+    } else {
+      c = mix(fogC, envC * reflTint, F);
+      alpha = below ? 0.6 : mix(0.82, 1.0, F);
+    }
+    float f = 1.0 - exp(-vDepth / fogDist);
+    c = mix(c, fogColor, clamp(f * f, 0.0, 0.85));
+    gl_FragColor = vec4(c, alpha);
+  }`;
+function makeWaterMesh(geo, g, T) {
+  const w = g.mat.water, nt = w.normalTex >= 0 ? T.water[w.normalTex] : null, cube = w.envTex >= 0 ? T.water[w.envTex] : null;
+  const v3 = (a) => new THREE.Vector3(...a);
+  // no cube map: sky above, murk below
+  const env = cube ? cube.env : [0, 1, 2, 3, 4, 5].map((i) => i === 4 ? new THREE.Vector3(SKY.r, SKY.g, SKY.b) : i === 5 ? v3(w.fogColor) : new THREE.Vector3(SKY.r, SKY.g, SKY.b).lerp(v3(w.fogColor), 0.5));
+  const u = w.under || w;
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: waterVertex, fragmentShader: waterFragment, side: THREE.FrontSide, // the top is seen from above, the $bottommaterial face below it from under water transparent: true, depthWrite: false,
+    uniforms: {
+      ...waterShared, nFrames: { value: nt ? nt.tex : WATER.noFrames || (WATER.noFrames = new THREE.DataArrayTexture(new Uint8Array(4), 1, 1, 1)) },
+      nCount: { value: nt ? nt.n : 1 }, hasN: { value: !!nt },
+      wFog: { value: v3(w.fogColor) }, wFogRange: { value: new THREE.Vector2(w.fogStart, w.fogEnd) },
+      uFog: { value: v3(u.fogColor) }, uFogRange: { value: new THREE.Vector2(u.fogStart, u.fogEnd) }, uTint: { value: v3(u.refractTint || [1, 1, 1]) },
+      refractAmt: { value: w.refract }, refrTint: { value: v3(w.refractTint) }, reflTint: { value: v3(w.reflectTint) }, env: { value: env },
+      fogColor: uniforms.fogColor, fogDist: uniforms.fogDist,
+    },
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.layers.set(WATER_LAYER);
+  mesh.renderOrder = 1;
+  if (g.sigs && CULL) mesh.userData.pvs = pvsIndex(geo, g.sigs);
+  mesh.userData.area = g.area || 0;
+  mesh.userData.water = w;
+  WATER.meshes.push(mesh);
+  return mesh;
+}
+// the frame without water → WATER.rt, then onto the screen with its depth, then the water
+function renderWithWater() {
+  const visible = WATER.meshes.some((m) => m.visible && m.parent && m.parent.visible !== false);
+  const refract = visible && Q().name !== QUALITY.low.name;
+  waterShared.refractOn.value = refract;
+  if (!refract) {
+    camera.layers.enable(WATER_LAYER); renderer.render(scene, camera); camera.layers.disable(WATER_LAYER);
+    return;
+  }
+  // Depth from a multisampled target does not come back on every GPU (EXT_multisampled_render_to_texture keeps
+  // none), so the copy behind the water is never multisampled. With antialiasing on, the screen is drawn as usual
+  // and the copy separately at half size; without, the copy is drawn once and put on the screen with its depth.
+  const msaa = !!renderer.userData.msaa;
+  renderer.getDrawingBufferSize(WATER.size);
+  if (msaa) WATER.size.multiplyScalar(0.5).floor();
+  if (!WATER.rt || WATER.rt.width !== WATER.size.x || WATER.rt.height !== WATER.size.y) {
+    if (WATER.rt) { WATER.rt.depthTexture.dispose(); WATER.rt.dispose(); }
+    WATER.rt = new THREE.WebGLRenderTarget(WATER.size.x, WATER.size.y, { depthTexture: new THREE.DepthTexture(WATER.size.x, WATER.size.y) });
+    waterShared.sceneTex.value = WATER.rt.texture; waterShared.sceneDepth.value = WATER.rt.depthTexture;
+  }
+  renderer.getDrawingBufferSize(waterShared.screenSize.value);
+  if (!WATER.blit) {
+    const m = new THREE.ShaderMaterial({
+      uniforms: { tColor: waterShared.sceneTex, tDepth: waterShared.sceneDepth },
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: 'uniform sampler2D tColor; uniform sampler2D tDepth; varying vec2 vUv; void main() { gl_FragColor = texture2D(tColor, vUv); gl_FragDepth = texture2D(tDepth, vUv).r; }',
+      depthTest: true, depthWrite: true, depthFunc: THREE.AlwaysDepth,
+    });
+    const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m); q.frustumCulled = false;
+    WATER.blit = { scene: new THREE.Scene(), cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1) };
+    WATER.blit.scene.add(q);
+  }
+  waterShared.cNear.value = camera.near; waterShared.cFar.value = camera.far;
+  renderer.setRenderTarget(WATER.rt);
+  renderer.render(scene, camera);
+  renderer.setRenderTarget(null);
+  if (msaa) renderer.render(scene, camera);
+  else renderer.render(WATER.blit.scene, WATER.blit.cam);
+  const bg = scene.background; scene.background = null;
+  renderer.autoClear = false;
+  camera.layers.set(WATER_LAYER);
+  renderer.render(scene, camera);
+  camera.layers.set(0);
+  renderer.autoClear = true; scene.background = bg;
+}
+// under water: the whole view takes the murk of the water's underside
+function waterFog() {
+  const under = S.waterWorld && S.waterWorld.boxHits([camera.position.x, camera.position.y, camera.position.z], [0.05, 0.05, 0.05]);
+  const w = under && WATER.meshes.length ? (WATER.meshes[0].userData.water.under || WATER.meshes[0].userData.water) : null;
+  if (!w) return null;
+  const keep = { c: uniforms.fogColor.value.clone(), d: uniforms.fogDist.value, bg: scene.background };
+  uniforms.fogColor.value.set(...w.fogColor); uniforms.fogDist.value = Math.max(80, w.fogEnd * 0.15);
+  scene.background = new THREE.Color(...w.fogColor);
+  return keep;
 }
 
 // 2D skybox: six faces in Source's order (rt bk lf ft up dn), each given as
@@ -1125,7 +1296,7 @@ function enterMap(map, name) {
     S.group.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
       if (o.material) {
-        for (const u of Object.values(o.material.uniforms || {})) if (u.value && u.value.isTexture) u.value.dispose();
+        for (const u of Object.values(o.material.uniforms || {})) if (u.value && u.value.isTexture && u !== waterShared.sceneTex && u !== waterShared.sceneDepth) u.value.dispose();
         o.material.dispose();
       }
     });
@@ -1139,6 +1310,7 @@ function enterMap(map, name) {
   S.world = new CollisionWorld(map.brushes);
   S.waterWorld = map.water && map.water.length ? new CollisionWorld(map.water) : null;
   S.group = new THREE.Group();
+  WATER.meshes = [];
   const T = map.kind === 'bsp' ? bspTextures(map) : null;
   const vmfMeshes = (r) => [makeMesh(r.opaque, false), makeMesh(r.translucent, true)].filter(Boolean);
   for (const m of map.kind === 'bsp' ? makeBspMeshes(map.groups, T) : vmfMeshes(map)) S.group.add(m);
@@ -1719,7 +1891,7 @@ function updateAreas() {
   }
   if (!S.areaObjs) { S.areaObjs = []; S.group.traverse((o) => { if (o.userData.area) S.areaObjs.push(o); }); }
   for (const o of S.areaObjs) {
-    const layer = !reach || reach.has(o.userData.area) ? 0 : 1;
+    const layer = !reach || reach.has(o.userData.area) ? (o.userData.water ? WATER_LAYER : 0) : 1;
     o.traverse((c) => c.layers.set(layer));
   }
 }
@@ -2186,7 +2358,10 @@ function frame(now) {
   updateAreas();
   updatePvs();
   updateAnims();
-  renderer.render(scene, camera);
+  WATER.time.value = now / 1000;
+  const fogKeep = waterFog();
+  if (WATER.meshes.length) renderWithWater(); else renderer.render(scene, camera);
+  if (fogKeep) { uniforms.fogColor.value.copy(fogKeep.c); uniforms.fogDist.value = fogKeep.d; scene.background = fogKeep.bg; }
   if (S.map && now - THUMB.t > 8000) grabThumb(now);
   frames++; fpsT += realDt; // real time: dt is capped, which would hide frame rates under 20
   if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; }
@@ -2288,6 +2463,7 @@ PAUSE_ACTIONS.full = () => {
   } catch {}
   if (r && r.catch) r.catch(() => toast('이 브라우저는 전체 화면을 막았어요'));
 };
+$('pFullInfo').addEventListener('click', (e) => { e.stopPropagation(); openPop('fullPop'); });
 for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { if (S.paused) updatePauseUi(); });
 for (const el of document.querySelectorAll('#pMenu [data-p]')) el.addEventListener('click', () => PAUSE_ACTIONS[el.dataset.p]());
 $('pause').addEventListener('pointerover', (e) => {
@@ -2371,13 +2547,19 @@ const TITLE_BGS = [
   { src: 'title/bg_c1a0.webp', map: 'c1a0', by: 'heyimgoingtoplaygames', focus: '45% 50%' },
   { src: 'title/bg_jump_inimica.webp', map: 'jump_inimica', by: 'mmarc', focus: '55% 45%' },
 ];
-// slideshow: push in for 12 s, hold 8 s, then fade to another map (with one picture it just stays).
-// Coming back from a map starts afresh with a new pick.
-const BG = { i: -1, timer: 0 };
+// slideshow: push in for 12 s, hold 8 s, then fade to the next map (with one picture it just stays).
+const BG = { i: -1, timer: 0, queue: [] };
 function showBg(fresh) {
   clearTimeout(BG.timer);
-  let i = Math.floor(Math.random() * TITLE_BGS.length);
-  if (TITLE_BGS.length > 1 && i === BG.i) i = (i + 1) % TITLE_BGS.length;
+  // a random first picture, then every other one in turn; after a full round, a new random start
+  // (not the picture just shown). Coming back from a map carries on with the round.
+  if (!BG.queue.length) {
+    const n = TITLE_BGS.length;
+    let start = Math.floor(Math.random() * n);
+    if (n > 1 && start === BG.i) start = (start + 1 + Math.floor(Math.random() * (n - 1))) % n;
+    BG.queue = Array.from({ length: n }, (_, k) => (start + k) % n);
+  }
+  const i = BG.queue.shift();
   const box = $('tBg'), old = [...box.children];
   if (fresh || i !== BG.i) {
     BG.i = i;
