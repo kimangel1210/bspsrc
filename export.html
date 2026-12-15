@@ -31,8 +31,8 @@
   <p id="unsupported" class="warn" hidden>이 브라우저는 폴더 쓰기를 지원하지 않습니다. PC의 Chrome이나 Edge로 열어 주세요.</p>
   <ol class="steps">
     <li>
-      <button id="pickGame">TF2 폴더 고르기</button>
-      <div class="hint">보통 <code>C:\Program Files (x86)\Steam\steamapps\common\Team Fortress 2</code>. 안에 tf, hl2 폴더가 있는 폴더입니다.</div>
+      <button id="pickGame">TF2 폴더 고르기</button><input id="gameDir" type="file" webkitdirectory hidden>
+      <div class="hint">보통 <code>C:\Program Files (x86)\Steam\steamapps\common\Team Fortress 2</code>. 안에 tf, hl2 폴더가 있는 폴더입니다. 브라우저가 "파일을 업로드할까요?"라고 물으면 업로드를 누르세요(실제로 어디에도 올리지 않고 이 탭에서만 읽습니다).</div>
       <div id="gameInfo" class="info"></div>
     </li>
     <li>
