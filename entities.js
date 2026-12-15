@@ -257,9 +257,9 @@ export class EntitySystem {
           }
           this.fire(e, 'ondefault', activator, param);
         } else if (input === 'pickrandom' || input === 'pickrandomshuffle') {
-          const cases = [];
-          for (let i = 1; i <= 16; i++) { const k = 'case' + String(i).padStart(2, '0'); if (e.kv[k] !== undefined) cases.push(k); }
-          if (cases.length) this.fire(e, 'on' + cases[Math.floor(Math.random() * cases.length)], activator);
+          // Source: a random OnCase output that has at least one connection (the CaseNN values do not matter)
+          const cases = [...new Set(e.outputs.map((o) => o.event).filter((ev) => /^oncase(0[1-9]|1[0-6])$/.test(ev)))];
+          if (cases.length) this.fire(e, cases[Math.floor(Math.random() * cases.length)], activator);
         }
         break;
       }
@@ -673,8 +673,10 @@ export class EntitySystem {
       if (first) { this.fire(e, 'onstarttouch', null); this.fire(e, 'onstarttouchall', null); }
       switch (e.cls) {
         case 'trigger_teleport': {
+          // like Source, every tick of touching, not only the first: maps often give the destination by I/O when
+          // the player steps in (OnStartTouch -> logic_case PickRandom -> AddOutput "target X"), a tick later
           const d = this.map.destinations[(e.kv.target || '').toLowerCase()];
-          if (d && first) { this.hooks.teleport(d.origin, d.yaw); this.fire(e, 'ontrigger', null); }
+          if (d) { this.hooks.teleport(d.origin, d.yaw); this.fire(e, 'ontrigger', null); now.delete(e.id); }
           break;
         }
         case 'trigger_push': {
