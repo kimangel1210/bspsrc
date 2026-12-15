@@ -455,6 +455,7 @@
 ## 남은 일·아이디어
 - func_tracktrain을 path_track 경로를 따라 움직이기(수레 밀기).
 - 2fort와 보르네오에는 NODRAW 노란 면과 infodecal이 없어서 실제 맵으로 확인하지 못했다.
+- APK 1.11.8(versionCode 27)과 사이트 v1.11.8 배포됨(2026-12-15). 앱 확인: 자체 서명 https 서버 + Playwright `--host-resolver-rules=MAP appassets.androidplatform.net 127.0.0.1:포트`, `proxy: {server: "http://127.0.0.1:9", bypass: "appassets.androidplatform.net"}`(이게 없으면 에이전트 프록시가 막음), Pixel 7 에뮬레이션으로 시작 화면·패치 내역·예제 맵·메뉴 확인, 오류 0. 공식 맵 받기(Java relay)는 이 방식으로 확인 못 함. 다음 APK는 versionCode 28. export*.js, sw.js는 APK에 넣지 않는다.
 - APK 1.11.6(versionCode 26, 앱 이름 Spawnpoint)과 사이트 v1.11.6 배포됨(텍스처 없는 곳에 무늬). 1.11.5는 versionCode 25(23·24는 앱 전용 오류로 교체)(물 셰이더·타이틀 순서·전체 화면 ⓘ·유리 z-fight 수정)(PC 웹도 정적 프롭 묶기·PVS). v1.10.2: 발소리 흙 소리 최후 대체, "Team Fortress 2 폴더 자체를 연결" 강조. 사용자 발소리 문제의 원인은 tf 폴더만 연결해 hl2 VPK가 없던 것. 다음 APK는 versionCode 27.
 - 웹에서 공식 맵 받기(Cloudflare Workers 중계)는 사용자가 보류함(2026-12-13): 계정·한도·Valve 차단 위험, PC는 텍스처 없는 보기라 이득이 적음. 그 전 APK 1.6.8(versionCode 9)은 웹 v1.6.8 기준이다. 그 전 APK v1.5는 웹 v1.5.2 기준이었다. 이후 웹 변경은 사용자가 요청할 때 위 절차로 옮긴다.
 - 백로그(요청 전): 뷰모델, 엔티티 지원 조사 도구, 테스터의 cl_showpos 비교 피드백.
