@@ -392,7 +392,7 @@ function makeBspMeshes(groups, T) {
       uniforms: {
         map: { value: m.tex >= 0 ? T.texs[m.tex] : null }, hasMap: { value: m.tex >= 0 }, lightmap: { value: T.lm },
         color: { value: new THREE.Vector3(...m.color) }, alphaTest: { value: !!m.alphatest }, kind: { value: patternOn() ? m.kind || 0 : 0 },
-        alpha: { value: translucent && m.tex < 0 ? 0.6 : 1 }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist,
+        alpha: { value: m.tex < 0 ? (translucent ? 0.6 : 1) : m.alpha ?? 1 }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist,
         map2: { value: g.blends && m.tex2 >= 0 ? T.texs[m.tex2] : null }, hasMap2: { value: !!(g.blends && m.tex2 >= 0) },
         detail: { value: m.detail >= 0 ? T.texs[m.detail] : null }, detailMode: { value: m.detail >= 0 ? m.detailMode : -1 },
         detailScale: { value: m.detailScale || 4 }, detailFactor: { value: m.detailFactor ?? 1 },
