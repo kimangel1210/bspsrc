@@ -459,10 +459,34 @@
 - 원인 2: logic_case PickRandom이 CaseNN 값이 있는 것만 골랐다. Source 정의는 "연결이 있는 OnCase 출력 중 무작위". outputs 기준으로 고침.
 - 확인: 맵을 열고 STeleport·IBTeleport·GTeleport·ETeleport 안에 서면 각각 무작위 목적지로 이동, 오류 0. 맵 파일은 저장소에 없음(사용자 업로드).
 
-## 다음 세션 시작점 (2026-12-14 세션 끝)
-- v1.11.6 배포됨(사이트 + APK versionCode 26). 사용자가 아직 폰에서 시험 안 함: 공식 맵에서 무늬가 어색한 곳, 속도(무늬로 메시 약 15% 증가)를 먼저 물어볼 것.
-- 이번 세션 기록: 물 셰이더(위 "물"), 앱 전용 오류 두 건과 배포 전 앱 확인 절차(위 "배포 전 앱 확인"), 웹 공식 맵 받기 논의(위 "논의 중"), 텍스처 없는 곳에 무늬(위).
-- 열린 논의: 웹(특히 아이폰)에 텍스처 없는 공식 맵 받기를 Cloudflare 중계로 할지. Q1(대상)·Q2(Cloudflare 무료 + 조각 묶어 받기)·Q3(사이트 출처 검사) 답 안 받음. Q4는 정해짐.
+## 다음 세션 시작점 (2026-12-15 세션 끝)
+> 이 노트는 2026-12-15에 썼다. 그때는 맞았지만 지금은 바뀌었을 수 있으니 브랜치·배포 상태는 직접 확인할 것. **사용자에게는 모두 한국어로.**
+
+**배포 상태**
+- 사이트 v1.11.8(claude/pages). 버전 번호는 그대로 두고 여러 번 덮어 배포했다(사용자 요청 "버전 유지", "잠수함 패치").
+- APK 1.11.8(versionCode 27)은 **중간 시점** 코드다. 그 뒤 사이트에만 들어간 것: 키보드 잠금 보강, 텔레포트 수정(엔티티라 앱에도 필요), Esc 꾹 누르기 수정, 타이틀 ⛶ 버튼(앱에서는 지움), 타이틀 배경 움직임 설정. 다음 APK는 versionCode 28, 서명 키는 vpkindex `android/debug.keystore`.
+
+**사용자 확인 대기**
+- Esc 꾹 누르기(전체 화면 해제)할 때 일시정지 깜빡임: 2차 수정(250ms 안의 Esc 무시) 뒤 아직 확인 못 받음. 그래도 깜빡이면 원인 다시 볼 것(위 "PC 전체 화면 키보드 잠금").
+- 텔레포트 수정을 사용자가 마크맵(trade_minecraft_realms_v2)에서 직접 확인했는지 못 들음.
+
+**합의한 다음 작업 순서 (사용자와 토론, 2026-12-15)**
+1. **다른 Source 1 게임 지원** (작은 작업, 추천 1순위):
+   - `vpk.js`의 `VPK_NAME`이 `tf2_`/`hl2_`만 받는다 → cstrike_pak, portal_pak, ep2_pak, dod_pak, garrysmod, csgo/pak01, left4dead2/pak01 등 게임별 VPK와 검색 순서(gameinfo처럼) 추가.
+   - 시험: 저장소 `bspsrc-decompiler/src/test/resources/.../texture/`의 `gmod_tooltextures.bsp`(v20)·`csgo_tooltextures.bsp`(v21)는 `loadBsp`로 열림. **`l4d2_tooltextures.bsp`(v21)는 "Offset is outside the bounds of the DataView"로 실패** — L4D2는 lump 머리말 순서가 (version, offset, length)로 다르다고 알려져 있다(확인 필요).
+   - CS:GO 모델(MDL v49)·정적 프롭 크기 차이는 실제 맵으로 확인 필요. 이동은 TF2 규칙 그대로라는 점을 사용자에게 이미 설명함.
+2. **GoldSrc(HL1, CS 1.6)**: 사용자가 관심. CS2보다 훨씬 쉽다고 설명함. 단계: BSP v30 면·정점 → WAD/내장 8비트 팔레트 텍스처 → 라이트맵 → 충돌(브러시 lump가 없어서 clipnode hull 트리로 트레이스, 퀘이크 방식) → 엔티티(target/targetname 발사 방식을 I/O로 변환) → 모델(MDL v10, 나중). 먼저 "텍스처·조명째 보이기"까지. 테스트 맵은 사용자에게 받기(예: de_dust2.bsp + 쓰는 .wad).
+3. **CS2(Source 2)**: 새 뷰어 수준이라 뒤로 미룸.
+4. **공식 맵 R2 호스팅**: 사용자가 "나중에". 위 "공식 맵 호스팅" 참고.
+5. noclip 대비 강점(로켓·스티키 점프, 자리 공유 링크 등): 위 "방향" 참고.
+- 사이트 용량은 3.9MB(GitHub Pages 1GB 제한과 무관). 게임 데이터는 사이트에 올리지 않는다.
+
+**이 세션에서 쓴 테스트 도구 (스크래치패드에만 있었음, 저장소에 없음)**
+- 앱 흉내: 자체 서명 https 서버 + `--host-resolver-rules=MAP appassets.androidplatform.net 127.0.0.1:포트` + Playwright `proxy: {server: 'http://127.0.0.1:9', bypass: 'appassets.androidplatform.net'}`.
+- 맵 열기만: node에서 `import { loadBsp } from assets/web/bsp.js` 후 `loadBsp(arrayBuffer, () => {}, {})`(three.js 없이 돈다).
+- 일시정지 깜빡임 세기: `#pause` class 변화를 MutationObserver로(헤드리스는 렌더가 느려 타이머 폴링은 못 잡음).
+
+**추천 스킬**: 큰 기능 설계 전에 `grilling`(사용자와 결정 확정, 이 프로젝트가 늘 써 온 방식), 버그면 `diagnosing-bugs`, 테스트 먼저 쓸 때 `tdd`.
 
 ## 남은 일·아이디어
 - func_tracktrain을 path_track 경로를 따라 움직이기(수레 밀기).
