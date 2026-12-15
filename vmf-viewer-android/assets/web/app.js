@@ -2463,6 +2463,9 @@ function updatePauseUi() {
   $('pMarkers').textContent = SET.markers ? '켬' : '끔';
   $('pGyro').textContent = S.gyro ? '켬' : '끔';
   if ($('pFull')) $('pFull').textContent = isFullscreen() ? '켬' : '끔'; // no full screen item in the app
+  // PC: whether Ctrl+W is safe right now
+  if ($('pFullTl') && KB_LOCK) $('pFullTl').textContent = !isFullscreen() ? '켜면 Ctrl 앉기 가능 · Esc 길게 누르면 해제'
+    : kbLocked ? '키보드 잠금: 켬 · Ctrl 앉기 가능 · Esc 길게 누르면 해제' : `키보드 잠금 실패 (${kbError || '대기 중'}) · C로 앉으세요`;
   $('pMap').textContent = (S.mapName || '').replace(/\.(bsp|vmf)$/i, '');
 }
 function openPause() {
@@ -2548,26 +2551,36 @@ PAUSE_ACTIONS.full = () => {
   let r;
   try {
     if (isFullscreen()) r = (document.exitFullscreen || document.webkitExitFullscreen).call(document);
-    else r = (FS_ROOT.requestFullscreen || FS_ROOT.webkitRequestFullscreen).call(FS_ROOT, { navigationUI: 'hide' });
+    else { lockKeys(); r = (FS_ROOT.requestFullscreen || FS_ROOT.webkitRequestFullscreen).call(FS_ROOT, { navigationUI: 'hide' }); }
   } catch {}
   if (r && r.catch) r.catch(() => toast('이 브라우저는 전체 화면을 막았어요'));
 };
 // PC (Chrome, Edge): in full screen the page takes the whole keyboard (Keyboard Lock), so Ctrl+W crouches and walks
 // instead of closing the tab, like in TF2. A short Esc still reaches the page (menu); holding Esc leaves full screen.
 const KB_LOCK = FINE_POINTER && !!(navigator.keyboard && navigator.keyboard.lock);
-let kbLocked = false;
+let kbLocked = false, kbError = ''; // kbError: why the last lock failed (shown in the menu)
+// asked in the click that enters full screen and again once it is on: the lock only works in a page-requested full
+// screen (not F11), and some setups refuse it when it comes after the fact
+function lockKeys() {
+  if (!KB_LOCK) return;
+  navigator.keyboard.lock().then(() => { kbLocked = isFullscreen(); kbError = ''; if (S.paused) updatePauseUi(); },
+    (err) => { kbLocked = false; kbError = (err && (err.name || err.message)) || '알 수 없음'; if (isFullscreen()) toast('키보드 잠금 실패: Ctrl+W가 탭을 닫을 수 있어요 (C로 앉기)', 3500); if (S.paused) updatePauseUi(); });
+}
 for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => {
   if (!KB_LOCK) return;
-  if (isFullscreen()) navigator.keyboard.lock().then(() => { kbLocked = isFullscreen(); }, () => { kbLocked = false; });
+  if (isFullscreen()) lockKeys();
   else { navigator.keyboard.unlock(); kbLocked = false; }
 });
 // entering a map on PC: full screen right away (setting "맵에 들어갈 때 전체 화면")
 function autoFullscreen() {
   if (!KB_LOCK || !CAN_FS || SET.autoFull === false || isFullscreen()) return;
+  lockKeys();
   try { const r = FS_ROOT.requestFullscreen({ navigationUI: 'hide' }); if (r && r.catch) r.catch(() => {}); } catch {}
 }
-// without the lock (window mode, Firefox) Ctrl+W still closes the tab: in a map the browser asks first
-addEventListener('beforeunload', (e) => { if (FINE_POINTER && inMap() && !kbLocked) { e.preventDefault(); e.returnValue = ''; } });
+// in full screen the page gets Ctrl+W, Ctrl+T...: nothing of the browser's may run, in a menu or the class picker too
+addEventListener('keydown', (e) => { if (KB_LOCK && isFullscreen() && e.ctrlKey && !e.metaKey) e.preventDefault(); }, true);
+// should Ctrl+W still reach the browser (no lock: window mode, F11, Firefox), leaving from a map asks first
+addEventListener('beforeunload', (e) => { if (FINE_POINTER && inMap()) { e.preventDefault(); e.returnValue = ''; } });
 // the app and a home-screen web app have no full screen item (removed above), so no info button either
 if ($('pFullInfo')) $('pFullInfo').addEventListener('click', (e) => { e.stopPropagation(); if (!FINE_POINTER) openPop('fullPop'); }); // PC: hover shows it
 for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { if (S.paused) updatePauseUi(); });
