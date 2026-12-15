@@ -448,6 +448,12 @@
 - 실제 PC에서 Ctrl+W가 막히는지는 사용자 확인 필요(헤드리스는 가짜 키라 브라우저 단축키가 원래 안 돈다).
 - `tools/settingstest.js`는 v1.11.0 일시정지 메뉴 이후 낡아서 변경 전 코드에서도 실패한다(설정 탭이 안 보임).
 
+## 텔레포트 수정 (2026-12-15, 잠수함 패치: 패치 내역·버전 그대로)
+- 사용자 제보: trade_minecraft_realms_v2(TF2 마인크래프트 맵) 스폰 앞 텔레포트가 안 된다. 이 맵은 trigger_teleport에 target이 없고 OnStartTouch → logic_case PickRandom → OnCaseNN → `AddOutput target S1`로 목적지를 정한다.
+- 원인 1: entities.js가 trigger_teleport를 첫 접촉 틱에만 처리했다. Source처럼 닿아 있는 동안 매 틱 처리(목적지가 생기면 이동, 이동 뒤 touching에서 뺌).
+- 원인 2: logic_case PickRandom이 CaseNN 값이 있는 것만 골랐다. Source 정의는 "연결이 있는 OnCase 출력 중 무작위". outputs 기준으로 고침.
+- 확인: 맵을 열고 STeleport·IBTeleport·GTeleport·ETeleport 안에 서면 각각 무작위 목적지로 이동, 오류 0. 맵 파일은 저장소에 없음(사용자 업로드).
+
 ## 다음 세션 시작점 (2026-12-14 세션 끝)
 - v1.11.6 배포됨(사이트 + APK versionCode 26). 사용자가 아직 폰에서 시험 안 함: 공식 맵에서 무늬가 어색한 곳, 속도(무늬로 메시 약 15% 증가)를 먼저 물어볼 것.
 - 이번 세션 기록: 물 셰이더(위 "물"), 앱 전용 오류 두 건과 배포 전 앱 확인 절차(위 "배포 전 앱 확인"), 웹 공식 맵 받기 논의(위 "논의 중"), 텍스처 없는 곳에 무늬(위).
