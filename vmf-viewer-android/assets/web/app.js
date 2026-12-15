@@ -2685,7 +2685,17 @@ const TITLE_BGS = [
   { src: 'title/bg_sp_a1_intro1.webp', map: 'sp_a1_intro1', by: 'SploxLabs', focus: '52% 45%' },
   { src: 'title/bg_c1a0.webp', map: 'c1a0', by: 'heyimgoingtoplaygames', focus: '45% 50%' },
   { src: 'title/bg_jump_inimica.webp', map: 'jump_inimica', by: 'mmarc', focus: '55% 45%' },
-];
+  { src: 'title/bg_pl_badwater.webp', map: 'pl_badwater', by: 'penpen35', focus: '55% 50%', motion: 'out' },
+  // two takes of the same pull-back, to choose from: a nearer shot fading into the wider one, or the wider one alone
+  { src: 'title/bg_cs_office.webp', id: 'office_a', map: 'cs_office', by: 'Spawnpoint', focus: '45% 50%', motion: 'out', zoom: 1.06, from: 'title/bg_cs_office_near.webp' },
+  { src: 'title/bg_cs_office.webp', id: 'office_b', map: 'cs_office', by: 'Spawnpoint', focus: '48% 45%', motion: 'out' },
+].filter((bg, _, all) => {
+  // ?bg=<id or map> keeps only matching pictures (for checking one)
+  const want = new URLSearchParams(location.search).get('bg');
+  return !want || !all.some((b) => (b.id || b.map) === want || b.map === want) || (bg.id || bg.map) === want || bg.map === want;
+});
+// motion: 'in' (default) pushes in toward focus, 'out' starts pushed in and pulls back to the whole picture;
+// zoom is how far (1.16); from is a nearer shot laid on top that fades out during the pull-back.
 // slideshow: push in for 12 s, hold 8 s, then fade to the next map (with one picture it just stays).
 const BG = { i: -1, timer: 0, queue: [] };
 function showBg(fresh) {
@@ -2703,9 +2713,17 @@ function showBg(fresh) {
   if (fresh || i !== BG.i) {
     BG.i = i;
     const bg = TITLE_BGS[i], el = document.createElement('div');
-    el.className = 'tbgl' + (fresh ? ' in' : '');
+    el.className = 'tbgl' + (fresh ? ' in' : '') + (bg.motion === 'out' ? ' out' : '');
     el.style.backgroundImage = `url(${bg.src})`;
     el.style.backgroundPosition = el.style.transformOrigin = bg.focus;
+    if (bg.zoom) el.style.setProperty('--z', bg.zoom);
+    if (bg.from) {
+      const f = document.createElement('div');
+      f.className = 'tbgf';
+      f.style.backgroundImage = `url(${bg.from})`;
+      f.style.backgroundPosition = bg.focus;
+      el.appendChild(f);
+    }
     if (titleMotionOn()) el.classList.add('go');
     box.appendChild(el);
     if (fresh) old.forEach((o) => o.remove());
