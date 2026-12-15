@@ -250,6 +250,11 @@
     font: italic 700 12px/1 Georgia, serif; padding: 0; cursor: pointer; }
   .pinfo::after { content: ""; position: absolute; inset: -12px; } /* bigger touch target */
   .pinfo { position: relative; }
+  /* PC: the full screen item's ⓘ explains on hover */
+  .ptip { display: none; position: absolute; left: calc(100% + 14px); top: 50%; transform: translateY(-50%); width: 300px; z-index: 5;
+    padding: 10px 12px; background: rgba(20, 22, 25, .96); border-left: 3px solid var(--accent); border-radius: 3px;
+    font: 400 13px/1.55 system-ui, sans-serif; color: #e8e4dc; text-align: left; white-space: normal; word-break: keep-all; letter-spacing: 0; text-transform: none; pointer-events: none; }
+  .pinfo:hover .ptip { display: block; }
   .fullnote b { color: var(--accent); font-weight: 600; }
   #pause { overflow-y: auto; }
   @media (max-height: 560px) {
@@ -423,7 +428,7 @@
         <div class="gap"></div>
         <div class="ti" data-p="info"><span class="k">맵 정보</span><span class="tl fine">Tab</span></div>
         <div class="ti" data-p="controls"><span class="k">조작법</span></div>
-        <div class="ti touch" data-p="full" id="pFullItem"><span class="k">전체 화면: <em id="pFull"></em><button class="pinfo" id="pFullInfo" aria-label="전체 화면 안내">i</button></span><span class="tl">주소창 없이 보기</span></div>
+        <div class="ti" data-p="full" id="pFullItem"><span class="k">전체 화면: <em id="pFull"></em><button class="pinfo" id="pFullInfo" aria-label="전체 화면 안내">i</button></span><span class="tl" id="pFullTl">주소창 없이 보기</span></div>
         <div class="ti" data-p="settings"><span class="k">설정</span></div>
         <div class="gap"></div>
         <div class="ti" data-p="title"><span class="k">타이틀로 나가기</span></div>

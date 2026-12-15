@@ -2530,6 +2530,19 @@ const STANDALONE = matchMedia('(display-mode: fullscreen), (display-mode: standa
 const CAN_FS = !!(FS_ROOT.requestFullscreen || FS_ROOT.webkitRequestFullscreen) && !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
 function isFullscreen() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
 if (IN_ANDROID_APP || STANDALONE) $('pFullItem').remove();
+// PC: the same item toggles full screen; there it is about the keyboard, and the iPhone info button is not needed
+else if (FINE_POINTER) {
+  const lock = !!(navigator.keyboard && navigator.keyboard.lock);
+  $('pFullTl').textContent = lock ? 'Ctrl 앉기 가능 · Esc 길게 누르면 해제' : 'Esc 길게 누르면 해제';
+  // the ⓘ explains on hover why full screen matters for Ctrl (the phone's info pop-up is about Safari)
+  const tip = document.createElement('span');
+  tip.className = 'ptip';
+  tip.textContent = lock
+    ? '전체 화면을 켜지 않으면 Ctrl을 쓰는 조작이 불편합니다. 창 모드에서 Ctrl+W는 브라우저의 "탭 닫기"라서, 앉아서 앞으로 갈 때마다 나가기 확인 창이 뜹니다. 전체 화면에서는 키보드 전체를 게임이 받아서 Ctrl+W로 마음껏 앉아 걸을 수 있습니다.'
+    : '이 브라우저는 전체 화면에서도 Ctrl+W(탭 닫기)를 막지 못합니다. 앉기는 C 키를 쓰세요. 크롬이나 엣지에서는 전체 화면일 때 Ctrl로 앉을 수 있습니다.';
+  $('pFullInfo').append(tip);
+  $('pFullInfo').setAttribute('aria-label', tip.textContent);
+}
 PAUSE_ACTIONS.full = () => {
   if (!CAN_FS) { openPop('fullPop'); return; }
   let r;
@@ -2556,7 +2569,7 @@ function autoFullscreen() {
 // without the lock (window mode, Firefox) Ctrl+W still closes the tab: in a map the browser asks first
 addEventListener('beforeunload', (e) => { if (FINE_POINTER && inMap() && !kbLocked) { e.preventDefault(); e.returnValue = ''; } });
 // the app and a home-screen web app have no full screen item (removed above), so no info button either
-if ($('pFullInfo')) $('pFullInfo').addEventListener('click', (e) => { e.stopPropagation(); openPop('fullPop'); });
+if ($('pFullInfo')) $('pFullInfo').addEventListener('click', (e) => { e.stopPropagation(); if (!FINE_POINTER) openPop('fullPop'); }); // PC: hover shows it
 for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { if (S.paused) updatePauseUi(); });
 for (const el of document.querySelectorAll('#pMenu [data-p]')) el.addEventListener('click', () => PAUSE_ACTIONS[el.dataset.p]());
 $('pause').addEventListener('pointerover', (e) => {
