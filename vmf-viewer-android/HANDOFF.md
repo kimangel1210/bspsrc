@@ -465,7 +465,7 @@
 
 **배포 상태**
 - 사이트 v1.11.10(claude/pages, 데칼 수정). v1.11.9는 타이틀 배경 2장 추가. v1.11.8은 버전 번호를 그대로 두고 여러 번 덮어 배포했었다(사용자 요청 "버전 유지", "잠수함 패치").
-- APK 1.11.8(versionCode 27)은 **중간 시점** 코드다. 그 뒤 사이트에만 들어간 것: 키보드 잠금 보강, 텔레포트 수정(엔티티라 앱에도 필요), Esc 꾹 누르기 수정, 타이틀 ⛶ 버튼(앱에서는 지움), 타이틀 배경 움직임 설정. 다음 APK는 versionCode 28, 서명 키는 vpkindex `android/debug.keystore`.
+- APK 1.11.10(versionCode 28)은 사이트 v1.11.10과 같은 코드다(2026-12-15, claude/android, 사이트 루트 VmfViewer.apk도 교체). 다음 APK는 versionCode 29. 빌드: `apt-get install android-sdk-build-tools android-sdk-platform-23 apksigner zipalign`, dx는 22.04 deb 래퍼, `KEYSTORE=/home/user/vpkindex/android/debug.keystore DX=래퍼 ./build.sh`. 앱 확인: 포트 80 http 서버 + `--host-resolver-rules=MAP appassets.androidplatform.net 127.0.0.1` + proxy bypass, `Pixel 7 landscape`(세로면 맵 안에서 '가로로 돌려 주세요'가 클릭을 가림).
 
 **사용자 확인 완료 (2026-12-15)**: Esc 꾹 누르기 깜빡임(2차 수정) 해결, 마크맵 텔레포트 동작 확인.
 
