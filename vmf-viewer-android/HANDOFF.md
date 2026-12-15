@@ -23,7 +23,7 @@
 - `AndroidManifest.xml`의 `versionCode`·`versionName`을 올린 뒤 `./build.sh`를 실행하면 `VmfViewer.apk`가 생긴다. APK는 .gitignore에 걸려 있어서 저장소에 올리지 않고 사용자에게 파일로 직접 보낸다.
 - 필요한 도구: Ubuntu의 `android-sdk-build-tools`, `android-sdk-platform-23`, `apksigner`, `zipalign`, JDK. Gradle은 안 쓴다.
 - Ubuntu 24.04에는 `dx`가 없다. 22.04 저장소(archive.ubuntu.com)의 `dalvik-exchange_10.0.0+r36-4build1_all.deb`를 받아 풀고, `java -cp com.android.dx-10.0.0.jar com.android.dx.command.Main "$@"`를 부르는 래퍼를 만들어 `DX=래퍼 ./build.sh`로 빌드한다(dl.google.com은 막혀 있다).
-- 빌드할 때마다 새 debug.keystore가 생기면 서명이 바뀐다. 이 경우 폰에서 이전 앱을 지우고 설치해야 한다.
+- 서명 키는 비공개 `vpkindex`의 `android/debug.keystore`(APK 1.11.8부터). 꼭 `KEYSTORE=/home/user/vpkindex/android/debug.keystore DX=래퍼 ./build.sh`로 빌드할 것. 키 없이 빌드하면 새 키가 생겨서 폰에서 이전 앱을 지워야 설치된다.
 - 앱에서는 TF2 콘텐츠 연결 줄을 숨긴다(`IN_ANDROID_APP`). 맵 파일 안에 든 콘텐츠만 보인다.
 
 **APK에 넣지 않는 기능**
