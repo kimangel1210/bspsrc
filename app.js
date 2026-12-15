@@ -2780,11 +2780,32 @@ addEventListener('keydown', wakeMusic, true);
 applyMusic();
 // patch notes: '패치 내역' under the version; an orange dot until the notes of this version were opened
 const SEEN_KEY = 'spawnpoint.seenVersion';
-$('notesList').innerHTML = CHANGELOG.map((r) => `<section><h4>v${esc(r.v)} <small>${esc(r.date)}</small></h4><ul>${r.items.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></section>`).join('');
-$('notesBtn').classList.toggle('new', localStorage.getItem(SEEN_KEY) !== CHANGELOG[0].v);
+// patch notes: items are for everyone or for some of pc / mobile (phone and tablet browsers) / app (changelog.js);
+// by default only what concerns this device, with a tag saying who an item is for
+const DEVICE = IN_ANDROID_APP ? 'app' : FINE_POINTER ? 'pc' : 'mobile';
+const noteWho = (it) => (Array.isArray(it) ? it.slice(1) : null);
+const WHO_TAG = (w) => (w.length === 3 ? '' : w.includes('pc') && w.includes('mobile') && !w.includes('app') ? '웹'
+  : !w.includes('pc') && w.includes('mobile') && w.includes('app') ? '폰' : w.map((x) => ({ pc: 'PC', mobile: '모바일 웹', app: '앱' })[x]).join(' · '));
+function notesFor(all) {
+  return CHANGELOG.map((r) => ({ ...r, items: r.items.filter((it) => all || !noteWho(it) || noteWho(it).includes(DEVICE)) })).filter((r) => r.items.length);
+}
+function renderNotes(all) {
+  for (const b of $('notesPop').querySelectorAll('[data-notes]')) b.classList.toggle('on', (b.dataset.notes === 'all') === all);
+  $('notesList').innerHTML = notesFor(all).map((r) => `<section><h4>v${esc(r.v)} <small>${esc(r.date)}</small></h4><ul>${r.items.map((it) => {
+    const w = noteWho(it), tag = w ? WHO_TAG(w) : '';
+    return `<li>${tag ? `<span class="who">${esc(tag)}</span>` : ''}${esc(w ? it[0] : it)}</li>`;
+  }).join('')}</ul></section>`).join('');
+  $('notesList').scrollTop = 0;
+}
+for (const b of $('notesPop').querySelectorAll('[data-notes]')) b.onclick = () => renderNotes(b.dataset.notes === 'all');
+$('notesDevice').textContent = { pc: 'PC', mobile: '모바일 웹', app: '앱' }[DEVICE];
+renderNotes(false);
+// the dot: a release with something for this device not seen yet
+const LATEST_NOTE = (notesFor(false)[0] || CHANGELOG[0]).v;
+$('notesBtn').classList.toggle('new', localStorage.getItem(SEEN_KEY) !== LATEST_NOTE && localStorage.getItem(SEEN_KEY) !== CHANGELOG[0].v);
 $('notesBtn').onclick = (e) => {
   e.preventDefault();
-  openPop('notesPop'); $('notesList').scrollTop = 0;
+  renderNotes(false); openPop('notesPop');
   try { localStorage.setItem(SEEN_KEY, CHANGELOG[0].v); } catch {}
   $('notesBtn').classList.remove('new');
 };

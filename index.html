@@ -79,6 +79,11 @@
   #notesList section:first-child h4 { color: var(--accent); }
   #notesList ul { margin: 0; padding-left: 18px; color: rgba(233,236,239,.85); font-size: 13px; }
   #notesList li { margin: 2px 0; }
+  #notesList .who { display: inline-block; margin-right: 6px; padding: 0 5px; border: 1px solid var(--accent); border-radius: 2px;
+    color: var(--accent); font-size: 11px; line-height: 16px; vertical-align: 1px; white-space: nowrap; }
+  .notesSeg { display: flex; gap: 6px; margin: 0 0 10px; }
+  .notesSeg button { background: none; border: 1px solid rgba(233,236,239,.25); color: rgba(233,236,239,.7); font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 2px; cursor: pointer; }
+  .notesSeg button.on { border-color: var(--accent); color: var(--accent); }
   #tTop button.off { text-decoration: line-through; color: rgba(255,255,255,.35); }
   #tCredit { position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: 12px; font-size: 11px; letter-spacing: 1px; color: rgba(255,255,255,.45); text-shadow: 0 1px 2px #000; }
   #tCredit b { font-weight: 400; color: rgba(255,255,255,.7); }
@@ -374,6 +379,7 @@
 
   <div class="tpop" id="notesPop"><div class="tbox">
     <div class="thead"><span>패치 내역</span><button class="tx" data-close aria-label="닫기">✕</button></div>
+    <div class="notesSeg"><button data-notes="device">이 기기 (<span id="notesDevice"></span>)</button><button data-notes="all">전체</button></div>
     <div id="notesList"></div>
   </div></div>
 
