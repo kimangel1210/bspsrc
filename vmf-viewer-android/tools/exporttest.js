@@ -1,9 +1,13 @@
-// export.html end to end: the fake TF2 folder (exportfixture.mjs) is copied into the browser's private storage, the
-// folder pickers are stubbed to hand out those folders, then: export, read index.json.gz back, run again (resumes).
+// export.html end to end: the fake TF2 folder (exportfixture.mjs) is given to the game folder input (a copy named
+// "Team Fortress 2"), the output folder picker is stubbed to hand out a folder in the browser's private storage, then:
+// export, read index.json.gz back, run again (resumes).
 // usage: node exporttest.js <assets/web> <fake TF2 folder>
 const { chromium } = require('playwright');
 const http = require('http'), fs = require('fs'), path = require('path');
+const os = require('os');
 const root = path.resolve(process.argv[2]), fake = path.resolve(process.argv[3]);
+const gameDir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'exporttest-')), 'Team Fortress 2');
+fs.cpSync(fake, gameDir, { recursive: true });
 const list = (d, pre = '') => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? list(path.join(d, e.name), pre + e.name + '/') : [pre + e.name]));
 const srv = http.createServer((q, r) => {
   const u = decodeURIComponent(q.url.split('?')[0]);
@@ -18,22 +22,16 @@ const srv = http.createServer((q, r) => {
   const errors = [];
   pg.on('pageerror', (e) => errors.push(e.message));
   pg.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await pg.goto(`http://127.0.0.1:${srv.address().port}/export.html`);
+  await pg.goto(`http://127.0.0.1:${srv.address().port}/export.html${process.env.MAPS ? '?maps=' + process.env.MAPS : ''}`);
   await pg.evaluate(async () => {
     const opfs = await navigator.storage.getDirectory();
     for await (const [n] of opfs.entries()) await opfs.removeEntry(n, { recursive: true });
-    const game = await opfs.getDirectoryHandle('Team Fortress 2', { create: true });
-    for (const p of await (await fetch('/fxlist')).json()) {
-      let d = game; const parts = p.split('/');
-      for (const s of parts.slice(0, -1)) d = await d.getDirectoryHandle(s, { create: true });
-      const w = await (await d.getFileHandle(parts.at(-1), { create: true })).createWritable();
-      await w.write(await (await fetch('/fx/' + p)).arrayBuffer()); await w.close();
-    }
     const out = await opfs.getDirectoryHandle('export-out', { create: true });
-    window.showDirectoryPicker = async (o) => (o.id === 'tf2' ? game : out);
+    window.showDirectoryPicker = async () => out;
   });
   const runOnce = async () => {
-    await pg.click('#pickGame'); await pg.waitForFunction(() => /맵/.test(document.getElementById('gameInfo').textContent));
+    await pg.setInputFiles('#gameDir', gameDir); await pg.waitForFunction(() => /맵|오류/.test(document.getElementById('gameInfo').textContent));
+    if (/오류/.test(await pg.textContent('#gameInfo'))) throw new Error(await pg.textContent('#gameInfo'));
     await pg.click('#pickOut'); await pg.waitForFunction(() => !document.getElementById('start').disabled);
     const t = Date.now();
     await pg.click('#start');

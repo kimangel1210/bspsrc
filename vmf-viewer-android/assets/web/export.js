@@ -18,16 +18,21 @@ if (!window.showDirectoryPicker) {
 
 const sub = async (dir, name) => { try { return await dir.getDirectoryHandle(name); } catch { return null; } };
 
-async function scanGame(dir) {
-  const tf = await sub(dir, 'tf'), hl2 = await sub(dir, 'hl2');
-  if (!tf) throw new Error(`"${dir.name}" 안에 tf 폴더가 없습니다. Team Fortress 2 폴더 자체를 고르세요.`);
+// The game folder comes from a plain <input webkitdirectory>, not showDirectoryPicker: Chrome refuses the picker
+// anywhere under "Program Files (x86)", which is where Steam puts TF2. Only the files we need are kept.
+function scanGame(files) {
   const vpks = [], maps = [];
-  for (const d of [tf, hl2]) {
-    if (!d) continue;
-    for await (const [n, h] of d.entries()) if (h.kind === 'file' && VPK_NAME.test(n)) vpks.push({ name: n, file: await h.getFile() });
+  let name = '', tf = false, hl2 = false;
+  for (const f of files) {
+    const parts = (f.webkitRelativePath || f.name).split('/');
+    name = parts[0];
+    const rel = parts.slice(1).map((x) => x.toLowerCase());
+    if (rel[0] === 'tf') tf = true;
+    if (rel[0] === 'hl2') hl2 = true;
+    if (rel.length === 2 && (rel[0] === 'tf' || rel[0] === 'hl2') && VPK_NAME.test(f.name)) vpks.push({ name: f.name, file: f });
+    if (rel.length === 3 && rel[0] === 'tf' && rel[1] === 'maps' && /\.bsp$/i.test(f.name)) maps.push({ name: f.name.replace(/\.bsp$/i, '').toLowerCase(), file: f });
   }
-  const md = await sub(tf, 'maps');
-  if (md) for await (const [n, h] of md.entries()) if (h.kind === 'file' && /\.bsp$/i.test(n)) maps.push({ name: n.replace(/\.bsp$/i, '').toLowerCase(), file: await h.getFile() });
+  if (!tf) throw new Error(`"${name}" 안에 tf 폴더가 없습니다. Team Fortress 2 폴더 자체를 고르세요.`);
   maps.sort((a, b) => (a.name < b.name ? -1 : 1));
   if (!maps.length) throw new Error('tf/maps 폴더에 맵(.bsp)이 없습니다.');
   // ?maps=pl_badwater,cp_badlands: only these (a test set to send to Claude instead of every map)
@@ -38,18 +43,19 @@ async function scanGame(dir) {
     maps.splice(0, maps.length, ...maps.filter((m) => only.includes(m.name)));
   }
   if (!vpks.some((v) => /^tf2_textures_dir/i.test(v.name))) throw new Error('tf 폴더에 tf2_textures_dir.vpk가 없습니다.');
-  return { name: dir.name, vpks, maps, hl2: !!hl2 };
+  return { name, vpks, maps, hl2 };
 }
 
-$('pickGame').onclick = async () => {
+$('pickGame').onclick = () => { $('gameDir').value = ''; $('gameDir').click(); };
+$('gameDir').onchange = () => {
+  const files = $('gameDir').files;
+  if (!files.length) return;
   try {
-    const dir = await window.showDirectoryPicker({ id: 'tf2', mode: 'read' });
-    $('gameInfo').textContent = '살펴보는 중…';
-    game = await scanGame(dir);
+    game = scanGame(files);
     const size = game.vpks.reduce((n, v) => n + v.file.size, 0) + game.maps.reduce((n, m) => n + m.file.size, 0);
     $('gameInfo').textContent = `${game.name}: 맵 ${game.maps.length}개${game.maps.length <= 10 ? ' (' + game.maps.map((m) => m.name).join(', ') + ')' : ''}, VPK ${game.vpks.length}개 (${gb(size)})` + (game.hl2 ? '' : ' · hl2 폴더 없음(발소리 일부 빠짐)');
   } catch (err) {
-    if (err.name !== 'AbortError') $('gameInfo').textContent = '오류: ' + err.message;
+    $('gameInfo').textContent = '오류: ' + err.message;
     game = null;
   }
   ready();

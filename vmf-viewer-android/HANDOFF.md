@@ -438,6 +438,7 @@
 - 사용자 결정(2026-12-15): 공식 맵과 그 맵이 쓰는 게임 파일을 R2에 올려 웹(아이폰 포함)에서 TF2 없이 텍스처까지 열게 한다(A안: 맵 파일도 R2. Steam 중계 B안은 안 함). VPK 전체가 아니라 맵이 읽는 파일만, 텍스처는 512px로 줄여서.
 - 추정(vpkindex 목차 기준): 텍스처 13.5GB 중 맵용 약 2.7GB(+이펙트 최대 0.8), 모델 약 0.45GB, 맵 bsp 11.2GB. 줄이기·압축 전 합계 약 15GB. R2는 10GB 무료, 넘는 부분 월 0.015달러/GB, 내려받기 무료.
 - v1.11.7: `export.html`(PC 크롬·엣지, 숨은 페이지)이 TF2 폴더(showDirectoryPicker)의 tf/maps 맵을 뷰어와 같은 `loadBsp`로 열어 실제로 읽은 파일만 결과 폴더에 쓴다: `maps/<이름>.bsp.gz`, `c/<경로>`, `index.json.gz`(형식은 `export-core.js` 맨 위). 진행 상태 `work/state.json`(이어 하기). 텍스처는 `shrinkVtf`(bsp.js)로 512px 넘는 밉을 잘라낸다. 맵 UV는 원래 크기가 필요해서 index의 원래 크기를 파일 항목의 `e.orig`로 넘기면 bsp.js가 그걸 쓴다.
+- 게임 폴더는 `<input webkitdirectory>`(#gameDir)로 고른다. showDirectoryPicker는 크롬이 `Program Files (x86)` 아래를 막아서 Steam 기본 경로에서 버튼이 아무 반응 없었다(2026-12-15 사용자 제보). 결과 폴더만 showDirectoryPicker. `?maps=a,b`면 그 맵만(테스트 세트 받기용, 없는 이름이면 오류 표시).
 - 테스트: `node tools/exportfixture.mjs <gmod_tooltextures.bsp> <가짜TF2폴더>`(VPK·VTF 직접 생성, shrink 검증) 후 `node tools/exporttest.js assets/web <가짜TF2폴더>` → OK, 오류 0.
 - 남은 일: (1) 사용자가 실제 TF2로 export 실행(아직 안 함, 실제 용량·시간 미확인) (2) 사용자가 R2 버킷 `spawnpoint` + r2.dev 공개 주소 + CORS(github.io, appassets) 설정 후 주소 알려 주기 (3) rclone으로 업로드 안내(키는 채팅에 받지 않음, work 폴더 제외) (4) 뷰어: TF2 연결이 없으면 index.json.gz로 공식 맵 목록, 누르면 R2에서 bsp.gz와 `c/` 파일을 받는 원격 fs(get은 index로 존재·크기·orig 답함), 발소리도 index의 steps로.
 - r2.dev는 속도 제한이 있는 개발용 주소다. 이용자가 늘면 도메인 연결이나 Worker를 검토.
