@@ -29,7 +29,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, autoFull: true }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, autoFull: true, titleMotion: true }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -392,7 +392,7 @@ function makeBspMeshes(groups, T) {
       uniforms: {
         map: { value: m.tex >= 0 ? T.texs[m.tex] : null }, hasMap: { value: m.tex >= 0 }, lightmap: { value: T.lm },
         color: { value: new THREE.Vector3(...m.color) }, alphaTest: { value: !!m.alphatest }, kind: { value: patternOn() ? m.kind || 0 : 0 },
-        alpha: { value: translucent && m.tex < 0 ? 0.6 : 1 }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist,
+        alpha: { value: m.tex < 0 ? (translucent ? 0.6 : 1) : m.alpha ?? 1 }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist,
         map2: { value: g.blends && m.tex2 >= 0 ? T.texs[m.tex2] : null }, hasMap2: { value: !!(g.blends && m.tex2 >= 0) },
         detail: { value: m.detail >= 0 ? T.texs[m.detail] : null }, detailMode: { value: m.detail >= 0 ? m.detailMode : -1 },
         detailScale: { value: m.detailScale || 4 }, detailFactor: { value: m.detailFactor ?? 1 },
@@ -2335,8 +2335,10 @@ $('setPos').onchange = (e) => { SET.showPos = e.target.checked; };
 $('setAutoFull').onchange = (e) => { SET.autoFull = e.target.checked; };
 if (!(FINE_POINTER && navigator.keyboard && navigator.keyboard.lock)) for (const id of ['setAutoFullRow', 'setAutoFullNote']) $(id).remove();
 settingShows.push(() => { if ($('setAutoFull')) $('setAutoFull').checked = SET.autoFull !== false; });
+$('setTitleMotion').onchange = (e) => { SET.titleMotion = e.target.checked; applyTitleMotion(); };
+settingShows.push(() => { $('setTitleMotion').checked = titleMotionOn(); });
 settingShows.push(() => { $('setPattern').checked = SET.patterns !== false; $('setFps').checked = SET.showFps; $('setPos').checked = SET.showPos; });
-$('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); applySettingEffects(); };
+$('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); applySettingEffects(); applyTitleMotion(); };
 $('setApply').onclick = () => { saveSettings(); setSaved = { ...SET }; };
 $('setOk').onclick = () => closeSettings(true, true);
 $('setCancel').onclick = () => closeSettings(true, false);
@@ -2463,6 +2465,9 @@ function updatePauseUi() {
   $('pMarkers').textContent = SET.markers ? '켬' : '끔';
   $('pGyro').textContent = S.gyro ? '켬' : '끔';
   if ($('pFull')) $('pFull').textContent = isFullscreen() ? '켬' : '끔'; // no full screen item in the app
+  // PC: whether Ctrl+W is safe right now
+  if ($('pFullTl') && KB_LOCK) $('pFullTl').textContent = !isFullscreen() ? '켜면 Ctrl 앉기 가능 · Esc 길게 누르면 해제'
+    : kbLocked ? '키보드 잠금: 켬 · Ctrl 앉기 가능 · Esc 길게 누르면 해제' : `키보드 잠금 실패 (${kbError || '대기 중'}) · C로 앉으세요`;
   $('pMap').textContent = (S.mapName || '').replace(/\.(bsp|vmf)$/i, '');
 }
 function openPause() {
@@ -2548,26 +2553,54 @@ PAUSE_ACTIONS.full = () => {
   let r;
   try {
     if (isFullscreen()) r = (document.exitFullscreen || document.webkitExitFullscreen).call(document);
-    else r = (FS_ROOT.requestFullscreen || FS_ROOT.webkitRequestFullscreen).call(FS_ROOT, { navigationUI: 'hide' });
+    else { lockKeys(); r = (FS_ROOT.requestFullscreen || FS_ROOT.webkitRequestFullscreen).call(FS_ROOT, { navigationUI: 'hide' }); }
   } catch {}
   if (r && r.catch) r.catch(() => toast('이 브라우저는 전체 화면을 막았어요'));
 };
 // PC (Chrome, Edge): in full screen the page takes the whole keyboard (Keyboard Lock), so Ctrl+W crouches and walks
 // instead of closing the tab, like in TF2. A short Esc still reaches the page (menu); holding Esc leaves full screen.
 const KB_LOCK = FINE_POINTER && !!(navigator.keyboard && navigator.keyboard.lock);
-let kbLocked = false;
+let kbLocked = false, kbError = ''; // kbError: why the last lock failed (shown in the menu)
+// asked in the click that enters full screen and again once it is on: the lock only works in a page-requested full
+// screen (not F11), and some setups refuse it when it comes after the fact
+function lockKeys() {
+  if (!KB_LOCK) return;
+  navigator.keyboard.lock().then(() => { kbLocked = isFullscreen(); kbError = ''; if (S.paused) updatePauseUi(); },
+    (err) => { kbLocked = false; kbError = (err && (err.name || err.message)) || '알 수 없음'; if (isFullscreen()) toast('키보드 잠금 실패: Ctrl+W가 탭을 닫을 수 있어요 (C로 앉기)', 3500); if (S.paused) updatePauseUi(); });
+}
 for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => {
   if (!KB_LOCK) return;
-  if (isFullscreen()) navigator.keyboard.lock().then(() => { kbLocked = isFullscreen(); }, () => { kbLocked = false; });
+  if (isFullscreen()) lockKeys();
   else { navigator.keyboard.unlock(); kbLocked = false; }
 });
 // entering a map on PC: full screen right away (setting "맵에 들어갈 때 전체 화면")
 function autoFullscreen() {
   if (!KB_LOCK || !CAN_FS || SET.autoFull === false || isFullscreen()) return;
+  lockKeys();
   try { const r = FS_ROOT.requestFullscreen({ navigationUI: 'hide' }); if (r && r.catch) r.catch(() => {}); } catch {}
 }
-// without the lock (window mode, Firefox) Ctrl+W still closes the tab: in a map the browser asks first
-addEventListener('beforeunload', (e) => { if (FINE_POINTER && inMap() && !kbLocked) { e.preventDefault(); e.returnValue = ''; } });
+// holding Esc (to leave full screen) sends Esc many times a second: only the first counts, or the pause menu
+// flickers. Under keyboard lock the repeats need not be marked e.repeat (they can come as fresh presses), so any Esc
+// within 250 ms of the previous one is dropped too; a held key keeps that window open until it is let go.
+let escAt = -1e9;
+addEventListener('keydown', (e) => {
+  if (e.code !== 'Escape') return;
+  const now = performance.now(), burst = now - escAt < 250;
+  escAt = now;
+  if (e.repeat || burst) { e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
+// in full screen the page gets Ctrl+W, Ctrl+T...: nothing of the browser's may run, in a menu or the class picker too
+addEventListener('keydown', (e) => { if (KB_LOCK && isFullscreen() && e.ctrlKey && !e.metaKey) e.preventDefault(); }, true);
+// should Ctrl+W still reach the browser (no lock: window mode, F11, Firefox), leaving from a map asks first
+addEventListener('beforeunload', (e) => { if (FINE_POINTER && inMap()) { e.preventDefault(); e.returnValue = ''; } });
+// the title has the same full screen switch (full screen stays on when leaving a map: this is the way out there too)
+if (!CAN_FS || IN_ANDROID_APP || STANDALONE) $('tFullBtn').remove();
+else {
+  const tf = () => { $('tFullBtn').classList.toggle('on', isFullscreen()); $('tFullBtn').title = isFullscreen() ? '전체 화면 끄기' : '전체 화면'; };
+  $('tFullBtn').onclick = () => { PAUSE_ACTIONS.full(); $('tFullBtn').blur(); };
+  for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, tf);
+  tf();
+}
 // the app and a home-screen web app have no full screen item (removed above), so no info button either
 if ($('pFullInfo')) $('pFullInfo').addEventListener('click', (e) => { e.stopPropagation(); if (!FINE_POINTER) openPop('fullPop'); }); // PC: hover shows it
 for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { if (S.paused) updatePauseUi(); });
@@ -2652,7 +2685,16 @@ const TITLE_BGS = [
   { src: 'title/bg_sp_a1_intro1.webp', map: 'sp_a1_intro1', by: 'SploxLabs', focus: '52% 45%' },
   { src: 'title/bg_c1a0.webp', map: 'c1a0', by: 'heyimgoingtoplaygames', focus: '45% 50%' },
   { src: 'title/bg_jump_inimica.webp', map: 'jump_inimica', by: 'mmarc', focus: '55% 45%' },
-];
+  { src: 'title/bg_pl_badwater.webp', map: 'pl_badwater', by: 'Spawnpoint', focus: '55% 50%', motion: 'out' },
+  // two shots, the camera stepping back between them: the nearer one pulls back, then fades into the wider one
+  { src: 'title/bg_cs_office.webp', map: 'cs_office', by: 'Spawnpoint', focus: '45% 50%', from: 'title/bg_cs_office_near.webp' },
+].filter((bg, _, all) => {
+  // ?bg=<map> keeps only that map's picture (for checking one)
+  const want = new URLSearchParams(location.search).get('bg');
+  return !want || !all.some((b) => b.map === want) || bg.map === want;
+});
+// motion: 'in' (default) pushes in toward focus, 'out' starts pushed in and pulls back to the whole picture;
+// zoom is how far (1.16); from is a nearer shot laid on top that pulls back for 8 s and then fades into src (which stays still).
 // slideshow: push in for 12 s, hold 8 s, then fade to the next map (with one picture it just stays).
 const BG = { i: -1, timer: 0, queue: [] };
 function showBg(fresh) {
@@ -2670,10 +2712,18 @@ function showBg(fresh) {
   if (fresh || i !== BG.i) {
     BG.i = i;
     const bg = TITLE_BGS[i], el = document.createElement('div');
-    el.className = 'tbgl' + (fresh ? ' in' : '');
+    el.className = 'tbgl' + (fresh ? ' in' : '') + (bg.from ? ' still' : bg.motion === 'out' ? ' out' : '');
     el.style.backgroundImage = `url(${bg.src})`;
     el.style.backgroundPosition = el.style.transformOrigin = bg.focus;
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) el.classList.add('go');
+    if (bg.zoom) el.style.setProperty('--z', bg.zoom);
+    if (bg.from) {
+      const f = document.createElement('div');
+      f.className = 'tbgf';
+      f.style.backgroundImage = `url(${bg.from})`;
+      f.style.backgroundPosition = f.style.transformOrigin = bg.focus;
+      el.appendChild(f);
+    }
+    if (titleMotionOn()) el.classList.add('go');
     box.appendChild(el);
     if (fresh) old.forEach((o) => o.remove());
     else { void el.offsetWidth; el.classList.add('in'); setTimeout(() => old.forEach((o) => o.remove()), 2600); }
@@ -2682,6 +2732,10 @@ function showBg(fresh) {
   if (TITLE_BGS.length > 1) BG.timer = setTimeout(() => { if (titleShown()) showBg(false); }, 12000 + 8000);
 }
 const pushIn = () => showBg(true);
+// the slow push into the title picture: on unless turned off in the settings, whatever the device's "reduce motion" says
+// (a saved null from before this default still means on)
+function titleMotionOn() { return SET.titleMotion !== false; }
+function applyTitleMotion() { for (const el of $('tBg').children) el.classList.toggle('go', titleMotionOn()); }
 const titleShown = () => $('start').style.display !== 'none';
 function leaveTitle(name) {
   noteRecent(name);

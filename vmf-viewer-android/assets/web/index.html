@@ -23,7 +23,15 @@
   .tbgl { position: absolute; inset: 0; background: #0b0c0e 50% 50% / cover; opacity: 0; transition: opacity 2.5s ease; }
   .tbgl.in { opacity: 1; }
   .tbgl.go { animation: tpush 12s cubic-bezier(.25,.1,.3,1) forwards; }
-  @keyframes tpush { from { transform: scale(1); } to { transform: scale(1.16); } }
+  .tbgl.out.go { animation-name: tpull; }
+  @keyframes tpush { from { transform: scale(1); } to { transform: scale(var(--z, 1.16)); } }
+  @keyframes tpull { from { transform: scale(var(--z, 1.16)); } to { transform: scale(1); } }
+  /* a nearer shot of the same place on top: it pulls back alone for 8 s, then fades into the wider picture under it,
+     which stays still (the two line up once the near one is back to full size) */
+  .tbgl.still.go { animation: none; }
+  .tbgf { position: absolute; inset: 0; background: 50% 50% / cover; opacity: 0; }
+  .tbgl.go .tbgf { opacity: 1; animation: tpull 8s cubic-bezier(.25,.1,.3,1) forwards, tfade 2.5s ease 8s forwards; }
+  @keyframes tfade { from { opacity: 1; } to { opacity: 0; } }
   #tShade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(8,9,11,.8) 0, rgba(8,9,11,.45) 380px, rgba(8,9,11,0) 680px),
     linear-gradient(0deg, rgba(8,9,11,.75) 0, rgba(8,9,11,0) 260px); }
   #tLogo { position: relative; margin-left: -4px; }
@@ -77,6 +85,7 @@
   .notesSeg button { background: none; border: 1px solid rgba(233,236,239,.25); color: rgba(233,236,239,.7); font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 2px; cursor: pointer; }
   .notesSeg button.on { border-color: var(--accent); color: var(--accent); }
   #tTop button.off { text-decoration: line-through; color: rgba(255,255,255,.35); }
+  #tTop #tFullBtn.on { color: var(--accent); }
   #tCredit { position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: 12px; font-size: 11px; letter-spacing: 1px; color: rgba(255,255,255,.45); text-shadow: 0 1px 2px #000; }
   #tCredit b { font-weight: 400; color: rgba(255,255,255,.7); }
   #tCredit a { color: inherit; }
@@ -357,7 +366,7 @@
   </nav>
   <div id="tLoad"><div id="status"></div><div id="bar"><i></i></div><button id="dlCancel" style="display:none">취소</button></div>
   <div id="tRecent"></div>
-  <div id="tTop"><button id="musicBtn" aria-label="타이틀 음악">♪</button><div class="tver"><span id="verLabel">앱 v1.11.8</span><a id="notesBtn" href="#">패치 내역</a></div></div>
+  <div id="tTop"><button id="tFullBtn" aria-label="전체 화면">⛶</button><button id="musicBtn" aria-label="타이틀 음악">♪</button><div class="tver"><span id="verLabel">앱 v1.11.10</span><a id="notesBtn" href="#">패치 내역</a></div></div>
   <div id="tCredit"></div>
 
   <div class="tpop" id="mapsPop"><div class="tbox">
@@ -480,6 +489,8 @@
       <div class="vg-row"><label for="set_fovN">시야각 (FOV)</label>
         <div class="vg-slide"><input type="range" id="set_fovR"><i class="ticks"></i></div><input type="number" id="set_fovN"></div>
       <p class="vg-note">TF2의 fov_desired와 같은 기준입니다 (20~90). 4:3 화면 기준 가로 각도이고, 넓은 화면은 옆이 더 보입니다.</p>
+      <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setTitleMotion"><b></b>타이틀 배경 움직임</label></div>
+      <p class="vg-note">타이틀 사진이 천천히 다가오는 효과입니다. 기기에서 애니메이션을 줄여 두었어도 여기서 켜져 있으면 움직입니다.</p>
       <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setPattern"><b></b>텍스처 없는 곳에 무늬</label></div>
       <p class="vg-note">TF2 텍스처가 없을 때(공식 맵 받기, 게임 폴더 연결 안 함) 면과 모델에 나무·벽돌·금속 같은 재질에 맞춘 무늬와 색을 그립니다. 진짜 텍스처가 아니라 비슷하게 꾸민 것입니다. 다음에 맵을 열 때 바뀝니다.</p>
     </div>

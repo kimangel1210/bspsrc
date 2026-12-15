@@ -163,10 +163,14 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       Object.assign(base, Object.fromEntries(Object.entries(layers(ins)).filter(([, v]) => v !== undefined)));
       if (ins.$additive !== undefined) base.additive = ins.$additive === '1';
       if (ins.$translucent !== undefined) base.translucent = ins.$translucent === '1';
+      if (isFinite(parseFloat(ins.$decalscale))) base.decalScale = parseFloat(ins.$decalscale);
+      if (isFinite(parseFloat(ins.$alpha))) base.alpha = parseFloat(ins.$alpha);
       return base;
     }
     return { ...layers(kv, true), base: kv.$basetexture ? norm(kv.$basetexture) : null, translucent: kv.$translucent === '1' || shader === 'water',
       alphatest: kv.$alphatest === '1', water: shader === 'water' ? waterParams(kv) : false, shader,
+      decalScale: isFinite(parseFloat(kv.$decalscale)) ? parseFloat(kv.$decalscale) : 1, // infodecal size: texture × this
+      alpha: isFinite(parseFloat(kv.$alpha)) ? parseFloat(kv.$alpha) : 1,
       // light shafts, glows, sprites: added on top of what is behind, never solid black
       additive: kv.$additive === '1', unlit: /^(unlitgeneric|sprite|spritecard|unlittwotexture)$/.test(shader) };
   }
@@ -273,6 +277,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       if (!r && /(^|\/)water(\/|_)/.test(name.replace(/\.vmt$/, ''))) r = { ...layers({}, true), base: null, translucent: true, alphatest: false, water: waterParams({}), shader: 'water' };
       if (r) {
         m.translucent = r.translucent; m.alphatest = r.alphatest; m.additive = !!r.additive; m.unlit = !!r.unlit;
+        m.decalScale = r.decalScale ?? 1; if (r.alpha !== undefined && r.alpha < 1) { m.alpha = r.alpha; m.translucent = true; }
         if (r.water) { m.color = [0.16, 0.32, 0.42]; m.translucent = true; m.water = await waterMaterial(r.water); }
         if (r.base) {
           const t = await loadTexture(r.base);
@@ -633,6 +638,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   try { await buildDecals(); } catch (err) { out.stats.warnings.push('overlays: ' + err.message); }
   try { await loadSky(); } catch (err) { out.stats.warnings.push('sky: ' + err.message); }
   for (const g of groups.values()) {
+    if (g.decal) faceNormals(g);
     const done = { name: g.name, mat: g.mat, positions: new Float32Array(g.pos), normals: new Float32Array(g.nrm),
       uvs: new Float32Array(g.uv), uv2s: new Float32Array(g.uv2), blends: g.mat.tex2 !== undefined ? new Float32Array(g.bl) : null, decal: !!g.decal, area: g.area || 0,
       sigs: g.sig && g.sig.length === g.pos.length / 9 && g.sig.some((x) => x >= 0) ? Int32Array.from(g.sig) : null }; // per triangle
@@ -884,7 +890,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     if (it.disp) { const [s, t] = dispST(it, q); return s > -0.01 && s < 1.01 && t > -0.01 && t < 1.01; }
     const P = it.poly.map((v) => v.map((x, k) => x + it.origin[k])), nn = cross3(sub3(P[1], P[0]), sub3(P[2], P[0]));
     const l = Math.hypot(...nn); if (l < 1e-6) return false;
-    for (let k = 0; k < P.length; k++) { const a = P[k], b = P[(k + 1) % P.length]; if (dot3(cross3(sub3(b, a), sub3(q, a)), nn) / l > 0.5) return false; }
+    for (let k = 0; k < P.length; k++) { const a = P[k], b = P[(k + 1) % P.length]; if (dot3(cross3(sub3(b, a), sub3(q, a)), nn) / l < -0.5) return false; }
     return true;
   }
   // lightmap coords of a point on face item i (clamped to the face), or the fullbright corner
@@ -970,33 +976,111 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       pushOverlay(decalGroup(td.name, mat, faceItem >= 0 ? items[faceItem].area : areaAt(org, n)), P, UV, n, faceItems);
       out.stats.overlays++;
     }
-    // infodecal: a texture stamped on the nearest wall or floor
+    // infodecal: stamped by the engine at load on the surfaces around it. The surface it sits on (displacements too)
+    // gives the orientation: the decal is laid along that surface's texture axes, like the texture under it. It is
+    // $decalscale times its texture's size, and cut to every surface it covers that faces the same way.
     for (const e of out.entities) {
       if (e.cls !== 'infodecal' || !e.kv.texture) continue;
       const name = e.kv.texture.toLowerCase().replace(/\\/g, '/');
       const o = e.origin;
-      let best = -1, bd = 8;
-      items.forEach((it, i) => {
-        if (it.body >= 0 || it.nodraw || it.f.disp >= 0) return;
-        const P = it.poly, n = cross3(sub3(P[1], P[0]), sub3(P[2], P[0])), l = Math.hypot(...n);
-        if (l < 1e-6) return;
-        const nn = n.map((x) => x / l), dist = Math.abs(dot3(nn, o) - dot3(nn, P[0]));
-        if (dist >= bd) return;
-        // inside the polygon (all edges on the same side)
-        for (let k = 0; k < P.length; k++) { const a = P[k], b = P[(k + 1) % P.length]; if (dot3(cross3(sub3(b, a), sub3(o, a)), nn) > 0.5) return; }
-        bd = dist; best = i;
-      });
       const mat = await materialFor(name, [0.5, 0.5, 0.5]);
-      if (best < 0 || mat.tex < 0) continue;
-      const P0 = items[best].poly, nr = cross3(sub3(P0[2], P0[0]), sub3(P0[1], P0[0])), nl = Math.hypot(...nr), n = nr.map((x) => x / nl); // front normal
-      const c = [0, 1, 2].map((k) => o[k] - n[k] * (dot3(n, o) - dot3(n, P0[0])));
-      let su = Math.abs(n[2]) > 0.7 ? [1, 0, 0] : cross3(n, [0, 0, 1]);
-      const sl = Math.hypot(...su); su = su.map((x) => x / sl);
-      const sv = cross3(n, su);
-      const w = (mat.tw || 64) / 2, h = (mat.th || 64) / 2;
-      const P = [[-w, h], [w, h], [w, -h], [-w, -h]].map(([a, b]) => [0, 1, 2].map((k) => c[k] + su[k] * a + sv[k] * b));
-      pushQuad(decalGroup(name, mat, best >= 0 ? items[best].area : areaAt(o, n)), P, [[0, 0], [1, 0], [1, 1], [0, 1]], n, best);
-      out.stats.decals++;
+      if (mat.tex < 0) continue;
+      const w = (mat.tw || 64) * (mat.decalScale || 1), h = (mat.th || 64) * (mat.decalScale || 1);
+      const reach = Math.hypot(w, h) / 2 + 16;
+      // triangles of the drawn world surfaces near it: [item, a, b, c, unit normal]
+      const tris = [];
+      items.forEach((it, i) => {
+        if (it.body >= 0 || it.nodraw) return;
+        const cm = matCache.get(it.td.name);
+        if (cm && (cm.translucent || cm.water || cm.additive)) return;
+        // the face's front: Source winds faces clockwise seen from the front
+        const F = it.poly, fr = cross3(sub3(F[2], F[0]), sub3(F[1], F[0]));
+        const add = (a, b, c) => {
+          const nr = cross3(sub3(b, a), sub3(c, a)), l = Math.hypot(...nr);
+          if (l < 1e-6) return;
+          // wound counter-clockwise about the front normal (inside points are on the left of every edge)
+          if (dot3(nr, fr) < 0) tris.push([i, a, c, b, nr.map((x) => -x / l)]); else tris.push([i, a, b, c, nr.map((x) => x / l)]);
+        };
+        const near = (q) => Math.abs(q[0] - o[0]) < reach && Math.abs(q[1] - o[1]) < reach && Math.abs(q[2] - o[2]) < reach;
+        if (it.disp) {
+          const { size, pts } = it.disp, P = (r, c) => pts[r * size + c].map((x, k) => x + it.origin[k]);
+          for (let r = 0; r + 1 < size; r++) for (let c = 0; c + 1 < size; c++) {
+            const A = P(r, c), B = P(r, c + 1), C = P(r + 1, c + 1), D = P(r + 1, c);
+            if (![A, B, C, D].some(near)) continue;
+            add(A, B, C); add(A, C, D);
+          }
+        } else {
+          const P = it.poly.map((v) => v.map((x, k) => x + it.origin[k]));
+          let mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+          for (const q of P) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], q[k]); mx[k] = Math.max(mx[k], q[k]); }
+          if ([0, 1, 2].some((k) => mn[k] > o[k] + reach || mx[k] < o[k] - reach)) return;
+          for (let k = 1; k + 1 < P.length; k++) add(P[0], P[k], P[k + 1]);
+        }
+      });
+      // the surface it sits on: the closest triangle that the point projects into (within a few units of its
+      // edges: infodecals are often placed on the seam between two faces). Like the engine, surfaces as far as half
+      // the decal's size count, so one floating a little above uneven ground still lands on it.
+      const maxD = Math.max(w, h) / 2;
+      let best = null, bd = maxD;
+      for (const t of tris) {
+        const n = t[4], d = dot3(n, sub3(o, t[1]));
+        if (Math.abs(d) >= bd) continue;
+        const q = sub3(o, n.map((x) => x * d));
+        let inside = true;
+        for (let k = 1; k <= 3 && inside; k++) { const a = t[k], b = t[k % 3 + 1], e = sub3(b, a); if (dot3(cross3(e, sub3(q, a)), n) / Math.hypot(...e) < -4) inside = false; }
+        if (inside) { bd = Math.abs(d); best = t; }
+      }
+      if (!best) { out.stats.warnings.push(`infodecal ${name}: no surface at ${o.map(Math.round).join(' ')}`); continue; }
+      const it0 = items[best[0]], tv = it0.ti.tv, n0 = best[4];
+      // decal axes: the surface texture's s axis in the plane, t at right angles on the side of the texture's t
+      const proj = (v) => { const d = dot3(v, n0); const r = v.map((x, k) => x - n0[k] * d), l = Math.hypot(...r); return l > 1e-6 ? r.map((x) => x / l) : null; };
+      let su = proj(tv[0].slice(0, 3)) || proj(Math.abs(n0[2]) > 0.7 ? [1, 0, 0] : [0, 0, 1]);
+      let sv = cross3(n0, su);
+      const tt = proj(tv[1].slice(0, 3));
+      if (tt && dot3(sv, tt) < 0) sv = sv.map((x) => -x);
+      const d0 = dot3(n0, sub3(o, best[1]));
+      const c = o.map((x, k) => x - n0[k] * d0);
+      const g = decalGroup(name, mat, it0.area || areaAt(o, n0));
+      let pieces = 0;
+      for (const t of tris) {
+        if (dot3(t[4], n0) < 0.3) continue; // only surfaces facing the same way (no back faces, no sharp corners)
+        // into decal space: x along su, y along sv, z off the plane
+        const V = [t[1], t[2], t[3]].map((q) => { const r = sub3(q, c); return { q, x: dot3(r, su), y: dot3(r, sv), z: dot3(r, n0) }; });
+        if (V.every((v) => Math.abs(v.z) > maxD)) continue;
+        let poly = V;
+        for (const [ax, lim, sgn] of [['x', w / 2, 1], ['x', -w / 2, -1], ['y', h / 2, 1], ['y', -h / 2, -1]]) {
+          const outp = [], inside = (v) => sgn * v[ax] <= sgn * lim;
+          for (let k = 0; k < poly.length; k++) {
+            const A = poly[k], B = poly[(k + 1) % poly.length];
+            if (inside(A)) outp.push(A);
+            if (inside(A) !== inside(B)) {
+              const f = (lim - A[ax]) / (B[ax] - A[ax]);
+              outp.push({ q: lerp3(A.q, B.q, f), x: A.x + (B.x - A.x) * f, y: A.y + (B.y - A.y) * f, z: A.z + (B.z - A.z) * f });
+            }
+          }
+          poly = outp;
+          if (poly.length < 3) break;
+        }
+        if (poly.length < 3) continue;
+        const tn = t[4];
+        const vert = (v) => {
+          g.pos.push(v.q[0] + tn[0] * 0.15, v.q[1] + tn[1] * 0.15, v.q[2] + tn[2] * 0.15); g.nrm.push(tn[0], tn[1], tn[2]);
+          g.uv.push(v.x / w + 0.5, v.y / h + 0.5);
+          const lm = lightmapAt(t[0], v.q); g.uv2.push(lm[0], lm[1]);
+        };
+        for (let k = 1; k + 1 < poly.length; k++) { vert(poly[0]); vert(poly[k]); vert(poly[k + 1]); }
+        pieces++;
+      }
+      if (pieces) out.stats.decals++;
+    }
+  }
+  // turn each decal triangle to face its own normal: only the front of a face is drawn
+  function faceNormals(g) {
+    const p = g.pos, n = g.nrm, swap = (arr, w, i, j) => { for (let k = 0; k < w; k++) { const t = arr[i * w + k]; arr[i * w + k] = arr[j * w + k]; arr[j * w + k] = t; } };
+    for (let v = 0; v + 2 < p.length / 3; v += 3) {
+      const e1 = [0, 1, 2].map((k) => p[(v + 1) * 3 + k] - p[v * 3 + k]), e2 = [0, 1, 2].map((k) => p[(v + 2) * 3 + k] - p[v * 3 + k]);
+      if (dot3(cross3(e1, e2), [n[v * 3], n[v * 3 + 1], n[v * 3 + 2]]) >= 0) continue;
+      swap(p, 3, v + 1, v + 2); swap(n, 3, v + 1, v + 2); swap(g.uv, 2, v + 1, v + 2); swap(g.uv2, 2, v + 1, v + 2);
     }
   }
   async function loadSky() {
