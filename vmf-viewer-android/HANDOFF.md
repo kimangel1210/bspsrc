@@ -11,7 +11,7 @@
 | `claude/android` | APK. 같은 웹 코드 + `MainActivity.java`(WebView) |
 | `master` | 원래 bspsrc(Java 디컴파일러). 뷰어와 무관 |
 
-**웹 배포 순서** (먼저 `assets/web/changelog.js` 맨 위에 이번 버전의 패치 내역을 사용자가 체감하는 변화로 2~5줄 추가한다. 타이틀 오른쪽 위 "패치 내역"에 나온다)
+**웹 배포 순서** (먼저 `assets/web/changelog.js` 맨 위에 이번 버전의 패치 내역을 사용자가 체감하는 변화로 2~5줄 추가한다. 타이틀 오른쪽 위 "패치 내역"에 나온다. 모두에게 해당하지 않는 줄은 `['글', 'pc', 'mobile', 'app']`처럼 대상을 적는다(pc = PC 브라우저, mobile = 폰·태블릿 브라우저, app = Android 앱). 패치 내역은 기본으로 지금 기기에 해당하는 줄만 보여 주고 대상 표시를 붙인다)
 1. `claude/web`에서 고치고 버전을 올린다: `index.html` 오른쪽 아래 `vX.Y.Z` 라벨과 `sw.js`의 `VERSION`(서비스 워커 캐시 이름이라 꼭 같이 올릴 것).
 2. 새 JS 파일을 만들면 `sw.js`의 `FILES`에도 넣는다.
 3. `claude/pages` 체크아웃에 `assets/web/*`를 복사하고 `sample.vmfz`는 지운다. **`.nojekyll`은 지우면 안 된다**(전체 삭제 후 복사하면 사라지니 주의).
