@@ -2685,7 +2685,7 @@ const TITLE_BGS = [
   { src: 'title/bg_sp_a1_intro1.webp', map: 'sp_a1_intro1', by: 'SploxLabs', focus: '52% 45%' },
   { src: 'title/bg_c1a0.webp', map: 'c1a0', by: 'heyimgoingtoplaygames', focus: '45% 50%' },
   { src: 'title/bg_jump_inimica.webp', map: 'jump_inimica', by: 'mmarc', focus: '55% 45%' },
-  { src: 'title/bg_pl_badwater.webp', map: 'pl_badwater', by: 'penpen35', focus: '55% 50%', motion: 'out' },
+  { src: 'title/bg_pl_badwater.webp', map: 'pl_badwater', by: 'Spawnpoint', focus: '55% 50%', motion: 'out' },
   // two takes of the same pull-back, to choose from: a nearer shot fading into the wider one, or the wider one alone
   { src: 'title/bg_cs_office.webp', id: 'office_a', map: 'cs_office', by: 'Spawnpoint', focus: '45% 50%', motion: 'out', zoom: 1.06, from: 'title/bg_cs_office_near.webp' },
   { src: 'title/bg_cs_office.webp', id: 'office_b', map: 'cs_office', by: 'Spawnpoint', focus: '48% 45%', motion: 'out' },
