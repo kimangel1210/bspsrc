@@ -2577,8 +2577,16 @@ function autoFullscreen() {
   lockKeys();
   try { const r = FS_ROOT.requestFullscreen({ navigationUI: 'hide' }); if (r && r.catch) r.catch(() => {}); } catch {}
 }
-// holding Esc (to leave full screen) repeats the key: only the first press counts, or the pause menu flickers
-addEventListener('keydown', (e) => { if (e.code === 'Escape' && e.repeat) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+// holding Esc (to leave full screen) sends Esc many times a second: only the first counts, or the pause menu
+// flickers. Under keyboard lock the repeats need not be marked e.repeat (they can come as fresh presses), so any Esc
+// within 250 ms of the previous one is dropped too; a held key keeps that window open until it is let go.
+let escAt = -1e9;
+addEventListener('keydown', (e) => {
+  if (e.code !== 'Escape') return;
+  const now = performance.now(), burst = now - escAt < 250;
+  escAt = now;
+  if (e.repeat || burst) { e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
 // in full screen the page gets Ctrl+W, Ctrl+T...: nothing of the browser's may run, in a menu or the class picker too
 addEventListener('keydown', (e) => { if (KB_LOCK && isFullscreen() && e.ctrlKey && !e.metaKey) e.preventDefault(); }, true);
 // should Ctrl+W still reach the browser (no lock: window mode, F11, Firefox), leaving from a map asks first
