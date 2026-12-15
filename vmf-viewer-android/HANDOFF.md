@@ -487,6 +487,15 @@
 
 **추천 스킬**: 큰 기능 설계 전에 `grilling`(사용자와 결정 확정, 이 프로젝트가 늘 써 온 방식), 버그면 `diagnosing-bugs`, 테스트 먼저 쓸 때 `tdd`.
 
+## 데칼 (2026-12-15, 코드 완료·배포 전)
+- 사용자 제보 "언제부턴가 데칼이 아예 사라졌다". **원인**: v1.11.5에서 브러시 면을 앞면만(FrontSide) 그리게 바꿨는데, 오버레이·데칼 삼각형이 거꾸로 감겨 있었다(2fort 7690개 중 7586개, badwater 4228개 중 4222개). bsp.js `faceNormals`가 데칼 그룹의 삼각형을 각자 법선 쪽으로 돌린다.
+- 오버레이 `faceHas`(점이 면 안에 있나)와 옛 infodecal의 같은 검사가 부호가 반대였다(안쪽 점을 거부). 고침.
+- **infodecal 새 배치**(엔진 방식을 따라 다시 구현): 주변 월드 면·디스플레이스먼트 삼각형 중 점이 투영되는 가장 가까운 것(가장자리 4유닛 여유, 거리는 데칼 크기의 절반까지: 지형 위에 떠 있는 건초 등)을 고르고, 그 면 텍스처의 s·t 축으로 방향을 잡는다. 크기 = 텍스처 원래 크기 × `$decalscale`(TF2 데칼은 대개 0.15~0.25. 예전엔 무시해서 4~7배 컸다). 같은 쪽을 보는(법선 내적 0.3 이상) 주변 삼각형마다 사각형을 잘라 붙인다(여러 면·지형에 걸침). 브러시 엔티티(문 등) 위 데칼, DecalModulate 셰이더는 아직 없음.
+- `$alpha`(재질 전체 투명도)도 읽는다(2fort patch001 0.5, hay 0.9).
+- 시험: 사용자가 export.html(`?maps=pl_badwater,cp_badlands,ctf_2fort`에 cp_gorge 추가)로 만든 결과를 구글 드라이브로 받음(156MB 7z, scratchpad에만). `node tools/decaltest.mjs <결과 폴더>`: 고치기 전 2fort infodecal 0/19·뒤집힌 삼각형 7586 → 19/19·0. 브라우저(결과의 c/를 콘텐츠 폴더로 연결)에서 데칼 20개 앞 켬/끔 비교: badwater 1/20 → 19/20, 2fort 20/20.
+- 게임 스크린샷과 위치·방향 직접 비교는 아직(사용자에게 요청).
+- 파일 받기: 사용자 구글 드라이브 공유 폴더는 `drive.google.com/embeddedfolderview?id=<폴더>`로 목록, `drive.usercontent.google.com/download?id=<파일>&export=download&confirm=t`로 받힌다. 7z는 `apt-get install p7zip-full`.
+
 ## 남은 일·아이디어
 - func_tracktrain을 path_track 경로를 따라 움직이기(수레 밀기).
 - 2fort와 보르네오에는 NODRAW 노란 면과 infodecal이 없어서 실제 맵으로 확인하지 못했다.
