@@ -29,7 +29,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10 }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, autoFull: true }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -1542,6 +1542,7 @@ function openPicker(onOpen) {
   };
   const done = () => {
     el.style.display = 'none'; S.picking = false; S.pickDone = null;
+    autoFullscreen();
     const c = CLASSES.find((x) => x.id === cls);
     const teamChanged = team !== S.team;
     S.P.cls = c; S.team = team; S.ents.playerTeam = team;
@@ -1725,6 +1726,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyP' && inMap() && !e.repeat) { setSpeedo(!SET.speedo); return; }
   S.keys.add(e.code);
   if (inMap() && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
+    if (e.ctrlKey && !e.metaKey) e.preventDefault(); // Ctrl is crouch here: Ctrl+S, Ctrl+D, Ctrl+F... do nothing
     // Tab must not move focus between HUD buttons, Space/Enter must not press a focused one
     if (e.code === 'Tab' || e.code === 'Space' || e.code === 'Enter') e.preventDefault();
     if (e.code === 'Tab') showScore(true);
@@ -1888,7 +1890,8 @@ function step(dt) {
   if (S.keys.has('KeyD')) mx += 1; if (S.keys.has('KeyA')) mx -= 1;
   if (S.keys.has('ArrowLeft')) S.yaw += 120 * dt; if (S.keys.has('ArrowRight')) S.yaw -= 120 * dt;
   if (S.keys.has('ArrowUp')) S.pitch = Math.max(-89, S.pitch - 90 * dt); if (S.keys.has('ArrowDown')) S.pitch = Math.min(89, S.pitch + 90 * dt);
-  const up = S.up || S.keys.has('Space'), down = S.down || S.keys.has('KeyC'); // no Ctrl: Ctrl+W/S/D are browser shortcuts
+  // Ctrl crouches too: in full screen the keyboard is the page's (Keyboard Lock below), so Ctrl+W no longer closes the tab
+  const up = S.up || S.keys.has('Space'), down = S.down || S.keys.has('KeyC') || S.keys.has('ControlLeft') || S.keys.has('ControlRight');
 
   const q = lookQuat();
   camera.quaternion.copy(q);
@@ -2329,6 +2332,9 @@ $('setSpeedo').onchange = (e) => setSpeedo(e.target.checked, false);
 $('setFps').onchange = (e) => { SET.showFps = e.target.checked; };
 $('setPattern').onchange = (e) => { SET.patterns = e.target.checked; };
 $('setPos').onchange = (e) => { SET.showPos = e.target.checked; };
+$('setAutoFull').onchange = (e) => { SET.autoFull = e.target.checked; };
+if (!(FINE_POINTER && navigator.keyboard && navigator.keyboard.lock)) for (const id of ['setAutoFullRow', 'setAutoFullNote']) $(id).remove();
+settingShows.push(() => { if ($('setAutoFull')) $('setAutoFull').checked = SET.autoFull !== false; });
 settingShows.push(() => { $('setPattern').checked = SET.patterns !== false; $('setFps').checked = SET.showFps; $('setPos').checked = SET.showPos; });
 $('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); applySettingEffects(); };
 $('setApply').onclick = () => { saveSettings(); setSaved = { ...SET }; };
@@ -2481,8 +2487,8 @@ function selectPause(i) {
   const items = pauseItems();
   items.forEach((el, k) => el.classList.toggle('sel', k === Math.max(0, Math.min(items.length - 1, i))));
 }
-const CONTROLS_PC = [['W A S D', '이동'], ['Space', '점프'], ['C', '앉기'], ['Shift', '노클립 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'],
-  ['F', '노클립 켜기·끄기'], ['R', '다음 스폰 구역'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['Esc', '메뉴']];
+const CONTROLS_PC = [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'],
+  ['F', '노클립 켜기·끄기'], ['R', '다음 스폰 구역'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
 const CONTROLS_TOUCH = [['왼쪽 절반', '누른 자리가 조이스틱 중심: 끌어서 이동'], ['오른쪽 절반', '끌어서 둘러보기'], ['점프 / 앉기', '노클립 중에는 위로 / 아래로'], ['노클립 · 스폰 · 설정', '왼쪽 위, 메뉴 버튼 옆'],
   ['사용', '조준점의 버튼·문 작동'], ['☰', '메뉴'], ['자이로', '메뉴에서 켜면 폰을 기울여 둘러보기']];
 const PAUSE_ACTIONS = {
@@ -2524,6 +2530,19 @@ const STANDALONE = matchMedia('(display-mode: fullscreen), (display-mode: standa
 const CAN_FS = !!(FS_ROOT.requestFullscreen || FS_ROOT.webkitRequestFullscreen) && !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
 function isFullscreen() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
 if (IN_ANDROID_APP || STANDALONE) $('pFullItem').remove();
+// PC: the same item toggles full screen; there it is about the keyboard, and the iPhone info button is not needed
+else if (FINE_POINTER) {
+  const lock = !!(navigator.keyboard && navigator.keyboard.lock);
+  $('pFullTl').textContent = lock ? 'Ctrl 앉기 가능 · Esc 길게 누르면 해제' : 'Esc 길게 누르면 해제';
+  // the ⓘ explains on hover why full screen matters for Ctrl (the phone's info pop-up is about Safari)
+  const tip = document.createElement('span');
+  tip.className = 'ptip';
+  tip.textContent = lock
+    ? '전체 화면을 켜지 않으면 Ctrl을 쓰는 조작이 불편합니다. 창 모드에서 Ctrl+W는 브라우저의 "탭 닫기"라서, 앉아서 앞으로 갈 때마다 나가기 확인 창이 뜹니다. 전체 화면에서는 키보드 전체를 게임이 받아서 Ctrl+W로 마음껏 앉아 걸을 수 있습니다.'
+    : '이 브라우저는 전체 화면에서도 Ctrl+W(탭 닫기)를 막지 못합니다. 앉기는 C 키를 쓰세요. 크롬이나 엣지에서는 전체 화면일 때 Ctrl로 앉을 수 있습니다.';
+  $('pFullInfo').append(tip);
+  $('pFullInfo').setAttribute('aria-label', tip.textContent);
+}
 PAUSE_ACTIONS.full = () => {
   if (!CAN_FS) { openPop('fullPop'); return; }
   let r;
@@ -2533,8 +2552,24 @@ PAUSE_ACTIONS.full = () => {
   } catch {}
   if (r && r.catch) r.catch(() => toast('이 브라우저는 전체 화면을 막았어요'));
 };
+// PC (Chrome, Edge): in full screen the page takes the whole keyboard (Keyboard Lock), so Ctrl+W crouches and walks
+// instead of closing the tab, like in TF2. A short Esc still reaches the page (menu); holding Esc leaves full screen.
+const KB_LOCK = FINE_POINTER && !!(navigator.keyboard && navigator.keyboard.lock);
+let kbLocked = false;
+for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => {
+  if (!KB_LOCK) return;
+  if (isFullscreen()) navigator.keyboard.lock().then(() => { kbLocked = isFullscreen(); }, () => { kbLocked = false; });
+  else { navigator.keyboard.unlock(); kbLocked = false; }
+});
+// entering a map on PC: full screen right away (setting "맵에 들어갈 때 전체 화면")
+function autoFullscreen() {
+  if (!KB_LOCK || !CAN_FS || SET.autoFull === false || isFullscreen()) return;
+  try { const r = FS_ROOT.requestFullscreen({ navigationUI: 'hide' }); if (r && r.catch) r.catch(() => {}); } catch {}
+}
+// without the lock (window mode, Firefox) Ctrl+W still closes the tab: in a map the browser asks first
+addEventListener('beforeunload', (e) => { if (FINE_POINTER && inMap() && !kbLocked) { e.preventDefault(); e.returnValue = ''; } });
 // the app and a home-screen web app have no full screen item (removed above), so no info button either
-if ($('pFullInfo')) $('pFullInfo').addEventListener('click', (e) => { e.stopPropagation(); openPop('fullPop'); });
+if ($('pFullInfo')) $('pFullInfo').addEventListener('click', (e) => { e.stopPropagation(); if (!FINE_POINTER) openPop('fullPop'); }); // PC: hover shows it
 for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { if (S.paused) updatePauseUi(); });
 for (const el of document.querySelectorAll('#pMenu [data-p]')) el.addEventListener('click', () => PAUSE_ACTIONS[el.dataset.p]());
 $('pause').addEventListener('pointerover', (e) => {
@@ -2745,11 +2780,32 @@ addEventListener('keydown', wakeMusic, true);
 applyMusic();
 // patch notes: '패치 내역' under the version; an orange dot until the notes of this version were opened
 const SEEN_KEY = 'spawnpoint.seenVersion';
-$('notesList').innerHTML = CHANGELOG.map((r) => `<section><h4>v${esc(r.v)} <small>${esc(r.date)}</small></h4><ul>${r.items.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></section>`).join('');
-$('notesBtn').classList.toggle('new', localStorage.getItem(SEEN_KEY) !== CHANGELOG[0].v);
+// patch notes: items are for everyone or for some of pc / mobile (phone and tablet browsers) / app (changelog.js);
+// by default only what concerns this device, with a tag saying who an item is for
+const DEVICE = IN_ANDROID_APP ? 'app' : FINE_POINTER ? 'pc' : 'mobile';
+const noteWho = (it) => (Array.isArray(it) ? it.slice(1) : null);
+const WHO_TAG = (w) => (w.length === 3 ? '' : w.includes('pc') && w.includes('mobile') && !w.includes('app') ? '웹'
+  : !w.includes('pc') && w.includes('mobile') && w.includes('app') ? '폰' : w.map((x) => ({ pc: 'PC', mobile: '모바일 웹', app: '앱' })[x]).join(' · '));
+function notesFor(all) {
+  return CHANGELOG.map((r) => ({ ...r, items: r.items.filter((it) => all || !noteWho(it) || noteWho(it).includes(DEVICE)) })).filter((r) => r.items.length);
+}
+function renderNotes(all) {
+  for (const b of $('notesPop').querySelectorAll('[data-notes]')) b.classList.toggle('on', (b.dataset.notes === 'all') === all);
+  $('notesList').innerHTML = notesFor(all).map((r) => `<section><h4>v${esc(r.v)} <small>${esc(r.date)}</small></h4><ul>${r.items.map((it) => {
+    const w = noteWho(it), tag = w ? WHO_TAG(w) : '';
+    return `<li>${tag ? `<span class="who">${esc(tag)}</span>` : ''}${esc(w ? it[0] : it)}</li>`;
+  }).join('')}</ul></section>`).join('');
+  $('notesList').scrollTop = 0;
+}
+for (const b of $('notesPop').querySelectorAll('[data-notes]')) b.onclick = () => renderNotes(b.dataset.notes === 'all');
+$('notesDevice').textContent = { pc: 'PC', mobile: '모바일 웹', app: '앱' }[DEVICE];
+renderNotes(false);
+// the dot: a release with something for this device not seen yet
+const LATEST_NOTE = (notesFor(false)[0] || CHANGELOG[0]).v;
+$('notesBtn').classList.toggle('new', localStorage.getItem(SEEN_KEY) !== LATEST_NOTE && localStorage.getItem(SEEN_KEY) !== CHANGELOG[0].v);
 $('notesBtn').onclick = (e) => {
   e.preventDefault();
-  openPop('notesPop'); $('notesList').scrollTop = 0;
+  renderNotes(false); openPop('notesPop');
   try { localStorage.setItem(SEEN_KEY, CHANGELOG[0].v); } catch {}
   $('notesBtn').classList.remove('new');
 };
