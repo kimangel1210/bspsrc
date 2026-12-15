@@ -1,7 +1,7 @@
 // Offline cache for the web version. Network first (so fixes arrive at once), cache when offline.
-const VERSION = 'v1.11.8';
+const VERSION = 'v1.11.9';
 const FILES = ['./index.html', './app.js', './vmf.js', './bsp.js', './mdl.js', './anim.js', './phy.js', './movement.js', './footsteps.js', './music.js', './changelog.js', './lzma.js', './vpk.js', './entities.js', './worker.js', './steamfs.js', './steam.js', './steamproto.js', './fzstd.js',
-  './three.module.min.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png', './title/bg_jump_destination_v2.webp', './title/bg_sp_a1_intro1.webp', './title/bg_c1a0.webp', './title/bg_jump_inimica.webp', './title/oswald-300.woff2', './title/oswald-700.woff2', './title/music.m4a'];
+  './three.module.min.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png', './title/bg_jump_destination_v2.webp', './title/bg_sp_a1_intro1.webp', './title/bg_c1a0.webp', './title/bg_jump_inimica.webp', './title/bg_pl_badwater.webp', './title/bg_cs_office.webp', './title/bg_cs_office_near.webp', './title/oswald-300.woff2', './title/oswald-700.woff2', './title/music.m4a'];
 
 self.addEventListener('install', (e) => {
   // cache: 'reload' skips the HTTP cache, so a new version never precaches stale files

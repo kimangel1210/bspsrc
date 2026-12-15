@@ -3,6 +3,10 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.11.9', date: '2026-12-15', items: [
+    '타이틀 배경 사진 2장 추가: pl_badwater, cs_office',
+    '새 사진은 다가가는 대신 뒤로 물러나며 전체 모습이 드러나고, cs_office는 가까운 장면에서 넓은 장면으로 이어집니다',
+  ] },
   { v: '1.11.8', date: '2026-12-15', items: [
     '타이틀 사진이 다가오는 효과가 기기의 애니메이션 줄이기 설정과 상관없이 늘 켜집니다. 설정 → 화면 → "타이틀 배경 움직임"에서 끌 수 있습니다',
     ['타이틀 오른쪽 위 ♪ 옆에 전체 화면 버튼 (맵에서 나와도 전체 화면이 유지되니 여기서 끌 수 있습니다)', 'pc', 'mobile'],
