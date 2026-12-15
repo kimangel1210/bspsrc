@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Spawnpoint 콘텐츠 추출</title>
+<style>
+  body { margin: 0; background: #16181b; color: #e8e4dc; font: 15px/1.6 system-ui, 'Malgun Gothic', sans-serif; }
+  main { max-width: 680px; margin: 40px auto; padding: 0 20px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  p.lead { color: #a9a49a; margin: 0 0 28px; }
+  ol.steps { padding: 0; list-style: none; counter-reset: s; }
+  ol.steps > li { counter-increment: s; background: #202327; border-radius: 6px; padding: 14px 16px 14px 52px; margin-bottom: 12px; position: relative; }
+  ol.steps > li::before { content: counter(s); position: absolute; left: 16px; top: 13px; width: 24px; height: 24px; border-radius: 50%; background: #cf6a32; color: #fff; text-align: center; font-weight: 700; line-height: 24px; }
+  .hint { color: #a9a49a; font-size: 13px; }
+  .info { margin-top: 6px; font-size: 14px; color: #d8c9a8; white-space: pre-wrap; }
+  button { background: #cf6a32; color: #fff; border: 0; border-radius: 4px; padding: 8px 16px; font: inherit; font-weight: 600; cursor: pointer; }
+  button:disabled { background: #4a4d52; color: #8d8a84; cursor: default; }
+  #barWrap { height: 8px; background: #2b2f34; border-radius: 4px; overflow: hidden; margin: 10px 0 4px; }
+  #bar { height: 100%; width: 0; background: #cf6a32; transition: width .2s; }
+  #log { font: 12px/1.5 ui-monospace, Consolas, monospace; color: #a9a49a; max-height: 160px; overflow: auto; margin-top: 8px; }
+  #summary { white-space: pre-wrap; background: #202327; border-left: 3px solid #7aa45a; padding: 10px 14px; border-radius: 4px; }
+  .warn { background: #3a2a20; border-left: 3px solid #cf6a32; padding: 10px 14px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>콘텐츠 추출</h1>
+  <p class="lead">설치된 Team Fortress 2에서 공식 맵과, 그 맵들이 실제로 쓰는 게임 파일만 골라 한 폴더에 모읍니다. 텍스처는 뷰어가 쓰는 크기(512px)로 줄입니다. 원본 게임 폴더는 바꾸지 않습니다.</p>
+  <p id="unsupported" class="warn" hidden>이 브라우저는 폴더 쓰기를 지원하지 않습니다. PC의 Chrome이나 Edge로 열어 주세요.</p>
+  <ol class="steps">
+    <li>
+      <button id="pickGame">TF2 폴더 고르기</button>
+      <div class="hint">보통 <code>C:\Program Files (x86)\Steam\steamapps\common\Team Fortress 2</code>. 안에 tf, hl2 폴더가 있는 폴더입니다.</div>
+      <div id="gameInfo" class="info"></div>
+    </li>
+    <li>
+      <button id="pickOut">결과 폴더 고르기</button>
+      <div class="hint">새로 만든 빈 폴더를 고르세요. 수 GB가 들어갑니다. 중간에 멈췄다면 같은 폴더를 고르면 이어서 합니다.</div>
+      <div id="outInfo" class="info"></div>
+    </li>
+    <li>
+      <button id="start" disabled>시작</button>
+      <div class="hint">맵 수백 개를 하나씩 열어 보느라 수십 분 걸립니다. 이 탭을 열어 두세요.</div>
+      <div id="barWrap"><div id="bar"></div></div>
+      <div id="step" class="info"></div>
+      <div id="log"></div>
+    </li>
+  </ol>
+  <div id="done" hidden>
+    <h2>다 됐습니다</h2>
+    <div id="summary"></div>
+    <p>이제 결과 폴더를 Cloudflare R2에 올리면 됩니다(work 폴더는 빼고). 올리는 방법은 Claude가 안내합니다.</p>
+  </div>
+</main>
+<script type="module" src="./export.js"></script>
+</body>
+</html>
