@@ -29,7 +29,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, autoFull: true }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, autoFull: true, titleMotion: null }; // titleMotion null: as the device says (reduced motion) // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -2335,8 +2335,10 @@ $('setPos').onchange = (e) => { SET.showPos = e.target.checked; };
 $('setAutoFull').onchange = (e) => { SET.autoFull = e.target.checked; };
 if (!(FINE_POINTER && navigator.keyboard && navigator.keyboard.lock)) for (const id of ['setAutoFullRow', 'setAutoFullNote']) $(id).remove();
 settingShows.push(() => { if ($('setAutoFull')) $('setAutoFull').checked = SET.autoFull !== false; });
+$('setTitleMotion').onchange = (e) => { SET.titleMotion = e.target.checked; applyTitleMotion(); };
+settingShows.push(() => { $('setTitleMotion').checked = titleMotionOn(); });
 settingShows.push(() => { $('setPattern').checked = SET.patterns !== false; $('setFps').checked = SET.showFps; $('setPos').checked = SET.showPos; });
-$('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); applySettingEffects(); };
+$('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); applySettingEffects(); applyTitleMotion(); };
 $('setApply').onclick = () => { saveSettings(); setSaved = { ...SET }; };
 $('setOk').onclick = () => closeSettings(true, true);
 $('setCancel').onclick = () => closeSettings(true, false);
@@ -2591,6 +2593,14 @@ addEventListener('keydown', (e) => {
 addEventListener('keydown', (e) => { if (KB_LOCK && isFullscreen() && e.ctrlKey && !e.metaKey) e.preventDefault(); }, true);
 // should Ctrl+W still reach the browser (no lock: window mode, F11, Firefox), leaving from a map asks first
 addEventListener('beforeunload', (e) => { if (FINE_POINTER && inMap()) { e.preventDefault(); e.returnValue = ''; } });
+// the title has the same full screen switch (full screen stays on when leaving a map: this is the way out there too)
+if (!CAN_FS || IN_ANDROID_APP || STANDALONE) $('tFullBtn').remove();
+else {
+  const tf = () => { $('tFullBtn').classList.toggle('on', isFullscreen()); $('tFullBtn').title = isFullscreen() ? '전체 화면 끄기' : '전체 화면'; };
+  $('tFullBtn').onclick = () => { PAUSE_ACTIONS.full(); $('tFullBtn').blur(); };
+  for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, tf);
+  tf();
+}
 // the app and a home-screen web app have no full screen item (removed above), so no info button either
 if ($('pFullInfo')) $('pFullInfo').addEventListener('click', (e) => { e.stopPropagation(); if (!FINE_POINTER) openPop('fullPop'); }); // PC: hover shows it
 for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { if (S.paused) updatePauseUi(); });
@@ -2696,7 +2706,7 @@ function showBg(fresh) {
     el.className = 'tbgl' + (fresh ? ' in' : '');
     el.style.backgroundImage = `url(${bg.src})`;
     el.style.backgroundPosition = el.style.transformOrigin = bg.focus;
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) el.classList.add('go');
+    if (titleMotionOn()) el.classList.add('go');
     box.appendChild(el);
     if (fresh) old.forEach((o) => o.remove());
     else { void el.offsetWidth; el.classList.add('in'); setTimeout(() => old.forEach((o) => o.remove()), 2600); }
@@ -2705,6 +2715,9 @@ function showBg(fresh) {
   if (TITLE_BGS.length > 1) BG.timer = setTimeout(() => { if (titleShown()) showBg(false); }, 12000 + 8000);
 }
 const pushIn = () => showBg(true);
+// the slow push into the title picture: the setting, or else the device's "reduce motion" (Windows: animation effects off)
+function titleMotionOn() { return SET.titleMotion !== null && SET.titleMotion !== undefined ? !!SET.titleMotion : !matchMedia('(prefers-reduced-motion: reduce)').matches; }
+function applyTitleMotion() { for (const el of $('tBg').children) el.classList.toggle('go', titleMotionOn()); }
 const titleShown = () => $('start').style.display !== 'none';
 function leaveTitle(name) {
   noteRecent(name);
