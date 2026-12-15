@@ -29,7 +29,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, autoFull: true, titleMotion: null }; // titleMotion null: as the device says (reduced motion) // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, autoFull: true, titleMotion: true }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -2715,8 +2715,9 @@ function showBg(fresh) {
   if (TITLE_BGS.length > 1) BG.timer = setTimeout(() => { if (titleShown()) showBg(false); }, 12000 + 8000);
 }
 const pushIn = () => showBg(true);
-// the slow push into the title picture: the setting, or else the device's "reduce motion" (Windows: animation effects off)
-function titleMotionOn() { return SET.titleMotion !== null && SET.titleMotion !== undefined ? !!SET.titleMotion : !matchMedia('(prefers-reduced-motion: reduce)').matches; }
+// the slow push into the title picture: on unless turned off in the settings, whatever the device's "reduce motion" says
+// (a saved null from before this default still means on)
+function titleMotionOn() { return SET.titleMotion !== false; }
 function applyTitleMotion() { for (const el of $('tBg').children) el.classList.toggle('go', titleMotionOn()); }
 const titleShown = () => $('start').style.display !== 'none';
 function leaveTitle(name) {
