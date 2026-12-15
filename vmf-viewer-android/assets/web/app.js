@@ -29,7 +29,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10 }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, autoFull: true }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -1542,6 +1542,7 @@ function openPicker(onOpen) {
   };
   const done = () => {
     el.style.display = 'none'; S.picking = false; S.pickDone = null;
+    autoFullscreen();
     const c = CLASSES.find((x) => x.id === cls);
     const teamChanged = team !== S.team;
     S.P.cls = c; S.team = team; S.ents.playerTeam = team;
@@ -1725,6 +1726,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyP' && inMap() && !e.repeat) { setSpeedo(!SET.speedo); return; }
   S.keys.add(e.code);
   if (inMap() && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
+    if (e.ctrlKey && !e.metaKey) e.preventDefault(); // Ctrl is crouch here: Ctrl+S, Ctrl+D, Ctrl+F... do nothing
     // Tab must not move focus between HUD buttons, Space/Enter must not press a focused one
     if (e.code === 'Tab' || e.code === 'Space' || e.code === 'Enter') e.preventDefault();
     if (e.code === 'Tab') showScore(true);
@@ -1888,7 +1890,8 @@ function step(dt) {
   if (S.keys.has('KeyD')) mx += 1; if (S.keys.has('KeyA')) mx -= 1;
   if (S.keys.has('ArrowLeft')) S.yaw += 120 * dt; if (S.keys.has('ArrowRight')) S.yaw -= 120 * dt;
   if (S.keys.has('ArrowUp')) S.pitch = Math.max(-89, S.pitch - 90 * dt); if (S.keys.has('ArrowDown')) S.pitch = Math.min(89, S.pitch + 90 * dt);
-  const up = S.up || S.keys.has('Space'), down = S.down || S.keys.has('KeyC'); // no Ctrl: Ctrl+W/S/D are browser shortcuts
+  // Ctrl crouches too: in full screen the keyboard is the page's (Keyboard Lock below), so Ctrl+W no longer closes the tab
+  const up = S.up || S.keys.has('Space'), down = S.down || S.keys.has('KeyC') || S.keys.has('ControlLeft') || S.keys.has('ControlRight');
 
   const q = lookQuat();
   camera.quaternion.copy(q);
@@ -2329,6 +2332,9 @@ $('setSpeedo').onchange = (e) => setSpeedo(e.target.checked, false);
 $('setFps').onchange = (e) => { SET.showFps = e.target.checked; };
 $('setPattern').onchange = (e) => { SET.patterns = e.target.checked; };
 $('setPos').onchange = (e) => { SET.showPos = e.target.checked; };
+$('setAutoFull').onchange = (e) => { SET.autoFull = e.target.checked; };
+if (!(FINE_POINTER && navigator.keyboard && navigator.keyboard.lock)) for (const id of ['setAutoFullRow', 'setAutoFullNote']) $(id).remove();
+settingShows.push(() => { if ($('setAutoFull')) $('setAutoFull').checked = SET.autoFull !== false; });
 settingShows.push(() => { $('setPattern').checked = SET.patterns !== false; $('setFps').checked = SET.showFps; $('setPos').checked = SET.showPos; });
 $('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); applySettingEffects(); };
 $('setApply').onclick = () => { saveSettings(); setSaved = { ...SET }; };
@@ -2481,8 +2487,8 @@ function selectPause(i) {
   const items = pauseItems();
   items.forEach((el, k) => el.classList.toggle('sel', k === Math.max(0, Math.min(items.length - 1, i))));
 }
-const CONTROLS_PC = [['W A S D', '이동'], ['Space', '점프'], ['C', '앉기'], ['Shift', '노클립 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'],
-  ['F', '노클립 켜기·끄기'], ['R', '다음 스폰 구역'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['Esc', '메뉴']];
+const CONTROLS_PC = [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'],
+  ['F', '노클립 켜기·끄기'], ['R', '다음 스폰 구역'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
 const CONTROLS_TOUCH = [['왼쪽 절반', '누른 자리가 조이스틱 중심: 끌어서 이동'], ['오른쪽 절반', '끌어서 둘러보기'], ['점프 / 앉기', '노클립 중에는 위로 / 아래로'], ['노클립 · 스폰 · 설정', '왼쪽 위, 메뉴 버튼 옆'],
   ['사용', '조준점의 버튼·문 작동'], ['☰', '메뉴'], ['자이로', '메뉴에서 켜면 폰을 기울여 둘러보기']];
 const PAUSE_ACTIONS = {
@@ -2533,6 +2539,22 @@ PAUSE_ACTIONS.full = () => {
   } catch {}
   if (r && r.catch) r.catch(() => toast('이 브라우저는 전체 화면을 막았어요'));
 };
+// PC (Chrome, Edge): in full screen the page takes the whole keyboard (Keyboard Lock), so Ctrl+W crouches and walks
+// instead of closing the tab, like in TF2. A short Esc still reaches the page (menu); holding Esc leaves full screen.
+const KB_LOCK = FINE_POINTER && !!(navigator.keyboard && navigator.keyboard.lock);
+let kbLocked = false;
+for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => {
+  if (!KB_LOCK) return;
+  if (isFullscreen()) navigator.keyboard.lock().then(() => { kbLocked = isFullscreen(); }, () => { kbLocked = false; });
+  else { navigator.keyboard.unlock(); kbLocked = false; }
+});
+// entering a map on PC: full screen right away (setting "맵에 들어갈 때 전체 화면")
+function autoFullscreen() {
+  if (!KB_LOCK || !CAN_FS || SET.autoFull === false || isFullscreen()) return;
+  try { const r = FS_ROOT.requestFullscreen({ navigationUI: 'hide' }); if (r && r.catch) r.catch(() => {}); } catch {}
+}
+// without the lock (window mode, Firefox) Ctrl+W still closes the tab: in a map the browser asks first
+addEventListener('beforeunload', (e) => { if (FINE_POINTER && inMap() && !kbLocked) { e.preventDefault(); e.returnValue = ''; } });
 // the app and a home-screen web app have no full screen item (removed above), so no info button either
 if ($('pFullInfo')) $('pFullInfo').addEventListener('click', (e) => { e.stopPropagation(); openPop('fullPop'); });
 for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { if (S.paused) updatePauseUi(); });

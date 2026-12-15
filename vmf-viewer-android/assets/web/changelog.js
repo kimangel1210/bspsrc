@@ -1,6 +1,11 @@
 // Patch notes shown from the title screen (패치 내역). Newest first; add an entry with every release.
 // Write what a user notices, not internal changes.
 export const CHANGELOG = [
+  { v: '1.11.8', date: '2026-12-15', items: [
+    'PC(크롬·엣지): 맵에 들어가면 전체 화면이 되고 키보드 전체를 게임이 받습니다. Ctrl로 앉을 수 있고, Ctrl+W로 앉아 걸어도 탭이 닫히지 않습니다. Esc를 길게 누르면 전체 화면에서 나옵니다',
+    '창 모드에서 맵 안에 있을 때 Ctrl+W를 누르면 바로 닫지 않고 한 번 묻습니다. Ctrl+S·Ctrl+D 같은 다른 단축키는 맵 안에서 막습니다',
+    '설정 → 마우스 → "맵에 들어갈 때 전체 화면"으로 끌 수 있습니다',
+  ] },
   { v: '1.11.7', date: '2026-12-15', items: [
     'TF2를 깔지 않아도 웹에서 공식 맵을 텍스처까지 열 수 있게 하는 준비 작업 (아직 화면 변화는 없음)',
   ] },
