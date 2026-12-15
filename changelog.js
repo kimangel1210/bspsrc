@@ -1,6 +1,9 @@
 // Patch notes shown from the title screen (패치 내역). Newest first; add an entry with every release.
 // Write what a user notices, not internal changes.
 export const CHANGELOG = [
+  { v: '1.11.7', date: '2026-12-15', items: [
+    'TF2를 깔지 않아도 웹에서 공식 맵을 텍스처까지 열 수 있게 하는 준비 작업 (아직 화면 변화는 없음)',
+  ] },
   { v: '1.11.6', date: '2026-12-14', items: [
     '텍스처가 없을 때(공식 맵 받기, TF2 폴더 연결 안 함) 면과 모델에 나무·벽돌·금속·타일 같은 재질에 맞춘 무늬와 색을 그립니다. 진짜 텍스처가 아니라 비슷하게 꾸민 것이고, 설정 → 화면에서 끌 수 있습니다',
     '앱: 시작 화면이 멈추거나 공식 맵이 "처리 중"에서 멈추던 문제 수정',

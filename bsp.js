@@ -211,7 +211,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         const bytes = await e.read();
         const img = decodeVtf(bytes, inPak ? maxTex : extTex);
         if (img && !inPak) out.stats.extTextures++;
-        if (img) { t.idx = out.textures.length; out.textures.push(img); t.w = bytes[16] | (bytes[17] << 8); t.h = bytes[18] | (bytes[19] << 8); }
+        // the size the map's texture coordinates were made for: hosted copies are shrunk and carry it in e.orig
+        if (img) { t.idx = out.textures.length; out.textures.push(img); [t.w, t.h] = e.orig || [bytes[16] | (bytes[17] << 8), bytes[18] | (bytes[19] << 8)]; }
       } catch (err) { /* unsupported format: fall back to colour */ }
     } else missing.textures.add(path);
     texIndex.set(path, t);
@@ -1332,6 +1333,49 @@ export function decodeVtf(bytes, maxSize = 1024, frame = 0, face = 0) {
     default: return null;
   }
   return { w, h, data: rgba, alpha, frames, faces };
+}
+
+/**
+ * The same VTF without its mip levels larger than maxSize (they are stored last, so the file is cut short and the
+ * header gets the new size and mip count). Returns the input unchanged when nothing is cut or the layout is unusual.
+ * Used for hosted content: the viewer never decodes game textures above 512 px.
+ */
+export function shrinkVtf(bytes, maxSize = 512) {
+  if (bytes.byteLength < 64) return bytes;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (dv.getUint32(0, true) !== 0x00465456) return bytes;
+  const minor = dv.getUint32(8, true), headerSize = dv.getUint32(12, true);
+  const W = dv.getUint16(16, true), H = dv.getUint16(18, true), flags = dv.getUint32(20, true);
+  const frames = Math.max(1, dv.getUint16(24, true)), fmt = dv.getInt32(52, true), mips = bytes[56];
+  const lowFmt = dv.getInt32(57, true), lowW = bytes[61], lowH = bytes[62];
+  const depth = minor >= 2 ? Math.max(1, dv.getUint16(63, true)) : 1, faces = flags & 0x4000 ? 6 : 1;
+  if (imageSize(fmt, 4, 4) < 0 || mips < 2) return bytes;
+  let dataStart = -1;
+  if (minor >= 3) {
+    const n = dv.getUint32(68, true);
+    for (let i = 0; i < n; i++) {
+      const o = 80 + i * 8;
+      if (bytes[o] === 0x30 && bytes[o + 1] === 0 && bytes[o + 2] === 0) dataStart = dv.getUint32(o + 4, true);
+    }
+    // another resource stored after the image data would be cut off: keep the file whole
+    for (let i = 0; i < n; i++) {
+      const o = 80 + i * 8;
+      if (!(bytes[o + 3] & 2) && dv.getUint32(o + 4, true) > dataStart && dataStart >= 0) return bytes;
+    }
+  }
+  if (dataStart < 0) dataStart = headerSize + (lowFmt >= 0 && lowW ? imageSize(lowFmt, lowW, lowH) : 0);
+  let level = 0;
+  while (level < mips - 1 && Math.max(W >> level, H >> level) > maxSize) level++;
+  if (!level) return bytes;
+  let end = dataStart;
+  for (let m = mips - 1; m >= level; m--) end += imageSize(fmt, Math.max(1, W >> m), Math.max(1, H >> m)) * frames * faces * Math.max(1, depth >> m);
+  if (end > bytes.byteLength) return bytes;
+  const out = bytes.slice(0, end), odv = new DataView(out.buffer);
+  odv.setUint16(16, Math.max(1, W >> level), true);
+  odv.setUint16(18, Math.max(1, H >> level), true);
+  out[56] = mips - level;
+  if (minor >= 2) odv.setUint16(63, Math.max(1, depth >> level), true);
+  return out;
 }
 
 function decodeDxt(src, w, h, fmt, out) {
