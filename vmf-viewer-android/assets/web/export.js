@@ -30,6 +30,13 @@ async function scanGame(dir) {
   if (md) for await (const [n, h] of md.entries()) if (h.kind === 'file' && /\.bsp$/i.test(n)) maps.push({ name: n.replace(/\.bsp$/i, '').toLowerCase(), file: await h.getFile() });
   maps.sort((a, b) => (a.name < b.name ? -1 : 1));
   if (!maps.length) throw new Error('tf/maps 폴더에 맵(.bsp)이 없습니다.');
+  // ?maps=pl_badwater,cp_badlands: only these (a test set to send to Claude instead of every map)
+  const only = (new URLSearchParams(location.search).get('maps') || '').toLowerCase().split(',').map((x) => x.trim().replace(/\.bsp$/, '')).filter(Boolean);
+  if (only.length) {
+    const missing = only.filter((n) => !maps.some((m) => m.name === n));
+    if (missing.length) throw new Error('tf/maps에 없는 맵: ' + missing.join(', '));
+    maps.splice(0, maps.length, ...maps.filter((m) => only.includes(m.name)));
+  }
   if (!vpks.some((v) => /^tf2_textures_dir/i.test(v.name))) throw new Error('tf 폴더에 tf2_textures_dir.vpk가 없습니다.');
   return { name: dir.name, vpks, maps, hl2: !!hl2 };
 }
@@ -40,7 +47,7 @@ $('pickGame').onclick = async () => {
     $('gameInfo').textContent = '살펴보는 중…';
     game = await scanGame(dir);
     const size = game.vpks.reduce((n, v) => n + v.file.size, 0) + game.maps.reduce((n, m) => n + m.file.size, 0);
-    $('gameInfo').textContent = `${game.name}: 맵 ${game.maps.length}개, VPK ${game.vpks.length}개 (${gb(size)})` + (game.hl2 ? '' : ' · hl2 폴더 없음(발소리 일부 빠짐)');
+    $('gameInfo').textContent = `${game.name}: 맵 ${game.maps.length}개${game.maps.length <= 10 ? ' (' + game.maps.map((m) => m.name).join(', ') + ')' : ''}, VPK ${game.vpks.length}개 (${gb(size)})` + (game.hl2 ? '' : ' · hl2 폴더 없음(발소리 일부 빠짐)');
   } catch (err) {
     if (err.name !== 'AbortError') $('gameInfo').textContent = '오류: ' + err.message;
     game = null;
