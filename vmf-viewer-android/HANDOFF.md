@@ -441,6 +441,7 @@
 - 게임 폴더는 `<input webkitdirectory>`(#gameDir)로 고른다. showDirectoryPicker는 크롬이 `Program Files (x86)` 아래를 막아서 Steam 기본 경로에서 버튼이 아무 반응 없었다(2026-12-15 사용자 제보). 결과 폴더만 showDirectoryPicker. `?maps=a,b`면 그 맵만(테스트 세트 받기용, 없는 이름이면 오류 표시).
 - 테스트: `node tools/exportfixture.mjs <gmod_tooltextures.bsp> <가짜TF2폴더>`(VPK·VTF 직접 생성, shrink 검증) 후 `node tools/exporttest.js assets/web <가짜TF2폴더>` → OK, 오류 0.
 - 남은 일: (1) 사용자가 실제 TF2로 export 실행(아직 안 함, 실제 용량·시간 미확인) (2) 사용자가 R2 버킷 `spawnpoint` + r2.dev 공개 주소 + CORS(github.io, appassets) 설정 후 주소 알려 주기 (3) rclone으로 업로드 안내(키는 채팅에 받지 않음, work 폴더 제외) (4) 뷰어: TF2 연결이 없으면 index.json.gz로 공식 맵 목록, 누르면 R2에서 bsp.gz와 `c/` 파일을 받는 원격 fs(get은 index로 존재·크기·orig 답함), 발소리도 index의 steps로.
+- **2026-12-16 시범 운영 시작(사용자 결정: 웹+앱 모두 R2, 먼저 받은 4개 맵으로 시범, r2.dev로 시작, 파일 하나씩 그대로, 저작권 삭제 요청 오면 내림, 시범은 이 세션에서 업로드·전체는 PC에서 rclone .bat).** 뷰어 쪽 완료: `hosted.js`(목록 `fetchIndex`, 맵 `fetchMap`, 게임 파일 `hostedFs`: 맵이 쓰는 파일을 16개씩 미리 받음), `worker.js`의 `hosted` 경로, 타이틀 "공식 맵"(`#hostedItem`, 웹만, `HOSTED_DEFAULT`나 `?hosted=<주소>`가 있을 때만 보임), 맵 목록 팝업 `MAPS.mode`('folder'|'hosted'), 최근 카드 src 'hosted'. 앱(Steam 공식 맵)은 전체 업로드 후 R2로 바꾼다. 발소리(index.steps)는 아직 연결 안 함. 로컬 시험(`tools/hostedtest.js`): badwater 빠진 파일 0, 요청 1763회, 15초(헤드리스). 업로드 `tools/r2upload.mjs`(REST API, 토큰은 request_credential로 api.cloudflare.com에 저장 → 프록시가 넣음; Default 환경에 저장됨: 이 세션은 다른 환경으로 못 옮김).
 - r2.dev는 속도 제한이 있는 개발용 주소다. 이용자가 늘면 도메인 연결이나 Worker를 검토.
 
 ## PC 전체 화면 키보드 잠금 (v1.11.8 배포)
