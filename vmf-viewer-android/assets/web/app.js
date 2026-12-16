@@ -1158,10 +1158,10 @@ const gameList = () => GAME.files.concat(GAME.extra);
 const OPFS_OK = !IN_ANDROID_APP && !!(navigator.storage && navigator.storage.getDirectory) && typeof FileSystemFileHandle !== 'undefined' &&
   'createWritable' in FileSystemFileHandle.prototype;
 const STORE_MAX = 4 * 1073741824;
-const STORE_KEY = 'vmfviewer.store'; // 'on' | 'off'; unset: ask each time a folder is linked
+const STORE_KEY = 'vmfviewer.store'; // 'off' turns keeping off (settings → 저장); anything else, unset included, keeps
 const gb = (n) => n < 1073741824 ? Math.max(n ? 1 : 0, Math.round(n / 1048576)) + ' MB' : (n / 1073741824).toFixed(n > 1073741824 * 10 ? 0 : 1) + ' GB';
 const storePref = () => { try { return localStorage.getItem(STORE_KEY); } catch { return null; } };
-const storeOn = () => OPFS_OK && storePref() === 'on';
+const storeOn = () => OPFS_OK && storePref() !== 'off'; // on unless turned off (user decision, v1.11.13)
 function setStorePref(on) {
   try { localStorage.setItem(STORE_KEY, on ? 'on' : 'off'); } catch {}
   if (on && navigator.storage.persist) navigator.storage.persist().catch(() => false);
@@ -1185,6 +1185,8 @@ function keepMapContent(name, used, blob = CONTENT.mapBlob) {
 }
 async function storeContent(name, used, blob) {
   if (!storeOn()) return;
+  // ask the browser not to clear what is kept when space runs low (it may decline; harmless)
+  if (!CONTENT.persistAsked && navigator.storage.persist) { CONTENT.persistAsked = true; navigator.storage.persist().catch(() => false); }
   const now = Date.now(); // everything this map uses gets t >= now and survives the trim below
   if (blob) await cacheMap(name, blob);
   const mc = MAPS.index.cache[mapKey(name)];
@@ -1266,12 +1268,6 @@ $('storeClear').onclick = async () => {
   }
   finally { $('storeClear').disabled = false; }
 };
-$('rememberYes').onclick = () => {
-  $('rememberAsk').style.display = 'none';
-  setStorePref(true);
-  if (CONTENT.last) keepMapContent(CONTENT.last.name, CONTENT.last.used, CONTENT.last.blob);
-};
-$('rememberNo').onclick = () => { $('rememberAsk').style.display = 'none'; };
 // next visit without the folder: the kept content files stand in for it, as loose files
 async function loadStoredGame() {
   if (!OPFS_OK) return;
@@ -1338,8 +1334,6 @@ $('vpkDir').onchange = () => {
   setFolderMaps(files);
   $('vpkDir').value = '';
   if (gameList().length) closePops();
-  // ask right away whether to keep what opened maps use, for the next visit (until the user decides for good)
-  $('rememberAsk').style.display = OPFS_OK && storePref() === null && gameList().length ? '' : 'none';
 };
 $('vpkFiles').onchange = () => { GAME.extra = []; setGame(gameEntries([...$('vpkFiles').files]), ''); $('vpkFiles').value = ''; };
 // extra loose content (a server's content pack, a custom folder elsewhere): searched first, like tf/custom
@@ -1669,6 +1663,9 @@ $('useBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); useActi
 }
 // desktop: click locks the mouse (FPS-style looking, Esc releases); right-drag still works unlocked
 const FINE_POINTER = matchMedia('(pointer: fine)').matches && !IN_ANDROID_APP;
+// phones and tablets in a browser: official maps come from our bucket (공식 맵), so linking a TF2 install there (VPK
+// files copied onto a phone) is gone from the title; the map list only shows when maps were kept from before
+const MOBILE_WEB = !IN_ANDROID_APP && !FINE_POINTER;
 const lockTarget = document.body;
 const locked = () => document.pointerLockElement === lockTarget;
 document.addEventListener('pointerdown', (e) => {
@@ -1973,7 +1970,7 @@ function updateAreas() {
 // screen. With storing on, maps that were opened are copied into the browser (sharing STORE_MAX with their content),
 // and the list of names is kept, so after a reload they open without linking the folder again.
 const RECENT_MAX = 5;
-const MAPS = { folder: new Map(), index: { list: [], cache: {}, recent: [] } };
+const MAPS = { folder: new Map(), index: { list: [], cache: {}, recent: [] }, mode: 'folder' }; // mode: what the map list shows ('folder' | 'hosted')
 const mapKey = (name) => name.toLowerCase().split(/[\\/]/).pop();
 async function mapsDir() { const root = await navigator.storage.getDirectory(); return root.getDirectoryHandle('maps-cache', { create: true }); }
 async function saveMapsIndex() {
@@ -2031,9 +2028,11 @@ async function openMapByName(n) {
   status(`${n.replace(/\.bsp$/, '')}: 이 맵은 브라우저에 저장돼 있지 않습니다. TF2 폴더를 다시 연결하면 열 수 있습니다.`);
 }
 function renderMapList() {
+  if (MAPS.mode === 'hosted') return renderHosted();
   if (IN_ANDROID_APP) return renderOfficial();
   const ix = MAPS.index;
   const cached = Object.keys(ix.cache).length;
+  if (MOBILE_WEB) $('mapsItem').classList.toggle('gone', !ix.list.length && !MAPS.folder.size);
   $('mapsLine').textContent = MAPS.folder.size ? `${MAPS.folder.size}개` : ix.list.length ? `${ix.list.length}개 · 저장된 맵 ${cached}개만 열 수 있음` : '';
   renderRecent();
   if (!ix.list.length && !ix.recent.length) {
@@ -2057,7 +2056,7 @@ $('maps').addEventListener('click', (e) => {
   const b = e.target.closest('[data-map]');
   if (!b) return;
   closePops();
-  IN_ANDROID_APP ? openOfficial(b.dataset.map) : openMapByName(b.dataset.map);
+  MAPS.mode === 'hosted' ? openHosted(b.dataset.map) : IN_ANDROID_APP ? openOfficial(b.dataset.map) : openMapByName(b.dataset.map);
 });
 if (!IN_ANDROID_APP) loadMapsIndex().then(loadStoredGame);
 
@@ -2159,8 +2158,70 @@ if (!OPTIMIZE) for (const id of ['setQuality', 'qualityNote', 'qualityLater']) $
 if (IN_ANDROID_APP) {
   document.body.classList.add('app');
   $('storeClear').textContent = '모두 지우기';
-  initOfficial();
 }
+
+// ---------------------------------------------------------------- official maps from our bucket (web)
+// Maps and exactly the game files they read, put on Cloudflare R2 from a TF2 install (export.html), so a browser
+// with no TF2 (an iPhone, a PC without the game) opens official maps with their textures. Listed under 공식 맵;
+// a linked TF2 folder is not needed and not used for these.
+const HOSTED = { base: '', ix: null, err: '', job: null, mod: null };
+async function initHosted() {
+  const mod = HOSTED.mod = await import('./hosted.js');
+  let base = new URLSearchParams(location.search).get('hosted') || mod.HOSTED_DEFAULT;
+  if (!base) { if (IN_ANDROID_APP) initOfficial(); return; }
+  HOSTED.base = base.endsWith('/') ? base : base + '/';
+  $('hostedItem').classList.remove('gone');
+  $('hostedLine').textContent = '목록 받는 중…';
+  try { HOSTED.ix = await mod.fetchIndex(HOSTED.base); HOSTED.err = ''; }
+  catch (err) { HOSTED.err = err.message || String(err); console.warn('hosted index', err); }
+  if (IN_ANDROID_APP) {
+    // the app: official maps from the bucket, with textures, in place of Steam's (none); Steam only when the bucket
+    // cannot be reached
+    if (HOSTED.ix) { $('hostedItem').classList.remove('web-only'); $('officialItem').classList.add('gone'); }
+    else { $('hostedItem').classList.add('gone'); initOfficial(); }
+  }
+  renderHosted(); renderRecent();
+}
+const hostedNames = () => (HOSTED.ix ? Object.keys(HOSTED.ix.maps).sort() : []);
+function renderHosted() {
+  const names = hostedNames();
+  $('hostedLine').textContent = names.length ? `${names.length}개 · TF2 없이 텍스처까지` : HOSTED.err ? '목록을 받지 못했습니다' : '목록 받는 중…';
+  $('hostedLine').className = 'tl' + (HOSTED.err && !names.length ? ' warn' : '');
+  if (MAPS.mode !== 'hosted') return;
+  const q = $('mapSearch').value.trim().toLowerCase();
+  const shown = names.filter((n) => !q || n.includes(q));
+  $('mapRecent').innerHTML = '';
+  $('mapAll').innerHTML = names.length
+    ? `<h3>공식 맵 ${shown.length}${q ? ` / ${names.length}` : ''}개</h3>` + shown.map((n) => `<button data-map="${esc(n)}">${esc(n)}<small class="size">${mbStr(HOSTED.ix.maps[n].z)}</small></button>`).join('')
+    : `<h3>${HOSTED.err ? '공식 맵 목록을 받지 못했습니다: ' + esc(HOSTED.err) : '공식 맵 목록을 받는 중…'}</h3>`;
+  $('mapNote').textContent = 'TF2를 설치하지 않아도 텍스처·모델까지 받아서 엽니다. 텍스처는 512px로 줄인 것입니다.';
+}
+async function openHosted(name) {
+  const ix = HOSTED.ix, m = ix && ix.maps[name], mod = HOSTED.mod;
+  if (!m || HOSTED.job) return;
+  const ac = new AbortController();
+  let worker = null;
+  const job = HOSTED.job = { cancel() { ac.abort(); if (worker) { worker.terminate(); worker = null; } done(); progress(null); status('취소했습니다'); } };
+  const done = () => { HOSTED.job = null; $('dlCancel').style.display = 'none'; };
+  $('dlCancel').style.display = '';
+  $('dlCancel').onclick = () => job.cancel();
+  try {
+    status(`${name} 받는 중… 0 / ${mbStr(m.z)}`); progress(0);
+    const bytes = await mod.fetchMap(HOSTED.base, name, m.z, (d, t) => { progress(d / t); status(`${name} 받는 중… ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal);
+    if (ac.signal.aborted) return;
+    const files = mod.mapFiles(ix, name), total = files.reduce((a, f) => a + f[1], 0);
+    worker = runWorker({ buffer: bytes.buffer, hosted: { base: HOSTED.base, files, packs: ix.packs || [] }, ...texLimits(), vpks: [] }, [bytes.buffer], name + '.bsp', {
+      onNet: (d) => status(`${name}: 텍스처·모델 받는 중… ${d.n} / ${d.total}개 · ${mbStr(d.bytes)} / ${mbStr(total)}`),
+      onDone: () => {},
+      onEnd: () => { worker = null; done(); },
+    });
+  } catch (err) {
+    if (ac.signal.aborted) return;
+    done(); progress(null);
+    status(`${name}: 받지 못했습니다 (${err.message || err})${navigator.onLine ? '' : ' · 인터넷 연결이 필요합니다'}`);
+  }
+}
+initHosted();
 
 // ---------------------------------------------------------------- footsteps: the floor material's own sounds (footsteps.js)
 // read from the linked TF2 content (VPKs or loose files); without it the viewer stays silent
@@ -2638,8 +2699,9 @@ const DEMO_NAME = 'jump_sketchy2_rc1.vmf';
 const readRecent = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY)) || []; } catch { return []; } };
 function noteRecent(name) {
   const key = mapKey(name), base = key.replace(/\.(bsp|vmf)$/, '');
+  const hosted = HOSTED.ix && HOSTED.ix.maps[base] && !MAPS.folder.has(key);
   const official = IN_ANDROID_APP && OFFICIAL.sc && OFFICIAL.sc.maps().some((m) => m.name === base);
-  const src = name === DEMO_NAME ? 'demo' : official ? 'official' : 'file';
+  const src = name === DEMO_NAME ? 'demo' : hosted ? 'hosted' : official ? 'official' : 'file';
   const list = [{ key, label: base, src }, ...readRecent().filter((r) => r.key !== key)];
   for (const r of list.slice(6)) localStorage.removeItem(THUMB_KEY + r.key);
   try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 6))); } catch {}
@@ -2661,7 +2723,7 @@ function renderRecent() {
   if (!TITLE) return; // called from the map list before this section ran
   const list = readRecent();
   const avail = (r) => r.src === 'demo' ? !$('demoBtn').classList.contains('gone')
-    : r.src === 'official' ? true : IN_ANDROID_APP ? false : MAPS.folder.has(r.key) || !!MAPS.index.cache[r.key];
+    : r.src === 'official' ? !!(OFFICIAL.sc || (HOSTED.ix && HOSTED.ix.maps[r.label])) : r.src === 'hosted' ? !!(HOSTED.ix && HOSTED.ix.maps[r.label]) || MAPS.folder.has(r.key) : IN_ANDROID_APP ? false : MAPS.folder.has(r.key) || !!MAPS.index.cache[r.key];
   $('tRecent').innerHTML = list.length ? '<span class="rl">Recent</span>' + list.map((r) => {
     const th = localStorage.getItem(THUMB_KEY + r.key);
     return `<div class="rc${avail(r) ? '' : ' off'}" data-key="${esc(r.key)}" title="${avail(r) ? '' : esc(IN_ANDROID_APP ? '파일로 연 맵은 맵 파일 열기로 다시 고르세요' : 'TF2 폴더를 다시 연결하면 열 수 있습니다')}">` +
@@ -2672,6 +2734,7 @@ $('tRecent').addEventListener('click', (e) => {
   const c = e.target.closest('.rc'); if (!c) return;
   const r = readRecent().find((x) => x.key === c.dataset.key); if (!r) return;
   if (r.src === 'demo') $('demoBtn').click();
+  else if ((r.src === 'official' || r.src === 'hosted') && HOSTED.ix && HOSTED.ix.maps[r.label] && !MAPS.folder.has(r.key)) openHosted(r.label);
   else if (r.src === 'official') openOfficial(r.label);
   else if (IN_ANDROID_APP) status(`${r.label}: 파일로 연 맵입니다. 맵 파일 열기로 다시 골라 주세요.`);
   else openMapByName(r.key);
@@ -2763,13 +2826,15 @@ function closePops() { for (const p of document.querySelectorAll('.tpop.on')) p.
 for (const p of document.querySelectorAll('.tpop')) p.addEventListener('click', (e) => { if (e.target === p || e.target.closest('[data-close]')) { closePops(); if ($('pause').classList.contains('quick')) closePause(false); } });
 
 const ACTIONS = {
-  official: () => { $('mapsTitle').textContent = '공식 맵'; openPop('mapsPop'); },
-  maps: () => { $('mapsTitle').textContent = '맵 목록'; openPop('mapsPop'); if (FINE_POINTER) $('mapSearch').focus(); },
+  official: () => { MAPS.mode = 'folder'; $('mapsTitle').textContent = '공식 맵'; renderOfficial(); openPop('mapsPop'); },
+  maps: () => { MAPS.mode = 'folder'; $('mapsTitle').textContent = '맵 목록'; renderMapList(); openPop('mapsPop'); if (FINE_POINTER) $('mapSearch').focus(); },
+  hosted: () => { MAPS.mode = 'hosted'; $('mapsTitle').textContent = '공식 맵'; renderHosted(); openPop('mapsPop'); if (FINE_POINTER) $('mapSearch').focus(); },
   folder: () => openPop('folderPop'),
   settings: () => openSettings(),
 };
 for (const el of document.querySelectorAll('#tMenu [data-act]')) if (ACTIONS[el.dataset.act]) el.addEventListener('click', ACTIONS[el.dataset.act]);
 if (IS_IOS) $('folderLabel').textContent = 'TF2 VPK 파일 연결';
+if (MOBILE_WEB) $('folderItem').classList.add('gone');
 
 // keyboard: up/down through the menu, down again into the recent cards, left/right along them, Enter
 const titleItems = () => [...document.querySelectorAll('#tMenu .ti, #tRecent .rc')].filter((el) => el.offsetParent !== null);

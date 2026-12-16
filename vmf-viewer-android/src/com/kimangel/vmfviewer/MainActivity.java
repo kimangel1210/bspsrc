@@ -25,10 +25,12 @@ import java.io.InputStream;
  * Full-screen WebView that runs the VMF map viewer from the APK's assets/web folder.
  * Files are served under a private https address so ES modules and workers load normally.
  * The page's file input opens Android's document picker, so any .vmf on the phone can be opened.
- * /relay and /relay-ws reach Valve's Steam servers for the official-maps list (see SteamRelay).
+ * Official maps (list, maps, textures) come straight from the Cloudflare R2 bucket (OFFICIAL_MAPS, CORS allows this
+ * origin); /relay and /relay-ws reach Valve's Steam servers only when that bucket cannot be reached (see SteamRelay).
  */
 public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
+    private static final String OFFICIAL_MAPS = "pub-d6aafcb9e8fb403f9cadba48f9bc9d1b.r2.dev"; // hosted.js HOSTED_DEFAULT
     private static final int PICK_FILE = 1;
     private WebView web;
     private ValueCallback<Uri[]> pending;
@@ -53,6 +55,7 @@ public class MainActivity extends Activity {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
+                if (OFFICIAL_MAPS.equals(u.getHost()) && "https".equals(u.getScheme())) return null; // WebView fetches it
                 if (!HOST.equals(u.getHost())) return empty(403, "Forbidden");
                 String path = u.getPath();
                 if (path == null || path.equals("/")) path = "/index.html";

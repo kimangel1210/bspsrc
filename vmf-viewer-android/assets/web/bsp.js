@@ -16,6 +16,7 @@ export function isBsp(buf) {
   return u[0] === 0x56 && u[1] === 0x42 && u[2] === 0x53 && u[3] === 0x50; // VBSP
 }
 
+const TOOLS_BLACK = /^tools\/toolsblack/;
 const nums = (s) => (String(s || '').match(/-?[\d.]+(?:e[-+]?\d+)?/gi) || []).map(Number);
 
 // area of the leaf a point is in (0 = solid or outside the map: no culling there)
@@ -269,6 +270,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   }
   async function materialFor(name, refl) {
     if (matCache.has(name)) return matCache.get(name);
+    if (TOOLS_BLACK.test(name)) { const m = { color: [0, 0, 0], tex: -1, translucent: false, alphatest: false, kind: 0 }; matCache.set(name, m); return m; }
     let m = { color: refl.map((v) => Math.min(1, Math.max(0, v))), tex: -1, translucent: false, alphatest: false };
     try {
       let r = await resolveMaterial(name);
@@ -471,7 +473,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         continue;
       }
       if (!nodraw && (ti.flags & SURF_SKIP)) continue;
-      if (!nodraw && td.name.startsWith('tools/')) continue;
+      // tool textures are not drawn, except toolsblack: the game paints it plain black (dark doorways, void walls)
+      if (!nodraw && td.name.startsWith('tools/') && !TOOLS_BLACK.test(td.name)) continue;
       const poly = [];
       for (let k = f.fe; k < f.fe + f.ne; k++) {
         const se = surfedge(k);
@@ -909,32 +912,86 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     s = Math.min(Math.max(s, 0), 1) * n; t = Math.min(Math.max(t, 0), 1) * n;
     const c = Math.min(Math.floor(s), n - 1), r = Math.min(Math.floor(t), n - 1), fs = s - c, ft = t - r;
     const P = (rr, cc) => pts[rr * size + cc];
-    const q = lerp3(lerp3(P(r, c), P(r, c + 1), fs), lerp3(P(r + 1, c), P(r + 1, c + 1), fs), ft);
+    // on the two triangles the cell is drawn as (the diagonal alternates like the mesh above), not a smooth patch:
+    // on bumpy ground the two differ by several units, and an overlay would float or sink
+    const add = (o, u, a, v, b) => o.map((x, k) => x + (u[k] - o[k]) * a + (v[k] - o[k]) * b);
+    const A = P(r, c), B = P(r + 1, c), C = P(r + 1, c + 1), D = P(r, c + 1);
+    let q;
+    if ((r + c) % 2 === 0) q = fs >= ft ? add(A, D, fs - ft, C, ft) : add(A, B, ft - fs, C, fs);
+    else q = fs + ft <= 1 ? add(A, D, fs, B, ft) : add(C, B, 1 - fs, D, 1 - ft);
     return q.map((x, k) => x + it.origin[k]);
   }
   // an overlay quad, cut into a grid so it follows displacements and picks each point's own face
   function pushOverlay(g, P, UV, n, faceItems) {
+    // flat faces: like the engine, the overlay is cut to each face it was compiled onto, pressed onto that face and
+    // lit by it; whatever hangs past its faces is not drawn. (Lighting one quad from two faces made it read the
+    // lightmap atlas between them: black.)
+    const flat = faceItems.filter((i) => !items[i].disp), disp = faceItems.filter((i) => items[i].disp);
+    for (const fi of flat) overlayOnFace(g, P, UV, n, fi);
+    if (!disp.length && faceItems.length) return;
+    // displacements: a grid over the quad, each cell draped on the displacement under its middle and lit by that
+    // one displacement (cells over the flat faces were drawn above; cells over nothing are left out)
     const span = Math.max(Math.hypot(...sub3(P[1], P[0])), Math.hypot(...sub3(P[3], P[0])));
-    const N = faceItems.some((i) => items[i].disp) ? Math.min(16, Math.max(1, Math.ceil(span / 32))) : 1;
+    const N = disp.length ? Math.min(64, Math.max(1, Math.ceil(span / 32))) : 1; // about one cell per 32 units, as fine as displacement grids usually are
     const lerp2 = (a, b, x) => [a[0] + (b[0] - a[0]) * x, a[1] + (b[1] - a[1]) * x];
-    const vert = (a, b) => { // a along P0->P1, b along P0->P3
-      let q = lerp3(lerp3(P[0], P[1], a), lerp3(P[3], P[2], a), b);
-      const uv = lerp2(lerp2(UV[0], UV[1], a), lerp2(UV[3], UV[2], a), b);
-      let fi = faceItems.find((i) => faceHas(i, q));
-      if (fi === undefined) fi = faceItems.length ? faceItems[0] : -1;
-      const lm = lightmapAt(fi, q);
-      if (fi >= 0 && items[fi].disp) { const [s, t] = dispST(items[fi], q); q = dispPoint(items[fi], s, t); }
-      return { q, uv, lm };
+    const at = (a, b) => ({ q: lerp3(lerp3(P[0], P[1], a), lerp3(P[3], P[2], a), b), uv: lerp2(lerp2(UV[0], UV[1], a), lerp2(UV[3], UV[2], a), b) });
+    const push = (v, fi) => {
+      let q = v.q;
+      if (fi >= 0) { const [s, t] = dispST(items[fi], q); q = dispPoint(items[fi], s, t); }
+      const lm = lightmapAt(fi, v.q);
+      g.pos.push(q[0] + n[0] * 0.15, q[1] + n[1] * 0.15, q[2] + n[2] * 0.15); g.nrm.push(n[0], n[1], n[2]);
+      g.uv.push(v.uv[0], v.uv[1]); g.uv2.push(lm[0], lm[1]);
     };
-    const V = [];
-    for (let b = 0; b <= N; b++) for (let a = 0; a <= N; a++) V.push(vert(a / N, b / N));
     for (let b = 0; b < N; b++) for (let a = 0; a < N; a++) {
-      const A = V[b * (N + 1) + a], B = V[b * (N + 1) + a + 1], C = V[(b + 1) * (N + 1) + a + 1], D = V[(b + 1) * (N + 1) + a];
-      for (const v of [A, B, C, A, C, D]) {
-        g.pos.push(v.q[0] + n[0] * 0.15, v.q[1] + n[1] * 0.15, v.q[2] + n[2] * 0.15); g.nrm.push(n[0], n[1], n[2]);
-        g.uv.push(v.uv[0], v.uv[1]); g.uv2.push(v.lm[0], v.lm[1]);
+      let fi = -1;
+      if (disp.length) {
+        const mid = at((a + 0.5) / N, (b + 0.5) / N).q;
+        fi = disp.find((i) => faceHas(i, mid));
+        if (fi === undefined) continue;
       }
+      const A = at(a / N, b / N), B = at((a + 1) / N, b / N), C = at((a + 1) / N, (b + 1) / N), D = at(a / N, (b + 1) / N);
+      for (const v of [A, B, C, A, C, D]) push(v, fi);
     }
+  }
+  // the part of overlay quad P (texture coords UV) that lies on flat face item fi, lit by that face
+  function overlayOnFace(g, P, UV, n, fi) {
+    const it = items[fi], F = it.poly.map((v) => v.map((x, k) => x + it.origin[k]));
+    // the face's normal from all its corners (Newell): faces often start with three corners in a line
+    const fn = [0, 0, 0];
+    for (let k = 0; k < F.length; k++) { const a = F[k], b = F[(k + 1) % F.length]; fn[0] += (a[1] - b[1]) * (a[2] + b[2]); fn[1] += (a[2] - b[2]) * (a[0] + b[0]); fn[2] += (a[0] - b[0]) * (a[1] + b[1]); }
+    const fl = Math.hypot(...fn);
+    if (fl < 1e-6) return;
+    const mid = [0, 1, 2].map((k) => F.reduce((a, q) => a + q[k], 0) / F.length);
+    // the face's own normal, on the overlay's side: a ramp under an overlay laid out on the floor next to it
+    let un = fn.map((x) => x / fl);
+    if (dot3(un, n) < 0) un = un.map((x) => -x);
+    const along = dot3(un, n);
+    if (along < 0.05) return; // the face is edge-on to the overlay
+    // the quad is pressed onto the face's plane along the overlay's normal, as the engine lays each piece on its
+    // face (otherwise a piece on a slope hangs in the air at the height of the overlay's own plane)
+    const onFace = (q) => { const t = dot3(un, sub3(F[0], q)) / along; return q.map((x, k) => x + n[k] * t); };
+    let poly = P.map((q, k) => ({ q: onFace(q), uv: UV[k] }));
+    for (let k = 0; k < F.length && poly.length >= 3; k++) {
+      const a = F[k], b = F[(k + 1) % F.length];
+      let en = cross3(fn, sub3(b, a));
+      const el = Math.hypot(...en); if (el < 1e-9) continue;
+      if (dot3(en, sub3(mid, a)) < 0) en = en.map((x) => -x);
+      en = en.map((x) => x / el);
+      const d = (v) => dot3(en, sub3(v.q, a)) + 0.01; // inside the face's edge (a hair of slack)
+      const outp = [];
+      for (let j = 0; j < poly.length; j++) {
+        const A = poly[j], B = poly[(j + 1) % poly.length], da = d(A), db = d(B);
+        if (da >= 0) outp.push(A);
+        if ((da >= 0) !== (db >= 0)) { const t = da / (da - db); outp.push({ q: lerp3(A.q, B.q, t), uv: [A.uv[0] + (B.uv[0] - A.uv[0]) * t, A.uv[1] + (B.uv[1] - A.uv[1]) * t] }); }
+      }
+      poly = outp;
+    }
+    if (poly.length < 3) return;
+    const vert = (v) => {
+      g.pos.push(v.q[0] + un[0] * 0.15, v.q[1] + un[1] * 0.15, v.q[2] + un[2] * 0.15); g.nrm.push(un[0], un[1], un[2]);
+      g.uv.push(v.uv[0], v.uv[1]); const lm = lightmapAt(fi, v.q); g.uv2.push(lm[0], lm[1]);
+    };
+    for (let k = 1; k + 1 < poly.length; k++) { vert(poly[0]); vert(poly[k]); vert(poly[k + 1]); }
   }
   function decalGroup(name, mat, area = 0) {
     const key = 'decal|' + area + '|' + name;
