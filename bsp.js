@@ -16,6 +16,7 @@ export function isBsp(buf) {
   return u[0] === 0x56 && u[1] === 0x42 && u[2] === 0x53 && u[3] === 0x50; // VBSP
 }
 
+const TOOLS_BLACK = /^tools\/toolsblack/;
 const nums = (s) => (String(s || '').match(/-?[\d.]+(?:e[-+]?\d+)?/gi) || []).map(Number);
 
 // area of the leaf a point is in (0 = solid or outside the map: no culling there)
@@ -269,6 +270,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   }
   async function materialFor(name, refl) {
     if (matCache.has(name)) return matCache.get(name);
+    if (TOOLS_BLACK.test(name)) { const m = { color: [0, 0, 0], tex: -1, translucent: false, alphatest: false, kind: 0 }; matCache.set(name, m); return m; }
     let m = { color: refl.map((v) => Math.min(1, Math.max(0, v))), tex: -1, translucent: false, alphatest: false };
     try {
       let r = await resolveMaterial(name);
@@ -471,7 +473,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         continue;
       }
       if (!nodraw && (ti.flags & SURF_SKIP)) continue;
-      if (!nodraw && td.name.startsWith('tools/')) continue;
+      // tool textures are not drawn, except toolsblack: the game paints it plain black (dark doorways, void walls)
+      if (!nodraw && td.name.startsWith('tools/') && !TOOLS_BLACK.test(td.name)) continue;
       const poly = [];
       for (let k = f.fe; k < f.fe + f.ne; k++) {
         const se = surfedge(k);
@@ -914,6 +917,10 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   }
   // an overlay quad, cut into a grid so it follows displacements and picks each point's own face
   function pushOverlay(g, P, UV, n, faceItems) {
+    // on flat faces the engine cuts the overlay to each face it was compiled onto and lights each piece by that
+    // face: whatever hangs past its faces is not drawn. (Lighting one quad from two faces made it read the
+    // lightmap atlas between them: black.)
+    if (faceItems.length && !faceItems.some((i) => items[i].disp)) { for (const fi of faceItems) overlayOnFace(g, P, UV, n, fi); return; }
     const span = Math.max(Math.hypot(...sub3(P[1], P[0])), Math.hypot(...sub3(P[3], P[0])));
     const N = faceItems.some((i) => items[i].disp) ? Math.min(16, Math.max(1, Math.ceil(span / 32))) : 1;
     const lerp2 = (a, b, x) => [a[0] + (b[0] - a[0]) * x, a[1] + (b[1] - a[1]) * x];
@@ -935,6 +942,35 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         g.uv.push(v.uv[0], v.uv[1]); g.uv2.push(v.lm[0], v.lm[1]);
       }
     }
+  }
+  // the part of overlay quad P (texture coords UV) that lies on flat face item fi, lit by that face
+  function overlayOnFace(g, P, UV, n, fi) {
+    const it = items[fi], F = it.poly.map((v) => v.map((x, k) => x + it.origin[k]));
+    const fn = cross3(sub3(F[1], F[0]), sub3(F[2], F[0]));
+    if (Math.hypot(...fn) < 1e-6) return;
+    const mid = [0, 1, 2].map((k) => F.reduce((a, q) => a + q[k], 0) / F.length);
+    let poly = P.map((q, k) => ({ q, uv: UV[k] }));
+    for (let k = 0; k < F.length && poly.length >= 3; k++) {
+      const a = F[k], b = F[(k + 1) % F.length];
+      let en = cross3(fn, sub3(b, a));
+      const el = Math.hypot(...en); if (el < 1e-9) continue;
+      if (dot3(en, sub3(mid, a)) < 0) en = en.map((x) => -x);
+      en = en.map((x) => x / el);
+      const d = (v) => dot3(en, sub3(v.q, a)) + 0.01; // inside the face's edge (a hair of slack)
+      const outp = [];
+      for (let j = 0; j < poly.length; j++) {
+        const A = poly[j], B = poly[(j + 1) % poly.length], da = d(A), db = d(B);
+        if (da >= 0) outp.push(A);
+        if ((da >= 0) !== (db >= 0)) { const t = da / (da - db); outp.push({ q: lerp3(A.q, B.q, t), uv: [A.uv[0] + (B.uv[0] - A.uv[0]) * t, A.uv[1] + (B.uv[1] - A.uv[1]) * t] }); }
+      }
+      poly = outp;
+    }
+    if (poly.length < 3) return;
+    const vert = (v) => {
+      g.pos.push(v.q[0] + n[0] * 0.15, v.q[1] + n[1] * 0.15, v.q[2] + n[2] * 0.15); g.nrm.push(n[0], n[1], n[2]);
+      g.uv.push(v.uv[0], v.uv[1]); const lm = lightmapAt(fi, v.q); g.uv2.push(lm[0], lm[1]);
+    };
+    for (let k = 1; k + 1 < poly.length; k++) { vert(poly[0]); vert(poly[k]); vert(poly[k + 1]); }
   }
   function decalGroup(name, mat, area = 0) {
     const key = 'decal|' + area + '|' + name;

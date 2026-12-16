@@ -3,6 +3,10 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.11.12', date: '2026-12-16', items: [
+    '맵 제작자가 검은색 툴 텍스처(toolsblack)로 칠한 곳이 게임처럼 검게 보입니다. 전에는 그 자리가 뚫려서 맵 너머가 보였습니다',
+    '오버레이가 새까맣게 나오거나 붙은 면 밖으로 삐져나오던 문제 수정 (jump_sketchy2의 2 등)',
+  ] },
   { v: '1.11.11', date: '2026-12-16', items: [
     '로고 좀 더 멋지게 바꿈 ] spawnpoint_',
   ] },
