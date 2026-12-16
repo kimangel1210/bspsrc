@@ -1,7 +1,7 @@
 // Hosted content export (export.html): from an installed TF2, the official maps and exactly the game files the viewer
 // reads for them, laid out for a static file host (Cloudflare R2):
 //   maps/<name>.bsp.gz   the map, gzipped
-//   packs/pNNN.bin       the content files (vmt, vtf shrunk to EXPORT_MAX_TEX, mdl, vvd, vtx, phy, footstep scripts and
+//   packs/<set>/pNNN.bin the content files (vmt, vtf shrunk to EXPORT_MAX_TEX, mdl, vvd, vtx, phy, footstep scripts and
 //                        sounds) laid end to end, up to PACK_MAX each, grouped by the first map that reads them, so a
 //                        map's files sit together and come in a few HTTP range requests (and a few files to upload:
 //                        the R2 dashboard takes only so many at once)
@@ -34,7 +34,10 @@ export function planPacks(order, size) {
   }
   return { packs, at };
 }
-export const packName = (i) => `packs/p${String(i).padStart(3, '0')}.bin`;
+// each export lays its packs in a folder of its own (set: when it was made), so uploading a new set never changes the
+// bytes an index already online points at; the site switches over when the new index.json.gz goes up last
+export const packName = (i, set) => `packs/${set ? set + '/' : ''}p${String(i).padStart(3, '0')}.bin`;
+export const packSet = (d = new Date()) => d.toISOString().replace(/[-:T]/g, '').slice(0, 12); // YYYYMMDDhhmm (UTC)
 /** paths in pack order: steps, then each map's (sorted by name) */
 export const packOrder = (maps, steps) => [...steps, ...[...maps.keys()].sort().flatMap((n) => maps.get(n).used)];
 
@@ -85,13 +88,13 @@ export async function gunzip(bytes) {
  * @param {Map<string, {b: number, z: number, used: string[]}>} maps
  * @param {string[]} steps
  */
-export async function makeIndex(files, maps, steps, plan) {
+export async function makeIndex(files, maps, steps, plan, set) {
   const paths = [...files.keys()].sort();
   const num = new Map(paths.map((p, i) => [p, i]));
   const ids = (list) => list.filter((p) => num.has(p)).map((p) => num.get(p));
   const index = {
     v: 2, made: new Date().toISOString(), maxTex: EXPORT_MAX_TEX,
-    packs: plan.packs.map((_, i) => packName(i)),
+    packs: plan.packs.map((_, i) => packName(i, set)),
     files: paths.map((p) => { const f = files.get(p), [k, o] = plan.at.get(p); return [p, f.s, f.o ? f.o[0] : 0, f.o ? f.o[1] : 0, k, o]; }),
     maps: Object.fromEntries([...maps.keys()].sort().map((n) => { const m = maps.get(n); return [n, { b: m.b, z: m.z, f: ids(m.used) }]; })),
     steps: ids(steps),
