@@ -4,7 +4,7 @@
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
   { v: '1.12.0', date: '2026-12-16', items: [
-    ['공식 맵: TF2를 설치하지 않아도(아이폰 포함) 타이틀의 "공식 맵"에서 공식 맵을 텍스처·모델까지 받아서 엽니다. 지금은 시범으로 pl_badwater, ctf_2fort, cp_badlands, cp_gorge 4개', 'pc', 'mobile'],
+    ['공식 맵: TF2를 설치하지 않아도(아이폰 포함) 타이틀의 "공식 맵"에서 TF2 공식 맵 243개 전부를 텍스처·모델까지 받아서 엽니다 (맵 하나에 보통 100~150MB)', 'pc', 'mobile'],
     '맵의 데칼과 오버레이(표지판, 얼룩, 흙길, 숫자 등)가 다시 보입니다 (v1.11.5부터 거의 다 사라져 있었음)',
     '벽 얼룩, 바닥 건초 같은 맵 데칼이 게임처럼 제자리에, 바닥 텍스처 방향에 맞춰, 게임과 같은 크기로 붙습니다',
     '오버레이가 경사면이나 울퉁불퉁한 지형 위에서 붕 뜨거나 땅에 묻히지 않고 바닥에 딱 붙습니다. 새까맣게 나오거나 붙은 면 밖으로 삐져나오던 오버레이도 고쳤습니다',
