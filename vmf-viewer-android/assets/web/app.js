@@ -2028,8 +2028,8 @@ async function openMapByName(n) {
   status(`${n.replace(/\.bsp$/, '')}: 이 맵은 브라우저에 저장돼 있지 않습니다. TF2 폴더를 다시 연결하면 열 수 있습니다.`);
 }
 function renderMapList() {
-  if (IN_ANDROID_APP) return renderOfficial();
   if (MAPS.mode === 'hosted') return renderHosted();
+  if (IN_ANDROID_APP) return renderOfficial();
   const ix = MAPS.index;
   const cached = Object.keys(ix.cache).length;
   if (MOBILE_WEB) $('mapsItem').classList.toggle('gone', !ix.list.length && !MAPS.folder.size);
@@ -2056,7 +2056,7 @@ $('maps').addEventListener('click', (e) => {
   const b = e.target.closest('[data-map]');
   if (!b) return;
   closePops();
-  IN_ANDROID_APP ? openOfficial(b.dataset.map) : MAPS.mode === 'hosted' ? openHosted(b.dataset.map) : openMapByName(b.dataset.map);
+  MAPS.mode === 'hosted' ? openHosted(b.dataset.map) : IN_ANDROID_APP ? openOfficial(b.dataset.map) : openMapByName(b.dataset.map);
 });
 if (!IN_ANDROID_APP) loadMapsIndex().then(loadStoredGame);
 
@@ -2158,7 +2158,6 @@ if (!OPTIMIZE) for (const id of ['setQuality', 'qualityNote', 'qualityLater']) $
 if (IN_ANDROID_APP) {
   document.body.classList.add('app');
   $('storeClear').textContent = '모두 지우기';
-  initOfficial();
 }
 
 // ---------------------------------------------------------------- official maps from our bucket (web)
@@ -2169,12 +2168,18 @@ const HOSTED = { base: '', ix: null, err: '', job: null, mod: null };
 async function initHosted() {
   const mod = HOSTED.mod = await import('./hosted.js');
   let base = new URLSearchParams(location.search).get('hosted') || mod.HOSTED_DEFAULT;
-  if (!base) return;
+  if (!base) { if (IN_ANDROID_APP) initOfficial(); return; }
   HOSTED.base = base.endsWith('/') ? base : base + '/';
   $('hostedItem').classList.remove('gone');
   $('hostedLine').textContent = '목록 받는 중…';
   try { HOSTED.ix = await mod.fetchIndex(HOSTED.base); HOSTED.err = ''; }
   catch (err) { HOSTED.err = err.message || String(err); console.warn('hosted index', err); }
+  if (IN_ANDROID_APP) {
+    // the app: official maps from the bucket, with textures, in place of Steam's (none); Steam only when the bucket
+    // cannot be reached
+    if (HOSTED.ix) { $('hostedItem').classList.remove('web-only'); $('officialItem').classList.add('gone'); }
+    else { $('hostedItem').classList.add('gone'); initOfficial(); }
+  }
   renderHosted(); renderRecent();
 }
 const hostedNames = () => (HOSTED.ix ? Object.keys(HOSTED.ix.maps).sort() : []);
@@ -2216,7 +2221,7 @@ async function openHosted(name) {
     status(`${name}: 받지 못했습니다 (${err.message || err})${navigator.onLine ? '' : ' · 인터넷 연결이 필요합니다'}`);
   }
 }
-if (!IN_ANDROID_APP) initHosted();
+initHosted();
 
 // ---------------------------------------------------------------- footsteps: the floor material's own sounds (footsteps.js)
 // read from the linked TF2 content (VPKs or loose files); without it the viewer stays silent
@@ -2694,9 +2699,9 @@ const DEMO_NAME = 'jump_sketchy2_rc1.vmf';
 const readRecent = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY)) || []; } catch { return []; } };
 function noteRecent(name) {
   const key = mapKey(name), base = key.replace(/\.(bsp|vmf)$/, '');
+  const hosted = HOSTED.ix && HOSTED.ix.maps[base] && !MAPS.folder.has(key);
   const official = IN_ANDROID_APP && OFFICIAL.sc && OFFICIAL.sc.maps().some((m) => m.name === base);
-  const hosted = !IN_ANDROID_APP && HOSTED.ix && HOSTED.ix.maps[base] && !MAPS.folder.has(key);
-  const src = name === DEMO_NAME ? 'demo' : official ? 'official' : hosted ? 'hosted' : 'file';
+  const src = name === DEMO_NAME ? 'demo' : hosted ? 'hosted' : official ? 'official' : 'file';
   const list = [{ key, label: base, src }, ...readRecent().filter((r) => r.key !== key)];
   for (const r of list.slice(6)) localStorage.removeItem(THUMB_KEY + r.key);
   try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 6))); } catch {}
@@ -2718,7 +2723,7 @@ function renderRecent() {
   if (!TITLE) return; // called from the map list before this section ran
   const list = readRecent();
   const avail = (r) => r.src === 'demo' ? !$('demoBtn').classList.contains('gone')
-    : r.src === 'official' ? true : r.src === 'hosted' ? !!(HOSTED.ix && HOSTED.ix.maps[r.label]) || MAPS.folder.has(r.key) : IN_ANDROID_APP ? false : MAPS.folder.has(r.key) || !!MAPS.index.cache[r.key];
+    : r.src === 'official' ? !!(OFFICIAL.sc || (HOSTED.ix && HOSTED.ix.maps[r.label])) : r.src === 'hosted' ? !!(HOSTED.ix && HOSTED.ix.maps[r.label]) || MAPS.folder.has(r.key) : IN_ANDROID_APP ? false : MAPS.folder.has(r.key) || !!MAPS.index.cache[r.key];
   $('tRecent').innerHTML = list.length ? '<span class="rl">Recent</span>' + list.map((r) => {
     const th = localStorage.getItem(THUMB_KEY + r.key);
     return `<div class="rc${avail(r) ? '' : ' off'}" data-key="${esc(r.key)}" title="${avail(r) ? '' : esc(IN_ANDROID_APP ? '파일로 연 맵은 맵 파일 열기로 다시 고르세요' : 'TF2 폴더를 다시 연결하면 열 수 있습니다')}">` +
@@ -2729,8 +2734,8 @@ $('tRecent').addEventListener('click', (e) => {
   const c = e.target.closest('.rc'); if (!c) return;
   const r = readRecent().find((x) => x.key === c.dataset.key); if (!r) return;
   if (r.src === 'demo') $('demoBtn').click();
+  else if ((r.src === 'official' || r.src === 'hosted') && HOSTED.ix && HOSTED.ix.maps[r.label] && !MAPS.folder.has(r.key)) openHosted(r.label);
   else if (r.src === 'official') openOfficial(r.label);
-  else if (r.src === 'hosted' && HOSTED.ix && HOSTED.ix.maps[r.label] && !MAPS.folder.has(r.key)) openHosted(r.label);
   else if (IN_ANDROID_APP) status(`${r.label}: 파일로 연 맵입니다. 맵 파일 열기로 다시 골라 주세요.`);
   else openMapByName(r.key);
 });
@@ -2821,7 +2826,7 @@ function closePops() { for (const p of document.querySelectorAll('.tpop.on')) p.
 for (const p of document.querySelectorAll('.tpop')) p.addEventListener('click', (e) => { if (e.target === p || e.target.closest('[data-close]')) { closePops(); if ($('pause').classList.contains('quick')) closePause(false); } });
 
 const ACTIONS = {
-  official: () => { $('mapsTitle').textContent = '공식 맵'; openPop('mapsPop'); },
+  official: () => { MAPS.mode = 'folder'; $('mapsTitle').textContent = '공식 맵'; renderOfficial(); openPop('mapsPop'); },
   maps: () => { MAPS.mode = 'folder'; $('mapsTitle').textContent = '맵 목록'; renderMapList(); openPop('mapsPop'); if (FINE_POINTER) $('mapSearch').focus(); },
   hosted: () => { MAPS.mode = 'hosted'; $('mapsTitle').textContent = '공식 맵'; renderHosted(); openPop('mapsPop'); if (FINE_POINTER) $('mapSearch').focus(); },
   folder: () => openPop('folderPop'),
