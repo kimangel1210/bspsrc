@@ -10,6 +10,17 @@ import { titleMusic } from './music.js';
 import { CHANGELOG } from './changelog.js';
 
 const $ = (id) => document.getElementById(id);
+
+// Unofficial-project notice (title, map list, settings → 정보). The address is put together here so it is not plain text in the page.
+{
+  const mail = ['wiwwow1210', 'gmail.com'].join('@');
+  for (const el of document.querySelectorAll('.legalText')) {
+    el.textContent = '비공식 팬 프로젝트이며 Valve와 관련이 없습니다. Team Fortress 2와 게임 콘텐츠의 권리는 Valve에 있습니다. 삭제 요청: ';
+    const a = document.createElement('a');
+    a.href = 'mailto:' + mail; a.textContent = mail;
+    el.appendChild(a);
+  }
+}
 // iOS: web pages get a tighter memory budget, and unknown extensions in accept= grey files out in the picker
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IN_ANDROID_APP = location.host === 'appassets.androidplatform.net';
@@ -1245,16 +1256,22 @@ async function clearStore() {
   if (GAME.stored) { GAME.files = []; GAME.extra = []; GAME.stored = false; $('gameBtn').textContent = '폴더 고르기'; gameLine(''); }
   renderMapList(); updateStoreUi();
 }
-function updateStoreUi() {
+async function updateStoreUi() {
   if (IN_ANDROID_APP) {
-    const u = OFFICIAL.sc ? OFFICIAL.sc.usage() : { maps: 0, bytes: 0 };
-    const have = OFFICIAL.sc ? OFFICIAL.sc.maps().filter((m) => m.have).length : 0;
-    $('storeUse').textContent = `받은 공식 맵 ${have}개 · ${mbStr(u.bytes)} / ${gb(OFFICIAL.mod ? OFFICIAL.mod.STEAM_MAX : 2 * 1024 ** 3)}`;
+    $('keepOn').checked = hostedKeep();
+    const u = HOSTED.store ? await HOSTED.store.usage().catch(() => null) : null;
+    const st = OFFICIAL.sc ? OFFICIAL.sc.usage() : { bytes: 0 };
+    let t = `저장된 공식 맵 ${u ? u.maps.length : 0}개 · ${gb(u ? u.bytes : 0)} / ${gb(HOSTED.mod ? HOSTED.mod.HOSTED_KEEP_MAX : 3 * 1024 ** 3)}`;
+    if (st.bytes) t += ` · 예전 Steam 공식 맵 ${gb(st.bytes)}`;
+    $('storeUse').textContent = t;
     return;
   }
   $('storeOn').checked = storeOn();
   $('storeUse').textContent = `사용 중: ${gb(storedBytes())} / ${gb(STORE_MAX)}`;
 }
+// the app: official maps downloaded from the bucket are kept (hosted.js hostedStore), on unless turned off
+const hostedKeep = () => IN_ANDROID_APP && storePref() !== 'off';
+$('keepOn').onchange = (e) => { try { localStorage.setItem(STORE_KEY, e.target.checked ? 'on' : 'off'); } catch {} updateStoreUi(); };
 $('storeOn').onchange = (e) => {
   setStorePref(e.target.checked);
   if (e.target.checked && CONTENT.last) keepMapContent(CONTENT.last.name, CONTENT.last.used, CONTENT.last.blob);
@@ -1262,7 +1279,11 @@ $('storeOn').onchange = (e) => {
 $('storeClear').onclick = async () => {
   $('storeClear').disabled = true;
   try {
-    if (IN_ANDROID_APP) { if (OFFICIAL.sc) await OFFICIAL.sc.clear(); updateStoreUi(); renderOfficial(); }
+    if (IN_ANDROID_APP) {
+      if (OFFICIAL.sc) await OFFICIAL.sc.clear();
+      if (HOSTED.store) { const ix = await HOSTED.store.getIndex().catch(() => null); await HOSTED.store.clear(); if (ix) await HOSTED.store.putIndex(ix); HOSTED.kept = new Set(); }
+      await updateStoreUi(); if (OFFICIAL.sc) renderOfficial(); renderHosted();
+    }
     else await clearStore();
     $('storeUse').textContent += ' · 지웠습니다';
   }
@@ -2164,7 +2185,7 @@ if (IN_ANDROID_APP) {
 // Maps and exactly the game files they read, put on Cloudflare R2 from a TF2 install (export.html), so a browser
 // with no TF2 (an iPhone, a PC without the game) opens official maps with their textures. Listed under 공식 맵;
 // a linked TF2 folder is not needed and not used for these.
-const HOSTED = { base: '', ix: null, err: '', job: null, mod: null };
+const HOSTED = { base: '', ix: null, err: '', job: null, mod: null, store: null, kept: new Set() };
 async function initHosted() {
   const mod = HOSTED.mod = await import('./hosted.js');
   let base = new URLSearchParams(location.search).get('hosted') || mod.HOSTED_DEFAULT;
@@ -2172,8 +2193,15 @@ async function initHosted() {
   HOSTED.base = base.endsWith('/') ? base : base + '/';
   $('hostedItem').classList.remove('gone');
   $('hostedLine').textContent = '목록 받는 중…';
-  try { HOSTED.ix = await mod.fetchIndex(HOSTED.base); HOSTED.err = ''; }
-  catch (err) { HOSTED.err = err.message || String(err); console.warn('hosted index', err); }
+  // the app keeps the list too, so kept maps open with no internet
+  if (IN_ANDROID_APP) { HOSTED.store = mod.hostedStore(); refreshKept(); }
+  try {
+    HOSTED.ix = await mod.fetchIndex(HOSTED.base); HOSTED.err = '';
+    if (HOSTED.store) HOSTED.store.putIndex(HOSTED.ix).catch((err) => console.warn('hosted index keep', err));
+  } catch (err) {
+    HOSTED.err = err.message || String(err); console.warn('hosted index', err);
+    if (HOSTED.store) { HOSTED.ix = await HOSTED.store.getIndex().catch(() => null); if (HOSTED.ix) HOSTED.offline = true; }
+  }
   if (IN_ANDROID_APP) {
     // the app: official maps from the bucket, with textures, in place of Steam's (none); Steam only when the bucket
     // cannot be reached
@@ -2183,16 +2211,22 @@ async function initHosted() {
   renderHosted(); renderRecent();
 }
 const hostedNames = () => (HOSTED.ix ? Object.keys(HOSTED.ix.maps).sort() : []);
+async function refreshKept() {
+  if (!HOSTED.store) return;
+  try { HOSTED.kept = new Set((await HOSTED.store.usage()).maps); } catch (err) { console.warn('hosted kept', err); }
+  renderHosted(); updateStoreUi();
+}
 function renderHosted() {
   const names = hostedNames();
-  $('hostedLine').textContent = names.length ? `${names.length}개 · TF2 없이 텍스처까지` : HOSTED.err ? '목록을 받지 못했습니다' : '목록 받는 중…';
+  $('hostedLine').textContent = HOSTED.offline ? `인터넷 없음 · 저장된 맵 ${HOSTED.kept.size}개만 열 수 있습니다`
+    : names.length ? `${names.length}개 · TF2 없이 텍스처까지` : HOSTED.err ? '목록을 받지 못했습니다' : '목록 받는 중…';
   $('hostedLine').className = 'tl' + (HOSTED.err && !names.length ? ' warn' : '');
   if (MAPS.mode !== 'hosted') return;
   const q = $('mapSearch').value.trim().toLowerCase();
   const shown = names.filter((n) => !q || n.includes(q));
   $('mapRecent').innerHTML = '';
   $('mapAll').innerHTML = names.length
-    ? `<h3>공식 맵 ${shown.length}${q ? ` / ${names.length}` : ''}개</h3>` + shown.map((n) => `<button data-map="${esc(n)}">${esc(n)}<small class="size">${mbStr(HOSTED.ix.maps[n].z)}</small></button>`).join('')
+    ? `<h3>공식 맵 ${shown.length}${q ? ` / ${names.length}` : ''}개</h3>` + shown.map((n) => `<button data-map="${esc(n)}">${esc(n)}<small class="size">${HOSTED.kept.has(n) ? '저장됨' : mbStr(HOSTED.ix.maps[n].z)}</small></button>`).join('')
     : `<h3>${HOSTED.err ? '공식 맵 목록을 받지 못했습니다: ' + esc(HOSTED.err) : '공식 맵 목록을 받는 중…'}</h3>`;
   $('mapNote').textContent = 'TF2를 설치하지 않아도 텍스처·모델까지 받아서 엽니다. 텍스처는 512px로 줄인 것입니다.';
 }
@@ -2206,13 +2240,23 @@ async function openHosted(name) {
   $('dlCancel').style.display = '';
   $('dlCancel').onclick = () => job.cancel();
   try {
-    status(`${name} 받는 중… 0 / ${mbStr(m.z)}`); progress(0);
-    const bytes = await mod.fetchMap(HOSTED.base, name, m.z, (d, t) => { progress(d / t); status(`${name} 받는 중… ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal);
-    if (ac.signal.aborted) return;
-    const files = mod.mapFiles(ix, name), total = files.reduce((a, f) => a + f[1], 0);
-    worker = runWorker({ buffer: bytes.buffer, hosted: { base: HOSTED.base, files, packs: ix.packs || [] }, ...texLimits(), vpks: [] }, [bytes.buffer], name + '.bsp', {
+    const st = HOSTED.store, save = hostedKeep();
+    let bytes = st ? await st.getMap(name, m.z).catch(() => null) : null;
+    if (!bytes) {
+      status(`${name} 받는 중… 0 / ${mbStr(m.z)}`); progress(0);
+      bytes = await mod.fetchMap(HOSTED.base, name, m.z, (d, t) => { progress(d / t); status(`${name} 받는 중… ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal);
+      if (ac.signal.aborted) return;
+      if (st && save) st.putMap(name, m.z, bytes).catch((err) => console.warn('hosted keep map', err)); // copied now
+    }
+    const files = mod.mapFiles(ix, name);
+    const have = st ? await st.have(files).catch(() => []) : [];
+    const haveSet = new Set(have), total = files.reduce((a, f) => a + (haveSet.has(f[0]) ? 0 : f[1]), 0);
+    worker = runWorker({ buffer: bytes.buffer, hosted: { base: HOSTED.base, files, packs: ix.packs || [], have, save: !!(st && save) }, ...texLimits(), vpks: [] }, [bytes.buffer], name + '.bsp', {
       onNet: (d) => status(`${name}: 텍스처·모델 받는 중… ${d.n} / ${d.total}개 · ${mbStr(d.bytes)} / ${mbStr(total)}`),
-      onDone: () => {},
+      onDone: () => {
+        if (!st || !save) return;
+        st.touch(['m:' + name, ...files.map((f) => 'f:' + f[0])], mod.HOSTED_KEEP_MAX).catch((err) => console.warn('hosted trim', err)).then(refreshKept);
+      },
       onEnd: () => { worker = null; done(); },
     });
   } catch (err) {

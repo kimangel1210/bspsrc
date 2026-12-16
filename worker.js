@@ -18,9 +18,10 @@ self.onmessage = async (e) => {
         try { fs = await openVpks(await workerVpks(e.data.steam, net, idbStore(), touched)); } catch (err) { fs = null; self.postMessage({ type: 'warn', message: 'Steam: ' + err.message }); }
       } else if (e.data.hosted) {
         // official map from our bucket: its game files come from there, fetched ahead of the loader
-        const { hostedFs } = await import('./hosted.js');
+        const { hostedFs, hostedStore } = await import('./hosted.js');
         const h = e.data.hosted, total = h.files.length;
-        fs = hostedFs(h.base, h.files, h.packs, (n, bytes) => self.postMessage({ type: 'net', n, bytes, total }));
+        const store = h.have.length || h.save ? hostedStore() : null;
+        fs = hostedFs(h.base, h.files, h.packs, (n, bytes) => self.postMessage({ type: 'net', n, bytes, total: total - h.have.length }), 6, store, h.have, h.save);
       } else if (e.data.vpks && e.data.vpks.length) {
         try { fs = await openVpks(e.data.vpks); } catch (err) { fs = null; self.postMessage({ type: 'warn', message: 'VPK: ' + err.message }); }
       }
@@ -35,6 +36,7 @@ self.onmessage = async (e) => {
       }
       map = await loadBsp(e.data.buffer, progress, { maxTex: e.data.maxTex, maxExtTex: e.data.maxExtTex, fs });
       if (fs) map.stats.vpk = fs.sets;
+      if (fs && fs.flush) await fs.flush(); // the downloaded files are kept before this worker goes
       const groups = map.groups.concat(...map.bodies.map((b) => b.groups));
       for (const g of groups) { bufs.push(g.positions.buffer, g.normals.buffer, g.uvs.buffer, g.uv2s.buffer); if (g.blends) bufs.push(g.blends.buffer); }
       for (const m of map.models) for (const me of m.meshes) {
