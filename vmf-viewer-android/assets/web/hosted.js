@@ -102,7 +102,9 @@ export function hostedFs(base, list, packs, onNet, lanes = 6, store = null, have
           let u8 = new Uint8Array(await res.arrayBuffer());
           if (res.status === 200) u8 = u8.subarray(r.start, r.end); // a host that ignored the range: whole pack
           count(r.files.length, u8.length);
-          keep(r.files.map((p) => { const m = meta.get(p); return [p, u8.subarray(m.at - r.start, m.at - r.start + m.s)]; }));
+          // slice, not subarray: IndexedDB stores a view's whole buffer, so every file would take the whole range
+          // with it (a range of hundreds of small files then grew too big to write, and those files were never kept)
+          keep(r.files.map((p) => { const m = meta.get(p); return [p, u8.slice(m.at - r.start, m.at - r.start + m.s)]; }));
           return u8;
         });
         for (const p of r.files) { const m = meta.get(p); got.set(p, r.pr.then((u8) => u8.slice(m.at - r.start, m.at - r.start + m.s))); }
