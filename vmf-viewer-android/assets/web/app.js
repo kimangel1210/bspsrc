@@ -1663,6 +1663,9 @@ $('useBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); useActi
 }
 // desktop: click locks the mouse (FPS-style looking, Esc releases); right-drag still works unlocked
 const FINE_POINTER = matchMedia('(pointer: fine)').matches && !IN_ANDROID_APP;
+// phones and tablets in a browser: official maps come from our bucket (공식 맵), so linking a TF2 install there (VPK
+// files copied onto a phone) is gone from the title; the map list only shows when maps were kept from before
+const MOBILE_WEB = !IN_ANDROID_APP && !FINE_POINTER;
 const lockTarget = document.body;
 const locked = () => document.pointerLockElement === lockTarget;
 document.addEventListener('pointerdown', (e) => {
@@ -2029,6 +2032,7 @@ function renderMapList() {
   if (MAPS.mode === 'hosted') return renderHosted();
   const ix = MAPS.index;
   const cached = Object.keys(ix.cache).length;
+  if (MOBILE_WEB) $('mapsItem').classList.toggle('gone', !ix.list.length && !MAPS.folder.size);
   $('mapsLine').textContent = MAPS.folder.size ? `${MAPS.folder.size}개` : ix.list.length ? `${ix.list.length}개 · 저장된 맵 ${cached}개만 열 수 있음` : '';
   renderRecent();
   if (!ix.list.length && !ix.recent.length) {
@@ -2825,6 +2829,7 @@ const ACTIONS = {
 };
 for (const el of document.querySelectorAll('#tMenu [data-act]')) if (ACTIONS[el.dataset.act]) el.addEventListener('click', ACTIONS[el.dataset.act]);
 if (IS_IOS) $('folderLabel').textContent = 'TF2 VPK 파일 연결';
+if (MOBILE_WEB) $('folderItem').classList.add('gone');
 
 // keyboard: up/down through the menu, down again into the recent cards, left/right along them, Enter
 const titleItems = () => [...document.querySelectorAll('#tMenu .ti, #tRecent .rc')].filter((el) => el.offsetParent !== null);
