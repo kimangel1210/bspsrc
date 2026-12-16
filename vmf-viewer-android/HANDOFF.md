@@ -516,6 +516,12 @@
 - **업스케일 시간**: Real-ESRGAN(lavapipe, CPU 4개)은 픽셀 수에 비례해 약 1.7ms/픽셀. 1280×720 입력이 약 15~18분, 2000×1125 원본은 약 70분. 그래서 지난번처럼 **1280×720으로 줄여서** 4배 → 2560×1440으로 맞춘다. 백그라운드 명령은 timeout을 길게(기본 30분이면 끊김). 실행 파일은 GitHub 릴리스 `realesrgan-ncnn-vulkan-20220424-ubuntu.zip`, `VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json`. 채팅에 붙여 넣은 사진은 webp로 다시 압축돼 온다. 사용자 사진에 방송 오버레이 같은 게 있으면 잘라 낸다.
 - 아직 안 한 것: 배경을 "마지막으로 본 맵"으로 바꾸는 설정(PC는 실시간 렌더, 폰은 마지막 화면 사진), 예시 배경 추가, 앱 이름·아이콘 변경(APK 배포 때).
 
+## toolsblack·오버레이 조명 (v1.11.12, 2026-12-16)
+- 사용자 제보(jump_sketchy2_rc1, 맵 파일 업로드): 게임에서 검은 출구가 뷰어에선 뚫려 보이고, "2" 오버레이가 검게 깨짐. 게임 화면은 사용자가 유튜브 영상 캡처로 줌.
+- **toolsblack**: 출구 통로가 `tools/toolsblack`. 게임은 검게 그리는데 뷰어는 `tools/` 재질을 모두 건너뛰었다. 이제 `TOOLS_BLACK`(/^tools\/toolsblack/)은 검은 무늬 없는 재질로 그린다. 이 맵에만 309면. "다른 맵에서 맵 너머가 보인다"는 제보도 이것일 가능성이 크다.
+- **오버레이 조명**: v1.11.10에서 `faceHas` 부호를 고친 뒤 꼭짓점마다 다른 면을 골라, 한 삼각형이 라이트맵 아틀라스의 다른 자리들 사이를 보간해 검게 나왔다. 이제 평평한 면 위의 오버레이는 엔진처럼 **붙은 면마다 그 면 모양으로 잘라** 그 면의 라이트맵으로 그린다(`overlayOnFace`). 면 밖으로 나간 부분은 안 그린다. 디스플레이스먼트 위 오버레이는 예전 격자 방식.
+- 조사 실수 기록: BSP 문자열 표는 TEXDATA_STRING_DATA=43, TEXDATA_STRING_TABLE=44. 처음에 바꿔 읽어 "toolsblack 없음"으로 잘못 판단했다. VTF ABGR8888 해독은 맞다(A,B,G,R 바이트 순서 확인).
+
 ## 로고 (v1.11.11, 2026-12-16)
 - 이름은 Spawnpoint 유지(사용자 결정. 대안 이름을 많이 검토했지만 "스폰포인트만한 게 없다"). 다만 spawnpoint.io(VR 오락실 회사, 흰 대문자 넓은 자간 + 육각형 로고)와 다른 Spawnpoint들(게임 뉴스 앱, 핀란드 개발사 등)이 있어서 **로고를 콘솔 입력 모양으로 바꿨다**: `] spawnpoint_`(JetBrains Mono SemiBold, `]`는 Source 콘솔 프롬프트, 주황 커서 깜빡임), 아래 `map info_player_start`. 일시정지 메뉴도 같은 로고, 맵 이름은 `map <맵>`(`.cmd::before`).
 - 글꼴 `title/jbmono-600.woff2`(기본 라틴만, 4.5KB, Apache-2.0, `title/LICENSE-JetBrainsMono.txt`). 만들기: `apt-get install fonttools woff2`, `pyftsubset ... --unicodes=U+0020-007E` → `woff2_compress`.
