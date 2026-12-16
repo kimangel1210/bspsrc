@@ -1,4 +1,5 @@
-// "기억하기" v1.6.6: only what opened maps read is kept (maps-cache/ + content/), the old whole-VPK copy goes away
+// "기억하기" v1.6.6: only what opened maps read is kept (maps-cache/ + content/), the old whole-VPK copy goes away.
+// v1.11.13: kept by default with no question; settings → 저장 turns it off
 // usage: node storetest.js <assets/web> <fake "Team Fortress 2" folder: tf/maps/*.bsp, tf/tf2_misc_dir.vpk with the
 //        map's materials, tf/tf2_sound_misc_dir.vpk with sound/player/footsteps/dirt1-4.wav>
 const { chromium } = require('playwright');
@@ -27,13 +28,14 @@ const srv = http.createServer((q, r) => {
   });
   const openMap = async (sel) => {
     await pg.evaluate(() => { window.__viewer.S.map = null; });
-    await pg.click(sel);
+    await pg.waitForFunction((s) => !!document.querySelector(s), sel, { timeout: 30000 });
+    await pg.evaluate((s) => document.querySelector(s).click(), sel); // the map list lives in a popup (title screen v1.11)
     await pg.waitForFunction('window.__viewer && window.__viewer.S.map', null, { timeout: 300000 });
     await pg.waitForTimeout(300); await pg.keyboard.press('Enter'); // class picker: start with the default
     return pg.evaluate(() => window.__viewer.S.map.stats.textures);
   };
   const res = {};
-  await pg.goto(url);
+  await pg.goto(url); await pg.waitForTimeout(1500); // let the page's own start-up look at storage first (it removes tf2-content)
   // a v1.6.5 copy cut off halfway: files, no manifest
   await pg.evaluate(async () => {
     const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('tf2-content', { create: true });
@@ -43,31 +45,36 @@ const srv = http.createServer((q, r) => {
   res.oldCopyGone = !(await opfs())['tf2-content'];
   res.oldCopyNote = await pg.textContent('#gameStatus');
 
+  // linking the folder asks nothing, and what an opened map reads is kept right away
   await pg.setInputFiles('#vpkDir', tf2); await pg.waitForTimeout(300);
-  res.asks = await pg.evaluate(() => getComputedStyle(document.getElementById('rememberAsk')).display !== 'none');
-  // 이번만: nothing kept, asked again on the next link
-  await pg.click('#rememberNo');
-  res.texturesFolder = await openMap('#mapAll [data-map="gamma.bsp"]');
-  await pg.waitForTimeout(800);
-  res.afterOnce = await opfs();
-  await pg.goto(url); await pg.waitForTimeout(500);
-  await pg.setInputFiles('#vpkDir', tf2); await pg.waitForTimeout(300);
-  res.asksAgain = await pg.evaluate(() => getComputedStyle(document.getElementById('rememberAsk')).display !== 'none');
-  await pg.click('#rememberYes');
-  res.pref = await pg.evaluate(() => localStorage.getItem('vmfviewer.store'));
-  await openMap('#mapAll [data-map="alpha.bsp"]');
+  res.noQuestion = await pg.evaluate(() => !document.getElementById('rememberAsk'));
+  res.texturesFolder = await openMap('#mapAll [data-map="alpha.bsp"]');
   await pg.waitForTimeout(2000);
+  res.pref = await pg.evaluate(() => localStorage.getItem('vmfviewer.store'));
   res.kept = await opfs();
 
-  // next visit, no folder: alpha opens with its textures, gamma (never kept) does not
+  // next visit, no folder: alpha opens with its textures from what was kept
   await pg.goto(url); await pg.waitForTimeout(1000);
-  res.noAsk = await pg.evaluate(() => getComputedStyle(document.getElementById('rememberAsk')).display === 'none');
   res.storedStatus = await pg.textContent('#gameStatus');
   res.texturesStored = await openMap('#mapAll [data-map="alpha.bsp"]');
   await pg.screenshot({ path: path.join(process.env.OUT || '.', 'store_reload.png') });
 
+  // turned off in the settings: gamma, opened with the folder linked, is not kept
+  await pg.goto(url); await pg.waitForTimeout(800);
+  await pg.evaluate(() => document.querySelector('#tMenu [data-act="settings"]').click());
+  await pg.evaluate(() => document.querySelector('#settings [data-tab="store"]').click());
+  await pg.evaluate(() => { const c = document.getElementById('storeOn'); c.checked = false; c.dispatchEvent(new Event('change')); });
+  res.prefOff = await pg.evaluate(() => localStorage.getItem('vmfviewer.store'));
+  await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
+  await pg.setInputFiles('#vpkDir', tf2); await pg.waitForTimeout(300);
+  await openMap('#mapAll [data-map="gamma.bsp"]');
+  await pg.waitForTimeout(1500);
+  res.gammaKeptWhenOff = await pg.evaluate(async () => { try { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('maps-cache'); for await (const [n] of d.entries()) if (/gamma/.test(n)) return true; } catch {} return false; });
+  await pg.evaluate(() => { const c = document.getElementById('storeOn'); c.checked = true; c.dispatchEvent(new Event('change')); });
+  await pg.goto(url); await pg.waitForTimeout(800);
+
   // settings → 저장 tab: usage, then clear
-  await pg.evaluate(() => document.getElementById('settingsBtn').click());
+  await pg.evaluate(() => document.querySelector('#tMenu [data-act="settings"]').click());
   await pg.evaluate(() => document.querySelector('#settings [data-tab="store"]').click());
   res.usageBefore = await pg.textContent('#storeUse');
   res.checked = await pg.isChecked('#storeOn');

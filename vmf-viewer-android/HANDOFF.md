@@ -252,7 +252,7 @@
   - 두 폴더를 합쳐 **4GB(`STORE_MAX`) LRU**로 관리한다(`trimStore`). 방금 연 맵이 쓴 것은 지우지 않는다.
   - `index.json`은 200개마다 쓴다. 지우기는 폴더째 지우므로 장부가 어긋나도 항상 깨끗이 지워진다.
 - **재방문**: `loadStoredGame()`이 `content/`의 파일을 낱개 파일(prio `tf`)로 `GAME.files`에 넣고 `GAME.stored = true`로 둔다. 폴더를 연결하면 폴더가 우선이다.
-- **설정**: localStorage `vmfviewer.store`에 `'on'`/`'off'`를 넣는다. 값이 없으면 폴더를 연결할 때마다 `#rememberAsk`로 묻는다.
+- **설정**: localStorage `vmfviewer.store`. **v1.11.13부터(사용자 결정) `'off'`가 아니면 저장한다(기본 켬, 묻지 않음).** `#rememberAsk`(기억하기/이번만 질문)는 없앴다. 끄기는 설정 → 저장. 처음 저장할 때 `navigator.storage.persist()`를 요청한다.
   - 기억하기 = `'on'`이다. 이미 열어 둔 맵도 바로 저장한다.
   - 이번만 = 아무것도 기록하지 않고 다음 연결 때 다시 묻는다.
   - 저장이 꺼져 있으면 맵 캐시도 쓰지 않는다. 맵 이름 목록과 최근 맵은 작아서 항상 저장한다.

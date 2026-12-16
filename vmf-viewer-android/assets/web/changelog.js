@@ -3,6 +3,9 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.11.13', date: '2026-12-16', items: [
+    ['TF2 폴더를 연결하면 묻지 않고 바로, 연 맵과 그 맵이 쓴 파일을 이 브라우저에 기억합니다. 새로고침하거나 브라우저를 다시 켜도 폴더를 다시 연결할 필요가 없습니다 (설정 → 저장에서 끌 수 있음)', 'pc', 'mobile'],
+  ] },
   { v: '1.11.12', date: '2026-12-16', items: [
     '맵 제작자가 검은색 툴 텍스처(toolsblack)로 칠한 곳이 게임처럼 검게 보입니다. 전에는 그 자리가 뚫려서 맵 너머가 보였습니다',
     '오버레이가 새까맣게 나오거나 붙은 면 밖으로 삐져나오던 문제 수정 (jump_sketchy2의 2 등)',
