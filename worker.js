@@ -16,11 +16,16 @@ self.onmessage = async (e) => {
         let n = 0, bytes = 0;
         net.http = async (url) => { const u8 = await http(url); n++; bytes += u8.length; self.postMessage({ type: 'net', n, bytes }); return u8; };
         try { fs = await openVpks(await workerVpks(e.data.steam, net, idbStore(), touched)); } catch (err) { fs = null; self.postMessage({ type: 'warn', message: 'Steam: ' + err.message }); }
+      } else if (e.data.hosted) {
+        // official map from our bucket: its game files come from there, fetched ahead of the loader
+        const { hostedFs } = await import('./hosted.js');
+        const h = e.data.hosted, total = h.files.length;
+        fs = hostedFs(h.base, h.files, (n, bytes) => self.postMessage({ type: 'net', n, bytes, total }));
       } else if (e.data.vpks && e.data.vpks.length) {
         try { fs = await openVpks(e.data.vpks); } catch (err) { fs = null; self.postMessage({ type: 'warn', message: 'VPK: ' + err.message }); }
       }
       // note every linked-content file the map reads: the page keeps just those for the next visit
-      if (fs) {
+      if (fs && !e.data.hosted) {
         const get = fs.get;
         fs.get = (path) => {
           const hit = get(path);
@@ -46,7 +51,7 @@ self.onmessage = async (e) => {
       const sets = [map, ...map.bodies.filter((b) => b.render).map((b) => b.render)];
       for (const r of sets) for (const k of ['opaque', 'translucent']) for (const a of ['positions', 'normals', 'colors', 'uvs']) bufs.push(r[k][a].buffer);
     }
-    self.postMessage({ type: 'done', map, used: e.data.steam ? [] : [...used], steamChunks: [...touched] }, bufs);
+    self.postMessage({ type: 'done', map, used: e.data.steam || e.data.hosted ? [] : [...used], steamChunks: [...touched] }, bufs);
   } catch (err) {
     const where = String(err && err.stack || '').split('\n').find((l) => /\.js:\d/.test(l)) || '';
     self.postMessage({ type: 'error', message: String(err && err.message || err) + (where ? ' (' + where.replace(/^.*\//, '').replace(/^\s*at\s*/, '') + ')' : '') });
