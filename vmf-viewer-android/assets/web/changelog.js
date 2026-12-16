@@ -3,6 +3,9 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.11.14', date: '2026-12-16', items: [
+    ['타이틀에 "공식 맵": TF2를 설치하지 않아도(아이폰 포함) 공식 맵을 텍스처·모델까지 받아서 엽니다. 지금은 시범으로 pl_badwater, ctf_2fort, cp_badlands, cp_gorge 4개', 'pc', 'mobile'],
+  ] },
   { v: '1.11.13', date: '2026-12-16', items: [
     ['TF2 폴더를 연결하면 묻지 않고 바로, 연 맵과 그 맵이 쓴 파일을 이 브라우저에 기억합니다. 새로고침하거나 브라우저를 다시 켜도 폴더를 다시 연결할 필요가 없습니다 (설정 → 저장에서 끌 수 있음)', 'pc', 'mobile'],
   ] },
