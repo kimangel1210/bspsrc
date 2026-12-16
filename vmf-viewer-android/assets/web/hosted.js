@@ -78,14 +78,21 @@ async function retry(what, fn) {
     }
   }
 }
-export function hostedFs(base, list, packs, onNet, lanes = 6) {
+// store (optional, hostedStore()): files in `have` are read from it instead of the network, and what comes from the
+// network is written to it when `save` is set. flush() waits for those writes.
+export function hostedFs(base, list, packs, onNet, lanes = 6, store = null, have = [], save = false) {
   const meta = new Map(list.map(([p, s, w, h, k, at]) => [p, { s, orig: w ? [w, h] : undefined, k, at }]));
+  const haveSet = new Set(store ? have : []);
   let n = 0, bytes = 0;
   const count = (files, b) => { n += files; bytes += b; if (onNet) onNet(n, bytes); };
   const got = new Map(); // path -> Promise<Uint8Array>
+  const writes = [];
+  const keep = (entries) => { if (store && save) writes.push(store.putFiles(entries).catch((err) => console.warn('hosted store', err))); };
+  // a stored file: from the store; gone meanwhile (cleared, trimmed): from the network after all
+  const fromStore = (p, net) => store.getFile(p, meta.get(p).s).then((u8) => u8 || net()).catch(() => net());
   let queue, fetchOne;
   if (packs && packs.length && list.some((f) => f[4] !== undefined)) {
-    const ranges = planRanges(list), rangeOf = new Map();
+    const ranges = planRanges(list.filter((f) => !haveSet.has(f[0]))), rangeOf = new Map();
     for (const r of ranges) for (const p of r.files) rangeOf.set(p, r);
     const load = (r) => {
       if (!r.pr) {
@@ -95,37 +102,110 @@ export function hostedFs(base, list, packs, onNet, lanes = 6) {
           let u8 = new Uint8Array(await res.arrayBuffer());
           if (res.status === 200) u8 = u8.subarray(r.start, r.end); // a host that ignored the range: whole pack
           count(r.files.length, u8.length);
+          keep(r.files.map((p) => { const m = meta.get(p); return [p, u8.subarray(m.at - r.start, m.at - r.start + m.s)]; }));
           return u8;
         });
         for (const p of r.files) { const m = meta.get(p); got.set(p, r.pr.then((u8) => u8.slice(m.at - r.start, m.at - r.start + m.s))); }
       }
       return r.pr;
     };
-    fetchOne = (p) => { if (!got.has(p)) load(rangeOf.get(p)); return got.get(p); };
+    const rangeFor = (p) => { let r = rangeOf.get(p); if (!r) { const m = meta.get(p); r = { k: m.k, start: m.at, end: m.at + m.s, files: [p] }; rangeOf.set(p, r); } return r; };
+    const net = (p) => { load(rangeFor(p)); return got.get(p); };
+    fetchOne = (p) => {
+      if (!got.has(p)) { if (haveSet.has(p)) got.set(p, fromStore(p, () => { got.delete(p); return net(p); })); else load(rangeFor(p)); }
+      return got.get(p);
+    };
     queue = ranges.slice();
     const lane = async () => { while (queue.length) { const r = queue.shift(); if (!r.pr) await load(r).catch(() => {}); } };
     for (let i = 0; i < lanes; i++) lane();
   } else {
+    const net = (p) => retry(p, async () => {
+      const res = await fetch(fileUrl(base, p));
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const u8 = new Uint8Array(await res.arrayBuffer());
+      count(1, u8.length); keep([[p, u8]]);
+      return u8;
+    });
     fetchOne = (p) => {
-      if (!got.has(p)) got.set(p, retry(p, async () => {
-        const res = await fetch(fileUrl(base, p));
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const u8 = new Uint8Array(await res.arrayBuffer());
-        count(1, u8.length);
-        return u8;
-      }));
+      if (!got.has(p)) got.set(p, haveSet.has(p) ? fromStore(p, () => net(p)) : net(p));
       return got.get(p);
     };
-    queue = [...meta.keys()];
+    queue = [...meta.keys()].filter((p) => !haveSet.has(p));
     const lane = async () => { while (queue.length) { const p = queue.shift(); if (!got.has(p)) await fetchOne(p).catch(() => {}); } };
     for (let i = 0; i < 16; i++) lane();
   }
   return {
     sets: 'hosted',
+    flush: () => Promise.all(writes),
     get(path) {
       const p = path.toLowerCase().replace(/\\/g, '/');
       const m = meta.get(p);
       return m ? { size: m.s, orig: m.orig, read: () => fetchOne(p) } : null;
     },
+  };
+}
+
+// ---------------------------------------------------------------- keeping downloaded maps (Android app)
+// IndexedDB "hosted" (page and worker): data holds the bytes ('m:<map>' the map, 'f:<path>' a game file, '#index'
+// the list for offline use), meta holds {s: size, t: last used, z: the map's download size} per key, small enough
+// to read whole for the size total and trimming (least recently used first).
+export const HOSTED_KEEP_MAX = 3 * 1024 ** 3;
+export function hostedStore() {
+  let dbp = null;
+  const db = () => dbp || (dbp = new Promise((resolve, reject) => {
+    const r = indexedDB.open('hosted', 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore('data'); r.result.createObjectStore('meta'); };
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  }));
+  const tx = async (names, mode, fn) => {
+    const d = await db();
+    return new Promise((resolve, reject) => {
+      const t = d.transaction(names, mode), out = fn(...names.map((n) => t.objectStore(n)));
+      t.oncomplete = () => resolve(out && 'result' in out ? out.result : out);
+      t.onerror = () => reject(t.error);
+      t.onabort = () => reject(t.error);
+    });
+  };
+  const get = (store, k) => tx([store], 'readonly', (s) => s.get(k));
+  return {
+    async getMap(name, z) { const m = await get('meta', 'm:' + name); return m && m.z === z ? (await get('data', 'm:' + name)) || null : null; },
+    // the bytes are copied when this is called, so the caller may hand the buffer on right after
+    putMap: (name, z, u8) => tx(['data', 'meta'], 'readwrite', (d, m) => { d.put(u8, 'm:' + name); m.put({ s: u8.length, t: Date.now(), z }, 'm:' + name); }),
+    async getFile(p, size) { const u8 = await get('data', 'f:' + p); return u8 && u8.length === size ? u8 : null; },
+    putFiles: (entries) => tx(['data', 'meta'], 'readwrite', (d, m) => {
+      const t = Date.now();
+      for (const [p, u8] of entries) { d.put(u8, 'f:' + p); m.put({ s: u8.length, t }, 'f:' + p); }
+    }),
+    // which of a map's files are kept at the right size
+    async have(files) {
+      const all = await this.allMeta();
+      return files.filter(([p, s]) => { const m = all.get('f:' + p); return m && m.s === s; }).map((f) => f[0]);
+    },
+    allMeta: () => tx(['meta'], 'readonly', (m) => {
+      const out = new Map(), c = m.openCursor();
+      c.onsuccess = () => { const cur = c.result; if (cur) { out.set(cur.key, cur.value); cur.continue(); } };
+      return out;
+    }),
+    // a map was opened: it and its files are the newest; then drop the oldest over max (never these)
+    async touch(keys, max) {
+      const now = Date.now();
+      await tx(['meta'], 'readwrite', (m) => {
+        for (const k of keys) { const r = m.get(k); r.onsuccess = () => { if (r.result) { r.result.t = now; m.put(r.result, k); } }; }
+      });
+      const all = [...(await this.allMeta())].sort((a, b) => a[1].t - b[1].t);
+      let total = all.reduce((a, [, v]) => a + v.s, 0);
+      const drop = [];
+      for (const [k, v] of all) { if (total <= max) break; if (v.t >= now) continue; drop.push(k); total -= v.s; }
+      if (drop.length) await tx(['data', 'meta'], 'readwrite', (d, m) => { for (const k of drop) { d.delete(k); m.delete(k); } });
+    },
+    async usage() {
+      let bytes = 0; const maps = [];
+      for (const [k, v] of await this.allMeta()) { bytes += v.s; if (k.startsWith('m:')) maps.push(k.slice(2)); }
+      return { bytes, maps };
+    },
+    getIndex: () => get('data', '#index'),
+    putIndex: (ix) => tx(['data'], 'readwrite', (d) => { d.put(ix, '#index'); }),
+    clear: () => tx(['data', 'meta'], 'readwrite', (d, m) => { d.clear(); m.clear(); }),
   };
 }

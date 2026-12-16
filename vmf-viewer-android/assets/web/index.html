@@ -31,6 +31,7 @@
   .clogo .c { display: inline-block; width: .55em; height: .09em; background: var(--accent); vertical-align: -.05em; margin-left: .06em; animation: cblink 1.06s steps(1) infinite; }
   @keyframes cblink { 50% { opacity: 0; } }
   .cmd::before { content: "map "; color: rgba(233,236,239,.35); }
+  #tLogo .cmd::before { content: none; }
   #start { position: fixed; inset: 0; z-index: 20; overflow: hidden; background: #0b0c0e; display: flex; flex-direction: column; align-items: flex-start;
     padding: 11vh 0 26px calc(max(6vw, env(safe-area-inset-left)) + 4px);
     --ui: Verdana, Tahoma, "DejaVu Sans", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; font-family: var(--ui); }
@@ -538,10 +539,11 @@
     <div class="vg-page" data-page="store">
       <div class="vg-row web-only"><label class="vg-check"><input type="checkbox" id="storeOn"><b></b>연 맵과 그 맵에 쓰인 콘텐츠를 이 브라우저에 저장</label></div>
       <p class="vg-note web-only">다음 접속 때 TF2 폴더를 연결하지 않아도 저장된 맵이 텍스처까지 그대로 열립니다. 최대 4GB까지 쓰고, 넘으면 오래 안 연 것부터 지웁니다. TF2 폴더 전체를 복사하지는 않습니다.</p>
+      <div class="vg-row app-only"><label class="vg-check"><input type="checkbox" id="keepOn"><b></b>받은 공식 맵을 앱에 저장</label></div>
+      <p class="vg-note app-only">한 번 받은 공식 맵은 다음에 다시 받지 않고 바로 열립니다. 인터넷이 없어도 열립니다. 최대 3GB까지 쓰고, 넘으면 오래 안 연 맵부터 지웁니다.</p>
       <p class="vg-note" id="storeUse"></p>
       <div><button id="storeClear">저장된 데이터 지우기</button></div>
-      <p class="vg-note app-only">Steam에서 받은 공식 맵과 그 모델·재질입니다. 최대 2GB까지 쓰고, 넘으면 오래 안 연 맵부터 지웁니다. 지운 맵은 다시 열 때 새로 받습니다.</p>
-      <p class="vg-note web-only">저장 켜기·끄기와 지우기는 확인·취소와 상관없이 바로 적용됩니다.</p>
+      <p class="vg-note">저장 켜기·끄기와 지우기는 확인·취소와 상관없이 바로 적용됩니다.</p>
     </div>
     <div class="vg-foot">
       <button id="setReset">기본값</button><span class="grow"></span>
