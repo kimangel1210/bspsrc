@@ -1158,10 +1158,10 @@ const gameList = () => GAME.files.concat(GAME.extra);
 const OPFS_OK = !IN_ANDROID_APP && !!(navigator.storage && navigator.storage.getDirectory) && typeof FileSystemFileHandle !== 'undefined' &&
   'createWritable' in FileSystemFileHandle.prototype;
 const STORE_MAX = 4 * 1073741824;
-const STORE_KEY = 'vmfviewer.store'; // 'on' | 'off'; unset: ask each time a folder is linked
+const STORE_KEY = 'vmfviewer.store'; // 'off' turns keeping off (settings → 저장); anything else, unset included, keeps
 const gb = (n) => n < 1073741824 ? Math.max(n ? 1 : 0, Math.round(n / 1048576)) + ' MB' : (n / 1073741824).toFixed(n > 1073741824 * 10 ? 0 : 1) + ' GB';
 const storePref = () => { try { return localStorage.getItem(STORE_KEY); } catch { return null; } };
-const storeOn = () => OPFS_OK && storePref() === 'on';
+const storeOn = () => OPFS_OK && storePref() !== 'off'; // on unless turned off (user decision, v1.11.13)
 function setStorePref(on) {
   try { localStorage.setItem(STORE_KEY, on ? 'on' : 'off'); } catch {}
   if (on && navigator.storage.persist) navigator.storage.persist().catch(() => false);
@@ -1185,6 +1185,8 @@ function keepMapContent(name, used, blob = CONTENT.mapBlob) {
 }
 async function storeContent(name, used, blob) {
   if (!storeOn()) return;
+  // ask the browser not to clear what is kept when space runs low (it may decline; harmless)
+  if (!CONTENT.persistAsked && navigator.storage.persist) { CONTENT.persistAsked = true; navigator.storage.persist().catch(() => false); }
   const now = Date.now(); // everything this map uses gets t >= now and survives the trim below
   if (blob) await cacheMap(name, blob);
   const mc = MAPS.index.cache[mapKey(name)];
@@ -1266,12 +1268,6 @@ $('storeClear').onclick = async () => {
   }
   finally { $('storeClear').disabled = false; }
 };
-$('rememberYes').onclick = () => {
-  $('rememberAsk').style.display = 'none';
-  setStorePref(true);
-  if (CONTENT.last) keepMapContent(CONTENT.last.name, CONTENT.last.used, CONTENT.last.blob);
-};
-$('rememberNo').onclick = () => { $('rememberAsk').style.display = 'none'; };
 // next visit without the folder: the kept content files stand in for it, as loose files
 async function loadStoredGame() {
   if (!OPFS_OK) return;
@@ -1338,8 +1334,6 @@ $('vpkDir').onchange = () => {
   setFolderMaps(files);
   $('vpkDir').value = '';
   if (gameList().length) closePops();
-  // ask right away whether to keep what opened maps use, for the next visit (until the user decides for good)
-  $('rememberAsk').style.display = OPFS_OK && storePref() === null && gameList().length ? '' : 'none';
 };
 $('vpkFiles').onchange = () => { GAME.extra = []; setGame(gameEntries([...$('vpkFiles').files]), ''); $('vpkFiles').value = ''; };
 // extra loose content (a server's content pack, a custom folder elsewhere): searched first, like tf/custom
