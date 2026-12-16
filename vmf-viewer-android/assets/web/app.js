@@ -2201,7 +2201,7 @@ async function openHosted(name) {
     const bytes = await mod.fetchMap(HOSTED.base, name, m.z, (d, t) => { progress(d / t); status(`${name} 받는 중… ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal);
     if (ac.signal.aborted) return;
     const files = mod.mapFiles(ix, name), total = files.reduce((a, f) => a + f[1], 0);
-    worker = runWorker({ buffer: bytes.buffer, hosted: { base: HOSTED.base, files }, ...texLimits(), vpks: [] }, [bytes.buffer], name + '.bsp', {
+    worker = runWorker({ buffer: bytes.buffer, hosted: { base: HOSTED.base, files, packs: ix.packs || [] }, ...texLimits(), vpks: [] }, [bytes.buffer], name + '.bsp', {
       onNet: (d) => status(`${name}: 텍스처·모델 받는 중… ${d.n} / ${d.total}개 · ${mbStr(d.bytes)} / ${mbStr(total)}`),
       onDone: () => {},
       onEnd: () => { worker = null; done(); },

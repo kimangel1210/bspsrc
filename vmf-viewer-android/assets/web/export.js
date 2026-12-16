@@ -1,7 +1,7 @@
 // export.html: makes the hosted content (export-core.js) from the user's own TF2 install, into a folder they pick.
 // Progress is kept in <out>/work/state.json, so closing the tab and starting again goes on where it stopped.
 import { openVpks, VPK_NAME } from './vpk.js';
-import { stepContent, hostedFile, gzip, makeIndex, INDEX_NAME } from './export-core.js';
+import { stepContent, hostedFile, gzip, makeIndex, INDEX_NAME, planPacks, packOrder, packName } from './export-core.js';
 
 const $ = (id) => document.getElementById(id);
 const log = (t) => { const d = document.createElement('div'); d.textContent = t; $('log').prepend(d); };
@@ -87,6 +87,8 @@ async function dirOf(path) {
   }
   return d;
 }
+// a file already in the output folder
+async function fileOf(path) { return (await (await dirOf(path)).getFileHandle(path.split('/').pop())).getFile(); }
 async function writeFile(path, bytes) {
   const w = await (await (await dirOf(path)).getFileHandle(path.split('/').pop(), { create: true })).createWritable();
   try { await w.write(bytes); await w.close(); } catch (err) { await w.abort().catch(() => {}); throw err; }
@@ -142,7 +144,7 @@ async function run() {
   let doneCount = total - todo.length, failed = 0;
   const queue = todo.slice();
   const lanes = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1, queue.length));
-  setStep(`1/3 맵 분석 ${doneCount}/${total}`, doneCount / total);
+  setStep(`1/4 맵 분석 ${doneCount}/${total}`, doneCount / total);
   await Promise.all(Array.from({ length: lanes }, async () => {
     const l = lane(game.vpks);
     try {
@@ -152,7 +154,7 @@ async function run() {
         if (r.type === 'map') st.analysis[m.name] = { key: keyOf(m), used: r.used, missing: r.missing };
         else { failed++; log(`${m.name}: 분석 실패 (${r.message})`); }
         doneCount++;
-        setStep(`1/3 맵 분석 ${doneCount}/${total}: ${m.name}`, doneCount / total);
+        setStep(`1/4 맵 분석 ${doneCount}/${total}: ${m.name}`, doneCount / total);
         if (doneCount % 5 === 0) saveState(st);
       }
     } finally { l.stop(); }
@@ -167,7 +169,7 @@ async function run() {
   for (const m of game.maps) if (st.analysis[m.name]) for (const p of st.analysis[m.name].used) want.add(p);
   const files = [...want].filter((p) => !st.files[p]);
   let n = want.size - files.length, k = 0;
-  setStep(`2/3 파일 저장 ${n}/${want.size}`, n / want.size);
+  setStep(`2/4 파일 저장 ${n}/${want.size}`, n / want.size);
   await Promise.all(Array.from({ length: 4 }, async () => {
     while (k < files.length) {
       const p = files[k++];
@@ -178,7 +180,7 @@ async function run() {
       await writeFile('c/' + p, h.bytes);
       st.files[p] = h.orig ? { s: h.bytes.length, r: raw.length, o: h.orig } : { s: h.bytes.length, r: raw.length };
       n++;
-      if (n % 50 === 0) setStep(`2/3 파일 저장 ${n}/${want.size}`, n / want.size);
+      if (n % 50 === 0) setStep(`2/4 파일 저장 ${n}/${want.size}`, n / want.size);
       if (n % 500 === 0) saveState(st);
     }
   }));
@@ -189,7 +191,7 @@ async function run() {
   let j = 0;
   for (const m of maps) {
     j++;
-    setStep(`3/3 맵 압축 ${j}/${maps.length}: ${m.name}`, j / maps.length);
+    setStep(`3/4 맵 압축 ${j}/${maps.length}: ${m.name}`, j / maps.length);
     if (st.maps[m.name] && st.maps[m.name].key === keyOf(m)) continue;
     const z = await gzip(new Uint8Array(await m.file.arrayBuffer()));
     await writeFile(`maps/${m.name}.bsp.gz`, z);
@@ -198,10 +200,19 @@ async function run() {
   }
   await saveState(st);
 
-  // the index
+  // 4. the content files laid end to end into a few packs (what gets uploaded), then the index
   const fileMap = new Map([...want].filter((p) => st.files[p]).map((p) => [p, st.files[p]]));
   const mapMap = new Map(maps.map((m) => [m.name, { b: st.maps[m.name].b, z: st.maps[m.name].z, used: st.analysis[m.name].used }]));
-  await writeFile(INDEX_NAME, await makeIndex(fileMap, mapMap, steps));
+  const plan = planPacks(packOrder(mapMap, steps).filter((p) => fileMap.has(p)), (p) => fileMap.get(p).s);
+  for (let i = 0; i < plan.packs.length; i++) {
+    setStep(`4/4 묶음 파일 ${i + 1}/${plan.packs.length}`, (i + 1) / plan.packs.length);
+    const parts = [];
+    for (const p of plan.packs[i]) parts.push(await fileOf('c/' + p));
+    await writeFile(packName(i), new Uint8Array(await new Blob(parts).arrayBuffer()));
+  }
+  // packs left over from a larger run would be uploaded by mistake: remove them
+  try { const pd = await sub(out, 'packs'); if (pd) for await (const [n] of pd.entries()) { const k = +(/^p(\d+)\.bin$/.exec(n) || [])[1]; if (k >= plan.packs.length) await pd.removeEntry(n); } } catch {}
+  await writeFile(INDEX_NAME, await makeIndex(fileMap, mapMap, steps, plan));
 
   const sum = (it, f) => [...it].reduce((s, x) => s + f(x), 0);
   const cRaw = sum(fileMap.values(), (f) => f.r || f.s), cHost = sum(fileMap.values(), (f) => f.s);

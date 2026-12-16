@@ -12,6 +12,8 @@ const srv = http.createServer((q, r) => {
   if (u.startsWith('/r2/')) requests++;
   if (!f.startsWith(base) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.statusCode = 404; return r.end(); }
   r.setHeader('content-type', { '.html': 'text/html', '.js': 'text/javascript' }[path.extname(f)] || 'application/octet-stream');
+  const m = /^bytes=(\d+)-(\d+)$/.exec(q.headers.range || ''); // packs are read in ranges, as R2 serves them
+  if (m) { const size = fs.statSync(f).size, a = +m[1], z = Math.min(+m[2], size - 1); r.statusCode = 206; r.setHeader('content-range', `bytes ${a}-${z}/${size}`); r.setHeader('content-length', z - a + 1); return fs.createReadStream(f, { start: a, end: z }).pipe(r); }
   fs.createReadStream(f).pipe(r);
 }).listen(0, async () => {
   const port = srv.address().port;
