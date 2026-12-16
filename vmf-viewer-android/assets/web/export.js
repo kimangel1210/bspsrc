@@ -1,7 +1,7 @@
 // export.html: makes the hosted content (export-core.js) from the user's own TF2 install, into a folder they pick.
 // Progress is kept in <out>/work/state.json, so closing the tab and starting again goes on where it stopped.
 import { openVpks, VPK_NAME } from './vpk.js';
-import { stepContent, hostedFile, gzip, makeIndex, INDEX_NAME, planPacks, packOrder, packName } from './export-core.js';
+import { stepContent, hostedFile, gzip, makeIndex, INDEX_NAME, planPacks, packOrder, packName, packSet } from './export-core.js';
 
 const $ = (id) => document.getElementById(id);
 const log = (t) => { const d = document.createElement('div'); d.textContent = t; $('log').prepend(d); };
@@ -204,15 +204,15 @@ async function run() {
   const fileMap = new Map([...want].filter((p) => st.files[p]).map((p) => [p, st.files[p]]));
   const mapMap = new Map(maps.map((m) => [m.name, { b: st.maps[m.name].b, z: st.maps[m.name].z, used: st.analysis[m.name].used }]));
   const plan = planPacks(packOrder(mapMap, steps).filter((p) => fileMap.has(p)), (p) => fileMap.get(p).s);
+  const set = packSet();
   for (let i = 0; i < plan.packs.length; i++) {
     setStep(`4/4 묶음 파일 ${i + 1}/${plan.packs.length}`, (i + 1) / plan.packs.length);
     const parts = [];
     for (const p of plan.packs[i]) parts.push(await fileOf('c/' + p));
-    await writeFile(packName(i), new Uint8Array(await new Blob(parts).arrayBuffer()));
+    await writeFile(packName(i, set), new Uint8Array(await new Blob(parts).arrayBuffer()));
   }
-  // packs left over from a larger run would be uploaded by mistake: remove them
-  try { const pd = await sub(out, 'packs'); if (pd) for await (const [n] of pd.entries()) { const k = +(/^p(\d+)\.bin$/.exec(n) || [])[1]; if (k >= plan.packs.length) await pd.removeEntry(n); } } catch {}
-  await writeFile(INDEX_NAME, await makeIndex(fileMap, mapMap, steps, plan));
+  await writeFile(INDEX_NAME, await makeIndex(fileMap, mapMap, steps, plan, set));
+  st.packSet = set; await saveState(st);
 
   const sum = (it, f) => [...it].reduce((s, x) => s + f(x), 0);
   const cRaw = sum(fileMap.values(), (f) => f.r || f.s), cHost = sum(fileMap.values(), (f) => f.s);
@@ -221,6 +221,7 @@ async function run() {
   $('summary').textContent = [
     `맵 ${mapMap.size}개: ${gb(mRaw)} → 압축 ${gb(mHost)}`,
     `게임 파일 ${fileMap.size}개: ${gb(cRaw)} → 텍스처 줄여서 ${gb(cHost)}`,
+    `올릴 것: packs/${set} 폴더(묶음 ${plan.packs.length}개) → maps 폴더(맵 ${mapMap.size}개) → 마지막에 index.json.gz`,
     `올릴 전체 용량: ${gb(mHost + cHost)}`,
     `맵 하나 열 때 받는 양: 보통 ${mb(per[per.length >> 1] || 0)}, 가장 큰 맵 ${mb(per[per.length - 1] || 0)}`,
     `걸린 시간: ${Math.round((performance.now() - t0) / 60000)}분`,
