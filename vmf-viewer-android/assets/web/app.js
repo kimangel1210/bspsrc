@@ -10,6 +10,17 @@ import { titleMusic } from './music.js';
 import { CHANGELOG } from './changelog.js';
 
 const $ = (id) => document.getElementById(id);
+
+// Unofficial-project notice (title, map list, settings → 정보). The address is put together here so it is not plain text in the page.
+{
+  const mail = ['wiwwow1210', 'gmail.com'].join('@');
+  for (const el of document.querySelectorAll('.legalText')) {
+    el.textContent = '비공식 팬 프로젝트이며 Valve와 관련이 없습니다. Team Fortress 2와 게임 콘텐츠의 권리는 Valve에 있습니다. 삭제 요청: ';
+    const a = document.createElement('a');
+    a.href = 'mailto:' + mail; a.textContent = mail;
+    el.appendChild(a);
+  }
+}
 // iOS: web pages get a tighter memory budget, and unknown extensions in accept= grey files out in the picker
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IN_ANDROID_APP = location.host === 'appassets.androidplatform.net';

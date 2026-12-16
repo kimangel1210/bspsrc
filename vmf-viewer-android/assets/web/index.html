@@ -69,7 +69,7 @@
   #tLoad { position: relative; margin-top: 14px; min-height: 22px; max-width: 60vw; font-size: 13px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   #tLoad #bar { margin: 0; }
   #tLoad button {  padding: 4px 12px; font-size: 13px; border-radius: 6px; }
-  #tRecent { position: relative; margin-top: 10px; align-self: stretch; margin-right: 220px; display: flex; gap: 8px; align-items: flex-end; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
+  #tRecent { position: relative; margin-top: 10px; align-self: stretch; margin-right: 430px; display: flex; gap: 8px; align-items: flex-end; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
   #tRecent:empty { display: none; }
   #tRecent::-webkit-scrollbar { display: none; }
   #tRecent .rl { font-size: 11px; color: rgba(233,236,239,.5); letter-spacing: 2px; text-transform: uppercase; writing-mode: vertical-rl; transform: rotate(180deg); align-self: center; flex: none; }
@@ -101,7 +101,11 @@
   .notesSeg button.on { border-color: var(--accent); color: var(--accent); }
   #tTop button.off { text-decoration: line-through; color: rgba(255,255,255,.35); }
   #tTop #tFullBtn.on { color: var(--accent); }
-  #tCredit { position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: 12px; font-size: 11px; letter-spacing: 1px; color: rgba(255,255,255,.45); text-shadow: 0 1px 2px #000; }
+  #tFoot { position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: 12px; text-align: right; max-width: 400px; }
+  #tLegal { margin-top: 3px; font-size: 10px; color: rgba(255,255,255,.38); text-shadow: 0 1px 2px #000; }
+  .legalText a { color: inherit; }
+  .legal { font-size: 11px; color: var(--dim); margin: 10px 0 0; }
+  #tCredit { font-size: 11px; letter-spacing: 1px; color: rgba(255,255,255,.45); text-shadow: 0 1px 2px #000; }
   #tCredit b { font-weight: 400; color: rgba(255,255,255,.7); }
   #tCredit a { color: inherit; }
   .tpop { display: none; position: absolute; inset: 0; z-index: 2; background: rgba(6,7,9,.55); align-items: center; justify-content: center; padding: 16px; }
@@ -145,7 +149,7 @@
     #tLoad { max-width: none; padding: 0 16px; justify-content: center; text-align: center; }
     #tRecent { margin-right: 0; padding: 0 16px; }
     #tRecent .rl { display: none; }
-    #tCredit { right: 0; left: 0; text-align: center; bottom: 8px; }
+    #tFoot { right: 0; left: 0; text-align: center; bottom: 8px; padding: 0 12px; max-width: none; }
   }
   #gameStatus.ok { color: #8fd18f; }
   #gameStatus.warn { color: var(--accent); font-weight: 600; }
@@ -380,7 +384,7 @@
   <div id="tLoad"><div id="status"></div><div id="bar"><i></i></div><button id="dlCancel" style="display:none">취소</button></div>
   <div id="tRecent"></div>
   <div id="tTop"><button id="tFullBtn" aria-label="전체 화면">⛶</button><button id="musicBtn" aria-label="타이틀 음악">♪</button><div class="tver"><span id="verLabel">v1.12.0</span><a id="notesBtn" href="#">패치 내역</a></div></div>
-  <div id="tCredit"></div>
+  <div id="tFoot"><div id="tCredit"></div><div id="tLegal" class="legalText"></div></div>
 
   <div class="tpop" id="mapsPop"><div class="tbox">
     <div class="thead"><span id="mapsTitle">맵 목록</span><button class="tx" data-close aria-label="닫기">✕</button></div>
@@ -388,6 +392,7 @@
       <input id="mapSearch" type="search" placeholder="맵 검색" autocomplete="off">
       <div class="list"><div id="mapRecent"></div><div id="mapAll"></div></div>
       <p id="mapNote"></p>
+      <p class="legal legalText"></p>
     </div>
   </div></div>
 
@@ -482,7 +487,7 @@
   <div id="settings"><div class="vg" role="dialog" aria-label="설정">
     <div class="vg-title"><span class="vg-icon"></span>설정<button class="vg-x" id="setX" aria-label="닫기"></button></div>
     <div class="vg-tabs">
-      <button data-tab="mouse" id="tabMouse">마우스</button><button data-tab="video">화면</button><button data-tab="hud">HUD</button><button data-tab="audio">소리</button><button data-tab="touch">터치</button><button data-tab="move">이동</button><button data-tab="content" class="web-only" id="tabContent">콘텐츠</button><button data-tab="store" id="tabStore">저장</button>
+      <button data-tab="mouse" id="tabMouse">마우스</button><button data-tab="video">화면</button><button data-tab="hud">HUD</button><button data-tab="audio">소리</button><button data-tab="touch">터치</button><button data-tab="move">이동</button><button data-tab="content" class="web-only" id="tabContent">콘텐츠</button><button data-tab="store" id="tabStore">저장</button><button data-tab="about">정보</button>
     </div>
     <div class="vg-page" data-page="mouse">
       <div class="vg-row"><label for="set_sensN">마우스 감도</label>
@@ -544,6 +549,10 @@
       <p class="vg-note" id="storeUse"></p>
       <div><button id="storeClear">저장된 데이터 지우기</button></div>
       <p class="vg-note">저장 켜기·끄기와 지우기는 확인·취소와 상관없이 바로 적용됩니다.</p>
+    </div>
+    <div class="vg-page" data-page="about">
+      <p class="vg-note legalText"></p>
+      <p class="vg-note">공식 맵의 게임 파일은 맵을 보는 데 필요한 것만, 텍스처는 줄여서 올려 두었습니다. 권리자가 요청하면 바로 내립니다.</p>
     </div>
     <div class="vg-foot">
       <button id="setReset">기본값</button><span class="grow"></span>
