@@ -7,7 +7,7 @@
 // Shared by the page (list, map download) and the map worker (content). No DOM here.
 
 // the bucket's public address; ?hosted=<url> on the page overrides it (for testing a copy elsewhere)
-export const HOSTED_DEFAULT = '';
+export const HOSTED_DEFAULT = 'https://pub-d6aafcb9e8fb403f9cadba48f9bc9d1b.r2.dev/'; // bucket spawnpoint (r2.dev: rate-limited, fine for a trial)
 
 const isGzip = (u8) => u8.length > 2 && u8[0] === 0x1f && u8[1] === 0x8b;
 // gzip bytes -> bytes (a host that already sent them decoded, with Content-Encoding, passes them through)
