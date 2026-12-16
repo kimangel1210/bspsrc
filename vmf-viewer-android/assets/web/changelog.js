@@ -3,6 +3,9 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.11.11', date: '2026-12-16', items: [
+    '로고 좀 더 멋지게 바꿈 ] spawnpoint_',
+  ] },
   { v: '1.11.10', date: '2026-12-15', items: [
     '맵의 데칼과 오버레이(표지판, 얼룩, 흙길, 숫자 등)가 다시 보입니다 (v1.11.5부터 거의 다 사라져 있었음)',
     '벽 얼룩, 바닥 건초 같은 맵 데칼이 게임처럼 제자리에, 바닥 텍스처 방향에 맞춰, 게임과 같은 크기로 붙습니다. 지형이나 여러 면에 걸친 것도 이어서 붙습니다',

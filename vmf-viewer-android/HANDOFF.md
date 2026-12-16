@@ -516,6 +516,11 @@
 - **업스케일 시간**: Real-ESRGAN(lavapipe, CPU 4개)은 픽셀 수에 비례해 약 1.7ms/픽셀. 1280×720 입력이 약 15~18분, 2000×1125 원본은 약 70분. 그래서 지난번처럼 **1280×720으로 줄여서** 4배 → 2560×1440으로 맞춘다. 백그라운드 명령은 timeout을 길게(기본 30분이면 끊김). 실행 파일은 GitHub 릴리스 `realesrgan-ncnn-vulkan-20220424-ubuntu.zip`, `VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json`. 채팅에 붙여 넣은 사진은 webp로 다시 압축돼 온다. 사용자 사진에 방송 오버레이 같은 게 있으면 잘라 낸다.
 - 아직 안 한 것: 배경을 "마지막으로 본 맵"으로 바꾸는 설정(PC는 실시간 렌더, 폰은 마지막 화면 사진), 예시 배경 추가, 앱 이름·아이콘 변경(APK 배포 때).
 
+## 로고 (v1.11.11, 2026-12-16)
+- 이름은 Spawnpoint 유지(사용자 결정. 대안 이름을 많이 검토했지만 "스폰포인트만한 게 없다"). 다만 spawnpoint.io(VR 오락실 회사, 흰 대문자 넓은 자간 + 육각형 로고)와 다른 Spawnpoint들(게임 뉴스 앱, 핀란드 개발사 등)이 있어서 **로고를 콘솔 입력 모양으로 바꿨다**: `] spawnpoint_`(JetBrains Mono SemiBold, `]`는 Source 콘솔 프롬프트, 주황 커서 깜빡임), 아래 `map info_player_start`. 일시정지 메뉴도 같은 로고, 맵 이름은 `map <맵>`(`.cmd::before`).
+- 글꼴 `title/jbmono-600.woff2`(기본 라틴만, 4.5KB, Apache-2.0, `title/LICENSE-JetBrainsMono.txt`). 만들기: `apt-get install fonttools woff2`, `pyftsubset ... --unicodes=U+0020-007E` → `woff2_compress`.
+- 검색 노출은 아직 없음(2026-12-16 확인). 제목·설명·OG 태그·sitemap 넣기와 Search Console·네이버 등록은 미정.
+
 ## 일시정지 메뉴와 맵 안 화면 (v1.11.0 배포)
 - v1.11.4: 폰은 ☰ 옆에 `#quick`(노클립 토글 · 스폰 · 설정)을 둔다(사용자 요청: 자주 쓰는 것이 메뉴 안에 숨어 있으면 불편). 스폰 버튼은 `#pause`에 `quick` 클래스를 붙여 메뉴는 숨기고 스폰 창만 띄우며, 창을 닫으면 바로 게임으로. "이동: 걷기/비행"은 "노클립: 끔/켬"으로 부른다. 마커는 기본 꺼짐(저장된 설정도 `markersV2`로 한 번 끔). 높이 400px 이하에서 메뉴는 4줄 3칸, 300px 이하 3줄 4칸(아이폰 가로 + 사파리 주소창). 폰 메뉴의 "전체 화면"은 Fullscreen API, 아이폰(API 없음)은 홈 화면에 추가 안내, 앱·홈 화면 실행에서는 숨김. PC: 메뉴에서 Esc는 keydown에 닫고 keyup에 마우스를 다시 고정(keydown에 요청하면 브라우저의 Esc 처리로 바로 풀려 메뉴가 다시 떴음), 다시 이어간 뒤 0.8초 안에 고정이 풀리면 메뉴를 열지 않는다.
 - 위쪽 버튼 8개를 없앴다. 왼쪽 위 ☰(`#pauseBtn`)나 Esc로 일시정지 메뉴(`#pause`)를 연다. 타이틀과 같은 글자 메뉴(`.vmenu`)를 흐리게 덮은 게임 위에 띄운다. 세상은 계속 돌아가고 플레이어 입력만 멈춘다(`S.paused`).
