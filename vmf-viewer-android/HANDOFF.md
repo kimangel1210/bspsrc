@@ -435,6 +435,8 @@
 - 합의한 방향: "noclip은 맵을 보여 주고, 우리는 맵에서 놀게 해 준다". 후보(추천 순): 로켓·스티키 점프(점프 연습장), "이 자리 공유" 링크(맵·위치·방향·병과), 수레 밀기, 기록·고스트. 아직 무엇부터 할지 확정 안 함.
 
 ## 공식 맵 호스팅 (Cloudflare R2, 진행 중, 사용자가 "나중에" 이어서 하자고 함)
+
+- **앱도 R2 (APK 1.12.0, 2026-12-16, 사용자 요청 "apk도 클플 서버통해서 받을수있게해줘 텍스처나오게")**: 앱 시작 때 `initHosted()`가 R2 목록을 받으면 `#hostedItem`(공식 맵)을 앱에도 보이고 Steam의 `#officialItem`(공식 맵 받기)은 `gone`으로 숨긴다(CSS `body.app #tMenu .ti.gone`). R2 목록을 못 받을 때만 `initOfficial()`(Steam, 텍스처 없음)로 돌아간다. 옛 최근 카드 src 'official'도 R2 목록에 있으면 `openHosted`로 연다. **`MainActivity.java`의 `shouldInterceptRequest`는 자기 주소 밖 요청을 403으로 막으므로 `OFFICIAL_MAPS`(r2.dev 호스트)만 `null`을 돌려 WebView가 직접 받게 했다. R2 주소(사용자 도메인 등)를 바꾸면 `hosted.js`의 `HOSTED_DEFAULT`와 이 상수, 버킷 CORS를 같이 바꾸고 APK를 다시 빌드해야 한다.** 오프라인 다시 열기는 WebView HTTP 캐시뿐(앱 저장소에 넣지 않음). 시험: scratchpad `rec/apphost.cjs`(자체 서명 https 443 + 실제 R2, `ROOT=`로 APK assets 지정): 메뉴 [맵 파일 열기, 공식 맵, 예제 맵, 설정], 243개, cp_dustbowl·koth_harvest·badwater·gorge와 옛 Steam 카드 2fort 모두 빠진 텍스처 0, 오류 0. R2를 막으면 공식 맵 받기(Steam)가 다시 보인다.
 - 사용자 결정(2026-12-15): 공식 맵과 그 맵이 쓰는 게임 파일을 R2에 올려 웹(아이폰 포함)에서 TF2 없이 텍스처까지 열게 한다(A안: 맵 파일도 R2. Steam 중계 B안은 안 함). VPK 전체가 아니라 맵이 읽는 파일만, 텍스처는 512px로 줄여서.
 - 추정(vpkindex 목차 기준): 텍스처 13.5GB 중 맵용 약 2.7GB(+이펙트 최대 0.8), 모델 약 0.45GB, 맵 bsp 11.2GB. 줄이기·압축 전 합계 약 15GB. R2는 10GB 무료, 넘는 부분 월 0.015달러/GB, 내려받기 무료.
 - v1.11.7: `export.html`(PC 크롬·엣지, 숨은 페이지)이 TF2 폴더(showDirectoryPicker)의 tf/maps 맵을 뷰어와 같은 `loadBsp`로 열어 실제로 읽은 파일만 결과 폴더에 쓴다: `maps/<이름>.bsp.gz`, `c/<경로>`, `index.json.gz`(형식은 `export-core.js` 맨 위). 진행 상태 `work/state.json`(이어 하기). 텍스처는 `shrinkVtf`(bsp.js)로 512px 넘는 밉을 잘라낸다. 맵 UV는 원래 크기가 필요해서 index의 원래 크기를 파일 항목의 `e.orig`로 넘기면 bsp.js가 그걸 쓴다.
@@ -470,8 +472,8 @@
 > 이 노트는 2026-12-15에 썼다. 그때는 맞았지만 지금은 바뀌었을 수 있으니 브랜치·배포 상태는 직접 확인할 것. **사용자에게는 모두 한국어로.**
 
 **배포 상태**
-- 사이트 v1.12.0(claude/pages). APK는 1.11.10(versionCode 28) 그대로라 로고·toolsblack·오버레이 수정·기억하기 기본값은 앱에 없음. v1.11.8은 버전 번호를 그대로 두고 여러 번 덮어 배포했었다(사용자 요청 "버전 유지", "잠수함 패치").
-- APK 1.11.10(versionCode 28)은 사이트 v1.11.10과 같은 코드다(2026-12-15, claude/android, 사이트 루트 VmfViewer.apk도 교체). 다음 APK는 versionCode 29. 빌드: `apt-get install android-sdk-build-tools android-sdk-platform-23 apksigner zipalign`, dx는 22.04 deb 래퍼, `KEYSTORE=/home/user/vpkindex/android/debug.keystore DX=래퍼 ./build.sh`. 앱 확인: 포트 80 http 서버 + `--host-resolver-rules=MAP appassets.androidplatform.net 127.0.0.1` + proxy bypass, `Pixel 7 landscape`(세로면 맵 안에서 '가로로 돌려 주세요'가 클릭을 가림).
+- 사이트 v1.12.0(claude/pages)과 APK 1.12.0(versionCode 29, 2026-12-16, 사이트 루트 VmfViewer.apk도 교체)이 같은 코드다. 다음 APK는 versionCode 30. v1.11.8은 버전 번호를 그대로 두고 여러 번 덮어 배포했었다(사용자 요청 "버전 유지", "잠수함 패치").
+- APK 빌드: `apt-get install android-sdk-build-tools android-sdk-platform-23 apksigner zipalign`, dx는 22.04 deb 래퍼, `KEYSTORE=/home/user/vpkindex/android/debug.keystore DX=래퍼 ./build.sh`. 앱 확인: 포트 80 http 서버 + `--host-resolver-rules=MAP appassets.androidplatform.net 127.0.0.1` + proxy bypass, `Pixel 7 landscape`(세로면 맵 안에서 '가로로 돌려 주세요'가 클릭을 가림).
 
 **사용자 확인 완료 (2026-12-15)**: Esc 꾹 누르기 깜빡임(2차 수정) 해결, 마크맵 텔레포트 동작 확인.
 
