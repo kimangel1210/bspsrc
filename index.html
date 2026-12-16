@@ -57,6 +57,7 @@
   .vmenu .ti { display: block; cursor: pointer; color: rgba(233,236,239,.74); text-decoration: none; text-shadow: 0 1px 3px rgba(0,0,0,.9); position: relative; }
   .vmenu .ti.gone, #tMenu .ti.app-only, body.app #tMenu .ti.web-only { display: none; }
   body.app #tMenu .ti.app-only { display: block; }
+  body.app #tMenu .ti.gone { display: none; }
   .vmenu .k { font-size: 15px; letter-spacing: 1px; text-transform: uppercase; display: block; }
   .vmenu .tl { display: block; font-size: 11px; letter-spacing: 2px; color: rgba(233,236,239,.42); margin-top: 2px; text-transform: uppercase; }
   .vmenu .tl:empty { display: none; }
@@ -366,7 +367,7 @@
   <div id="tBg"></div><div id="tShade"></div>
   <div id="tLogo"><div class="w clogo" aria-label="Spawnpoint"><span class="p">]</span>spawnpoint<span class="c"></span></div><div class="s cmd">info_player_start</div><div class="t">소스 맵을 탐험해 보세요</div></div>
   <nav id="tMenu" class="vmenu">
-    <div class="ti app-only" data-act="official"><span class="k">공식 맵 받기</span><span class="tl" id="officialLine"></span></div>
+    <div class="ti app-only" data-act="official" id="officialItem"><span class="k">공식 맵 받기</span><span class="tl" id="officialLine"></span></div>
     <div class="ti" data-act="open" id="openBtn"><span class="k">맵 파일 열기</span><span class="tl">BSP · VMF</span></div>
     <div class="ti web-only gone" data-act="hosted" id="hostedItem"><span class="k">공식 맵</span><span class="tl" id="hostedLine"></span></div>
     <div class="ti web-only" data-act="maps" id="mapsItem"><span class="k">맵 목록</span><span class="tl" id="mapsLine"></span></div>
