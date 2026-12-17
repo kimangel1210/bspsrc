@@ -163,7 +163,7 @@
   #mapNote { font-size: 12px; margin: 6px 0 0; color: var(--dim); }
   #mapNote:empty { display: none; }
   #maps .size { color: var(--dim); }
-  .app-only { display: none; }
+  body:not(.app) .app-only { display: none !important; } /* !important: .vg-row and others set display later */
   body.app .web-only { display: none !important; }
   body.app .app-only { display: block; }
   #maps .have { color: #8fd18f; }
