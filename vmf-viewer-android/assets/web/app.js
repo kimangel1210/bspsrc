@@ -2697,8 +2697,18 @@ function autoFullscreen() {
 // flickers. Under keyboard lock the repeats need not be marked e.repeat (they can come as fresh presses), so any Esc
 // within 250 ms of the previous one is dropped too; a held key keeps that window open until it is let go.
 let escAt = -1e9;
+// under keyboard lock a short Esc goes to the game: a small line drops in at the top saying how to leave full screen,
+// gone 5 s after the last Esc (held Esc keeps it) or when full screen ends
+let escHintTimer = 0;
+function escHint(on) {
+  clearTimeout(escHintTimer);
+  $('escHint').classList.toggle('on', on);
+  if (on) escHintTimer = setTimeout(() => escHint(false), 5000);
+}
+for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { if (!isFullscreen()) escHint(false); });
 addEventListener('keydown', (e) => {
   if (e.code !== 'Escape') return;
+  if (KB_LOCK && isFullscreen()) escHint(true);
   const now = performance.now(), burst = now - escAt < 250;
   escAt = now;
   if (e.repeat || burst) { e.preventDefault(); e.stopImmediatePropagation(); }

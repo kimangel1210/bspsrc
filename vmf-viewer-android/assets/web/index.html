@@ -210,6 +210,10 @@
   #rotate { display: none; position: fixed; inset: 0; z-index: 50; background: #101215; color: var(--text);
     align-items: center; justify-content: center; text-align: center; padding: 30px; font-size: 18px; }
   @media (orientation: portrait) and (pointer: coarse) { body.inmap #rotate { display: flex; } }
+  #escHint { position: fixed; left: 50%; top: 0; z-index: 100; transform: translate(-50%, -100%); padding: 6px 12px; pointer-events: none;
+    font: 12px system-ui, -apple-system, "Noto Sans KR", sans-serif; color: rgba(233,236,239,.6); text-shadow: 0 1px 2px #000;
+    opacity: 0; transition: transform .25s ease, opacity .25s ease; }
+  #escHint.on { transform: translate(-50%, 10px); opacity: 1; }
   #toast { position: absolute; left: 50%; top: max(18px, env(safe-area-inset-top)); transform: translateX(-50%); background: rgba(10,11,13,.6); border-left: 2px solid var(--accent);
     padding: 6px 14px; font-size: 12px; letter-spacing: 1px; color: rgba(255,255,255,.88); opacity: 0; transition: opacity .3s; max-width: 80vw; }
   #picker { display: none; position: absolute; inset: 0; background: rgba(8,9,11,.62); backdrop-filter: blur(2px); pointer-events: auto; align-items: center; justify-content: center; z-index: 20;
@@ -559,5 +563,6 @@
       <button id="setOk">확인</button><button id="setCancel">취소</button><button id="setApply">적용</button>
     </div>
   </div></div>
+<div id="escHint">Esc를 꾹 누르면 전체 화면이 해제됩니다</div>
 <script type="module" src="./app.js"></script>
 </body></html>
