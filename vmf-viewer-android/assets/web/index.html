@@ -139,6 +139,8 @@
   .trow.path code { color: var(--text); background: rgba(255,255,255,.06); padding: 2px 6px; border-radius: 6px; user-select: all; word-break: break-all; }
   .trow.path button { font-size: 12px; padding: 4px 10px; }
   .tbox button.primary, .tcard button.primary { background: var(--accent); color: #1a1205; border: none; font-weight: 600; }
+  .nogame-msg { font-size: 14px; line-height: 1.6; margin: 0 0 14px; }
+  .nogame-end { justify-content: flex-end; margin: 18px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
   #gameStatus { margin: 0; font-size: 13px; color: var(--dim); }
   .tcard { position: absolute; right: max(16px, env(safe-area-inset-right)); top: 48px; width: 340px; max-width: calc(100% - 32px); z-index: 3; font: 13px/1.45 system-ui, "Noto Sans KR", sans-serif;
     background: rgba(16,18,21,.92); border: 1px solid var(--accent); border-radius: 12px; padding: 12px 14px; }
@@ -432,6 +434,13 @@
     <p id="gameStatus">아직 연결하지 않았습니다.</p>
   </div></div>
 
+
+  <div class="tpop" id="noGamePop"><div class="tbox">
+    <div class="thead"><span data-en="Open map file">맵 파일 열기</span><button class="tx" data-close aria-label="닫기" data-en-aria="Close">✕</button></div>
+    <p class="nogame-msg" data-en="⚠ No TF2 folder is linked. Textures, footsteps and more may not load properly.<br>Link your TF2 folder, or if it is an official map, open it from <b>Official maps</b> in the menu.">⚠ TF2 폴더 연결이 감지되지 않았습니다. 텍스처와 발소리 등이 제대로 로딩되지 않을 수 있습니다.<br>TF2 폴더를 연결하거나, 공식 맵이라면 메뉴의 <b>공식 맵</b> 버튼을 통해 열어 주세요.</p>
+    <div class="trow"><button class="primary" id="ngFolder" data-en="Link TF2 folder">TF2 폴더 연결</button><button id="ngHosted" data-en="Official maps">공식 맵</button></div>
+    <div class="trow nogame-end"><button id="ngCancel" data-en="Cancel">취소</button><button id="ngGo" data-en="Ignore and continue">무시하고 계속하기</button></div>
+  </div></div>
 
   <input type="file" id="vpkFiles" multiple hidden>
   <input type="file" id="vpkDir" webkitdirectory hidden>

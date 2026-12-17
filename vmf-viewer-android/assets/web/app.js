@@ -1105,7 +1105,17 @@ async function loadBuffer(buf, name) {
   loadText(await bytesToText(buf, name), name);
 }
 
-$('openBtn').onclick = () => $('file').click();
+// PC browser with no TF2 folder linked: say first that textures and footsteps will be missing (1.12.3)
+$('openBtn').onclick = () => {
+  if (!IN_ANDROID_APP && !MOBILE_WEB && !gameList().length && !GAME.stored) {
+    $('ngHosted').style.display = $('hostedItem').classList.contains('gone') ? 'none' : '';
+    openPop('noGamePop'); $('ngGo').focus(); return; }
+  $('file').click();
+};
+$('ngGo').onclick = () => { closePops(); $('file').click(); };
+$('ngCancel').onclick = () => closePops();
+$('ngFolder').onclick = () => openPop('folderPop');
+$('ngHosted').onclick = () => ACTIONS.hosted();
 $('file').onchange = async () => {
   const f = $('file').files[0];
   if (!f) return;
