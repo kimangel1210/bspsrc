@@ -467,6 +467,7 @@
 - 탭 제목 `Spawnpoint · TF2 맵 뷰어`, 설명 "설치 없이 PC · 모바일에서 TF2 공식 맵 243개와 BSP 맵 파일을 열어 직접 걸어 다니는 비공식 맵 뷰어." (index.html·about.html 머리말에 description, canonical, og:*, twitter:card). 미리보기 그림 `og-image.jpg`(1200×630, 사용자가 찍은 badwater + 로고 + "TF2 맵 뷰어"; 만든 HTML은 scratchpad에만, 다시 만들 땐 JetBrains Mono + Noto Sans CJK KR로 렌더).
 - 소개글은 숨긴 글 대신 진짜 페이지 `about.html`(할 수 있는 것, 스크린샷 badwater·cs_office(둘 다 사용자 사진), 지원 환경, 사용법, 비공식 고지, 영어 요약). 링크: 타이틀 "패치 내역" 옆 `#aboutBtn`, 설정 → 정보. 둘 다 web-only. sw.js FILES에 about.html. `sitemap.xml`(두 주소).
 - 언어: 한국어 위주 + 소개 페이지 끝 영어 한 문단. robots.txt는 도메인 맨 위에만 둘 수 있어 못 둠.
+- Search Console 확인 태그(`google-site-verification`)를 index.html 머리말에 넣음(2026-12-17, 잠수함). 지우면 소유 확인이 풀리니 APK용 index.html 정리 때도 사이트에서는 남겨 둘 것.
 - 다음(사용자 몫): Google Search Console에 URL 접두어 `https://kimangel1210.github.io/bspsrc/` 추가 → HTML 태그 확인 줄을 받으면 index.html 머리말에 넣어 배포 → sitemap.xml 제출, 색인 요청. 네이버 서치어드바이저도 같은 방식.
 - 사용자가 원래 1.12.2로 하려던 일은 1.12.3으로 밀림(사용자 결정).
 
