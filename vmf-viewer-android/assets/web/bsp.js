@@ -212,14 +212,14 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     if (texIndex.has(path)) return texIndex.get(path);
     const inPak = pak.get(`materials/${path}.vtf`);
     const e = inPak || get(`materials/${path}.vtf`);
-    const t = { idx: -1, w: 0, h: 0 };
+    const t = { idx: -1, w: 0, h: 0, cutout: false };
     if (e) {
       try {
         const bytes = await e.read();
         const img = decodeVtf(bytes, inPak ? maxTex : extTex);
         if (img && !inPak) out.stats.extTextures++;
         // the size the map's texture coordinates were made for: hosted copies are shrunk and carry it in e.orig
-        if (img) { t.idx = out.textures.length; out.textures.push(img); [t.w, t.h] = e.orig || [bytes[16] | (bytes[17] << 8), bytes[18] | (bytes[19] << 8)]; }
+        if (img) { t.idx = out.textures.length; out.textures.push(img); [t.w, t.h] = e.orig || [bytes[16] | (bytes[17] << 8), bytes[18] | (bytes[19] << 8)]; t.cutout = img.alpha && cutoutAlpha(img); }
       } catch (err) { /* unsupported format: fall back to colour */ }
     } else missing.textures.add(path);
     texIndex.set(path, t);
@@ -286,6 +286,10 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         if (r.base) {
           const t = await loadTexture(r.base);
           m.tex = t.idx; if (t.w) { m.tw = t.w; m.th = t.h; }
+          // $translucent leaves, wheat, fences whose alpha is really on/off (or that are $alphatest too): drawn as
+          // cut-outs that write depth. Blended faces are drawn a whole mesh at a time, not sorted face by face like
+          // the game, so these showed what lies behind them (water through wheat, far leaves over near ones).
+          if (m.translucent && !r.water && !(m.alpha < 1) && (m.alphatest || t.cutout)) { m.translucent = false; m.alphatest = true; }
         }
         // extra layers draw only on top of a real base texture
         if (m.tex >= 0 && r.detail && r.detailMode <= 2 && r.detailFactor > 0) {
@@ -1423,6 +1427,13 @@ function imageSize(fmt, w, h) {
   }
 }
 
+// alpha that is on or off (cut-out art): almost no texel in between
+function cutoutAlpha(img) {
+  const d = img.data, n = d.length / 4;
+  let mid = 0;
+  for (let i = 3; i < d.length; i += 4) if (d[i] >= 16 && d[i] < 240) mid++;
+  return mid < n * 0.05;
+}
 /** Decode the largest mip level not bigger than maxSize. Returns {w, h, data: RGBA Uint8Array, alpha} or null. */
 export function decodeVtf(bytes, maxSize = 1024, frame = 0, face = 0) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
