@@ -822,7 +822,9 @@ function makeProp(map, p, T, geoCache) {
     }
     const kind = tex ? 0 : modelKind(model, mat);
     const sm = new THREE.ShaderMaterial({
-      vertexShader: propVertex, fragmentShader: propFragment, side: THREE.DoubleSide,
+      // the game draws a model's back faces only for $nocull materials: two-sided sheets (awnings, flags) are two layers
+      // back to back, and drawing both sides of both lets them fight
+      vertexShader: propVertex, fragmentShader: propFragment, side: mat.nocull ? THREE.DoubleSide : THREE.FrontSide,
       uniforms: { map: { value: tex }, hasMap: { value: !!tex }, kind: { value: kind }, color: { value: new THREE.Vector3(...(kind ? KIND_COLOR[kind] : mat.color || [0.4, 0.4, 0.4])) },
         tint: { value: new THREE.Vector3(...(p.color || [255, 255, 255]).map((c) => c / 255)) }, alphaTest: { value: !!mat.alphatest },
         cube: { value: cube }, baked: { value: !!vl }, dlDir: { value: dlDir }, dlCol: { value: dlCol }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist, translucent: { value: !!(mat.translucent && tex) },
@@ -952,10 +954,10 @@ function buildStaticBatches(map, T, list) {
     model.meshes.forEach((me, k) => {
       const mat = meshMaterial(model, skinRow, me), tex = mat.tex >= 0 && T ? T.texs[mat.tex] : null;
       const kind = tex ? 0 : modelKind(model, mat);
-      const mkey = `${tex ? tex.id : '-' + kind}|${mat.alphatest ? 1 : 0}|${fade}`;
+      const mkey = `${tex ? tex.id : '-' + kind}|${mat.alphatest ? 1 : 0}|${mat.nocull ? 1 : 0}|${fade}`;
       const key = `${mkey}|${p.area || 0}|${cell}`;
       let b = batches.get(key);
-      if (!b) batches.set(key, b = { mkey, tex, kind, alphaTest: !!mat.alphatest, fade, area: p.area || 0, parts: [], nv: 0, ni: 0 });
+      if (!b) batches.set(key, b = { mkey, tex, kind, alphaTest: !!mat.alphatest, nocull: !!mat.nocull, fade, area: p.area || 0, parts: [], nv: 0, ni: 0 });
       b.parts.push({ p, me, k, mat, tex, kind });
       b.nv += me.positions.length / 3; b.ni += me.index.length;
     });
@@ -1013,7 +1015,7 @@ function buildStaticBatches(map, T, list) {
     let sm = mats.get(b.mkey);
     if (!sm) {
       sm = new THREE.ShaderMaterial({
-        vertexShader: batchVertex, fragmentShader: batchFragment, side: THREE.DoubleSide, defines: b.fade ? { FADE: '' } : {},
+        vertexShader: batchVertex, fragmentShader: batchFragment, side: b.nocull ? THREE.DoubleSide : THREE.FrontSide, defines: b.fade ? { FADE: '' } : {},
         uniforms: { map: { value: b.tex }, hasMap: { value: !!b.tex }, kind: { value: b.kind || 0 }, alphaTest: { value: b.alphaTest },
           fogColor: uniforms.fogColor, fogDist: uniforms.fogDist, fadeScale: uniforms.fadeScale },
       });
