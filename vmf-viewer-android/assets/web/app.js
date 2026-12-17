@@ -1891,6 +1891,11 @@ const player = {
   center: () => hullCenter(), half: () => hull(),
   onBody: (i) => S.mode === 'walk' && S.ents.bodyHit(S.ents.bodies[i], [S.pos.x, S.pos.y, S.pos.z + hull()[2] - 2], hull()),
   // move the player with a platform (or out of a door's way); false if blocked
+  // for trains (entities.js _trainPush, after Source's pushers): feet position, sweeps that ignore the pushing train
+  feet: () => [S.pos.x, S.pos.y, S.pos.z],
+  setFeet: (p) => S.pos.set(p[0], p[1], p[2]),
+  sweep: (a, b, skip) => moveEnv.trace(a, b, hull(), skip),
+  valid: () => free(S.pos.x, S.pos.y, S.pos.z),
   carry: (d, skip) => {
     const nx = S.pos.x + d[0], ny = S.pos.y + d[1], nz = S.pos.z + d[2];
     if (!free(nx, ny, nz, skip)) return false;
@@ -1900,12 +1905,12 @@ const player = {
 };
 // sweep the player box (feet origins a -> b) through the world and the blocking bodies
 const moveEnv = {
-  trace(a, b, h) {
+  trace(a, b, h, skip = null) {
     const s = [a[0], a[1], a[2] + h[2]], e = [b[0], b[1], b[2] + h[2]];
     const tr = { fraction: 1, normal: [0, 0, 1], startSolid: false, allSolid: false };
     const mn = [0, 1, 2].map((k) => Math.min(s[k], e[k]) - h[k] - 1), mx = [0, 1, 2].map((k) => Math.max(s[k], e[k]) + h[k] + 1);
     S.world.query(mn, mx, (br) => { if (!tr.allSolid) clipBoxToBrush(br, s, e, h, tr); });
-    if (!tr.allSolid) S.ents.traceBodies(s, e, h, tr);
+    if (!tr.allSolid) S.ents.traceBodies(s, e, h, tr, skip);
     return tr;
   },
   inWater(p) { return !!S.waterWorld && S.waterWorld.boxHits(p, [0.05, 0.05, 0.05]); },
