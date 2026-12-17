@@ -35,6 +35,15 @@
 - 브라우저 저장(OPFS): 폰에는 콘텐츠가 이미 있으므로 `OPFS_OK`에서 `IN_ANDROID_APP`을 제외한다.
 - 앱 판별은 `location.host === 'appassets.androidplatform.net'`이다. app.js는 웹과 APK가 **같은 파일**이니, 플랫폼별 차이는 이런 분기로 처리하고 파일을 갈라 놓지 말 것.
 
+## 영어 번역 (v1.12.3, grilling으로 합의, 2026-12-17)
+- `i18n.js`: `LANG`은 `?lang=` → 저장된 선택(`localStorage 'spawnpoint.lang'`) → 브라우저 첫 언어가 `ko`면 한국어, 아니면 영어. `L('한국어', 'English')`, `EN`, `setLang`(저장 후 새로고침), `saveLang`(저장만), `applyStatic()`.
+- **새 문구를 넣을 때 둘 다 쓸 것.** HTML은 `data-en`(innerHTML), `data-en-ph`(placeholder), `data-en-aria`, `data-en-title`, `data-en-href`를 붙인다(app.js 맨 위 `applyStatic()`가 영어일 때 바꿔 넣음). JS에서 만드는 문구는 `L(...)`로 감싼다. entities.js·hosted.js·vpk.js도 `L`을 쓴다(워커 안에서는 저장된 선택을 못 읽어 브라우저 언어를 따른다).
+- 패치 내역: `changelog.js`에 한국어, **`changelog-en.js`에 같은 버전·같은 순서로 영어**(대상 태그는 한국어 쪽 것을 씀). 영어가 빠진 줄은 영어 화면에서 한국어로 나온다.
+- 언어 버튼: 타이틀 오른쪽 위 `#langBtn`(바꿀 언어 이름 표시), 설정 → 기타 → 정보의 "언어 · Language". 맵 안에서 바꾸면 저장만 하고 다음 접속에 적용(새로고침하면 맵이 닫혀서).
+- 영어 소개 페이지 `about-en.html`(hreflang으로 about.html과 짝, 사이트맵에 있음). 소개 페이지의 시작 버튼은 그 페이지 언어를 저장하고 뷰어로 간다. 링크 미리보기(OG)는 한국어 그대로.
+- 병과 이름은 영어 게임 이름(app.js에서 `CLASSES[].name`을 바꿈). 팀 없는 스폰은 Neutral.
+- 번역 안 한 곳: 앱 Steam 예비 경로(steam.js·steamfs.js) 오류 문구.
+
 ## 사용자 정보와 선호
 - 한국어로 소통한다. 결과 보고도 한국어로.
 - **필요한 파일을 인터넷에서 구하기 어려우면 사용자에게 달라고 요청할 것.** 사용자가 직접 VPK를 업로드해 준다(TF2 설치본 보유).
@@ -593,3 +602,12 @@
 - PC 맵 안: 조준점, 흐린 ☰, 알림, 들어갈 때 4초 안내만. fps·위치는 기본 꺼짐(설정 → HUD). PC에서는 터치 버튼을 숨긴다(`body.fine`).
 - 폰: 조이스틱은 왼쪽 절반 어디든 누른 자리가 중심. 오른쪽 버튼은 엄지가 쉬는 자리(오른쪽에서 118px, 세로 58%)에 점프를 크게 두고, 위 왼쪽에 사용, 아래 왼쪽에 앉기.
 - 팀·병과 창: 맵 이름, 각진 RED/BLU, 번호가 붙은 병과 9칸. 숫자키 1–9로 바로 시작.
+
+## v1.12.3 (2026-12-17, 사이트 + APK versionCode 32)
+- 영어 번역(위 "영어 번역" 참고).
+- 타이틀 오른쪽 위: 윗줄 `[언어] [⛶] [♪]`, 아랫줄 `버전 · 패치 내역 · 소개`(`#tTop .tbtns`, `.tlinks`).
+- TF2 폴더 버튼 설명 "다운로드 없이 즉시 원본 화질로 로딩합니다". PC 웹에서 폴더 없이 "맵 파일 열기"를 누르면 `#noGamePop` 경고(TF2 폴더 연결 · 공식 맵 바로가기, 무시하고 계속하기 · 취소).
+- 예제 맵 삭제: 메뉴·코드·`sample.vmfz` 제거(테스트용으로 `tools/sample.vmfz`에 둠, footsteptest·settingstest가 씀). 최근 카드 `src: 'demo'`는 `readRecent`에서 걸러 낸다.
+- 설정 탭 5개: PC 마우스/폰·앱 터치(둘 중 하나만), 화면(+HUD 소제목), 소리, 저장, 기타(이동·콘텐츠·정보 소제목, `.vg-sec`). 창은 560×560(`#settings .vg`), 탭 안만 스크롤. `.vg-seg button.on`에 선택 표시(노란 글자, 눌린 모양).
+- 병과 칸: Scout의 영어 "double jump"를 둘째 줄로, 폰 칸 높이 78px.
+

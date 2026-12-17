@@ -1,6 +1,13 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.12.3': [
+    'English is here. Browsers not set to Korean open in English; switch with the button at the top right of the title or in Settings → Others → Language',
+    'Settings now have 5 tabs: HUD moved into Video; Movement, Content and About moved into the new "Others" tab. Long tabs scroll inside the window',
+    'The language, full screen and music buttons at the top right of the title sit in one row above the patch notes link',
+    'Opening a map file without the TF2 folder linked first warns that textures and footsteps may be missing',
+    'The sample map (jump_sketchy2) is gone. Try an official map instead',
+  ],
   '1.12.2': [
     'An "About" page at the top right of the title (what it does, where it runs, how to use it)',
     'Shared links show a preview picture and description in Discord and other apps',
