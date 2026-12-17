@@ -249,15 +249,15 @@
   #picker .classes { display: grid; grid-template-columns: repeat(9, 84px); gap: 6px; }
   #picker .classes button { height: 84px; border-radius: 0; padding: 0 0 9px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; border: 1px solid rgba(255,255,255,.14);
     background: rgba(10,11,13,.5); font-size: 13px; color: rgba(233,236,239,.85); backdrop-filter: none; }
-  #picker .classes button small { display: block; font-size: 10px; letter-spacing: 0; white-space: nowrap; color: rgba(233,236,239,.4); margin-top: 3px; }
-  #picker .classes button .n { font: 300 26px SpOswald, sans-serif; color: rgba(255,255,255,.25); margin-bottom: auto; padding-top: 8px; }
+  #picker .classes button small { display: block; font-size: 10px; letter-spacing: 0; white-space: nowrap; color: rgba(233,236,239,.4); margin-top: 3px; line-height: 12px; }
+  #picker .classes button .n { font: 300 26px SpOswald, sans-serif; color: rgba(255,255,255,.25); margin-bottom: auto; padding-top: 8px; line-height: 1; }
   #picker .classes button.on { border-color: var(--accent); color: var(--accent); background: rgba(232,162,58,.12); }
   #picker .classes button.on .n { color: rgba(232,162,58,.6); }
   #picker .foot { margin: 18px 0 0; font-size: 11px; letter-spacing: 2px; color: rgba(233,236,239,.45); }
   #picker .foot b { color: rgba(233,236,239,.75); font-weight: 400; }
   @media (max-width: 820px), (max-height: 500px) {
     #picker h2 { font-size: 22px; } #picker .sub { margin-bottom: 10px; } #picker .teams { margin-bottom: 10px; } #picker .teams button { width: 120px; font-size: 18px; padding: 5px 0; }
-    #picker .classes { grid-template-columns: repeat(9, minmax(0, 72px)); gap: 4px; } #picker .classes button { height: 70px; font-size: 12px; }
+    #picker .classes { grid-template-columns: repeat(9, minmax(0, 72px)); gap: 4px; } #picker .classes button { height: 78px; font-size: 12px; }
     #picker .classes button .n { font-size: 20px; padding-top: 4px; } #picker .foot { margin-top: 10px; }
   }
   /* pause menu (Esc / ☰): the title's menu over the dimmed game */
@@ -457,15 +457,15 @@
   <div id="stick"><div class="ring"><div class="knob"></div></div></div>
   <div id="look"></div>
   <div id="cross"></div>
-  <button id="pauseBtn" aria-label="메뉴"><i></i><i></i><i></i></button>
-  <div id="quick"><button id="qNoclip">노클립</button><button id="qSpawn">스폰</button><button id="qSettings">설정</button></div>
+  <button id="pauseBtn" aria-label="메뉴" data-en-aria="Menu"><i></i><i></i><i></i></button>
+  <div id="quick"><button id="qNoclip" data-en="Noclip">노클립</button><button id="qSpawn" data-en="Spawn">스폰</button><button id="qSettings" data-en="Settings">설정</button></div>
   <span id="info"></span>
   <div id="actions">
-    <button id="upBtn">점프</button>
-    <button id="useBtn">사용</button>
-    <button id="downBtn">앉기</button>
+    <button id="upBtn" data-en="Jump">점프</button>
+    <button id="useBtn" data-en="Use">사용</button>
+    <button id="downBtn" data-en="Crouch">앉기</button>
   </div>
-  <div id="hint">왼쪽: 이동 · 오른쪽: 끌어서 둘러보기 · ☰: 메뉴</div>
+  <div id="hint" data-en="Left: move · right: drag to look around · ☰: menu">왼쪽: 이동 · 오른쪽: 끌어서 둘러보기 · ☰: 메뉴</div>
   <div id="speedo"></div>
   <div id="toast"></div>
   <div id="score"></div>
@@ -473,47 +473,47 @@
     <div class="plogo"><div class="w clogo" aria-label="Spawnpoint"><span class="p">]</span>spawnpoint<span class="c"></span></div><div class="m cmd" id="pMap"></div></div>
     <nav id="pMenu" class="vmenu">
       <div class="pcol">
-        <div class="ti" data-p="resume"><span class="k">계속하기</span></div>
-        <div class="ti" data-p="class"><span class="k">병과 변경</span><span class="tl" id="pClass"></span></div>
-        <div class="ti" data-p="spawn"><span class="k">스폰 선택</span><span class="tl" id="pSpawn"></span></div>
+        <div class="ti" data-p="resume"><span class="k" data-en="Resume">계속하기</span></div>
+        <div class="ti" data-p="class"><span class="k" data-en="Change class">병과 변경</span><span class="tl" id="pClass"></span></div>
+        <div class="ti" data-p="spawn"><span class="k" data-en="Choose spawn">스폰 선택</span><span class="tl" id="pSpawn"></span></div>
         <div class="gap"></div>
-        <div class="ti" data-p="mode"><span class="k">노클립: <em id="pMode"></em></span><span class="tl" id="pModeTl"></span></div>
-        <div class="ti" data-p="coll"><span class="k">충돌 보기: <em id="pColl"></em></span><span class="tl fine">V</span></div>
-        <div class="ti" data-p="markers"><span class="k">마커: <em id="pMarkers"></em></span><span class="tl">스폰 위치·모델 없는 프롭 상자<span class="fine"> · M</span></span></div>
-        <div class="ti touch" data-p="gyro"><span class="k">자이로: <em id="pGyro"></em></span><span class="tl">폰을 기울여 둘러보기</span></div>
+        <div class="ti" data-p="mode"><span class="k"><span data-en="Noclip">노클립</span>: <em id="pMode"></em></span><span class="tl" id="pModeTl"></span></div>
+        <div class="ti" data-p="coll"><span class="k"><span data-en="Collision view">충돌 보기</span>: <em id="pColl"></em></span><span class="tl fine">V</span></div>
+        <div class="ti" data-p="markers"><span class="k"><span data-en="Markers">마커</span>: <em id="pMarkers"></em></span><span class="tl"><span data-en="Spawn points, boxes for missing models">스폰 위치·모델 없는 프롭 상자</span><span class="fine"> · M</span></span></div>
+        <div class="ti touch" data-p="gyro"><span class="k"><span data-en="Gyro">자이로</span>: <em id="pGyro"></em></span><span class="tl" data-en="Tilt the phone to look around">폰을 기울여 둘러보기</span></div>
       </div>
       <div class="pcol">
         <div class="gap"></div>
-        <div class="ti" data-p="info"><span class="k">맵 정보</span><span class="tl fine">Tab</span></div>
-        <div class="ti" data-p="controls"><span class="k">조작법</span></div>
-        <div class="ti" data-p="full" id="pFullItem"><span class="k">전체 화면: <em id="pFull"></em><button class="pinfo" id="pFullInfo" aria-label="전체 화면 안내">i</button></span><span class="tl" id="pFullTl">주소창 없이 보기</span></div>
-        <div class="ti" data-p="settings"><span class="k">설정</span></div>
+        <div class="ti" data-p="info"><span class="k" data-en="Map info">맵 정보</span><span class="tl fine">Tab</span></div>
+        <div class="ti" data-p="controls"><span class="k" data-en="Controls">조작법</span></div>
+        <div class="ti" data-p="full" id="pFullItem"><span class="k"><span data-en="Full screen">전체 화면</span>: <em id="pFull"></em><button class="pinfo" id="pFullInfo" aria-label="전체 화면 안내" data-en-aria="About full screen">i</button></span><span class="tl" id="pFullTl" data-en="No address bar">주소창 없이 보기</span></div>
+        <div class="ti" data-p="settings"><span class="k" data-en="Settings">설정</span></div>
         <div class="gap"></div>
-        <div class="ti" data-p="title"><span class="k">타이틀로 나가기</span></div>
+        <div class="ti" data-p="title"><span class="k" data-en="Exit to title">타이틀로 나가기</span></div>
       </div>
     </nav>
-    <div class="tpop" id="spawnPop"><div class="vg spawnvg" role="dialog" aria-label="스폰 선택">
-      <div class="vg-title"><span class="vg-icon"></span>스폰 선택<button class="vg-x" data-close aria-label="닫기"></button></div>
+    <div class="tpop" id="spawnPop"><div class="vg spawnvg" role="dialog" aria-label="스폰 선택" data-en-aria="Choose spawn">
+      <div class="vg-title"><span class="vg-icon"></span><span data-en="Choose spawn">스폰 선택</span><button class="vg-x" data-close aria-label="닫기" data-en-aria="Close"></button></div>
       <div class="vg-page on">
         <div id="spawnList"></div>
-        <p class="vg-note">한 구역에 모인 스폰 지점은 하나로 묶었습니다. 다른 팀 스폰을 고르면 팀도 바뀝니다.</p>
+        <p class="vg-note" data-en="Spawn points close together are grouped as one. Picking the other team's spawn switches your team too.">한 구역에 모인 스폰 지점은 하나로 묶었습니다. 다른 팀 스폰을 고르면 팀도 바뀝니다.</p>
       </div>
-      <div class="vg-foot"><span class="grow"></span><button id="spawnGo">이동</button><button data-close>취소</button></div>
+      <div class="vg-foot"><span class="grow"></span><button id="spawnGo" data-en="Go">이동</button><button data-close data-en="Cancel">취소</button></div>
     </div></div>
     <div class="tpop" id="fullPop"><div class="tbox">
-      <div class="thead"><span>전체 화면</span><button class="tx" data-close aria-label="닫기">✕</button></div>
-      <p class="fullnote">안드로이드 크롬에서는 이 메뉴로 주소창을 숨길 수 있어요.</p>
-      <p class="fullnote">사파리(아이폰·아이패드)는 웹페이지 전체 화면을 지원하지 않거나 일부만 지원해서, 눌러도 주소창이 남을 수 있어요.</p>
-      <p class="fullnote">그럴 땐 <b>공유 버튼 → 홈 화면에 추가</b>로 Spawnpoint를 홈 화면에 두고 거기서 열면, 주소창 없이 화면 전체를 써요.</p>
+      <div class="thead"><span data-en="Full screen">전체 화면</span><button class="tx" data-close aria-label="닫기" data-en-aria="Close">✕</button></div>
+      <p class="fullnote" data-en="In Chrome on Android, this menu hides the address bar.">안드로이드 크롬에서는 이 메뉴로 주소창을 숨길 수 있어요.</p>
+      <p class="fullnote" data-en="Safari (iPhone, iPad) does not fully support full screen for web pages, so the address bar may stay.">사파리(아이폰·아이패드)는 웹페이지 전체 화면을 지원하지 않거나 일부만 지원해서, 눌러도 주소창이 남을 수 있어요.</p>
+      <p class="fullnote" data-en="Then use <b>Share → Add to Home Screen</b> to put Spawnpoint on your home screen; opened from there, it uses the whole screen with no address bar.">그럴 땐 <b>공유 버튼 → 홈 화면에 추가</b>로 Spawnpoint를 홈 화면에 두고 거기서 열면, 주소창 없이 화면 전체를 써요.</p>
     </div></div>
     <div class="tpop" id="ctrlPop"><div class="tbox">
-      <div class="thead"><span>조작법</span><button class="tx" data-close aria-label="닫기">✕</button></div>
+      <div class="thead"><span data-en="Controls">조작법</span><button class="tx" data-close aria-label="닫기" data-en-aria="Close">✕</button></div>
       <table class="ctrl" id="ctrlTable"></table>
     </div></div>
   </div>
   <div id="picker"><div class="box">
     <h2 id="pickMap"></h2>
-    <div class="sub">팀과 병과를 고르세요</div>
+    <div class="sub" data-en="Pick a team and class">팀과 병과를 고르세요</div>
     <div class="teams"><button class="red" data-team="2">RED</button><button class="blu" data-team="3">BLU</button></div>
     <div class="classes"></div>
     <p class="foot" id="pickFoot"></p>
@@ -598,6 +598,6 @@
       <button id="setOk" data-en="OK">확인</button><button id="setCancel" data-en="Cancel">취소</button><button id="setApply" data-en="Apply">적용</button>
     </div>
   </div></div>
-<div id="escHint">Esc를 꾹 누르면 전체 화면이 해제됩니다</div>
+<div id="escHint" data-en="Hold Esc to leave full screen">Esc를 꾹 누르면 전체 화면이 해제됩니다</div>
 <script type="module" src="./app.js"></script>
 </body></html>

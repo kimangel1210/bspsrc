@@ -12,6 +12,8 @@ import { L, EN, LANG, applyStatic, setLang, saveLang } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
 applyStatic();
+// class names as the English game has them
+if (EN) for (const c of CLASSES) c.name = c.id === 'heavy' ? 'Heavy' : c.id[0].toUpperCase() + c.id.slice(1);
 $('langBtn').lang = EN ? 'ko' : 'en';
 $('langBtn').onclick = () => setLang(EN ? 'ko' : 'en');
 // settings → 정보: on the title the page reloads in the new language; in a map it is kept for next time
@@ -705,7 +707,7 @@ function setCollisionView(on) {
     });
   }
   for (const o of S.collObjs || []) o.visible = on;
-  if (on) toast('충돌 판정 보기 — 파랑: 벽·바닥 · 주황: 플레이어 클립 · 청록: 지형 · 초록: 모델 · 보라: 움직이는 것', 4500);
+  if (on) toast(L('충돌 판정 보기 — 파랑: 벽·바닥 · 주황: 플레이어 클립 · 청록: 지형 · 초록: 모델 · 보라: 움직이는 것', 'Collision view — blue: walls and floors · orange: player clips · cyan: terrain · green: models · purple: moving things'), 4500);
 }
 
 // props: studio models lit by the map's ambient cube at the prop
@@ -1080,7 +1082,7 @@ async function bytesToText(buf, name) {
 // opts (official maps): onNet({n, bytes}) while the worker downloads content, onDone(d) when the map is in,
 // onEnd(ok) when the worker stops (ok: the map loaded)
 function runWorker(msg, transfer, name, opts = {}) {
-  status(`${name} 처리 중…`);
+  status(L(`${name} 처리 중…`, `Processing ${name}…`));
   progress(0);
   const worker = new Worker('./worker.js', { type: 'module' });
   const end = (ok) => { worker.terminate(); if (opts.onEnd) opts.onEnd(ok); };
@@ -1089,19 +1091,19 @@ function runWorker(msg, transfer, name, opts = {}) {
     if (d.type === 'progress') progress(d.p);
     else if (d.type === 'net') { if (opts.onNet) opts.onNet(d); }
     else if (d.type === 'warn') console.warn(d.message);
-    else if (d.type === 'error') { status('오류: ' + d.message.split('\n')[0]); progress(null); end(); }
+    else if (d.type === 'error') { status(L('오류: ', 'Error: ') + d.message.split('\n')[0]); progress(null); end(); }
     else if (d.type === 'done') {
       end(true); progress(null); enterMap(d.map, name);
       if (opts.onDone) opts.onDone(d); else if (d.used) keepMapContent(name, d.used);
     }
   };
-  worker.onerror = (e) => { status('오류: ' + e.message); progress(null); end(); };
+  worker.onerror = (e) => { status(L('오류: ', 'Error: ') + e.message); progress(null); end(); };
   worker.postMessage(msg, transfer);
   return worker;
 }
 function loadText(text, name) {
   if (!/\b(world|versioninfo)\s*\{/.test(text.slice(0, 20000))) {
-    status('VMF/BSP 파일이 아닌 것 같습니다: ' + name);
+    status(L('VMF/BSP 파일이 아닌 것 같습니다: ', 'This does not look like a VMF/BSP file: ') + name);
     return;
   }
   runWorker({ text }, [], name);
@@ -1472,7 +1474,7 @@ function enterMap(map, name) {
       else for (let k = 0; k < 3; k++) S.baseVel[k] += dir[k] * speed;
       if (dir[2] > 0 && S.P.onGround) { S.P.onGround = false; S.pos.z += 1; }
     },
-    kill: () => { goSpawn(S.spawnIdx); toast('죽었어요! 스폰으로 돌아갑니다'); },
+    kill: () => { goSpawn(S.spawnIdx); toast(L('죽었어요! 스폰으로 돌아갑니다', 'You died! Back to spawn')); },
     message: (t) => toast(t, 4000),
     bodyChanged: (i, es) => {
       const o = S.bodyObjs[i]; if (!o) return;
@@ -1524,11 +1526,11 @@ function enterMap(map, name) {
   openPicker(true);
   const st = map.stats;
   const movers = map.bodies.filter((b) => b.kind === 'mover').length;
-  const vpkInfo = st.vpk ? ` · 게임 텍스처 ${st.extTextures}` : '';
-  const propInfo = map.props.length ? ` · 프롭 ${map.props.length}${st.missingModels ? ` (모델 없음 ${st.missingModels})` : map.kind === 'vmf' ? ' (모델 없음)' : ''}` : '';
+  const vpkInfo = st.vpk ? L(` · 게임 텍스처 ${st.extTextures}`, ` · game textures ${st.extTextures}`) : '';
+  const propInfo = map.props.length ? L(` · 프롭 ${map.props.length}`, ` · props ${map.props.length}`) + (st.missingModels ? L(` (모델 없음 ${st.missingModels})`, ` (${st.missingModels} missing models)`) : map.kind === 'vmf' ? L(' (모델 없음)', ' (no models)') : '') : '';
   toast(map.kind === 'bsp'
-    ? `${name} · 면 ${st.faces} · 텍스처 ${st.textures}${vpkInfo} · 움직이는 엔티티 ${movers}${propInfo}`
-    : `${name} · 브러시 ${st.solids} · 면 ${st.faces} · 움직이는 엔티티 ${movers}${propInfo}`, 4000);
+    ? L(`${name} · 면 ${st.faces} · 텍스처 ${st.textures}${vpkInfo} · 움직이는 엔티티 ${movers}${propInfo}`, `${name} · faces ${st.faces} · textures ${st.textures}${vpkInfo} · moving entities ${movers}${propInfo}`)
+    : L(`${name} · 브러시 ${st.solids} · 면 ${st.faces} · 움직이는 엔티티 ${movers}${propInfo}`, `${name} · brushes ${st.solids} · faces ${st.faces} · moving entities ${movers}${propInfo}`), 4000);
   $('hint').style.opacity = 1;
   clearTimeout(enterMap.hintT); enterMap.hintT = setTimeout(() => { $('hint').style.opacity = 0; }, 4000);
 }
@@ -1548,7 +1550,7 @@ function spawnGroups(map) {
   sp.forEach((_, i) => { const r = find(i); if (!byRoot.has(r)) byRoot.set(r, []); byRoot.get(r).push(i); });
   const groups = [...byRoot.values()].sort((x, y) => x[0] - y[0]).map((idx) => ({ team: sp[idx[0]].team, idx }));
   const nth = {};
-  for (const g of groups) { nth[g.team] = (nth[g.team] || 0) + 1; g.label = `${g.team || '공용'} 스폰 ${nth[g.team]}`; }
+  for (const g of groups) { nth[g.team] = (nth[g.team] || 0) + 1; g.label = `${g.team || L('공용', 'Neutral')} ${L('스폰', 'spawn')} ${nth[g.team]}`; }
   return groups;
 }
 const spawnGroupOf = (i) => (S.spawnGroups || []).find((g) => g.idx.includes(i));
@@ -1576,9 +1578,10 @@ function openPicker(onOpen) {
   let cls = (CLASSES.find((c) => c.id === (onOpen ? last.cls : S.P.cls.id)) || CLASSES[1]).id;
   el.querySelector('.teams').style.display = hasTeams ? '' : 'none';
   $('pickMap').textContent = (S.mapName || '').replace(/\.(bsp|vmf)$/i, '');
-  $('pickFoot').innerHTML = FINE_POINTER ? '<b>1–9</b> 병과 · <b>Enter</b> 시작 · 맵 안에서는 메뉴 → 병과 변경' : '병과를 누르면 시작 · 맵 안에서는 ☰ → 병과 변경';
+  $('pickFoot').innerHTML = FINE_POINTER ? L('<b>1–9</b> 병과 · <b>Enter</b> 시작 · 맵 안에서는 메뉴 → 병과 변경', '<b>1–9</b> class · <b>Enter</b> start · in the map: menu → Change class')
+    : L('병과를 누르면 시작 · 맵 안에서는 ☰ → 병과 변경', 'Tap a class to start · in the map: ☰ → Change class');
   const box = el.querySelector('.classes');
-  box.innerHTML = CLASSES.map((c, i) => `<button data-cls="${c.id}"><span class="n">${i + 1}</span>${c.name}<small>속도 ${c.speed}${c.doubleJump ? ' · 2단' : ''}</small></button>`).join('');
+  box.innerHTML = CLASSES.map((c, i) => `<button data-cls="${c.id}"><span class="n">${i + 1}</span>${c.name}<small>${L('속도', 'speed')} ${c.speed}${c.doubleJump ? L(' · 2단', '<br>double jump') : ''}</small></button>`).join('');
   const mark = () => {
     for (const b of el.querySelectorAll('[data-team]')) b.classList.toggle('on', Number(b.dataset.team) === team);
     for (const b of box.querySelectorAll('[data-cls]')) b.classList.toggle('on', b.dataset.cls === cls);
@@ -1595,7 +1598,7 @@ function openPicker(onOpen) {
       goSpawn(i >= 0 ? i : 0);
     }
     S.P.eye = S.P.ducking ? S.P.eye : c.eye;
-    toast(`${teamOf(team) ? teamOf(team) + ' ' : ''}${c.name} (속도 ${c.speed})`);
+    toast(`${teamOf(team) ? teamOf(team) + ' ' : ''}${c.name} (${L('속도', 'speed')} ${c.speed})`);
   };
   for (const b of el.querySelectorAll('[data-team]')) b.onclick = () => { team = Number(b.dataset.team); mark(); };
   for (const b of box.querySelectorAll('[data-cls]')) b.onclick = () => { cls = b.dataset.cls; mark(); done(); };
@@ -1614,8 +1617,8 @@ function toast(t, ms = 1600) {
   clearTimeout(toast.t); toast.t = setTimeout(() => { el.style.opacity = 0; }, ms);
 }
 function updateModeUi() {
-  $('upBtn').textContent = S.mode === 'walk' ? '점프' : '위로';
-  $('downBtn').textContent = S.mode === 'walk' ? '앉기' : '아래로';
+  $('upBtn').textContent = S.mode === 'walk' ? L('점프', 'Jump') : L('위로', 'Up');
+  $('downBtn').textContent = S.mode === 'walk' ? L('앉기', 'Crouch') : L('아래로', 'Down');
   updatePauseUi();
 }
 const toggleColl = () => { if (S.map) { setCollisionView(!S.collView); updatePauseUi(); } };
@@ -1624,19 +1627,19 @@ function setMarkers(on) {
   SET.markers = on; saveSettings();
   if (S.group) S.group.traverse((o) => { if (o.userData.marker) o.visible = on; });
   updatePauseUi();
-  toast(on ? '마커 표시: 스폰 위치와 모델 없는 프롭' : '마커 숨김');
+  toast(on ? L('마커 표시: 스폰 위치와 모델 없는 프롭', 'Markers on: spawn points and props with missing models') : L('마커 숨김', 'Markers off'));
 }
 function toggleMode() {
   if (!S.map) return;
   S.mode = S.mode === 'walk' ? 'fly' : 'walk';
   S.vel.set(0, 0, 0); S.eyeZ = null;
-  if (S.mode === 'walk' && !free(S.pos.x, S.pos.y, S.pos.z)) { S.mode = 'fly'; updateModeUi(); toast('벽 안에서는 노클립을 끌 수 없어요'); return; }
+  if (S.mode === 'walk' && !free(S.pos.x, S.pos.y, S.pos.z)) { S.mode = 'fly'; updateModeUi(); toast(L('벽 안에서는 노클립을 끌 수 없어요', 'Cannot turn noclip off inside a wall')); return; }
   updateModeUi();
-  toast(S.mode === 'walk' ? '노클립 끔 (충돌·중력·트리거)' : '노클립 켬 (벽 통과, 트리거 무시)');
+  toast(S.mode === 'walk' ? L('노클립 끔 (충돌·중력·트리거)', 'Noclip off (collision, gravity, triggers)') : L('노클립 켬 (벽 통과, 트리거 무시)', 'Noclip on (through walls, triggers ignored)'));
 }
 function nextSpawn() {
   if (!S.map) return;
-  if (!S.map.spawns.length) { toast('이 맵에는 스폰 지점이 없어요'); return; }
+  if (!S.map.spawns.length) { toast(L('이 맵에는 스폰 지점이 없어요', 'This map has no spawn points')); return; }
   const gs = S.spawnGroups, cur = gs.indexOf(spawnGroupOf(S.spawnIdx));
   useSpawnGroup(gs[(cur + 1) % gs.length]);
 }
@@ -1645,7 +1648,7 @@ function useSpawnGroup(g) {
   goSpawn(g.idx[0]);
   const t = g.team === 'RED' ? 2 : g.team === 'BLU' ? 3 : 0;
   if (t && t !== S.team) { S.team = t; S.ents.playerTeam = t; }
-  toast(`${g.label}${g.idx.length > 1 ? ` (${g.idx.length}곳)` : ''}`);
+  toast(`${g.label}${g.idx.length > 1 ? L(` (${g.idx.length}곳)`, ` (${g.idx.length} spots)`) : ''}`);
   updatePauseUi();
 }
 async function toggleGyro() {
@@ -1656,7 +1659,7 @@ async function toggleGyro() {
   S.gyroOffset = null;
   if (!S.gyro) { S.pitch = 0; }
   updateModeUi();
-  toast(S.gyro ? '자이로 켜짐: 폰을 돌려서 둘러보세요' : '자이로 꺼짐');
+  toast(S.gyro ? L('자이로 켜짐: 폰을 돌려서 둘러보세요', 'Gyro on: turn your phone to look around') : L('자이로 꺼짐', 'Gyro off'));
 }
 function holdButton(el, key) {
   el.addEventListener('pointerdown', (e) => { e.preventDefault(); S[key] = true; el.setPointerCapture(e.pointerId); el.classList.add('down'); });
@@ -1751,7 +1754,7 @@ addEventListener('keyup', (e) => {
   S.relockOnEscUp = false;
   if (inMap() && !S.paused && !S.picking && !S.settingsOpen) lockMouse();
 });
-if (FINE_POINTER) { $('hint').innerHTML = '클릭: 마우스로 둘러보기 · <b>Esc</b>: 메뉴'; document.body.classList.add('fine'); }
+if (FINE_POINTER) { $('hint').innerHTML = L('클릭: 마우스로 둘러보기 · <b>Esc</b>: 메뉴', 'Click: look around with the mouse · <b>Esc</b>: menu'); document.body.classList.add('fine'); }
 // desktop: keyboard
 const inMap = () => S.map && $('hud').style.display !== 'none';
 addEventListener('keydown', (e) => {
@@ -1803,32 +1806,33 @@ function showScore(on, pin = false, force = false) {
   clearInterval(scoreTimer);
   scoreTimer = setInterval(renderScore, 200);
 }
-const MISSING_KINDS = [['models', '모델'], ['materials', '머티리얼(.vmt)'], ['textures', '텍스처(.vtf)']];
+const MISSING_KINDS = [['models', L('모델', 'Models')], ['materials', L('머티리얼(.vmt)', 'Materials (.vmt)')], ['textures', L('텍스처(.vtf)', 'Textures (.vtf)')]];
 function missingHtml(full) {
   const ms = S.map.missing;
-  if (!ms) return `<div class="foot">${full ? '<button data-close-score>닫기</button>' : 'Tab에서 손을 떼면 닫힙니다'}</div>`;
+  const CLOSE = `<button data-close-score>${L('닫기', 'Close')}</button>`, RELEASE = L('Tab에서 손을 떼면 닫힙니다', 'Closes when you let go of Tab');
+  if (!ms) return `<div class="foot">${full ? CLOSE : RELEASE}</div>`;
   const total = MISSING_KINDS.reduce((n, [k]) => n + ms[k].length, 0);
-  if (!full) return `<div class="foot">${total ? `빠진 콘텐츠 ${total}개 · ` : ''}Tab에서 손을 떼면 닫힙니다 · 고정해서 보려면 메뉴 → 맵 정보</div>`;
-  if (!total) return '<div class="miss"><b>빠진 콘텐츠 없음</b></div><div class="foot"><button data-close-score>닫기</button></div>';
-  const vpkNote = S.map.stats.vpk ? '' : ' (TF2 폴더를 연결하지 않아서 게임 기본 콘텐츠도 빠진 것으로 나옵니다)';
-  return `<div class="miss"><b>빠진 콘텐츠 ${total}개</b>${vpkNote} <button data-copy="all">전체 복사</button>` +
+  if (!full) return `<div class="foot">${total ? L(`빠진 콘텐츠 ${total}개 · `, `${total} missing · `) : ''}${RELEASE} · ${L('고정해서 보려면 메뉴 → 맵 정보', 'to keep it open: menu → Map info')}</div>`;
+  if (!total) return `<div class="miss"><b>${L('빠진 콘텐츠 없음', 'Nothing missing')}</b></div><div class="foot">${CLOSE}</div>`;
+  const vpkNote = S.map.stats.vpk ? '' : L(' (TF2 폴더를 연결하지 않아서 게임 기본 콘텐츠도 빠진 것으로 나옵니다)', " (no TF2 folder is linked, so the game's own content shows as missing too)");
+  return `<div class="miss"><b>${L(`빠진 콘텐츠 ${total}개`, `${total} missing`)}</b>${vpkNote} <button data-copy="all">${L('전체 복사', 'Copy all')}</button>` +
     MISSING_KINDS.filter(([k]) => ms[k].length).map(([k, label]) =>
-      `<details><summary>${label} ${ms[k].length} <button data-copy="${k}">복사</button></summary><pre>${ms[k].map(esc).join('\n')}</pre></details>`).join('') +
-    '</div><div class="foot"><button data-close-score>닫기</button></div>';
+      `<details><summary>${label} ${ms[k].length} <button data-copy="${k}">${L('복사', 'Copy')}</button></summary><pre>${ms[k].map(esc).join('\n')}</pre></details>`).join('') +
+    `</div><div class="foot">${CLOSE}</div>`;
 }
 function copyMissing(kind) {
   const ms = S.map.missing;
   const text = kind === 'all' ? MISSING_KINDS.filter(([k]) => ms[k].length).map(([k, label]) => `# ${label}\n${ms[k].join('\n')}`).join('\n\n') : ms[kind].join('\n');
-  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast('목록을 복사했습니다'), () => toast('복사하지 못했습니다'));
+  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast(L('목록을 복사했습니다', 'List copied')), () => toast(L('복사하지 못했습니다', 'Could not copy')));
 }
 function renderScore() {
   const m = S.map, st = m.stats, es = S.ents;
   const ents = es ? es.ents : m.entities;
   const count = (f) => ents.filter(f).length;
   const cls = (c) => count((e) => e.cls === c);
-  const teamName = { 2: '레드', 3: '블루' };
+  const teamName = { 2: L('레드', 'RED'), 3: L('블루', 'BLU') };
   const spawns = {};
-  for (const sp of m.spawns) { const t = sp.team || '공용'; spawns[t] = (spawns[t] || 0) + 1; }
+  for (const sp of m.spawns) { const t = sp.team || L('공용', 'Neutral'); spawns[t] = (spawns[t] || 0) + 1; }
   let timer = '';
   if (es) for (const e of es.ents) {
     if (e.cls === 'team_round_timer' && e.st.setupAt !== undefined) {
@@ -1838,19 +1842,19 @@ function renderScore() {
   }
   const p = S.pos, row = (k, v) => `<tr><td>${k}</td><td>${v}</td></tr>`;
   const rows = [
-    row('맵', esc(S.mapName || '')),
-    row('형식', m.kind === 'bsp' ? 'BSP (컴파일된 맵)' : 'VMF (원본 맵)'),
-    timer ? row('셋업 남은 시간', `<b>${timer}</b>`) : '',
-    row('위치', `${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)} · ${S.mode === 'walk' ? '걷기' : '노클립'}`),
-    row('스폰 지점', Object.entries(spawns).map(([t, n]) => `${esc(teamName[t] || t)} ${n}`).join(' · ') || '없음'),
-    row('거점 · 깃발 · 수레', `${cls('team_control_point')} · ${cls('item_teamflag')} · ${cls('func_tracktrain')}`),
-    row('문 · 움직이는 것', `${m.bodies.filter((b) => b.kind === 'mover').length}`),
-    row('엔티티', `${m.entities.length}`),
-    row('면 · 텍스처', `${st.faces} · 맵 내장 ${st.textures || 0}${st.vpk ? ` · 게임 ${st.extTextures}` : ''}`),
-    row('프롭', `${m.props.length}${st.missingModels ? ` (모델 없음 ${st.missingModels})` : ''}`),
-    m.kind === 'bsp' ? row('오버레이 · 데칼', `${st.overlays || 0} · ${st.decals || 0}`) : '',
-    st.nodrawFaces ? row('<span style="color:#ffd84a">NODRAW 노출 면</span>', `<b style="color:#ffd84a">${st.nodrawFaces}</b> (노란색으로 표시)`) : '',
-    m.kind === 'bsp' ? row('하늘', m.sky ? esc(m.sky.name) : '없음 (TF2 폴더 연결 필요)') : '',
+    row(L('맵', 'Map'), esc(S.mapName || '')),
+    row(L('형식', 'Format'), m.kind === 'bsp' ? L('BSP (컴파일된 맵)', 'BSP (compiled map)') : L('VMF (원본 맵)', 'VMF (source map)')),
+    timer ? row(L('셋업 남은 시간', 'Setup time left'), `<b>${timer}</b>`) : '',
+    row(L('위치', 'Position'), `${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)} · ${S.mode === 'walk' ? L('걷기', 'walking') : L('노클립', 'noclip')}`),
+    row(L('스폰 지점', 'Spawn points'), Object.entries(spawns).map(([t, n]) => `${esc(teamName[t] || t)} ${n}`).join(' · ') || L('없음', 'none')),
+    row(L('거점 · 깃발 · 수레', 'Points · flags · carts'), `${cls('team_control_point')} · ${cls('item_teamflag')} · ${cls('func_tracktrain')}`),
+    row(L('문 · 움직이는 것', 'Doors · moving things'), `${m.bodies.filter((b) => b.kind === 'mover').length}`),
+    row(L('엔티티', 'Entities'), `${m.entities.length}`),
+    row(L('면 · 텍스처', 'Faces · textures'), `${st.faces} · ${L('맵 내장', 'in map')} ${st.textures || 0}${st.vpk ? ` · ${L('게임', 'game')} ${st.extTextures}` : ''}`),
+    row(L('프롭', 'Props'), `${m.props.length}${st.missingModels ? L(` (모델 없음 ${st.missingModels})`, ` (${st.missingModels} missing models)`) : ''}`),
+    m.kind === 'bsp' ? row(L('오버레이 · 데칼', 'Overlays · decals'), `${st.overlays || 0} · ${st.decals || 0}`) : '',
+    st.nodrawFaces ? row(`<span style="color:#ffd84a">${L('NODRAW 노출 면', 'Exposed NODRAW faces')}</span>`, `<b style="color:#ffd84a">${st.nodrawFaces}</b> ${L('(노란색으로 표시)', '(shown in yellow)')}`) : '',
+    m.kind === 'bsp' ? row(L('하늘', 'Sky'), m.sky ? esc(m.sky.name) : L('없음 (TF2 폴더 연결 필요)', 'none (needs the TF2 folder)')) : '',
   ];
   const top = $('scoreTop');
   if (top) top.innerHTML = `<table>${rows.join('')}</table>`;
@@ -1909,7 +1913,7 @@ const moveEnv = {
 function useAction() {
   const o = camera.position, d = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
   const e = S.ents.use([o.x, o.y, o.z], [d.x, d.y, d.z]);
-  toast(e ? (e.cls.includes('button') ? '버튼을 눌렀어요' : '문을 작동했어요') : '가까이에 누를 수 있는 게 없어요', 1200);
+  toast(e ? (e.cls.includes('button') ? L('버튼을 눌렀어요', 'Button pressed') : L('문을 작동했어요', 'Door used')) : L('가까이에 누를 수 있는 게 없어요', 'Nothing to use nearby'), 1200);
 }
 
 const STEP = 18, EYE_CHASE = 150; // Source smooths the view over steps: it follows at 150 units/s, never more than a step behind
@@ -1974,7 +1978,7 @@ function step(dt) {
   S.onGround = S.P.onGround; S.ducking = S.P.ducking;
 
   // fell out of the map
-  if (S.pos.z < S.map.bounds.min[2] - 2000) { goSpawn(S.spawnIdx); toast('맵 밖으로 떨어져서 스폰으로 돌아왔어요'); }
+  if (S.pos.z < S.map.bounds.min[2] - 2000) { goSpawn(S.spawnIdx); toast(L('맵 밖으로 떨어져서 스폰으로 돌아왔어요', 'Fell out of the map, back to spawn')); }
 
   // landing jolt: Source view punch (roll), positive rolls the right side down
   if (S.P.punch) camera.rotateZ(-S.P.punch * DEG);
@@ -2165,33 +2169,33 @@ async function openOfficial(name) {
   if (!sc || OFFICIAL.job) return;
   const m = sc.maps().find((x) => x.name === name);
   if (!m) return;
-  if (!m.have && !navigator.onLine) { status('인터넷 연결이 필요합니다'); return; }
+  if (!m.have && !navigator.onLine) { status(L('인터넷 연결이 필요합니다', 'Needs an internet connection')); return; }
   const ac = new AbortController(), touched = new Set();
   let worker = null;
   // what an unfinished download got is kept (counted against STEAM_MAX, evictable); the next try resumes from it
   const keepPartial = () => sc.noteMap(name, [...touched]).then(updateStoreUi, () => {});
   const job = {
     cancel() {
-      ac.abort(); officialBusy(null); progress(null); status('취소했습니다');
+      ac.abort(); officialBusy(null); progress(null); status(L('취소했습니다', 'Cancelled'));
       keepPartial();
       if (worker) { worker.terminate(); worker = null; }
     },
   };
   officialBusy(job);
   try {
-    if (!m.have) status(`${name} 받는 중… 0 / ${mbStr(m.size)}`);
+    if (!m.have) status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` 0 / ${mbStr(m.size)}`);
     progress(0);
     const bytes = await sc.mapBytes(name, (done, total) => {
       if (ac.signal.aborted) return;
       progress(done / total);
-      if (!m.have) status(`${name} 받는 중… ${mbStr(done)} / ${mbStr(total)}`);
+      if (!m.have) status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(done)} / ${mbStr(total)}`);
     }, ac.signal, touched);
-    status(`${name}: 모델·재질 목록 준비 중…`);
+    status(L(`${name}: 모델·재질 목록 준비 중…`, `${name}: preparing the model and material list…`));
     const desc = await sc.vpkSource(null, touched);
-    if (ac.signal.aborted) throw new DOMException('취소했습니다', 'AbortError');
+    if (ac.signal.aborted) throw new DOMException(L('취소했습니다', 'Cancelled'), 'AbortError');
     const buf = bytes.buffer;
     worker = runWorker({ buffer: buf, steam: desc, ...texLimits(), vpks: [] }, [buf], name + '.bsp', {
-      onNet: (d) => status(`${name}: 모델·재질 받는 중… ${d.n}개 · ${mbStr(d.bytes)}`),
+      onNet: (d) => status(L(`${name}: 모델·재질 받는 중… ${d.n}개`, `${name}: downloading models and materials… ${d.n}`) + ` · ${mbStr(d.bytes)}`),
       onDone: async (d) => {
         try { await sc.noteMap(name, [...touched, ...(d.steamChunks || [])]); } catch (err) { console.warn('steam note', err); }
         renderOfficial();
@@ -2416,7 +2420,7 @@ function updateSpeedo() {
   const v = S.mode === 'walk' ? Math.round(Math.hypot(S.vel.x, S.vel.y)) : -2;
   if (v === speedoShown) return;
   speedoShown = v;
-  $('speedo').textContent = v >= 0 ? String(v) : '노클립';
+  $('speedo').textContent = v >= 0 ? String(v) : L('노클립', 'noclip');
 }
 setSpeedo(SET.speedo);
 // Changes preview at once; 적용 saves, 확인 saves and closes, 취소 / X / Esc put back what was saved.
@@ -2605,17 +2609,19 @@ function updatePauseUi() {
   $('pClass').textContent = `${team ? team + ' · ' : ''}${S.P.cls.name}${FINE_POINTER ? ' · ,' : ''}`;
   const n = S.map.spawns.length;
   const g = spawnGroupOf(S.spawnIdx);
-  $('pSpawn').textContent = n ? `지금: ${g ? g.label : '스폰'}${FINE_POINTER ? ' · R: 다음' : ''}` : '스폰 지점 없음';
-  $('pMode').textContent = S.mode === 'walk' ? '끔' : '켬';
-  $('pModeTl').textContent = `벽 통과, 중력 없이 날기${FINE_POINTER ? ' · F' : ''}`;
+  $('pSpawn').textContent = n ? `${L('지금', 'Now')}: ${g ? g.label : L('스폰', 'spawn')}${FINE_POINTER ? L(' · R: 다음', ' · R: next') : ''}` : L('스폰 지점 없음', 'No spawn points');
+  const ONOFF = (on) => (on ? L('켬', 'on') : L('끔', 'off'));
+  $('pMode').textContent = ONOFF(S.mode !== 'walk');
+  $('pModeTl').textContent = `${L('벽 통과, 중력 없이 날기', 'Fly through walls, no gravity')}${FINE_POINTER ? ' · F' : ''}`;
   $('qNoclip').classList.toggle('on', S.mode !== 'walk');
-  $('pColl').textContent = S.collView ? '켬' : '끔';
-  $('pMarkers').textContent = SET.markers ? '켬' : '끔';
-  $('pGyro').textContent = S.gyro ? '켬' : '끔';
-  if ($('pFull')) $('pFull').textContent = isFullscreen() ? '켬' : '끔'; // no full screen item in the app
+  $('pColl').textContent = ONOFF(S.collView);
+  $('pMarkers').textContent = ONOFF(SET.markers);
+  $('pGyro').textContent = ONOFF(S.gyro);
+  if ($('pFull')) $('pFull').textContent = ONOFF(isFullscreen()); // no full screen item in the app
   // PC: whether Ctrl+W is safe right now
-  if ($('pFullTl') && KB_LOCK) $('pFullTl').textContent = !isFullscreen() ? '켜면 Ctrl 앉기 가능 · Esc 길게 누르면 해제'
-    : kbLocked ? '키보드 잠금: 켬 · Ctrl 앉기 가능 · Esc 길게 누르면 해제' : `키보드 잠금 실패 (${kbError || '대기 중'}) · C로 앉으세요`;
+  if ($('pFullTl') && KB_LOCK) $('pFullTl').textContent = !isFullscreen() ? L('켜면 Ctrl 앉기 가능 · Esc 길게 누르면 해제', 'Turn on to crouch with Ctrl · hold Esc to leave')
+    : kbLocked ? L('키보드 잠금: 켬 · Ctrl 앉기 가능 · Esc 길게 누르면 해제', 'Keyboard lock: on · crouch with Ctrl · hold Esc to leave')
+    : L(`키보드 잠금 실패 (${kbError || '대기 중'}) · C로 앉으세요`, `Keyboard lock failed (${kbError || 'waiting'}) · crouch with C`);
   $('pMap').textContent = (S.mapName || '').replace(/\.(bsp|vmf)$/i, '');
 }
 function openPause() {
@@ -2640,21 +2646,25 @@ function selectPause(i) {
   const items = pauseItems();
   items.forEach((el, k) => el.classList.toggle('sel', k === Math.max(0, Math.min(items.length - 1, i))));
 }
-const CONTROLS_PC = [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'],
+const CONTROLS_PC = EN ? [['W A S D', 'Move'], ['Space', 'Jump'], ['C or Ctrl', 'Crouch'], ['Shift', 'Faster in noclip'], ['E', 'Use (the button or door you aim at)'], ['Mouse', 'Look around (click the screen to lock the mouse)'],
+  ['F', 'Noclip on/off'], ['R', 'Next spawn area'], [',', 'Change class'], ['V', 'Collision view'], ['M', 'Markers (spawn points, boxes for props with missing models)'], ['Tab', 'Map info (while held)'], ['P', 'Speedometer'], ['Esc', 'Menu'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Hold Esc', 'Leave full screen']] : [])]
+  : [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'],
   ['F', '노클립 켜기·끄기'], ['R', '다음 스폰 구역'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
-const CONTROLS_TOUCH = [['왼쪽 절반', '누른 자리가 조이스틱 중심: 끌어서 이동'], ['오른쪽 절반', '끌어서 둘러보기'], ['점프 / 앉기', '노클립 중에는 위로 / 아래로'], ['노클립 · 스폰 · 설정', '왼쪽 위, 메뉴 버튼 옆'],
+const CONTROLS_TOUCH = EN ? [['Left half', 'Where you press is the joystick center: drag to move'], ['Right half', 'Drag to look around'], ['Jump / Crouch', 'Up / down in noclip'], ['Noclip · Spawn · Settings', 'Top left, next to the menu button'],
+  ['Use', 'Use the button or door you aim at'], ['☰', 'Menu'], ['Gyro', 'Turn it on in the menu to look around by tilting the phone']]
+  : [['왼쪽 절반', '누른 자리가 조이스틱 중심: 끌어서 이동'], ['오른쪽 절반', '끌어서 둘러보기'], ['점프 / 앉기', '노클립 중에는 위로 / 아래로'], ['노클립 · 스폰 · 설정', '왼쪽 위, 메뉴 버튼 옆'],
   ['사용', '조준점의 버튼·문 작동'], ['☰', '메뉴'], ['자이로', '메뉴에서 켜면 폰을 기울여 둘러보기']];
 const PAUSE_ACTIONS = {
   resume: () => closePause(true),
   class: () => { closePause(false); openPicker(false); },
   spawn: () => {
     const gs = S.spawnGroups || [];
-    if (!gs.length) { toast('이 맵에는 스폰 지점이 없어요'); return; }
+    if (!gs.length) { toast(L('이 맵에는 스폰 지점이 없어요', 'This map has no spawn points')); return; }
     const cur = spawnGroupOf(S.spawnIdx);
     const teams = [...new Set(gs.map((g) => g.team))];
     let pick = cur;
-    $('spawnList').innerHTML = teams.map((t) => `<div class="sgroup"><h4 class="${t === 'RED' ? 'red' : t === 'BLU' ? 'blu' : ''}">${t || '공용'}</h4><div class="opts">` +
-      gs.filter((g) => g.team === t).map((g) => `<button data-sg="${gs.indexOf(g)}" class="${g === cur ? 'on' : ''}">${esc(g.label.replace(/^(RED|BLU|공용) /, ''))}<small>${g.idx.length}곳</small></button>`).join('') + '</div></div>').join('');
+    $('spawnList').innerHTML = teams.map((t) => `<div class="sgroup"><h4 class="${t === 'RED' ? 'red' : t === 'BLU' ? 'blu' : ''}">${t || L('공용', 'Neutral')}</h4><div class="opts">` +
+      gs.filter((g) => g.team === t).map((g) => `<button data-sg="${gs.indexOf(g)}" class="${g === cur ? 'on' : ''}">${esc(g.label.replace(/^(RED|BLU|공용|Neutral) /, ''))}<small>${L(`${g.idx.length}곳`, `${g.idx.length} spots`)}</small></button>`).join('') + '</div></div>').join('');
     const go = () => { if (pick) { useSpawnGroup(pick); closePause(true); } };
     // like the old options dialogs: click selects, 이동 (or a double click) applies
     for (const b of $('spawnList').querySelectorAll('[data-sg]')) {
@@ -2686,13 +2696,13 @@ if (IN_ANDROID_APP || STANDALONE) $('pFullItem').remove();
 // PC: the same item toggles full screen; there it is about the keyboard, and the iPhone info button is not needed
 else if (FINE_POINTER) {
   const lock = !!(navigator.keyboard && navigator.keyboard.lock);
-  $('pFullTl').textContent = lock ? 'Ctrl 앉기 가능 · Esc 길게 누르면 해제' : 'Esc 길게 누르면 해제';
+  $('pFullTl').textContent = lock ? L('Ctrl 앉기 가능 · Esc 길게 누르면 해제', 'Crouch with Ctrl · hold Esc to leave') : L('Esc 길게 누르면 해제', 'Hold Esc to leave');
   // the ⓘ explains on hover why full screen matters for Ctrl (the phone's info pop-up is about Safari)
   const tip = document.createElement('span');
   tip.className = 'ptip';
   tip.textContent = lock
-    ? '전체 화면을 켜지 않으면 Ctrl을 쓰는 조작이 불편합니다. 창 모드에서 Ctrl+W는 브라우저의 "탭 닫기"라서, 앉아서 앞으로 갈 때마다 나가기 확인 창이 뜹니다. 전체 화면에서는 키보드 전체를 게임이 받아서 Ctrl+W로 마음껏 앉아 걸을 수 있습니다.'
-    : '이 브라우저는 전체 화면에서도 Ctrl+W(탭 닫기)를 막지 못합니다. 앉기는 C 키를 쓰세요. 크롬이나 엣지에서는 전체 화면일 때 Ctrl로 앉을 수 있습니다.';
+    ? EN ? 'Without full screen, Ctrl is awkward: in a window Ctrl+W is the browser\'s "close tab", so a leave-page prompt pops up every time you crouch-walk forward. In full screen the game gets the whole keyboard and Ctrl+W crouch-walks freely.' : '전체 화면을 켜지 않으면 Ctrl을 쓰는 조작이 불편합니다. 창 모드에서 Ctrl+W는 브라우저의 "탭 닫기"라서, 앉아서 앞으로 갈 때마다 나가기 확인 창이 뜹니다. 전체 화면에서는 키보드 전체를 게임이 받아서 Ctrl+W로 마음껏 앉아 걸을 수 있습니다.'
+    : EN ? 'This browser cannot block Ctrl+W (close tab) even in full screen. Crouch with C. In Chrome or Edge you can crouch with Ctrl in full screen.' : '이 브라우저는 전체 화면에서도 Ctrl+W(탭 닫기)를 막지 못합니다. 앉기는 C 키를 쓰세요. 크롬이나 엣지에서는 전체 화면일 때 Ctrl로 앉을 수 있습니다.';
   $('pFullInfo').append(tip);
   $('pFullInfo').setAttribute('aria-label', tip.textContent);
 }
@@ -2703,7 +2713,7 @@ PAUSE_ACTIONS.full = () => {
     if (isFullscreen()) r = (document.exitFullscreen || document.webkitExitFullscreen).call(document);
     else { lockKeys(); r = (FS_ROOT.requestFullscreen || FS_ROOT.webkitRequestFullscreen).call(FS_ROOT, { navigationUI: 'hide' }); }
   } catch {}
-  if (r && r.catch) r.catch(() => toast('이 브라우저는 전체 화면을 막았어요'));
+  if (r && r.catch) r.catch(() => toast(L('이 브라우저는 전체 화면을 막았어요', 'This browser blocked full screen')));
 };
 // PC (Chrome, Edge): in full screen the page takes the whole keyboard (Keyboard Lock), so Ctrl+W crouches and walks
 // instead of closing the tab, like in TF2. A short Esc still reaches the page (menu); holding Esc leaves full screen.
@@ -2714,7 +2724,7 @@ let kbLocked = false, kbError = ''; // kbError: why the last lock failed (shown 
 function lockKeys() {
   if (!KB_LOCK) return;
   navigator.keyboard.lock().then(() => { kbLocked = isFullscreen(); kbError = ''; if (S.paused) updatePauseUi(); },
-    (err) => { kbLocked = false; kbError = (err && (err.name || err.message)) || '알 수 없음'; if (isFullscreen()) toast('키보드 잠금 실패: Ctrl+W가 탭을 닫을 수 있어요 (C로 앉기)', 3500); if (S.paused) updatePauseUi(); });
+    (err) => { kbLocked = false; kbError = (err && (err.name || err.message)) || L('알 수 없음', 'unknown'); if (isFullscreen()) toast(L('키보드 잠금 실패: Ctrl+W가 탭을 닫을 수 있어요 (C로 앉기)', 'Keyboard lock failed: Ctrl+W may close the tab (crouch with C)'), 3500); if (S.paused) updatePauseUi(); });
 }
 for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => {
   if (!KB_LOCK) return;
