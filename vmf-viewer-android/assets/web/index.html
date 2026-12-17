@@ -514,80 +514,83 @@
     <p class="foot" id="pickFoot"></p>
   </div></div>
 </div>
-  <div id="settings"><div class="vg" role="dialog" aria-label="설정">
-    <div class="vg-title"><span class="vg-icon"></span>설정<button class="vg-x" id="setX" aria-label="닫기"></button></div>
+  <div id="settings"><div class="vg" role="dialog" aria-label="설정" data-en-aria="Settings">
+    <div class="vg-title"><span class="vg-icon"></span><span data-en="Settings">설정</span><button class="vg-x" id="setX" aria-label="닫기" data-en-aria="Close"></button></div>
     <div class="vg-tabs">
-      <button data-tab="mouse" id="tabMouse">마우스</button><button data-tab="video">화면</button><button data-tab="hud">HUD</button><button data-tab="audio">소리</button><button data-tab="touch">터치</button><button data-tab="move">이동</button><button data-tab="content" class="web-only" id="tabContent">콘텐츠</button><button data-tab="store" id="tabStore">저장</button><button data-tab="about">정보</button>
+      <button data-tab="mouse" id="tabMouse" data-en="Mouse">마우스</button><button data-tab="video" data-en="Video">화면</button><button data-tab="hud">HUD</button><button data-tab="audio" data-en="Audio">소리</button><button data-tab="touch" data-en="Touch">터치</button><button data-tab="move" data-en="Movement">이동</button><button data-tab="content" class="web-only" id="tabContent" data-en="Content">콘텐츠</button><button data-tab="store" id="tabStore" data-en="Storage">저장</button><button data-tab="about" data-en="About">정보</button>
     </div>
     <div class="vg-page" data-page="mouse">
-      <div class="vg-row"><label for="set_sensN">마우스 감도</label>
+      <div class="vg-row"><label for="set_sensN" data-en="Mouse sensitivity">마우스 감도</label>
         <div class="vg-slide"><input type="range" id="set_sensR"><i class="ticks"></i></div><input type="number" id="set_sensN"></div>
-      <p class="vg-note">TF2의 sensitivity 값과 같은 기준입니다. 마우스 한 칸에 0.022 × 감도 도만큼 돕니다.</p>
-      <div class="vg-row" id="setAutoFullRow"><label class="vg-check"><input type="checkbox" id="setAutoFull"><b></b>맵에 들어갈 때 전체 화면</label></div>
-      <p class="vg-note" id="setAutoFullNote">전체 화면에서는 키보드 전체를 게임이 받아서 Ctrl+W로 앉아 걸어도 탭이 닫히지 않습니다. Esc를 길게 누르면 전체 화면에서 나옵니다. 창 모드에서 Ctrl+W를 누르면 나가기 전에 한 번 묻습니다.</p>
-      <p class="vg-note warn" id="rawNote">이 브라우저는 OS 마우스 가속의 영향을 받습니다. 크롬·엣지에서는 TF2와 똑같이 맞습니다.</p>
+      <p class="vg-note" data-en="Same scale as TF2's sensitivity: each mouse count turns 0.022 × sensitivity degrees.">TF2의 sensitivity 값과 같은 기준입니다. 마우스 한 칸에 0.022 × 감도 도만큼 돕니다.</p>
+      <div class="vg-row" id="setAutoFullRow"><label class="vg-check"><input type="checkbox" id="setAutoFull"><b></b><span data-en="Full screen when entering a map">맵에 들어갈 때 전체 화면</span></label></div>
+      <p class="vg-note" id="setAutoFullNote" data-en="In full screen the game gets the whole keyboard, so crouch-walking with Ctrl+W does not close the tab. Hold Esc to leave full screen. In a window, Ctrl+W asks once before leaving.">전체 화면에서는 키보드 전체를 게임이 받아서 Ctrl+W로 앉아 걸어도 탭이 닫히지 않습니다. Esc를 길게 누르면 전체 화면에서 나옵니다. 창 모드에서 Ctrl+W를 누르면 나가기 전에 한 번 묻습니다.</p>
+      <p class="vg-note warn" id="rawNote" data-en="This browser is affected by OS mouse acceleration. In Chrome and Edge it matches TF2 exactly.">이 브라우저는 OS 마우스 가속의 영향을 받습니다. 크롬·엣지에서는 TF2와 똑같이 맞습니다.</p>
     </div>
     <div class="vg-page" data-page="video">
-      <div class="vg-row"><label>화질</label>
-        <div id="setQuality" class="vg-seg"><button data-q="high">높음</button><button data-q="mid">보통</button><button data-q="low">낮음</button></div></div>
-      <p class="vg-note" id="qualityNote">처음에는 보통입니다. 보통과 낮음은 fps가 떨어지면 해상도를 잠깐 낮췄다가 되돌립니다(오른쪽 위 fps 옆 ×숫자). 낮음은 안개를 당기고, 먼 프롭을 더 일찍 지우고, 텍스처를 줄입니다.</p>
-      <p class="vg-note warn" id="qualityLater" style="display:none">계단 현상 줄이기와 텍스처 크기는 다음에 맵을 열 때 바뀝니다.</p>
-      <div class="vg-row"><label for="set_fovN">시야각 (FOV)</label>
+      <div class="vg-row"><label data-en="Quality">화질</label>
+        <div id="setQuality" class="vg-seg"><button data-q="high" data-en="High">높음</button><button data-q="mid" data-en="Medium">보통</button><button data-q="low" data-en="Low">낮음</button></div></div>
+      <p class="vg-note" id="qualityNote" data-en="Medium at first. Medium and Low lower the resolution for a moment when fps drops, then bring it back (the ×number next to fps, top right). Low pulls the fog in, hides far props sooner and shrinks textures.">처음에는 보통입니다. 보통과 낮음은 fps가 떨어지면 해상도를 잠깐 낮췄다가 되돌립니다(오른쪽 위 fps 옆 ×숫자). 낮음은 안개를 당기고, 먼 프롭을 더 일찍 지우고, 텍스처를 줄입니다.</p>
+      <p class="vg-note warn" id="qualityLater" style="display:none" data-en="Anti-aliasing and texture size change the next time a map opens.">계단 현상 줄이기와 텍스처 크기는 다음에 맵을 열 때 바뀝니다.</p>
+      <div class="vg-row"><label for="set_fovN" data-en="Field of view (FOV)">시야각 (FOV)</label>
         <div class="vg-slide"><input type="range" id="set_fovR"><i class="ticks"></i></div><input type="number" id="set_fovN"></div>
-      <p class="vg-note">TF2의 fov_desired와 같은 기준입니다 (20~90). 4:3 화면 기준 가로 각도이고, 넓은 화면은 옆이 더 보입니다.</p>
-      <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setTitleMotion"><b></b>타이틀 배경 움직임</label></div>
-      <p class="vg-note">타이틀 사진이 천천히 다가오는 효과입니다. 기기에서 애니메이션을 줄여 두었어도 여기서 켜져 있으면 움직입니다.</p>
-      <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setPattern"><b></b>텍스처 없는 곳에 무늬</label></div>
-      <p class="vg-note">TF2 텍스처가 없을 때(공식 맵 받기, 게임 폴더 연결 안 함) 면과 모델에 나무·벽돌·금속 같은 재질에 맞춘 무늬와 색을 그립니다. 진짜 텍스처가 아니라 비슷하게 꾸민 것입니다. 다음에 맵을 열 때 바뀝니다.</p>
+      <p class="vg-note" data-en="Same scale as TF2's fov_desired (20–90): the horizontal angle on a 4:3 screen; wider screens see more to the sides.">TF2의 fov_desired와 같은 기준입니다 (20~90). 4:3 화면 기준 가로 각도이고, 넓은 화면은 옆이 더 보입니다.</p>
+      <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setTitleMotion"><b></b><span data-en="Title background motion">타이틀 배경 움직임</span></label></div>
+      <p class="vg-note" data-en="The title picture slowly pushes in. If this is on, it moves even when the device is set to reduce motion.">타이틀 사진이 천천히 다가오는 효과입니다. 기기에서 애니메이션을 줄여 두었어도 여기서 켜져 있으면 움직입니다.</p>
+      <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setPattern"><b></b><span data-en="Patterns where textures are missing">텍스처 없는 곳에 무늬</span></label></div>
+      <p class="vg-note" data-en="When TF2 textures are missing (official maps from Steam, no game folder linked), faces and models get patterns and colors that match their material, like wood, brick or metal. They are look-alikes, not the real textures. Changes the next time a map opens.">TF2 텍스처가 없을 때(공식 맵 받기, 게임 폴더 연결 안 함) 면과 모델에 나무·벽돌·금속 같은 재질에 맞춘 무늬와 색을 그립니다. 진짜 텍스처가 아니라 비슷하게 꾸민 것입니다. 다음에 맵을 열 때 바뀝니다.</p>
     </div>
     <div class="vg-page" data-page="hud">
-      <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setSpeedo"><b></b>속도계 표시 (P 키)</label></div>
-      <p class="vg-note">화면 가운데 아래에 수평 속도(유닛/초)를 보여 줍니다.</p>
-      <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setFps"><b></b>fps 표시</label></div>
-      <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setPos"><b></b>위치 표시 (cl_showpos)</label></div>
-      <p class="vg-note">오른쪽 위에 pos·ang·vel을 TF2의 cl_showpos와 같은 형식으로 보여 줍니다.</p>
+      <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setSpeedo"><b></b><span data-en="Show speedometer (P key)">속도계 표시 (P 키)</span></label></div>
+      <p class="vg-note" data-en="Shows the horizontal speed (units/s) at the bottom center.">화면 가운데 아래에 수평 속도(유닛/초)를 보여 줍니다.</p>
+      <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setFps"><b></b><span data-en="Show fps">fps 표시</span></label></div>
+      <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setPos"><b></b><span data-en="Show position (cl_showpos)">위치 표시 (cl_showpos)</span></label></div>
+      <p class="vg-note" data-en="Shows pos, ang and vel at the top right, in the same format as TF2's cl_showpos.">오른쪽 위에 pos·ang·vel을 TF2의 cl_showpos와 같은 형식으로 보여 줍니다.</p>
     </div>
     <div class="vg-page" data-page="audio">
-      <div class="vg-row"><label for="set_volumeN">효과음 볼륨</label>
+      <div class="vg-row"><label for="set_volumeN" data-en="Effects volume">효과음 볼륨</label>
         <div class="vg-slide"><input type="range" id="set_volumeR"><i class="ticks"></i></div><input type="number" id="set_volumeN"></div>
-      <div class="vg-row"><label for="set_musicN">타이틀 음악 볼륨</label>
+      <div class="vg-row"><label for="set_musicN" data-en="Title music volume">타이틀 음악 볼륨</label>
         <div class="vg-slide"><input type="range" id="set_musicR"><i class="ticks"></i></div><input type="number" id="set_musicN"></div>
-      <p class="vg-note">효과음은 발소리와 착지 소리입니다. "Team Fortress 2" 폴더를 연결하면 게임의 소리 파일에서 바닥 재질마다 다른 소리를 읽어 옵니다. tf 폴더만 연결하면 흙 소리만 납니다. 연결하지 않았을 때 "공식 맵"으로 연 맵에서는 서버에서 발소리를 받아 씁니다.</p>
+      <p class="vg-note" data-en="Effects are footsteps and landing sounds. With the &quot;Team Fortress 2&quot; folder linked, each floor material gets its own sound from the game files; with only the tf folder, every step sounds like dirt. Without a folder, maps opened from &quot;Official maps&quot; download their footsteps from the server.">효과음은 발소리와 착지 소리입니다. "Team Fortress 2" 폴더를 연결하면 게임의 소리 파일에서 바닥 재질마다 다른 소리를 읽어 옵니다. tf 폴더만 연결하면 흙 소리만 납니다. 연결하지 않았을 때 "공식 맵"으로 연 맵에서는 서버에서 발소리를 받아 씁니다.</p>
     </div>
     <div class="vg-page" data-page="content">
-      <div><button id="addDirBtn">콘텐츠 폴더 추가…</button></div>
-      <p class="vg-note" id="addDirNote">TF2 폴더 밖에 있는 서버 콘텐츠 팩이나 커스텀 모델·텍스처 폴더(안에 models·materials 폴더가 있는 폴더)를 더 연결합니다. 맵 파일 밖에 따로 배포되는 차·무기 같은 모델이 "모델 없음"으로 나오지 않게 됩니다. TF2 폴더의 custom·download 폴더는 TF2 폴더 연결만으로 함께 읽습니다.</p>
+      <div><button id="addDirBtn" data-en="Add content folder…">콘텐츠 폴더 추가…</button></div>
+      <p class="vg-note" id="addDirNote" data-en="Links more content outside the TF2 folder: server content packs or custom model and texture folders (ones with models or materials folders inside). Models shipped apart from the map file, like cars or weapons, then stop showing as &quot;missing model&quot;. The custom and download folders inside TF2 are read with the TF2 folder already.">TF2 폴더 밖에 있는 서버 콘텐츠 팩이나 커스텀 모델·텍스처 폴더(안에 models·materials 폴더가 있는 폴더)를 더 연결합니다. 맵 파일 밖에 따로 배포되는 차·무기 같은 모델이 "모델 없음"으로 나오지 않게 됩니다. TF2 폴더의 custom·download 폴더는 TF2 폴더 연결만으로 함께 읽습니다.</p>
       <p class="vg-note" id="addDirStatus"></p>
     </div>
     <div class="vg-page" data-page="move">
-      <div class="vg-row"><label>공기 가속</label>
-        <div id="setAirMode" class="vg-seg"><button data-a="auto">자동</button><button data-a="manual">직접 입력</button></div></div>
-      <div class="vg-row"><label for="set_airAccelN">값 (sv_airaccelerate)</label>
+      <div class="vg-row"><label data-en="Air acceleration">공기 가속</label>
+        <div id="setAirMode" class="vg-seg"><button data-a="auto" data-en="Auto">자동</button><button data-a="manual" data-en="Manual">직접 입력</button></div></div>
+      <div class="vg-row"><label for="set_airAccelN" data-en="Value (sv_airaccelerate)">값 (sv_airaccelerate)</label>
         <div class="vg-slide"><input type="range" id="set_airAccelR"><i class="ticks"></i></div><input type="number" id="set_airAccelN"></div>
-      <p class="vg-note" id="airNote">공중에서 좌우로 방향을 틀 때 속도가 붙는 정도입니다. 자동이면 맵 이름이 surf_로 시작할 때 서프 서버처럼 150, 아니면 TF2 기본값 10을 씁니다.</p>
+      <p class="vg-note" id="airNote" data-en="How much speed you gain turning left and right in the air. Auto uses 150, like surf servers, for maps whose name starts with surf_, and TF2's default 10 otherwise.">공중에서 좌우로 방향을 틀 때 속도가 붙는 정도입니다. 자동이면 맵 이름이 surf_로 시작할 때 서프 서버처럼 150, 아니면 TF2 기본값 10을 씁니다.</p>
     </div>
     <div class="vg-page" data-page="touch">
-      <div class="vg-row"><label for="set_touchN">터치 감도</label>
+      <div class="vg-row"><label for="set_touchN" data-en="Touch sensitivity">터치 감도</label>
         <div class="vg-slide"><input type="range" id="set_touchR"><i class="ticks"></i></div><input type="number" id="set_touchN"></div>
-      <p class="vg-note">폰·태블릿에서 화면을 끌어 둘러볼 때의 감도입니다. 1이 기본입니다.</p>
+      <p class="vg-note" data-en="Sensitivity for dragging to look around on phones and tablets. 1 is the default.">폰·태블릿에서 화면을 끌어 둘러볼 때의 감도입니다. 1이 기본입니다.</p>
     </div>
     <div class="vg-page" data-page="store">
-      <div class="vg-row web-only"><label class="vg-check"><input type="checkbox" id="storeOn"><b></b>연 맵과 그 맵에 쓰인 콘텐츠를 이 브라우저에 저장</label></div>
-      <p class="vg-note web-only">다음 접속 때 TF2 폴더를 연결하지 않아도 저장된 맵이 텍스처까지 그대로 열립니다. 최대 4GB까지 쓰고, 넘으면 오래 안 연 것부터 지웁니다. TF2 폴더 전체를 복사하지는 않습니다. "공식 맵"에서 받은 맵도 저장해서(최대 3GB) 다시 받지 않고 바로 열리고, 인터넷이 없어도 열립니다.</p>
-      <div class="vg-row app-only"><label class="vg-check"><input type="checkbox" id="keepOn"><b></b>받은 공식 맵을 앱에 저장</label></div>
-      <p class="vg-note app-only">한 번 받은 공식 맵은 다음에 다시 받지 않고 바로 열립니다. 인터넷이 없어도 열립니다. 최대 3GB까지 쓰고, 넘으면 오래 안 연 맵부터 지웁니다.</p>
+      <div class="vg-row web-only"><label class="vg-check"><input type="checkbox" id="storeOn"><b></b><span data-en="Keep opened maps and their content in this browser">연 맵과 그 맵에 쓰인 콘텐츠를 이 브라우저에 저장</span></label></div>
+      <p class="vg-note web-only" data-en="Next time, saved maps open with their textures even without linking the TF2 folder. Uses up to 4GB and removes the least recently opened first. The TF2 folder is not copied whole. Maps from &quot;Official maps&quot; are kept too (up to 3GB), so they open at once without downloading again, even offline.">다음 접속 때 TF2 폴더를 연결하지 않아도 저장된 맵이 텍스처까지 그대로 열립니다. 최대 4GB까지 쓰고, 넘으면 오래 안 연 것부터 지웁니다. TF2 폴더 전체를 복사하지는 않습니다. "공식 맵"에서 받은 맵도 저장해서(최대 3GB) 다시 받지 않고 바로 열리고, 인터넷이 없어도 열립니다.</p>
+      <div class="vg-row app-only"><label class="vg-check"><input type="checkbox" id="keepOn"><b></b><span data-en="Keep downloaded official maps in the app">받은 공식 맵을 앱에 저장</span></label></div>
+      <p class="vg-note app-only" data-en="Official maps open at once the next time, without downloading again, even offline. Uses up to 3GB and removes the least recently opened maps first.">한 번 받은 공식 맵은 다음에 다시 받지 않고 바로 열립니다. 인터넷이 없어도 열립니다. 최대 3GB까지 쓰고, 넘으면 오래 안 연 맵부터 지웁니다.</p>
       <p class="vg-note" id="storeUse"></p>
-      <div><button id="storeClear">저장된 데이터 지우기</button></div>
-      <p class="vg-note">저장 켜기·끄기와 지우기는 확인·취소와 상관없이 바로 적용됩니다.</p>
+      <div><button id="storeClear" data-en="Clear saved data">저장된 데이터 지우기</button></div>
+      <p class="vg-note" data-en="Turning storage on or off and clearing apply at once, whatever OK or Cancel.">저장 켜기·끄기와 지우기는 확인·취소와 상관없이 바로 적용됩니다.</p>
     </div>
     <div class="vg-page" data-page="about">
+      <div class="vg-row"><label>언어 · Language</label>
+        <div id="setLang" class="vg-seg"><button data-l="ko" lang="ko">한국어</button><button data-l="en" lang="en">English</button></div></div>
+      <p class="vg-note" id="langNote" style="display:none" data-en="Changes the next time Spawnpoint opens. To change it now, pick it on the title screen.">다음에 Spawnpoint를 열 때 바뀝니다. 지금 바꾸려면 타이틀 화면에서 고르세요.</p>
       <p class="vg-note legalText"></p>
-      <p class="vg-note web-only"><a href="./about.html" style="color: inherit">소개 페이지</a>: 할 수 있는 것, 지원 환경, 사용법</p>
-      <p class="vg-note">공식 맵의 게임 파일은 맵을 보는 데 필요한 것만, 텍스처는 줄여서 올려 두었습니다. 권리자가 요청하면 바로 내립니다.</p>
+      <p class="vg-note web-only" data-en="<a href=&quot;./about-en.html&quot; style=&quot;color: inherit&quot;>About page</a>: what it does, where it runs, how to use it"><a href="./about.html" style="color: inherit">소개 페이지</a>: 할 수 있는 것, 지원 환경, 사용법</p>
+      <p class="vg-note" data-en="Only the game files needed to view official maps are hosted, with textures scaled down. They come down at once if the rights holder asks.">공식 맵의 게임 파일은 맵을 보는 데 필요한 것만, 텍스처는 줄여서 올려 두었습니다. 권리자가 요청하면 바로 내립니다.</p>
     </div>
     <div class="vg-foot">
-      <button id="setReset">기본값</button><span class="grow"></span>
-      <button id="setOk">확인</button><button id="setCancel">취소</button><button id="setApply">적용</button>
+      <button id="setReset" data-en="Defaults">기본값</button><span class="grow"></span>
+      <button id="setOk" data-en="OK">확인</button><button id="setCancel" data-en="Cancel">취소</button><button id="setApply" data-en="Apply">적용</button>
     </div>
   </div></div>
 <div id="escHint">Esc를 꾹 누르면 전체 화면이 해제됩니다</div>

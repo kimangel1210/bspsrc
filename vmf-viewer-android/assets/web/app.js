@@ -8,12 +8,22 @@ import { loadStepTable } from './footsteps.js';
 import { TICK, CLASSES, newPlayer, playerTick, clipBoxToBrush } from './movement.js';
 import { titleMusic } from './music.js';
 import { CHANGELOG } from './changelog.js';
-import { L, EN, applyStatic, setLang } from './i18n.js';
+import { L, EN, LANG, applyStatic, setLang, saveLang } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
 applyStatic();
 $('langBtn').lang = EN ? 'ko' : 'en';
 $('langBtn').onclick = () => setLang(EN ? 'ko' : 'en');
+// settings → 정보: on the title the page reloads in the new language; in a map it is kept for next time
+for (const b of document.querySelectorAll('#setLang [data-l]')) {
+  b.classList.toggle('on', b.dataset.l === LANG);
+  b.onclick = () => {
+    if (titleShown()) { setLang(b.dataset.l); return; }
+    saveLang(b.dataset.l);
+    for (const o of document.querySelectorAll('#setLang [data-l]')) o.classList.toggle('on', o === b);
+    $('langNote').style.display = b.dataset.l === LANG ? 'none' : '';
+  };
+}
 
 // Unofficial-project notice (title, map list, settings → 정보). The address is put together here so it is not plain text in the page.
 {
@@ -1276,15 +1286,15 @@ async function updateStoreUi() {
     $('keepOn').checked = hostedKeep();
     const u = HOSTED.store ? await HOSTED.store.usage().catch(() => null) : null;
     const st = OFFICIAL.sc ? OFFICIAL.sc.usage() : { bytes: 0 };
-    let t = `저장된 공식 맵 ${u ? u.maps.length : 0}개 · ${gb(u ? u.bytes : 0)} / ${gb(HOSTED.mod ? HOSTED.mod.HOSTED_KEEP_MAX : 3 * 1024 ** 3)}`;
-    if (st.bytes) t += ` · 예전 Steam 공식 맵 ${gb(st.bytes)}`;
+    let t = L(`저장된 공식 맵 ${u ? u.maps.length : 0}개`, `${u ? u.maps.length : 0} official maps kept`) + ` · ${gb(u ? u.bytes : 0)} / ${gb(HOSTED.mod ? HOSTED.mod.HOSTED_KEEP_MAX : 3 * 1024 ** 3)}`;
+    if (st.bytes) t += L(` · 예전 Steam 공식 맵 ${gb(st.bytes)}`, ` · older Steam official maps ${gb(st.bytes)}`);
     $('storeUse').textContent = t;
     return;
   }
   $('storeOn').checked = storeOn() || hostedKeep();
-  let t = `사용 중: ${gb(storedBytes())} / ${gb(STORE_MAX)}`;
+  let t = L('사용 중: ', 'In use: ') + `${gb(storedBytes())} / ${gb(STORE_MAX)}`;
   const u = HOSTED.store ? await HOSTED.store.usage().catch(() => null) : null;
-  if (u && u.bytes) t += ` · 공식 맵 ${u.maps.length}개 ${gb(u.bytes)} / ${gb(HOSTED.mod.HOSTED_KEEP_MAX)}`;
+  if (u && u.bytes) t += L(` · 공식 맵 ${u.maps.length}개 `, ` · ${u.maps.length} official maps `) + `${gb(u.bytes)} / ${gb(HOSTED.mod.HOSTED_KEEP_MAX)}`;
   $('storeUse').textContent = t;
 }
 // official maps downloaded from the bucket are kept (hosted.js hostedStore, IndexedDB), on unless turned off: in the
@@ -1308,7 +1318,7 @@ $('storeClear').onclick = async () => {
       if (HOSTED.store) { const ix = await HOSTED.store.getIndex().catch(() => null); await HOSTED.store.clear(); if (ix) await HOSTED.store.putIndex(ix); HOSTED.kept = new Set(); renderHosted(); }
       await updateStoreUi();
     }
-    $('storeUse').textContent += ' · 지웠습니다';
+    $('storeUse').textContent += L(' · 지웠습니다', ' · cleared');
   }
   finally { $('storeClear').disabled = false; }
 };
@@ -1388,8 +1398,8 @@ $('addDir').onchange = () => {
   const files = [...$('addDir').files];
   const entries = gameEntries(files, 'custom');
   const top = files.length ? files[0].webkitRelativePath.split('/')[0] : '';
-  if (!entries.length) $('addDirStatus').textContent = `${top}: models나 materials 폴더 안의 파일을 찾지 못했습니다.`;
-  else { GAME.stored = false; setGame(entries, `+ ${top}`, true); $('addDirStatus').textContent = `${top}: 파일 ${entries.length}개를 더 연결했습니다.`; }
+  if (!entries.length) $('addDirStatus').textContent = `${top}: ` + L('models나 materials 폴더 안의 파일을 찾지 못했습니다.', 'found no files in a models or materials folder.');
+  else { GAME.stored = false; setGame(entries, `+ ${top}`, true); $('addDirStatus').textContent = `${top}: ` + L(`파일 ${entries.length}개를 더 연결했습니다.`, `linked ${entries.length} more files.`); }
   $('addDir').value = '';
 };
 
@@ -2197,7 +2207,7 @@ async function openOfficial(name) {
 if (!OPTIMIZE) for (const id of ['setQuality', 'qualityNote', 'qualityLater']) $(id).closest('.vg-row, p').style.display = 'none';
 if (IN_ANDROID_APP) {
   document.body.classList.add('app');
-  $('storeClear').textContent = '모두 지우기';
+  $('storeClear').textContent = L('모두 지우기', 'Clear all');
 }
 
 // ---------------------------------------------------------------- official maps from our bucket (web)

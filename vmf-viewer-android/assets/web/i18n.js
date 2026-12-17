@@ -11,8 +11,9 @@ function pick() {
 export const LANG = pick();
 export const EN = LANG === 'en';
 export const L = (ko, en) => (EN ? en : ko);
+export function saveLang(lang) { try { localStorage.setItem(KEY, lang); } catch {} }
 export function setLang(lang) {
-  try { localStorage.setItem(KEY, lang); } catch {}
+  saveLang(lang);
   const u = new URL(location.href); u.searchParams.delete('lang');
   location.replace(u.href);
 }
