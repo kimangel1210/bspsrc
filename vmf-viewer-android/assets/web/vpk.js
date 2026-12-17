@@ -1,16 +1,17 @@
 // Valve VPK (v1/v2) reader for game content the user picks on their own device
 // (e.g. tf2_textures_dir.vpk + tf2_textures_000.vpk ...). Only reads the parts it needs:
 // the *_dir.vpk tree is read whole, archive files are sliced per entry.
+import { L } from './i18n.js';
 
 export const VPK_NAME = /^((?:tf2|hl2)_(?:textures|misc|sound_misc))_(dir|\d{3})\.vpk$/i;
 
 /** Parse a *_dir.vpk tree. Returns Map(path -> {crc, archive, offset, length, preload}) */
 export function parseVpkDir(buf) {
   const dv = new DataView(buf), u8 = new Uint8Array(buf);
-  if (dv.getUint32(0, true) !== 0x55aa1234) throw new Error('VPK 파일이 아닙니다');
+  if (dv.getUint32(0, true) !== 0x55aa1234) throw new Error(L('VPK 파일이 아닙니다', 'Not a VPK file'));
   const version = dv.getUint32(4, true), treeSize = dv.getUint32(8, true);
   const header = version === 2 ? 28 : version === 1 ? 12 : -1;
-  if (header < 0) throw new Error('지원하지 않는 VPK 버전 ' + version);
+  if (header < 0) throw new Error(L('지원하지 않는 VPK 버전 ', 'Unsupported VPK version ') + version);
   const dataBase = header + treeSize;
   const dec = new TextDecoder('latin1');
   let p = header;
@@ -77,7 +78,7 @@ export async function openVpks(list) {
     loaded.push(key);
   }
   const looseCount = loose.custom.size + loose.tf.size + loose.download.size;
-  if (looseCount) loaded.push(`낱개 파일 ${looseCount}`);
+  if (looseCount) loaded.push(L(`낱개 파일 ${looseCount}`, `${looseCount} loose files`));
   const blobEntry = (blob) => ({ size: blob.size, async read() { return new Uint8Array(await blob.arrayBuffer()); } });
   const vpkEntry = ({ e, s, dirBlob }) => ({
     size: (e.preload ? e.preload.length : 0) + e.length,
@@ -85,7 +86,7 @@ export async function openVpks(list) {
       let body = new Uint8Array(0);
       if (e.length) {
         const blob = e.archive === 0x7fff ? dirBlob : s.archives.get(e.archive);
-        if (!blob) throw new Error(`VPK 조각 파일 _${String(e.archive).padStart(3, '0')}.vpk 이 없습니다`);
+        if (!blob) throw new Error(L(`VPK 조각 파일 _${String(e.archive).padStart(3, '0')}.vpk 이 없습니다`, `VPK part file _${String(e.archive).padStart(3, '0')}.vpk is missing`));
         body = new Uint8Array(await blob.slice(e.offset, e.offset + e.length).arrayBuffer());
       }
       if (!e.preload) return body;

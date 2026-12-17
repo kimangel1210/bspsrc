@@ -159,17 +159,19 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       // a water patch (cubemap baked in by vbsp) whose base material is not here: still water, with plain settings
       if (!base && /(^|\/)water/.test(inc)) return { ...layers({}, true), base: null, translucent: true, alphatest: false, water: { ...waterParams({}), envmap: ins.$envmap ? norm(ins.$envmap) : null }, shader: 'water' };
       if (base && base.water && ins.$envmap) base.water = { ...base.water, envmap: norm(ins.$envmap) };
-      if (!base) return ins.$basetexture ? { ...layers(ins, true), base: norm(ins.$basetexture), translucent: ins.$translucent === '1', alphatest: ins.$alphatest === '1', additive: ins.$additive === '1', water: false } : null;
+      if (!base) return ins.$basetexture ? { ...layers(ins, true), base: norm(ins.$basetexture), translucent: ins.$translucent === '1', alphatest: ins.$alphatest === '1', additive: ins.$additive === '1', nocull: ins.$nocull === '1', water: false } : null;
       if (ins.$basetexture) base.base = norm(ins.$basetexture);
       Object.assign(base, Object.fromEntries(Object.entries(layers(ins)).filter(([, v]) => v !== undefined)));
       if (ins.$additive !== undefined) base.additive = ins.$additive === '1';
       if (ins.$translucent !== undefined) base.translucent = ins.$translucent === '1';
+      if (ins.$nocull !== undefined) base.nocull = ins.$nocull === '1';
       if (isFinite(parseFloat(ins.$decalscale))) base.decalScale = parseFloat(ins.$decalscale);
       if (isFinite(parseFloat(ins.$alpha))) base.alpha = parseFloat(ins.$alpha);
       return base;
     }
     return { ...layers(kv, true), base: kv.$basetexture ? norm(kv.$basetexture) : null, translucent: kv.$translucent === '1' || shader === 'water',
       alphatest: kv.$alphatest === '1', water: shader === 'water' ? waterParams(kv) : false, shader,
+      nocull: kv.$nocull === '1', // models: both sides drawn (else only the front, as the game culls back faces)
       decalScale: isFinite(parseFloat(kv.$decalscale)) ? parseFloat(kv.$decalscale) : 1, // infodecal size: texture × this
       alpha: isFinite(parseFloat(kv.$alpha)) ? parseFloat(kv.$alpha) : 1,
       // light shafts, glows, sprites: added on top of what is behind, never solid black
@@ -278,7 +280,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       // without the game's files, water materials (water/…) still draw as water, with the shader's defaults
       if (!r && /(^|\/)water(\/|_)/.test(name.replace(/\.vmt$/, ''))) r = { ...layers({}, true), base: null, translucent: true, alphatest: false, water: waterParams({}), shader: 'water' };
       if (r) {
-        m.translucent = r.translucent; m.alphatest = r.alphatest; m.additive = !!r.additive; m.unlit = !!r.unlit;
+        m.translucent = r.translucent; m.alphatest = r.alphatest; m.additive = !!r.additive; m.unlit = !!r.unlit; m.nocull = !!r.nocull;
         m.decalScale = r.decalScale ?? 1; if (r.alpha !== undefined && r.alpha < 1) { m.alpha = r.alpha; m.translucent = true; }
         if (r.water) { m.color = [0.16, 0.32, 0.42]; m.translucent = true; m.water = await waterMaterial(r.water); }
         if (r.base) {

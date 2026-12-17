@@ -1,0 +1,150 @@
+// English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
+// Add the English of every new entry here too.
+export const CHANGELOG_EN = {
+  '1.12.3': [
+    'English is here. Browsers not set to Korean open in English; switch with the button at the top right of the title or in Settings → Others → Language',
+    'Settings now have 5 tabs: HUD moved into Video; Movement, Content and About moved into the new "Others" tab. Long tabs scroll inside the window',
+    'The language, full screen and music buttons at the top right of the title sit in one row above the patch notes link',
+    'Opening a map file without the TF2 folder linked first warns that textures and footsteps may be missing',
+    'The sample map (jump_sketchy2) is gone. Try an official map instead',
+  ],
+  '1.12.2': [
+    'An "About" page at the top right of the title (what it does, where it runs, how to use it)',
+    'Shared links show a preview picture and description in Discord and other apps',
+  ],
+  '1.12.1': [
+    'Maps opened from "Official maps" have footsteps even without the TF2 folder linked',
+    'Downloaded footsteps are kept in the app too, so they play offline',
+  ],
+  '1.12.0': [
+    'Official maps: no TF2 install needed (iPhone included). "Official maps" on the title downloads all 243 official TF2 maps with textures and models (usually 100–150MB a map)',
+    'Official maps: "Official maps" downloads the 243 official TF2 maps with textures and models. The Steam official maps before came without textures (the old way is used only when the server cannot be reached)',
+    'Downloaded official maps are kept in the app and open at once without downloading again, even offline (Settings → Storage, up to 3GB)',
+    'Map decals and overlays (signs, stains, dirt paths, numbers) show again (almost all were gone since v1.11.5)',
+    'Map decals like wall stains and floor hay sit in place as in the game, aligned with the floor texture, at the game\'s size',
+    'Overlays sit flat on slopes and bumpy terrain instead of floating or sinking. Overlays that came out black or spilled past their face are fixed too',
+    'Places painted with the black tool texture (toolsblack) look black as in the game. Before, you could see through them past the map',
+    'Translucent materials ($alpha) show through as in the game',
+    '"Link TF2 folder" is gone from the title in phone and tablet browsers. Get official maps straight from "Official maps"',
+  ],
+  '1.11.13': [
+    'Once the TF2 folder is linked, opened maps and the files they use are kept in this browser without asking. No need to link the folder again after a reload or restart (turn it off in Settings → Storage)',
+  ],
+  '1.11.11': [
+    'A cooler logo ] spawnpoint_',
+  ],
+  '1.11.9': [
+    'Two more title pictures: pl_badwater, cs_office',
+    'The new pictures pull back instead of pushing in to reveal the whole view, and cs_office goes from a close shot to a wide one',
+  ],
+  '1.11.8': [
+    'The title picture always pushes in, whatever the device\'s reduce motion setting. Turn it off in Settings → Video → "Title background motion"',
+    'A full screen button next to ♪ at the top right of the title (full screen stays on after leaving a map, so turn it off here)',
+    'Patch notes say who a change is for (PC · mobile web · app) and show only what concerns this device at first (All shows everything)',
+    'Entering a map goes full screen and the game gets the whole keyboard: crouch with Ctrl, and crouch-walking with Ctrl+W does not close the tab. Hold Esc to leave full screen',
+    'In a window, Ctrl+W in a map asks once instead of closing. Other shortcuts like Ctrl+S and Ctrl+D are blocked in maps',
+    '"Full screen" in the Esc menu turns full screen on and off',
+    'Settings → Mouse → "Full screen when entering a map" turns automatic full screen off',
+  ],
+  '1.11.7': [
+    'Groundwork for opening official maps with textures on the web without TF2 (no visible change yet)',
+  ],
+  '1.11.6': [
+    'When textures are missing (official maps from Steam, no TF2 folder), faces and models get patterns and colors that match their material, like wood, brick, metal or tile. They are look-alikes, not the real textures; turn them off in Settings → Video',
+    'Fixed the start screen freezing and official maps stuck at "Processing"',
+  ],
+  '1.11.5': [
+    'Water: like the game\'s Water shader, with moving ripples, refraction (the floor wobbles), murk by depth, and stronger reflections at low angles. Under water the view turns hazy in the water\'s color (with game files linked, the map\'s own water settings)',
+    'Only the first title picture is random; after that every picture takes its turn',
+    'ⓘ next to full screen: why full screen does not work in Safari (iPhone, iPad), and how to add to the home screen',
+    'Graphics bug fixes',
+  ],
+  '1.11.4': [
+    'Noclip · Spawn · Settings buttons next to the menu button (no need to open the pause menu)',
+    '"Move: walk/fly" is now "Noclip: off/on"',
+    'Markers (spawn points, boxes for props with missing models) are off by default',
+    'Full screen in the pause menu (on iPhone, how to add to the home screen)',
+    'The whole pause menu fits on phones whose screen is short because of the address bar',
+  ],
+  '1.11.3': [
+    'Choose spawn: pick where you spawn from the menu. Spawn points close together are grouped, shown like "RED spawn 1, 2 · BLU spawn 1, 2" (R: next area)',
+    'The spawn window is in the style of the old Valve options dialog',
+    'Fixed the title music crackling when the file browser opens (the music stops while the app is in the background)',
+    'Three more title pictures: sp_a1_intro1 (SploxLabs), c1a0 (heyimgoingtoplaygames), jump_inimica (mmarc)',
+    'The title music plays from a 64-second looping file instead of being synthesized live (no CPU use, no stutter)',
+  ],
+  '1.11.2': [
+    'Fixed the map info window from the menu not closing with Close',
+    'Settings are saved when closed with ✕ or Esc too (Cancel undoes)',
+    'Default effects volume 0.5',
+  ],
+  '1.11.1': [
+    'Patch notes under the version at the top right of the title',
+  ],
+  '1.11.0': [
+    'The name is now Spawnpoint, with a new title screen: Source map backgrounds, recent map cards showing where you last stood, and title music',
+    'A pause menu (Esc or ☰) instead of the top button row',
+    'Press anywhere on the left half for a joystick; buttons sit under the right thumb',
+    'Markers for spawn points and props with missing models, on and off (M)',
+    'A new team and class window; pick a class with number keys 1–9',
+  ],
+  '1.10.3': [
+    'Parts out of sight are not drawn, so fps drops less when looking certain ways',
+  ],
+  '1.10.2': [
+    'When a floor material\'s sound is not found, dirt footsteps play instead',
+    'Stronger reminder to link the "Team Fortress 2" folder itself',
+  ],
+  '1.10.1': [
+    'Fixed footsteps not playing',
+    'Moving props are lit from their set lighting origin as in the game, fixing the too-bright roof over the badwater pit',
+  ],
+  '1.10.0': [
+    'Footsteps that differ by floor material (straight from the game scripts)',
+    'Better ramp and surf movement: no sudden stops on slopes, and an air acceleration setting',
+    'Models with a single bone appear in place',
+  ],
+  '1.9.0': [
+    'Quality levels (High · Medium · Low), automatic resolution, hiding far props',
+    'PVS: parts out of sight are not drawn',
+  ],
+  '1.7.0 – 1.7.1': [
+    'Download and view the 243 official TF2 maps straight from Steam',
+    'Android browsers point to the app',
+    'The title scrolls when it overflows a landscape phone screen',
+  ],
+  '1.6.7 – 1.6.8': [
+    'Model animations, parenting (parentname), arena round start',
+    'Baked map lighting on static props; fixed displacement lightmaps',
+    'Detail textures, blended terrain textures, overlays on terrain',
+    'Models without baked lighting are lit by nearby lights',
+  ],
+  '1.6.5 – 1.6.6': [
+    'A list of the maps in the TF2 folder on the title, with search and recent maps',
+    'Remember: only opened maps and the files they use are kept in the browser (up to 4GB)',
+  ],
+  '1.6.1 – 1.6.4': [
+    'An old Valve-style settings window: mouse sensitivity as in TF2, field of view, speedometer',
+    'A position display like cl_showpos',
+    'TF2 crouching (0.2 s transition, crouch jump), landing view punch, first footsteps',
+  ],
+  '1.6.0': [
+    'TF2 player movement: fixed-tick movement as in the Source engine, speed by class, team and class choice, swimming, team walls',
+  ],
+  '1.5.0 – 1.5.4': [
+    'Collision view, missing content list, overlays and decals, 2D sky, adding content folders, remembering content',
+    'Light beams and glowing materials, translucent props, track train start positions',
+    'Jump map stages no longer see each other (sky faces, area portals)',
+  ],
+  '1.3.8 – 1.4.0': [
+    'Map info with Tab',
+    'Displacement collision; static props collide with their real shape, so you fit through door frames',
+  ],
+  '1.0 – 1.3': [
+    'First version: an Android app to walk around inside VMF maps',
+    'Opening BSPs with textures and lightmaps, entity I/O, moving brushes, model props',
+    'iPhone and iPad web app, opening official maps (LZMA compressed)',
+    'Linking the TF2 folder to read official map textures and models',
+    'Smooth walking on stairs and slopes, PC mouse lock',
+  ],
+};

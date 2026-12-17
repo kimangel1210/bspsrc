@@ -5,6 +5,7 @@
 //                         original size); read with HTTP range requests, neighbouring files in one
 //   (v1 had each file at <base>c/<path>; still read the same way)
 // Shared by the page (list, map download) and the map worker (content). No DOM here.
+import { L } from './i18n.js';
 
 // the bucket's public address; ?hosted=<url> on the page overrides it (for testing a copy elsewhere)
 export const HOSTED_DEFAULT = 'https://pub-d6aafcb9e8fb403f9cadba48f9bc9d1b.r2.dev/'; // bucket spawnpoint (r2.dev: rate-limited, fine for a trial)
@@ -19,9 +20,9 @@ export async function gunzipBytes(u8) {
 
 export async function fetchIndex(base, signal) {
   const r = await fetch(base + 'index.json.gz', { signal });
-  if (!r.ok) throw new Error(`목록을 받지 못했습니다 (HTTP ${r.status})`);
+  if (!r.ok) throw new Error(L('목록을 받지 못했습니다', 'Could not get the list') + ` (HTTP ${r.status})`);
   const j = JSON.parse(new TextDecoder().decode(await gunzipBytes(new Uint8Array(await r.arrayBuffer()))));
-  if (j.v !== 1 && j.v !== 2) throw new Error('목록 형식이 맞지 않습니다');
+  if (j.v !== 1 && j.v !== 2) throw new Error(L('목록 형식이 맞지 않습니다', 'The list is in an unknown format'));
   return j;
 }
 
@@ -34,7 +35,7 @@ const fileUrl = (base, path) => base + 'c/' + path.split('/').map(encodeURICompo
 /** the map itself, with download progress (done, total bytes) */
 export async function fetchMap(base, name, total, onProgress, signal) {
   const r = await fetch(base + 'maps/' + encodeURIComponent(name) + '.bsp.gz', { signal });
-  if (!r.ok) throw new Error(`맵을 받지 못했습니다 (HTTP ${r.status})`);
+  if (!r.ok) throw new Error(L('맵을 받지 못했습니다', 'Could not download the map') + ` (HTTP ${r.status})`);
   const parts = [];
   let done = 0;
   if (r.body) {
