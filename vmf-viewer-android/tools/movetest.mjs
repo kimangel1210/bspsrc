@@ -19,6 +19,7 @@ const V = (x = 0, y = 0, z = 0) => ({ x, y, z });
 const floor = box([-1e5, -1e5, -64], [1e5, 1e5, 0]);
 function sim(env, P, pos, vel, inputFn, secs) {
   const out = [];
+  if (P.placed === undefined) P.placed = true; // set down like a spawn (an exact floor touch counts as stuck in the engine)
   for (let i = 0, t = 0; t < secs; i++, t += TICK) { playerTick(P, pos, vel, inputFn(i, t), env); out.push({ t, z: pos.z, x: pos.x, y: pos.y, vx: vel.x, vy: vel.y, vz: vel.z, g: P.onGround }); }
   return out;
 }
