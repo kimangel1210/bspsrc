@@ -152,7 +152,7 @@ const NONSOLID_CLASS = /^(trigger_|dispenser_touch_trigger$|func_croc$|func_pass
 // brush entities that move, toggle or detect the player get their own body
 const MOVER_CLASS = /^(func_door|func_door_rotating|func_button|func_rot_button|func_movelinear|func_rotating|func_water_analog|func_tracktrain)$/;
 const TOGGLE_CLASS = /^(func_brush|func_wall_toggle|func_illusionary|func_breakable|func_wall|func_physbox|func_reflective_glass|func_lod)$/;
-const TRIGGER_BODY = /^(trigger_teleport|trigger_multiple|trigger_once|trigger_push|trigger_hurt)$/;
+const TRIGGER_BODY = /^(trigger_teleport|trigger_multiple|trigger_once|trigger_push|trigger_hurt|trigger_capture_area)$/;
 export { RENDER_SKIP_CLASS, NONSOLID_CLASS };
 
 export function bodyKind(cls, kv) {
