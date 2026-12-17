@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>About · Spawnpoint · TF2 map viewer</title>
+<meta name="description" content="Spawnpoint is an unofficial TF2 map viewer: open the 243 official TF2 maps or your own BSP file in a PC or mobile browser, nothing to install, and walk around inside. What it does, where it runs, how to use it.">
+<link rel="canonical" href="https://kimangel1210.github.io/bspsrc/about-en.html">
+<link rel="alternate" hreflang="ko" href="https://kimangel1210.github.io/bspsrc/about.html">
+<link rel="alternate" hreflang="en" href="https://kimangel1210.github.io/bspsrc/about-en.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Spawnpoint">
+<meta property="og:title" content="About · Spawnpoint · TF2 map viewer">
+<meta property="og:description" content="Spawnpoint is an unofficial TF2 map viewer: open the 243 official TF2 maps or your own BSP file in a PC or mobile browser, nothing to install, and walk around inside.">
+<meta property="og:url" content="https://kimangel1210.github.io/bspsrc/about-en.html">
+<meta property="og:image" content="https://kimangel1210.github.io/bspsrc/og-image.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="./icon-192.png">
+<meta name="theme-color" content="#101215">
+<style>
+  @font-face { font-family: SpMono; src: url(title/jbmono-600.woff2) format('woff2'); font-weight: 600; font-display: swap; }
+  :root { --text: #eef1f4; --dim: #9aa3ad; --line: rgba(255,255,255,.12); --accent: #e8a23a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0b0c0e; color: var(--text); font: 16px/1.7 system-ui, -apple-system, "Noto Sans KR", "Malgun Gothic", sans-serif; }
+  a { color: var(--accent); }
+  .hero { position: relative; min-height: 340px; display: flex; align-items: flex-end; padding: 48px max(24px, calc(50% - 376px)); overflow: hidden; }
+  .hero::before { content: ""; position: absolute; inset: 0; background: url(title/bg_pl_badwater.webp) center 60% / cover; }
+  .hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(11,12,14,.35) 0, rgba(11,12,14,.75) 60%, #0b0c0e 100%); }
+  .hero > * { position: relative; z-index: 1; }
+  .logo { font: 600 clamp(40px, 8vw, 72px)/1 SpMono, "JetBrains Mono", ui-monospace, monospace; letter-spacing: -.02em; white-space: nowrap; }
+  .logo .p { color: rgba(233,236,239,.35); margin-right: .22em; }
+  .logo .c { display: inline-block; width: .55em; height: .09em; background: var(--accent); vertical-align: -.05em; margin-left: .06em; }
+  .cmd { font: 13px SpMono, ui-monospace, monospace; letter-spacing: 3px; color: rgba(233,236,239,.55); margin-top: 14px; }
+  .lead { font-size: 19px; margin: 22px 0 0; max-width: 640px; }
+  .go { display: inline-block; margin-top: 22px; padding: 10px 22px; background: var(--accent); color: #1a1205; font-weight: 700; text-decoration: none; border-radius: 4px; }
+  main { max-width: 800px; margin: 0 auto; padding: 8px 24px 64px; }
+  h2 { font-size: 20px; margin: 44px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  ul { padding-left: 20px; margin: 0; } li { margin: 4px 0; }
+  .dim { color: var(--dim); }
+  .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-top: 12px; }
+  .shots figure { margin: 0; } .shots img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; display: block; }
+  .shots figcaption { font-size: 13px; color: var(--dim); margin-top: 4px; }
+  .legal { font-size: 14px; color: var(--dim); }
+  footer { max-width: 800px; margin: 0 auto; padding: 0 24px 40px; font-size: 13px; color: var(--dim); }
+</style>
+</head><body>
+<header class="hero"><div>
+  <div class="logo" aria-label="Spawnpoint"><span class="p">]</span>spawnpoint<span class="c"></span></div>
+  <div class="cmd">info_player_start</div>
+  <p class="lead">Spawnpoint is a map viewer that takes you inside TF2 maps right in your PC or mobile browser, nothing to install, to walk around with the same movement as the game.</p>
+  <a class="go" href="./" data-start>Start now</a>
+</div></header>
+<main>
+  <h2>What it does</h2>
+  <ul>
+    <li><b>243 official maps</b>: pick one from "Official maps" on the title and it downloads with textures and models, no TF2 install needed. Downloaded maps are kept, so next time they open at once, even offline.</li>
+    <li><b>Open your own map files</b>: BSP files of community, jump, surf or your own maps, and Hammer VMF files.</li>
+    <li><b>TF2 movement</b>: the speed of all 9 classes, Scout double jump, crouching, air control, stairs and ramps, surfing. Or fly around in noclip.</li>
+    <li><b>Maps that move</b>: doors, buttons, teleports, triggers and spawn doors work as in the game.</li>
+    <li><b>Game-like look and sound</b>: lightmap lighting, skies, water, decals and overlays, and footsteps that change with the floor material.</li>
+  </ul>
+  <p class="dim">No weapons, enemies or multiplayer: it is a viewer made for looking around and exploring maps.</p>
+
+  <div class="shots">
+    <figure><img src="title/bg_pl_badwater.webp" alt="pl_badwater in Spawnpoint" loading="lazy"><figcaption>pl_badwater</figcaption></figure>
+    <figure><img src="title/bg_cs_office.webp" alt="cs_office in Spawnpoint" loading="lazy"><figcaption>cs_office</figcaption></figure>
+  </div>
+
+  <h2>Where it runs</h2>
+  <ul>
+    <li><b>PC</b>: Chrome or Edge recommended. Mouse and keyboard controls like TF2; in full screen the game gets the whole keyboard.</li>
+    <li><b>Mobile</b>: phone and tablet browsers. Move with the joystick on the left and the buttons on the right. Use it in landscape.</li>
+    <li><b>Android app</b>: full screen, no address bar. <a href="./VmfViewer.apk" download="VmfViewer.apk">Get the APK</a></li>
+  </ul>
+
+  <h2>How to use it</h2>
+  <ul>
+    <li><b>Official maps</b>: press "Official maps" on the title and pick a map. Choose a team and class to start.</li>
+    <li><b>Your map files</b>: pick a BSP or VMF file with "Open map file".</li>
+    <li><b>Link TF2 folder</b> (PC): if TF2 is installed, pick the "Team Fortress 2" folder with "Link TF2 folder". Community maps then show the game's textures, models and sounds. The folder is not copied whole; only the files opened maps use are kept in the browser.</li>
+    <li><b>Controls</b>: move WASD, jump Space, crouch Ctrl or C, noclip F, menu Esc. See them all in the in-map menu → Controls.</li>
+  </ul>
+
+  <h2>Unofficial fan project</h2>
+  <p class="legal">Unofficial fan project, not affiliated with Valve. Team Fortress 2 and its game content belong to Valve. Only the game files needed to view official maps are hosted, with textures scaled down. No ads, no donations. Takedown requests: <a href="#" id="mail">e-mail</a></p>
+
+  <p class="dim" lang="ko"><a href="./about.html">한국어</a></p>
+</main>
+<footer><a href="./" data-start>Start Spawnpoint</a></footer>
+<script>
+  // the address is put together here so it is not plain text in the page
+  (function () { var m = ['wiwwow1210', 'gmail.com'].join('@'), a = document.getElementById('mail'); a.href = 'mailto:' + m; a.textContent = m; })();
+  // starting from this page opens the viewer in this page's language
+  document.querySelectorAll('[data-start]').forEach(function (a) { a.onclick = function () { try { localStorage.setItem('spawnpoint.lang', 'en'); } catch (e) {} }; });
+</script>
+</body></html>

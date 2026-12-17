@@ -8,6 +8,7 @@ import { loadStepTable } from './footsteps.js';
 import { TICK, CLASSES, newPlayer, playerTick, clipBoxToBrush } from './movement.js';
 import { titleMusic } from './music.js';
 import { CHANGELOG } from './changelog.js';
+import { CHANGELOG_EN } from './changelog-en.js';
 import { L, EN, LANG, applyStatic, setLang, saveLang } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
@@ -3008,21 +3009,24 @@ const SEEN_KEY = 'spawnpoint.seenVersion';
 // by default only what concerns this device, with a tag saying who an item is for
 const DEVICE = IN_ANDROID_APP ? 'app' : FINE_POINTER ? 'pc' : 'mobile';
 const noteWho = (it) => (Array.isArray(it) ? it.slice(1) : null);
-const WHO_TAG = (w) => (w.length === 3 ? '' : w.includes('pc') && w.includes('mobile') && !w.includes('app') ? '웹'
-  : !w.includes('pc') && w.includes('mobile') && w.includes('app') ? '폰' : w.map((x) => ({ pc: 'PC', mobile: '모바일 웹', app: '앱' })[x]).join(' · '));
+const WHO_NAME = { pc: 'PC', mobile: L('모바일 웹', 'Mobile web'), app: L('앱', 'App') };
+const WHO_TAG = (w) => (w.length === 3 ? '' : w.includes('pc') && w.includes('mobile') && !w.includes('app') ? L('웹', 'Web')
+  : !w.includes('pc') && w.includes('mobile') && w.includes('app') ? L('폰', 'Phone') : w.map((x) => WHO_NAME[x]).join(' · '));
+// English: the text of changelog-en.js, item for item (an item it lacks stays Korean)
+const noteText = (r, i) => { const it = r.items[i]; const en = EN && CHANGELOG_EN[r.v]; return (en && en[i]) || (Array.isArray(it) ? it[0] : it); };
 function notesFor(all) {
-  return CHANGELOG.map((r) => ({ ...r, items: r.items.filter((it) => all || !noteWho(it) || noteWho(it).includes(DEVICE)) })).filter((r) => r.items.length);
+  return CHANGELOG.map((r) => ({ ...r, items: r.items.map((it, i) => ({ it, text: noteText(r, i) })).filter(({ it }) => all || !noteWho(it) || noteWho(it).includes(DEVICE)) })).filter((r) => r.items.length);
 }
 function renderNotes(all) {
   for (const b of $('notesPop').querySelectorAll('[data-notes]')) b.classList.toggle('on', (b.dataset.notes === 'all') === all);
-  $('notesList').innerHTML = notesFor(all).map((r) => `<section><h4>v${esc(r.v)} <small>${esc(r.date)}</small></h4><ul>${r.items.map((it) => {
+  $('notesList').innerHTML = notesFor(all).map((r) => `<section><h4>v${esc(r.v)} <small>${esc(r.date)}</small></h4><ul>${r.items.map(({ it, text }) => {
     const w = noteWho(it), tag = w ? WHO_TAG(w) : '';
-    return `<li>${tag ? `<span class="who">${esc(tag)}</span>` : ''}${esc(w ? it[0] : it)}</li>`;
+    return `<li>${tag ? `<span class="who">${esc(tag)}</span>` : ''}${esc(text)}</li>`;
   }).join('')}</ul></section>`).join('');
   $('notesList').scrollTop = 0;
 }
 for (const b of $('notesPop').querySelectorAll('[data-notes]')) b.onclick = () => renderNotes(b.dataset.notes === 'all');
-$('notesDevice').textContent = { pc: 'PC', mobile: '모바일 웹', app: '앱' }[DEVICE];
+$('notesDevice').textContent = WHO_NAME[DEVICE];
 renderNotes(false);
 // the dot: a release with something for this device not seen yet
 const LATEST_NOTE = (notesFor(false)[0] || CHANGELOG[0]).v;
