@@ -463,6 +463,12 @@
 - 위치: 타이틀 오른쪽 아래(배경 작가 표시 `#tCredit` 아래, `#tFoot`이 둘을 감쌈, 폭 400px. 그래서 `#tRecent` 오른쪽 여백 430px), 맵 목록 팝업 아래, 설정 → 정보 탭.
 - 앱 저장 기능과 함께 v1.12.0 덮어 배포할 때 나간다. 패치 내역 줄은 아직 안 씀.
 
+## 웹도 공식 맵 저장 (v1.12.2, 2026-12-17, 사이트만)
+- 사용자 제보: "ctf_gorge를 열고 F5 → 설정 저장 0 / 4GB, 또 새로 받아야 함". 웹의 브라우저 저장(OPFS)은 TF2 폴더로 연 맵만 보관했고, R2 공식 맵 보관(`hostedStore`, IndexedDB)은 앱에서만 켜져 있었다.
+- 이제 `indexedDB`가 있으면 웹도 `HOSTED.store`를 만든다. `hostedKeep()` = store 있음 && STORE_KEY가 'off' 아님 → 웹은 설정 "연 맵과 … 이 브라우저에 저장"(`#storeOn`) 하나로 둘 다 켜고 끈다. 사용량 줄에 "공식 맵 N개 X / 3GB", 지우기는 OPFS와 hosted 모두(목록 `#index`는 남김). 웹에서 처음 저장할 때 `navigator.storage.persist()` 한 번.
+- 시험: `tools/hostedsteptest.cjs`가 웹·앱 모두 버킷을 끊고 다시 열어 걷는다. 웹 keptSteps 4, 오프라인 3걸음, "공식 맵 1개". 실제 R2·실제 맵 크기로는 확인 못 함(R2 막힘).
+- APK는 동작이 같아서 다시 만들지 않음(앱 코드도 `initHosted` 조건만 바뀜, 다음 APK 때 같이 들어감).
+
 ## 앱 전용 요소 숨김 버그 (2026-12-17, 잠수함 패치, 사이트만)
 - 웹 설정 → 저장에 앱 전용 "받은 공식 맵을 앱에 저장"(`#keepOn`, 웹에서는 아무 일도 안 함)이 보였다. `.app-only { display: none }`보다 뒤에 있는 `.vg-row { display: grid }`가 이겨서. 이제 `body:not(.app) .app-only { display: none !important; }`. 앱 화면은 그대로(`body.app .app-only`).
 

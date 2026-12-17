@@ -1,7 +1,7 @@
 // Footsteps on official maps with no TF2 content linked: the sounds come from the bucket (index.steps), read from its
 // pack. A fake bucket is made here (test map + dirt1..4.wav in one pack), no game data or R2 needed.
 // Web (PC): open the map from 공식 맵, walk, count steps. App (APP=1, appassets over https on 8443, needs TLS=<dir with
-// key.pem/cert.pem>): the same, then with the bucket cut (reload, kept map and kept sounds), walk again.
+// key.pem/cert.pem>): the same. Both then cut the bucket (reload: kept map and kept sounds) and walk again.
 // usage: [APP=1 TLS=dir] node hostedsteptest.cjs <assets/web> <test.bsp>
 const { chromium, devices } = require('playwright');
 const http = require('http'), https = require('https'), fs = require('fs'), path = require('path'), zlib = require('zlib');
@@ -63,11 +63,12 @@ srv.listen(APP ? 8443 : 0, async () => {
   };
   await pg.goto(url); await ready();
   const res = { first: await walk() };
-  if (APP) {
+  { // kept (app, and browsers from v1.12.2): with the bucket cut, the map and its sounds open from storage
     await pg.waitForTimeout(1500);
     res.keptSteps = await pg.evaluate(async () => { const mod = await import('./hosted.js'); const st = mod.hostedStore(); const ix = await st.getIndex(); return (await st.have(mod.stepFiles(ix))).length; });
     cut = true; await pg.goto(url); await pg.waitForFunction(() => /저장된 맵/.test(document.getElementById('hostedLine').textContent), null, { timeout: 30000 });
     res.offline = await walk();
+    res.storeUse = await pg.evaluate(async () => { document.querySelector('#tMenu [data-act="settings"]').click(); await new Promise((r) => setTimeout(r, 300)); document.getElementById('tabStore').click(); await new Promise((r) => setTimeout(r, 800)); return document.getElementById('storeUse').textContent; }).catch((e) => String(e));
   }
   res.errors = errors.filter((e) => !/ERR_|Failed to fetch|hosted index|net::|404/.test(e));
   console.log(JSON.stringify(res, null, 1)); await b.close(); srv.close();

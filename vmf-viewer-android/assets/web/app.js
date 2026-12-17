@@ -1266,11 +1266,15 @@ async function updateStoreUi() {
     $('storeUse').textContent = t;
     return;
   }
-  $('storeOn').checked = storeOn();
-  $('storeUse').textContent = `사용 중: ${gb(storedBytes())} / ${gb(STORE_MAX)}`;
+  $('storeOn').checked = storeOn() || hostedKeep();
+  let t = `사용 중: ${gb(storedBytes())} / ${gb(STORE_MAX)}`;
+  const u = HOSTED.store ? await HOSTED.store.usage().catch(() => null) : null;
+  if (u && u.bytes) t += ` · 공식 맵 ${u.maps.length}개 ${gb(u.bytes)} / ${gb(HOSTED.mod.HOSTED_KEEP_MAX)}`;
+  $('storeUse').textContent = t;
 }
-// the app: official maps downloaded from the bucket are kept (hosted.js hostedStore), on unless turned off
-const hostedKeep = () => IN_ANDROID_APP && storePref() !== 'off';
+// official maps downloaded from the bucket are kept (hosted.js hostedStore, IndexedDB), on unless turned off: in the
+// app (setting 받은 공식 맵을 앱에 저장) and in browsers (the same switch as the linked content, 이 브라우저에 저장)
+const hostedKeep = () => !!HOSTED.store && storePref() !== 'off';
 $('keepOn').onchange = (e) => { try { localStorage.setItem(STORE_KEY, e.target.checked ? 'on' : 'off'); } catch {} updateStoreUi(); };
 $('storeOn').onchange = (e) => {
   setStorePref(e.target.checked);
@@ -1284,7 +1288,11 @@ $('storeClear').onclick = async () => {
       if (HOSTED.store) { const ix = await HOSTED.store.getIndex().catch(() => null); await HOSTED.store.clear(); if (ix) await HOSTED.store.putIndex(ix); HOSTED.kept = new Set(); }
       await updateStoreUi(); if (OFFICIAL.sc) renderOfficial(); renderHosted();
     }
-    else await clearStore();
+    else {
+      if (OPFS_OK) await clearStore();
+      if (HOSTED.store) { const ix = await HOSTED.store.getIndex().catch(() => null); await HOSTED.store.clear(); if (ix) await HOSTED.store.putIndex(ix); HOSTED.kept = new Set(); renderHosted(); }
+      await updateStoreUi();
+    }
     $('storeUse').textContent += ' · 지웠습니다';
   }
   finally { $('storeClear').disabled = false; }
@@ -2193,8 +2201,8 @@ async function initHosted() {
   HOSTED.base = base.endsWith('/') ? base : base + '/';
   $('hostedItem').classList.remove('gone');
   $('hostedLine').textContent = '목록 받는 중…';
-  // the app keeps the list too, so kept maps open with no internet
-  if (IN_ANDROID_APP) { HOSTED.store = mod.hostedStore(); refreshKept(); }
+  // kept maps (app and browsers): the list is kept too, so they open with no internet
+  if (typeof indexedDB !== 'undefined') { HOSTED.store = mod.hostedStore(); refreshKept(); }
   try {
     HOSTED.ix = await mod.fetchIndex(HOSTED.base); HOSTED.err = '';
     if (HOSTED.store) HOSTED.store.putIndex(HOSTED.ix).catch((err) => console.warn('hosted index keep', err));
@@ -2241,6 +2249,8 @@ async function openHosted(name) {
   $('dlCancel').onclick = () => job.cancel();
   try {
     const st = HOSTED.store, save = hostedKeep();
+    // ask once that the browser not clear kept maps when space runs low (it may decline; harmless)
+    if (save && !IN_ANDROID_APP && !HOSTED.persistAsked && navigator.storage && navigator.storage.persist) { HOSTED.persistAsked = true; navigator.storage.persist().catch(() => false); }
     let bytes = st ? await st.getMap(name, m.z).catch(() => null) : null;
     if (!bytes) {
       status(`${name} 받는 중… 0 / ${mbStr(m.z)}`); progress(0);
