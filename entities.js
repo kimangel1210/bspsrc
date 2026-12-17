@@ -70,6 +70,16 @@ export class EntitySystem {
       if (!this.children.has(par)) this.children.set(par, []);
       this.children.get(par).push(e);
     }
+    // the payload cart prop is held to its train by a phys_constraint, not parented: it rides the train all the same
+    for (const c of this.ents) {
+      if (!/^phys_(constraint|lengthconstraint|ballsocket)$/.test(c.cls)) continue;
+      const a1 = (this.byName.get((c.kv.attach1 || '').toLowerCase()) || [])[0], a2 = (this.byName.get((c.kv.attach2 || '').toLowerCase()) || [])[0];
+      const [tr, o] = a1 && a1.cls === 'func_tracktrain' ? [a1, a2] : a2 && a2.cls === 'func_tracktrain' ? [a2, a1] : [];
+      if (!tr || !o || o.parent || o === tr) continue;
+      o.parent = tr;
+      if (!this.children.has(tr)) this.children.set(tr, []);
+      this.children.get(tr).push(o);
+    }
     for (const e of this.ents) this._spawn(e);
   }
 
@@ -118,6 +128,26 @@ export class EntitySystem {
         st.on = (f & 1) !== 0; st.angle = 0; st.kind = 'spin';
         break;
       }
+      case 'func_tracktrain': {
+        // rides its path_track chain at "height" above the nodes; "speed" is the starting speed, "startspeed" the most
+        const f = sf(e), a = this._pathNamed(kv.target);
+        if (!a) break;
+        st.kind = 'track';
+        st.max = Math.abs(num(kv.startspeed, 100)) || 100;
+        st.speed = Math.max(-st.max, Math.min(st.max, num(kv.speed, 0)));
+        st.dir = st.speed < 0 ? -1 : 1; st.last = Math.abs(st.speed) || st.max; st.goal = null;
+        st.accel = num(kv.manualaccelspeed, 0); st.decel = num(kv.manualdecelspeed, 0);
+        st.height = num(kv.height, 0);
+        st.noPitch = (f & 1) !== 0; st.fixed = (f & 16) !== 0 || kv.orientationtype === '0';
+        st.dmg = num(kv.dmg, 0); st.unblockable = (f & 512) !== 0;
+        if (body && (f & 8)) body.solid = false; // passable
+        st.a = a; st.b = this._nextPath(a, 1); st.s = 0;
+        this._trackPose(e);
+        break;
+      }
+      case 'path_track':
+        st.disabled = (sf(e) & 1) !== 0; st.alt = false;
+        break;
       case 'func_brush': case 'func_illusionary': case 'func_breakable': case 'func_wall': case 'func_physbox':
       case 'func_reflective_glass': case 'func_lod':
         if (body && kv.startdisabled === '1') this._setBody(body, false);
@@ -201,6 +231,16 @@ export class EntitySystem {
       case 'addoutput': this._addOutput(e, param); return;
     }
     if (st.kind === 'linear' || st.kind === 'rotate') return this._moverInput(e, input, param, activator);
+    if (st.kind === 'track') return this._trainInput(e, input, param);
+    if (e.cls === 'path_track') {
+      if (input === 'enablepath') st.disabled = false;
+      else if (input === 'disablepath') st.disabled = true;
+      else if (input === 'togglepath') st.disabled = !st.disabled;
+      else if (input === 'enablealternatepath') st.alt = true;
+      else if (input === 'disablealternatepath') st.alt = false;
+      else if (input === 'togglealternatepath') st.alt = !st.alt;
+      return;
+    }
     if (st.kind === 'spin') {
       if (input === 'start') st.on = true;
       else if (input === 'stop') st.on = false;
@@ -368,6 +408,105 @@ export class EntitySystem {
     if (input === 'open') this._moveTo(e, 1, activator);
     else if (input === 'close') this._moveTo(e, 0, activator);
     else if (input === 'toggle') this._moveTo(e, st.target > 0.5 ? 0 : 1, activator);
+  }
+
+  // ------------------------------------------------------------ trains (func_tracktrain on path_track)
+  _pathNamed(name) { return name ? (this.byName.get(name.toLowerCase()) || []).find((p) => p.cls === 'path_track' && p.alive) || null : null; }
+  /** the node after p (dir 1: its target, or altpath when switched) or before it (dir -1: the node whose next is p) */
+  _nextPath(p, dir) {
+    if (!p) return null;
+    if (dir > 0) return this._pathNamed(p.st.alt && p.kv.altpath ? p.kv.altpath : p.kv.target);
+    if (!this.paths) this.paths = this.ents.filter((q) => q.cls === 'path_track');
+    return this.paths.find((q) => q.alive && q !== p && this._nextPath(q, 1) === p) || null;
+  }
+  _nodePos(p, e) { return [p.origin[0], p.origin[1], p.origin[2] + e.st.height]; }
+  _trainInput(e, input, param) {
+    const st = e.st, v = num(param, 0);
+    const go = (speed) => { const was = st.speed; st.goal = null; st.speed = Math.max(-st.max, Math.min(st.max, speed)); if (st.speed) { st.dir = Math.sign(st.speed); st.last = Math.abs(st.speed); } if (!was && st.speed) this.fire(e, 'onstart', null); };
+    if (input === 'startforward') go(st.max);
+    else if (input === 'startbackward') go(-st.max);
+    else if (input === 'stop') go(0);
+    else if (input === 'resume') go(st.dir * st.last);
+    else if (input === 'reverse') { st.dir = -st.dir; go(-st.speed); }
+    else if (input === 'toggle') go(st.speed ? 0 : st.dir * st.last);
+    else if (input === 'setspeed') go(st.dir * Math.abs(v) * st.max);
+    else if (input === 'setspeedreal') go(st.dir * Math.abs(v));
+    else if (input === 'setspeeddir') go(v * st.max);
+    else if (input === 'setspeeddiraccel') { if (!st.accel && !st.decel) go(v * st.max); else st.goal = Math.max(-st.max, Math.min(st.max, v * st.max)); }
+    else if (input === 'setmaxspeed') st.max = Math.abs(v) || st.max;
+    else if (input === 'teleporttopathtrack') {
+      const p = this._pathNamed(param);
+      if (p) { st.a = p; st.b = this._nextPath(p, 1); st.s = 0; this._trackPose(e); }
+    }
+  }
+  /** place the train at distance s along a -> b, facing along the path (blended around the corners) */
+  _trackPose(e) {
+    const st = e.st, b = this.bodies[e.body];
+    if (!b) return;
+    const pa = this._nodePos(st.a, e), pb = st.b ? this._nodePos(st.b, e) : pa;
+    const seg = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]], len = Math.hypot(...seg);
+    const t = len ? st.s / len : 0;
+    const pos = [pa[0] + seg[0] * t, pa[1] + seg[1] * t, pa[2] + seg[2] * t];
+    b.ownOff = [pos[0] - b.pivot[0], pos[1] - b.pivot[1], pos[2] - b.pivot[2]];
+    if (!st.fixed && len) {
+      const unit = (p, q) => { const d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], l = Math.hypot(...d); return l ? d.map((x) => x / l) : null; };
+      const cur = seg.map((x) => x / len);
+      const pp = this._nextPath(st.a, -1), np = st.b && this._nextPath(st.b, 1);
+      const prev = pp && unit(this._nodePos(pp, e), pa), next = np && unit(pb, this._nodePos(np, e));
+      const B = Math.min(len / 2, 48);
+      let d = cur;
+      const mix = (x, y, w) => { const m = [x[0] + (y[0] - x[0]) * w, x[1] + (y[1] - x[1]) * w, x[2] + (y[2] - x[2]) * w], l = Math.hypot(...m); return l > 1e-3 ? m.map((k) => k / l) : y; };
+      if (prev && st.s < B) d = mix(prev, cur, 0.5 + 0.5 * st.s / B);
+      else if (next && st.s > len - B) d = mix(cur, next, 0.5 * (st.s - (len - B)) / B);
+      const yaw = Math.atan2(d[1], d[0]), pitch = st.noPitch ? 0 : -Math.asin(Math.max(-1, Math.min(1, d[2])));
+      const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+      // columns: forward, left, up (Source angles with no roll)
+      b.ownRot = [cp * cy, -sy, sp * cy, cp * sy, cy, sp * sy, -sp, 0, cp];
+    } else b.ownRot = IDENT;
+    this._place(e);
+  }
+  /** run the train along its path for dt; passing a node fires its OnPass and may change the speed or stop the train */
+  _trackStep(e, dt) {
+    const st = e.st;
+    if (st.goal !== null) {
+      const rate = Math.abs(st.goal) > Math.abs(st.speed) || Math.sign(st.goal) !== Math.sign(st.speed) ? st.accel : st.decel;
+      const was = st.speed;
+      st.speed = rate ? (st.speed < st.goal ? Math.min(st.goal, st.speed + rate * dt) : Math.max(st.goal, st.speed - rate * dt)) : st.goal;
+      if (st.speed === st.goal) st.goal = null;
+      if (st.speed) { st.dir = Math.sign(st.speed); st.last = Math.abs(st.speed); }
+      if (!was && st.speed) this.fire(e, 'onstart', null);
+    }
+    if (!st.speed || !st.b) return false;
+    let move = st.speed * dt;
+    const halt = () => { st.speed = 0; st.goal = null; move = 0; };
+    const pass = (p) => {
+      this.fire(p, 'onpass', null);
+      const ps = num(p.kv.speed, 0);
+      if (ps > 0) { st.speed = Math.sign(st.speed) * Math.min(ps, st.max); st.last = Math.abs(st.speed); move = Math.sign(move) * Math.min(Math.abs(move), Math.abs(st.speed) * dt); }
+      if (sf(p) & 8) halt(); // "disable train": stop here
+    };
+    for (let guard = 0; guard < 64 && move; guard++) {
+      const pa = this._nodePos(st.a, e), pb = this._nodePos(st.b, e);
+      const len = Math.hypot(pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]);
+      if (move > 0) {
+        if (st.s + move < len) { st.s += move; break; }
+        move -= len - st.s; st.s = len;
+        const n = this._nextPath(st.b, 1);
+        pass(st.b);
+        if (!n || n.st.disabled) { halt(); break; }
+        st.a = st.b; st.b = n; st.s = 0;
+      } else {
+        if (st.s + move > 0) { st.s += move; break; }
+        move += st.s; st.s = 0;
+        const n = this._nextPath(st.a, -1);
+        pass(st.a);
+        if (!n || n.st.disabled) { halt(); break; }
+        st.b = st.a; st.a = n;
+        const q = this._nodePos(n, e); st.s = Math.hypot(pa[0] - q[0], pa[1] - q[1], pa[2] - q[2]);
+      }
+    }
+    this._trackPose(e);
+    return true;
   }
 
   _moveTo(e, target, activator) {
@@ -613,6 +752,27 @@ export class EntitySystem {
         st.angle = (st.angle + st.max * (st.scale ?? 1) * dt) % 360;
         this._applyMover(e);
         if (player && b.solid && this.bodyHit(b, player.center(), player.half())) { st.angle = prev; this._applyMover(e); }
+        continue;
+      }
+      if (st.kind === 'track') {
+        const saved = { a: st.a, b: st.b, s: st.s, rot: b.rot, offset: b.offset, pivot: b.pivot };
+        const riding = player && this.blocks(b) && player.onBody(e.body);
+        if (!this._trackStep(e, dt) || !player || !this.blocks(b)) continue;
+        const hits = this.bodyHit(b, player.center(), player.half());
+        if (!riding && !hits) continue;
+        // a deadly train ("dmg" 100+) kills on contact, like the viewer's other deadly things; otherwise it carries or pushes
+        if (!riding && st.dmg >= 100) { this.hooks.kill('train'); continue; }
+        const c = player.center(), r = saved.rot, q = [c[0] - saved.pivot[0] - saved.offset[0], c[1] - saved.pivot[1] - saved.offset[1], c[2] - saved.pivot[2] - saved.offset[2]];
+        const local = [r[0] * q[0] + r[3] * q[1] + r[6] * q[2] + saved.pivot[0], r[1] * q[0] + r[4] * q[1] + r[7] * q[2] + saved.pivot[1], r[2] * q[0] + r[5] * q[1] + r[8] * q[2] + saved.pivot[2]];
+        const w = riding ? this.toWorld(b, local) : null;
+        let d;
+        if (w) d = [w[0] - c[0], w[1] - c[1], w[2] - c[2]];
+        else { // pushed: the way the train went
+          const pa = this._nodePos(st.a, e), pb = this._nodePos(st.b, e), l = Math.hypot(pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]) || 1;
+          const m = Math.abs(st.speed) * dt + 0.5, sg = Math.sign(st.speed);
+          d = [(pb[0] - pa[0]) / l * m * sg, (pb[1] - pa[1]) / l * m * sg, Math.max(0, (pb[2] - pa[2]) / l * m * sg)];
+        }
+        if (!player.carry(d, e.body) && !st.unblockable) { st.a = saved.a; st.b = saved.b; st.s = saved.s; this._trackPose(e); }
         continue;
       }
       if (st.kind !== 'linear' && st.kind !== 'rotate') continue;
