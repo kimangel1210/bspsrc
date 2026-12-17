@@ -410,9 +410,9 @@
   <div id="tFoot"><div id="tCredit"></div><div id="tLegal" class="legalText"></div></div>
 
   <div class="tpop" id="mapsPop"><div class="tbox">
-    <div class="thead"><span id="mapsTitle">맵 목록</span><button class="tx" data-close aria-label="닫기">✕</button></div>
+    <div class="thead"><span id="mapsTitle">맵 목록</span><button class="tx" data-close aria-label="닫기" data-en-aria="Close">✕</button></div>
     <div id="maps">
-      <input id="mapSearch" type="search" placeholder="맵 검색" autocomplete="off">
+      <input id="mapSearch" type="search" placeholder="맵 검색" data-en-ph="Search maps" autocomplete="off">
       <div class="list"><div id="mapRecent"></div><div id="mapAll"></div></div>
       <p id="mapNote"></p>
       <p class="legal legalText"></p>
@@ -426,12 +426,12 @@
   </div></div>
 
   <div class="tpop" id="folderPop"><div class="tbox">
-    <div class="thead"><span>TF2 폴더 연결</span><button class="tx" data-close aria-label="닫기">✕</button></div>
-    <p class="pick-tip" id="pickTip">⚠ <b>"Team Fortress 2" 폴더 자체</b>를 골라 주세요. 그 안의 <b>tf 폴더만 고르면 안 됩니다</b>: 옆의 hl2 폴더에 있는 텍스처와 대부분의 발소리가 빠집니다.</p>
-    <p class="tp">TF2를 설치한 폴더를 연결하면 공식 맵의 텍스처·모델·발소리를 그 폴더에서 읽습니다. 파일은 이 기기 밖으로 나가지 않습니다.</p>
-    <div class="trow path" id="gamePathRow" style="display:none">기본 설치 위치: <code id="gamePath"></code> <button id="copyPath">경로 복사</button></div>
-    <div class="trow"><button class="primary" id="gameBtn">폴더 고르기</button></div>
-    <p id="gameStatus">아직 연결하지 않았습니다.</p>
+    <div class="thead"><span data-en="Link TF2 folder">TF2 폴더 연결</span><button class="tx" data-close aria-label="닫기" data-en-aria="Close">✕</button></div>
+    <p class="pick-tip" id="pickTip" data-en="⚠ Pick <b>the &quot;Team Fortress 2&quot; folder itself</b>. <b>Do not pick just the tf folder inside it</b>: the textures and most footsteps in the hl2 folder next to it would be missing.">⚠ <b>"Team Fortress 2" 폴더 자체</b>를 골라 주세요. 그 안의 <b>tf 폴더만 고르면 안 됩니다</b>: 옆의 hl2 폴더에 있는 텍스처와 대부분의 발소리가 빠집니다.</p>
+    <p class="tp" data-en="Link the folder TF2 is installed in and the textures, models and footsteps of maps are read from it. The files never leave this device.">TF2를 설치한 폴더를 연결하면 공식 맵의 텍스처·모델·발소리를 그 폴더에서 읽습니다. 파일은 이 기기 밖으로 나가지 않습니다.</p>
+    <div class="trow path" id="gamePathRow" style="display:none"><span data-en="Default install path:">기본 설치 위치:</span> <code id="gamePath"></code> <button id="copyPath" data-en="Copy path">경로 복사</button></div>
+    <div class="trow"><button class="primary" id="gameBtn" data-en="Pick folder">폴더 고르기</button></div>
+    <p id="gameStatus" data-en="Not linked yet.">아직 연결하지 않았습니다.</p>
   </div></div>
 
 
