@@ -3,6 +3,10 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.12.2', date: '2026-12-17', items: [
+    ['타이틀 오른쪽 위에 "소개" 페이지를 추가했습니다 (할 수 있는 것, 지원 환경, 사용법)', 'pc', 'mobile'],
+    ['링크를 공유하면 디스코드·카톡 등에 미리보기 그림과 설명이 나옵니다', 'pc', 'mobile'],
+  ] },
   { v: '1.12.1', date: '2026-12-17', items: [
     '"공식 맵"으로 연 맵에서 TF2 폴더를 연결하지 않아도 발소리가 납니다',
     ['받은 발소리도 앱에 저장돼서 인터넷이 없어도 납니다', 'app'],
