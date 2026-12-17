@@ -519,37 +519,108 @@ export class EntitySystem {
     } else b.ownRot = IDENT;
     this._place(e);
   }
-  /** push the player out of the train's way: along its own movement first; when a wall or a low ceiling is in the
-   *  way (a cart tilting into a dip lifts its back end), flat, then straight away from the cart, then to either side */
-  _shove(e, b, player, d) {
-    const c = player.center(), h = player.half();
-    const len = Math.hypot(d[0], d[1]) + 1;
-    const mid = [(b.wmin[0] + b.wmax[0]) / 2, (b.wmin[1] + b.wmax[1]) / 2];
-    let ax = c[0] - mid[0], ay = c[1] - mid[1], al = Math.hypot(ax, ay) || 1; ax /= al; ay /= al;
-    const f = [b.rot[0], b.rot[3]], fl = Math.hypot(f[0], f[1]) || 1, side = [-f[1] / fl, f[0] / fl];
-    const tries = [
-      [d[0] + d[0] / len * 0.5, d[1] + d[1] / len * 0.5, Math.max(0, d[2])],
-      [d[0] * 1.5 + d[0] / len, d[1] * 1.5 + d[1] / len, 0],
-    ];
-    // then ever further: away from the cart, to either side, off its back or its front (a rider under a low ceiling
-    // slides off), until there is room
-    const fd = [f[0] / fl, f[1] / fl];
-    for (const k of [len * 1.5, 8, 16, 32, 48]) {
-      for (const v of [[ax, ay], side, [-side[0], -side[1]], [-fd[0], -fd[1]], fd]) tries.push([v[0] * k, v[1] * k, 0], [v[0] * k, v[1] * k, Math.min(0, d[2]) - 2]);
+  /** the train and the brushes riding on it (parented), as body indices: they push together */
+  _hierarchy(e) {
+    if (e.st.hier) return e.st.hier;
+    const out = [], walk = (x) => { if (x.body >= 0) out.push(x.body); for (const c of this.children.get(x) || []) walk(c); };
+    walk(e);
+    return (e.st.hier = out);
+  }
+  _hierHit(hier, c, h) { return hier.some((k) => this.blocks(this.bodies[k]) && this.bodyHit(this.bodies[k], c, h)); }
+  /**
+   * Move the player out of a train's way, as Source does after a pusher moves (physics_main.cpp
+   * CPhysicsPushedEntities, and on payload maps TF2's tf_pushentity.cpp). Rotation first, then the linear move.
+   * Payload maps (a team_train_watcher): the player never stops the train and is never hurt by it; a rider is moved
+   * with the train (and lifted as it tilts), anyone else is shoved away from it, sliding along walls.
+   * Other maps: the player is moved the way the train's motion carries the point they stand on; a train marked
+   * unblockable (spawnflag 512) always goes on and never hurts the player; any other train is blocked (it goes back)
+   * and deals its "dmg" (100+ kills).
+   */
+  _trainPush(e, b, old, hier, player, riding) {
+    const st = e.st, skip = new Set(hier), h = player.half();
+    const O0 = [old.pivot[0] + old.offset[0], old.pivot[1] + old.offset[1], old.pivot[2] + old.offset[2]];
+    const O1 = [b.pivot[0] + b.offset[0], b.pivot[1] + b.offset[1], b.pivot[2] + b.offset[2]];
+    const lin = [O1[0] - O0[0], O1[1] - O0[1], O1[2] - O0[2]];
+    const pitchOf = (r) => Math.asin(Math.max(-1, Math.min(1, -r[6])));
+    const turned = old.rot !== b.rot && old.rot.some((x, k) => Math.abs(x - b.rot[k]) > 1e-6);
+    const hit = () => this._hierHit(hier, player.center(), h);
+    // TF2 CTFPhysicsPushEntities::MovePlayer: sweep up to 4 times, sliding along what it hits
+    const movePlayer = (dir, dist) => {
+      let v = dir.slice();
+      for (let i = 0; i < 4 && dist > 0; i++) {
+        const f = player.feet(), a = [f[0], f[1], f[2] + 4], to = [f[0] + v[0] * dist, f[1] + v[1] * dist, f[2] + v[2] * dist];
+        const tr = player.sweep(a, to, skip);
+        if (tr.allSolid || tr.startSolid) return;
+        if (tr.fraction > 0) player.setFeet([a[0] + (to[0] - a[0]) * tr.fraction, a[1] + (to[1] - a[1]) * tr.fraction, a[2] + (to[2] - a[2]) * tr.fraction]);
+        if (tr.fraction >= 1) return;
+        const n = tr.normal, dn = v[0] * n[0] + v[1] * n[1] + v[2] * n[2];
+        dist = (1 - tr.fraction) * dist * (1 + (1 - Math.abs(dn)));
+        v = [v[0] - n[0] * dn, v[1] - n[1] * dn, v[2] - n[2] * dn];
+        const adj = v[0] * n[0] + v[1] * n[1] + v[2] * n[2];
+        if (adj < 0) v = [v[0] - n[0] * adj, v[1] - n[1] * adj, v[2] - n[2] * adj];
+      }
+    };
+    const norm = (v) => { const l = Math.hypot(v[0], v[1], v[2]); return l ? v.map((x) => x / l) : [0, 0, 0]; };
+    if (this.watchers.length) {
+      // ---- payload (escort) push logic
+      if (turned) {
+        if (riding) {
+          const dp = Math.abs(pitchOf(b.rot) - pitchOf(old.rot));
+          if (dp) { const rp = Math.hypot(...[0, 1, 2].map((k) => (b.max[k] - b.min[k]) / 2)); movePlayer([0, 0, 1], Math.abs(Math.tan(dp)) * rp * 1.1); }
+        } else if (hit()) {
+          const f = player.feet(), d = [f[0] - O1[0], f[1] - O1[1], f[2] - O1[2]];
+          const rp = Math.hypot(...[0, 1, 2].map((k) => (b.max[k] - b.min[k]) / 2)), rpl = Math.hypot(h[0], h[1], h[2]);
+          const dir = norm(d), dist = Math.abs(rp + rpl - Math.hypot(...d)) * 1.1;
+          for (let i = 0; i < 3 && hit(); i++) movePlayer(dir, dist * 0.35);
+          if (hit()) movePlayer(dir, dist);
+        }
+      }
+      const len = Math.hypot(...lin);
+      if (len && (riding || hit())) {
+        if (riding) movePlayer(norm(lin), len);
+        else {
+          const dir = norm([lin[0], lin[1], 0]);
+          movePlayer(dir, len);
+          if (!player.valid()) movePlayer(dir, len);
+        }
+      }
+      return;
     }
-    for (const t of tries) {
-      if (!player.carry(t, e.body)) continue;
-      if (!this.bodyHit(b, player.center(), h)) return true;
-      player.carry([-t[0], -t[1], -t[2]], e.body); // still inside the cart: undo and try the next way
+    // ---- everything else (Source's CPhysicsPushedEntities): the point the player stands on goes where the train takes it
+    const f = player.feet(), r = old.rot, q = [f[0] - old.pivot[0] - old.offset[0], f[1] - old.pivot[1] - old.offset[1], f[2] - old.pivot[2] - old.offset[2]];
+    const local = [r[0] * q[0] + r[3] * q[1] + r[6] * q[2] + old.pivot[0], r[1] * q[0] + r[4] * q[1] + r[7] * q[2] + old.pivot[1], r[2] * q[0] + r[5] * q[1] + r[8] * q[2] + old.pivot[2]];
+    const w = this.toWorld(b, local), dest = w;
+    if (st.unblockable) {
+      // never blocked by the player: put them there, nudge half a unit along the train's axes if that is inside
+      // something (we stop short of leaving them in a wall: then they go as far as a sweep allows)
+      player.setFeet(dest);
+      if (player.valid()) return;
+      const ax = [[b.rot[0], b.rot[3], b.rot[6]], [b.rot[1], b.rot[4], b.rot[7]]];
+      for (let k = 0; k < 4; k++) {
+        const a = ax[k >> 1], fac = k & 1 ? -0.5 : 0.5;
+        player.setFeet([dest[0] + a[0] * fac, dest[1] + a[1] * fac, dest[2] + a[2] * fac]);
+        if (player.valid()) return;
+      }
+      player.setFeet(f);
+      const tr = player.sweep(f, dest, skip);
+      if (!tr.startSolid && tr.fraction > 0) player.setFeet([f[0] + (dest[0] - f[0]) * tr.fraction, f[1] + (dest[1] - f[1]) * tr.fraction, f[2] + (dest[2] - f[2]) * tr.fraction]);
+      return;
     }
-    // nothing clears it in one go: the first way that at least moves the player (they get out over the next steps);
-    // only someone with no room at all is crushed
-    for (const t of tries) if (player.carry(t, e.body)) return true;
-    return false;
+    const tr = player.sweep(f, dest, skip);
+    if (!tr.startSolid && tr.fraction > 0) player.setFeet([f[0] + (dest[0] - f[0]) * tr.fraction, f[1] + (dest[1] - f[1]) * tr.fraction, f[2] + (dest[2] - f[2]) * tr.fraction]);
+    if (player.valid()) return;
+    // blocked: the train goes back where it was, and CFuncTrackTrain::Blocked hurts whoever is in the way
+    player.setFeet(f);
+    b.ownRot = old.rot; // _trackPose will redo it from the path; put it back for now
+    st.blockedAt = this.time;
+    this._trackUndo(e);
+    if (st.dmg >= 100) this.hooks.kill('train');
   }
   /** run the train along its path for dt; passing a node fires its OnPass and may change the speed or stop the train */
+  _trackUndo(e) { const st = e.st, u = st.undo; if (!u) return; st.a = u.a; st.b = u.b; st.s = u.s; st.speed = u.speed; this._trackPose(e); }
   _trackStep(e, dt) {
     const st = e.st;
+    st.undo = { a: st.a, b: st.b, s: st.s, speed: st.speed };
     if (st.goal !== null) {
       const rate = Math.abs(st.goal) > Math.abs(st.speed) || Math.sign(st.goal) !== Math.sign(st.speed) ? st.accel : st.decel;
       const was = st.speed;
@@ -803,11 +874,11 @@ export class EntitySystem {
     return false;
   }
   /** sweep a box (centers s -> e, half extents h) through the blocking bodies; updates tr */
-  traceBodies(s, e, h, tr) {
+  traceBodies(s, e, h, tr, skip = null) {
     const mn = [0, 1, 2].map((k) => Math.min(s[k], e[k]) - h[k]), mx = [0, 1, 2].map((k) => Math.max(s[k], e[k]) + h[k]);
     for (let i = 0; i < this.bodies.length; i++) {
       const b = this.bodies[i];
-      if (!this.blocks(b)) continue;
+      if (!this.blocks(b) || (skip && skip.has(i))) continue;
       if (mx[0] <= b.wmin[0] || mn[0] >= b.wmax[0] || mx[1] <= b.wmin[1] || mn[1] >= b.wmax[1] || mx[2] <= b.wmin[2] || mn[2] >= b.wmax[2]) continue;
       const r = b.rot;
       const ls = this.toLocal(b, s), le = this.toLocal(b, e);
@@ -913,20 +984,13 @@ export class EntitySystem {
         continue;
       }
       if (st.kind === 'track') {
-        const saved = { a: st.a, b: st.b, s: st.s, rot: b.rot, offset: b.offset, pivot: b.pivot };
-        // riding: standing on it (touching it just below the feet, not already in it from the side as when pushing)
-        const riding = player && this.blocks(b) && player.onBody(e.body) && !this.bodyHit(b, player.center(), player.half());
-        if (!this._trackStep(e, dt) || !player || !this.blocks(b)) continue;
-        const hits = this.bodyHit(b, player.center(), player.half());
-        if (!riding && !hits) continue;
-        // like the game: the train carries a rider and shoves whoever is in its way along with its own movement;
-        // only someone it can't shove (pinned against a wall) takes its "dmg", and 100+ kills
-        const c = player.center(), r = saved.rot, q = [c[0] - saved.pivot[0] - saved.offset[0], c[1] - saved.pivot[1] - saved.offset[1], c[2] - saved.pivot[2] - saved.offset[2]];
-        const local = [r[0] * q[0] + r[3] * q[1] + r[6] * q[2] + saved.pivot[0], r[1] * q[0] + r[4] * q[1] + r[7] * q[2] + saved.pivot[1], r[2] * q[0] + r[5] * q[1] + r[8] * q[2] + saved.pivot[2]];
-        const w = this.toWorld(b, local), d = [w[0] - c[0], w[1] - c[1], w[2] - c[2]];
-        if ((riding && player.carry(d, e.body)) || this._shove(e, b, player, d)) continue;
-        if (st.dmg >= 100) this.hooks.kill('train');
-        else if (!st.unblockable) { st.a = saved.a; st.b = saved.b; st.s = saved.s; this._trackPose(e); }
+        const saved = { rot: b.rot, offset: b.offset, pivot: b.pivot };
+        const hier = this._hierarchy(e);
+        // riding: standing on it (touching it just below the feet, not in it from the side as when pushing)
+        const riding = player && hier.some((k) => this.blocks(this.bodies[k]) && player.onBody(k)) && !this._hierHit(hier, player.center(), player.half());
+        if (!this._trackStep(e, dt) || !player || !hier.some((k) => this.blocks(this.bodies[k]))) continue;
+        if (!riding && !this._hierHit(hier, player.center(), player.half())) continue;
+        this._trainPush(e, b, saved, hier, player, riding);
         continue;
       }
       if (st.kind !== 'linear' && st.kind !== 'rotate') continue;
