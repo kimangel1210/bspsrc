@@ -592,7 +592,7 @@ export class EntitySystem {
     const w = this.toWorld(b, local), dest = w;
     if (st.unblockable) {
       // never blocked by the player: put them there, nudge half a unit along the train's axes if that is inside
-      // something (we stop short of leaving them in a wall: then they go as far as a sweep allows)
+      // something, and otherwise leave them there even inside a wall (the movement code's CheckStuck nudges them out)
       player.setFeet(dest);
       if (player.valid()) return;
       const ax = [[b.rot[0], b.rot[3], b.rot[6]], [b.rot[1], b.rot[4], b.rot[7]]];
@@ -601,9 +601,7 @@ export class EntitySystem {
         player.setFeet([dest[0] + a[0] * fac, dest[1] + a[1] * fac, dest[2] + a[2] * fac]);
         if (player.valid()) return;
       }
-      player.setFeet(f);
-      const tr = player.sweep(f, dest, skip);
-      if (!tr.startSolid && tr.fraction > 0) player.setFeet([f[0] + (dest[0] - f[0]) * tr.fraction, f[1] + (dest[1] - f[1]) * tr.fraction, f[2] + (dest[2] - f[2]) * tr.fraction]);
+      player.setFeet(dest);
       return;
     }
     const tr = player.sweep(f, dest, skip);
