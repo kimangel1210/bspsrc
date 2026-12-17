@@ -2255,7 +2255,7 @@ async function openHosted(name) {
       onNet: (d) => status(`${name}: 텍스처·모델 받는 중… ${d.n} / ${d.total}개 · ${mbStr(d.bytes)} / ${mbStr(total)}`),
       onDone: () => {
         if (!st || !save) return;
-        st.touch(['m:' + name, ...files.map((f) => 'f:' + f[0])], mod.HOSTED_KEEP_MAX).catch((err) => console.warn('hosted trim', err)).then(refreshKept);
+        st.touch(['m:' + name, ...files.concat(mod.stepFiles(ix)).map((f) => 'f:' + f[0])], mod.HOSTED_KEEP_MAX).catch((err) => console.warn('hosted trim', err)).then(refreshKept);
       },
       onEnd: () => { worker = null; done(); },
     });
@@ -2286,7 +2286,16 @@ async function contentFs() {
 // opening every texture VPK as well is slower and one more thing that can fail
 async function stepFs() {
   const list = GAME.sound.concat(gameList().filter((f) => (f.path ? /^(sound|scripts)\//.test(f.path) : /_misc_/i.test(f.name))));
-  return list.length ? openVpks(list) : null;
+  return list.length ? openVpks(list) : hostedStepFs();
+}
+// no TF2 content linked: the footstep scripts and sounds from the official map bucket (index.steps), read when a step
+// needs them; the app keeps them with its maps, so they play offline too
+async function hostedStepFs() {
+  const ix = HOSTED.ix, mod = HOSTED.mod;
+  if (!ix || !mod || !ix.steps || !ix.steps.length) return null;
+  const files = mod.stepFiles(ix), st = HOSTED.store;
+  const have = st ? await st.have(files).catch(() => []) : [];
+  return mod.hostedFs(HOSTED.base, files, ix.packs || [], null, 0, st, have, !!(st && hostedKeep()));
 }
 // the footstep table and decoded sounds, built once per linked content (tried again on the next step if it failed)
 function stepState() {

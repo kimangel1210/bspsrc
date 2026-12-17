@@ -437,7 +437,7 @@
 ## 공식 맵 호스팅 (Cloudflare R2, 진행 중, 사용자가 "나중에" 이어서 하자고 함)
 
 - **앱도 R2 (APK 1.12.0, 2026-12-16, 사용자 요청 "apk도 클플 서버통해서 받을수있게해줘 텍스처나오게")**: 앱 시작 때 `initHosted()`가 R2 목록을 받으면 `#hostedItem`(공식 맵)을 앱에도 보이고 Steam의 `#officialItem`(공식 맵 받기)은 `gone`으로 숨긴다(CSS `body.app #tMenu .ti.gone`). R2 목록을 못 받을 때만 `initOfficial()`(Steam, 텍스처 없음)로 돌아간다. 옛 최근 카드 src 'official'도 R2 목록에 있으면 `openHosted`로 연다. **`MainActivity.java`의 `shouldInterceptRequest`는 자기 주소 밖 요청을 403으로 막으므로 `OFFICIAL_MAPS`(r2.dev 호스트)만 `null`을 돌려 WebView가 직접 받게 했다. R2 주소(사용자 도메인 등)를 바꾸면 `hosted.js`의 `HOSTED_DEFAULT`와 이 상수, 버킷 CORS를 같이 바꾸고 APK를 다시 빌드해야 한다.** 오프라인 다시 열기는 WebView HTTP 캐시뿐(앱 저장소에 넣지 않음). 시험: scratchpad `rec/apphost.cjs`(자체 서명 https 443 + 실제 R2, `ROOT=`로 APK assets 지정): 메뉴 [맵 파일 열기, 공식 맵, 예제 맵, 설정], 243개, cp_dustbowl·koth_harvest·badwater·gorge와 옛 Steam 카드 2fort 모두 빠진 텍스처 0, 오류 0. R2를 막으면 공식 맵 받기(Steam)가 다시 보인다.
-- **배포 완료(2026-12-16 저녁)**: 앱 저장 기능(아래 원인 수정 포함)·타이틀 "map " 삭제·비공식 고지를 사이트 v1.12.0(같은 번호로 덮어씀)과 APK 1.12.0 versionCode 30(사이트 루트 VmfViewer.apk도 교체, 같은 서명 키 확인)으로 냈다. **다음 APK는 versionCode 31.** 패치 내역 1.12.0에 앱 줄 하나 추가. 배포 전 앱 흉내 확인은 R2가 막힌 환경이라 타이틀·설정(저장 켜짐)·예제 맵만 봤다. 사용자에게 실제 폰에서 공식 맵 받기 → 비행기 모드로 다시 열기 확인을 부탁함.
+- **배포 완료(2026-12-16 저녁)**: 앱 저장 기능(아래 원인 수정 포함)·타이틀 "map " 삭제·비공식 고지를 사이트 v1.12.0(같은 번호로 덮어씀)과 APK 1.12.0 versionCode 30(사이트 루트 VmfViewer.apk도 교체, 같은 서명 키 확인)으로 냈다. 그 뒤 v1.12.1(발소리)은 APK versionCode 31로 냈다. **다음 APK는 versionCode 32.** 패치 내역 1.12.0에 앱 줄 하나 추가. 배포 전 앱 흉내 확인은 R2가 막힌 환경이라 타이틀·설정(저장 켜짐)·예제 맵만 봤다. 사용자에게 실제 폰에서 공식 맵 받기 → 비행기 모드로 다시 열기 확인을 부탁함.
 - **앱 저장 기능 (진행 중, 2026-12-16, 사용자 요청 "잠수함 패치": "모바일 받은 앱 저장기능 추가. 기본설정 on")**: `claude/web`에 커밋만 했고 사이트·APK 배포 전(버전 번호 그대로 v1.12.0로 덮어 배포할 예정, 패치 내역 줄은 아직 안 씀). 같이 들어간 것: 타이틀 `info_player_start` 앞 "map " 삭제(`#tLogo .cmd::before { content: none }`, 일시정지 메뉴는 그대로).
   - 구조: `hosted.js` `hostedStore()` = IndexedDB "hosted"(data: `m:<맵>` 맵 바이트, `f:<경로>` 게임 파일, `#index` 목록 / meta: `{s, t, z}`), `HOSTED_KEEP_MAX` 3GB, `touch()`가 연 맵과 파일을 최신으로 하고 오래된 것부터 지움. `hostedFs(..., store, have, save)`: `have`(저장된 파일)는 저장소에서 읽고 나머지만 Range로 받으며 받은 것을 `putFiles`로 저장, `flush()`; worker는 `loadBsp` 뒤 `fs.flush()`를 기다렸다가 done. 페이지(`openHosted`): 저장된 맵이면 다운로드 생략, `st.have(files)`, 끝나면 `touch`. `initHosted`: 앱이면 목록을 저장하고, 목록을 못 받으면 저장된 목록으로 "인터넷 없음 · 저장된 맵 N개만". 목록에 "저장됨" 표시. 설정 → 저장: 앱 전용 `#keepOn`(STORE_KEY 'off'면 끔, 기본 켬), 사용량 줄, 지우기(목록 `#index`는 남김).
   - **남은 문제**: `tools/appkeep.cjs cp_dustbowl`(앱 흉내 + 실제 R2, 받기→재열기→`ctx.route`로 R2 끊고 열기→설정) 결과: 처음 요청 255회·빠짐 0 / 재열기 "저장됨", R2 요청 8회 남음, 빠짐 0 / 오프라인 열기는 되지만 **모델 17개 빠짐**(텍스처 410 vs 429) / 설정 켜짐, "저장된 공식 맵 1개 · 123 MB / 3.0 GB" / 오류 0. 첫 열기 뒤 `st.have(mapFiles)`로 보면 목록 파일은 전부 저장돼 있다. 그러니 재열기 때 R2로 가는 8개 요청이 무엇인지(주소·Range) 찍어서, 목록(`ix.maps[name].f`) 밖에서 읽는 파일이나 저장소 읽기 실패(`fromStore` → 네트워크 대체) 중 무엇인지 볼 것. 다음 할 일: 이 원인 고치기 → 사용자에게 배포할지 묻기 → 사이트 덮어 배포 + APK(versionCode 30, `MainActivity` 변경 없음).
@@ -462,6 +462,11 @@
 - 문구(사용자 확정): "비공식 팬 프로젝트이며 Valve와 관련이 없습니다. Team Fortress 2와 게임 콘텐츠의 권리는 Valve에 있습니다. 삭제 요청: <사용자 이메일>". 이메일은 사용자가 공개용으로 준 것이고, `app.js` 맨 위에서 조각을 이어 붙여 `.legalText` 요소들에 넣는다(페이지 원문에 그대로 두지 않음).
 - 위치: 타이틀 오른쪽 아래(배경 작가 표시 `#tCredit` 아래, `#tFoot`이 둘을 감쌈, 폭 400px. 그래서 `#tRecent` 오른쪽 여백 430px), 맵 목록 팝업 아래, 설정 → 정보 탭.
 - 앱 저장 기능과 함께 v1.12.0 덮어 배포할 때 나간다. 패치 내역 줄은 아직 안 씀.
+
+## 공식 맵 발소리 (v1.12.1, 2026-12-17)
+- 사용자 질문 "발소리 사라졌냐": 코드는 그대로였고, 발소리가 TF2 폴더 연결 때만 나서 "공식 맵"(R2)·폰 브라우저·앱에서는 원래 안 났다.
+- 이제 `stepFs()`가 연결된 콘텐츠가 없으면 `hostedStepFs()`: index의 `steps`(export가 묶음 맨 앞에 넣어 둔 발소리 스크립트·wav)를 `hostedFs`(lanes 0 = 미리 받지 않고 쓸 때만)로 읽는다. 앱은 `HOSTED.store`에 저장해 오프라인에서도 나고, 맵을 열 때 `touch`에 발소리 파일도 넣어 오래된 것 정리에서 빠지지 않게 했다.
+- 시험: `tools/hostedsteptest.cjs`(가짜 버킷). 웹 고치기 전 0걸음 → 3, 앱 저장 4개·오프라인 3. 실제 R2의 steps 크기·재질별 소리는 이 환경에서 R2가 막혀 확인 못 함.
 
 ## PC 전체 화면 키보드 잠금 (v1.11.8 배포)
 - 크롬·엣지 PC: 전체 화면이 되면 `navigator.keyboard.lock()`(fullscreenchange에서). Ctrl+W가 탭을 닫지 않고 게임으로 온다. 짧은 Esc는 메뉴, 길게 누르면 전체 화면 해제(브라우저 동작).
