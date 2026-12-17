@@ -63,7 +63,7 @@ srv.listen(APP ? 8443 : 0, async () => {
   };
   await pg.goto(url); await ready();
   const res = { first: await walk() };
-  { // kept (app, and browsers from v1.12.2): with the bucket cut, the map and its sounds open from storage
+  { // kept (app and browsers): with the bucket cut, the map and its sounds open from storage
     await pg.waitForTimeout(1500);
     res.keptSteps = await pg.evaluate(async () => { const mod = await import('./hosted.js'); const st = mod.hostedStore(); const ix = await st.getIndex(); return (await st.have(mod.stepFiles(ix))).length; });
     cut = true; await pg.goto(url); await pg.waitForFunction(() => /저장된 맵/.test(document.getElementById('hostedLine').textContent), null, { timeout: 30000 });
