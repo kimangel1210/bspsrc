@@ -81,6 +81,11 @@ export class EntitySystem {
       this.children.get(tr).push(o);
     }
     for (const e of this.ents) this._spawn(e);
+    this._spawned = true;
+    for (const e of this.ents) if (e.cls === 'team_train_watcher') this._spawn(e);
+    // payload: team_train_watcher drives its train from the number of players in the cart's capture area
+    this.watchers = this.ents.filter((w) => w.cls === 'team_train_watcher' && w.st.train);
+    for (const w of this.watchers) w.st.train.st.watcher = w;
   }
 
   // ------------------------------------------------------------ setup
@@ -145,6 +150,26 @@ export class EntitySystem {
         this._trackPose(e);
         break;
       }
+      case 'team_train_watcher': {
+        if (!this._spawned) break; // after the trains (see the constructor)
+        const t = (this.byName.get((kv.train || '').toLowerCase()) || []).find((x) => x.cls === 'func_tracktrain');
+        if (!t || t.st.kind !== 'track') break;
+        st.train = t; st.cappers = 0; st.idle = 0; st.receding = false; st.applied = null;
+        st.recedeTime = num(kv.train_recede_time, 0) || 30; // tf_escort_recede_time
+        st.canRecede = kv.train_can_recede !== '0';
+        st.modifier = num(kv.speed_forward_modifier, 1) || 1;
+        st.links = [];
+        for (let i = 1; i <= 8; i++) {
+          const p = this._pathNamed(kv['linked_pathtrack_' + i]), cp = (this.byName.get((kv['linked_cp_' + i] || '').toLowerCase()) || [])[0];
+          if (p) st.links.push({ path: p, cp: cp || null, done: false });
+        }
+        st.goalNode = this._pathNamed(kv.goal_node);
+        t.st.recedeStop = this._pathNamed(kv.start_node) || t.st.a;
+        break;
+      }
+      case 'trigger_capture_area':
+        st.enabled = kv.startdisabled !== '1'; st.count = 0;
+        break;
       case 'path_track':
         st.disabled = (sf(e) & 1) !== 0; st.alt = false;
         break;
@@ -209,7 +234,8 @@ export class EntitySystem {
 
   _targets(name, caller, activator) {
     if (name === '!self' || name === '!caller') return caller ? [caller] : [];
-    if (name === '!activator' || name === '!player' || name === '!pvsplayer') return []; // the viewer's player takes no inputs
+    if (name === '!activator') return activator && activator.cls ? [activator] : []; // the train passing a path_track; never the player
+    if (name === '!player' || name === '!pvsplayer') return []; // the viewer's player takes no inputs
     if (name.endsWith('*')) {
       const pre = name.slice(0, -1);
       return this.ents.filter((e) => e.alive && (e.name.startsWith(pre) || e.cls.startsWith(pre)));
@@ -223,15 +249,27 @@ export class EntitySystem {
     const st = e.st, body = e.body >= 0 ? this.bodies[e.body] : null;
     switch (input) {
       case 'kill': case 'killhierarchy': case 'break':
+        // a broken constraint lets go of what it held to a train (the payload cart drops off at the end)
+        if (/^phys_(constraint|lengthconstraint|ballsocket)$/.test(e.cls)) { for (const n of [e.kv.attach1, e.kv.attach2]) for (const o of this.byName.get((n || '').toLowerCase()) || []) if (o.parent && o.parent.cls === 'func_tracktrain') this._unparent(o); }
         this._kill(e);
         if (input === 'break') this.fire(e, 'onbreak', activator);
         return;
       case 'fireuser1': case 'fireuser2': case 'fireuser3': case 'fireuser4':
         this.fire(e, 'onuser' + input.slice(-1), activator); return;
       case 'addoutput': this._addOutput(e, param); return;
+      case 'clearparent': this._unparent(e); return;
+    }
+    if (e.cls === 'trigger_capture_area') {
+      if (input === 'setcontrolpoint') { e.kv.area_cap_point = param; return; }
+      if (input === 'capturecurrentcp') { this._capture(e); return; }
     }
     if (st.kind === 'linear' || st.kind === 'rotate') return this._moverInput(e, input, param, activator);
     if (st.kind === 'track') return this._trainInput(e, input, param);
+    if (e.cls === 'team_train_watcher') {
+      if (input === 'setnumtraincappers') st.cappers = Math.max(0, num(param, 0));
+      else if (input === 'setspeedforwardmodifier') st.modifier = num(param, 1);
+      return;
+    }
     if (e.cls === 'path_track') {
       if (input === 'enablepath') st.disabled = false;
       else if (input === 'disablepath') st.disabled = true;
@@ -326,6 +364,18 @@ export class EntitySystem {
             if (st.value <= st.min && old > st.min) this.fire(e, 'onhitmin', activator);
           }
         }
+        break;
+      }
+      case 'math_remap': {
+        // InValue maps in1..in2 onto out1..out2 (flag 1: ignore values outside, 2: clamp)
+        if (input === 'enable') { st.off = false; break; }
+        if (input === 'disable') { st.off = true; break; }
+        if (input !== 'invalue' || st.off) break;
+        const v = num(param, 0), i1 = num(e.kv.in1, 0), i2 = num(e.kv.in2, 1), o1 = num(e.kv.out1, 0), o2 = num(e.kv.out2, 1);
+        const lo = Math.min(i1, i2), hi = Math.max(i1, i2);
+        if ((sf(e) & 1) && (v < lo || v > hi)) break;
+        const x = (sf(e) & 2) ? Math.min(hi, Math.max(lo, v)) : v;
+        this.fire(e, 'outvalue', activator, i2 === i1 ? o1 : o1 + (x - i1) * (o2 - o1) / (i2 - i1));
         break;
       }
       case 'logic_compare': {
@@ -432,8 +482,12 @@ export class EntitySystem {
     else if (input === 'setspeed') go(st.dir * Math.abs(v) * st.max);
     else if (input === 'setspeedreal') go(st.dir * Math.abs(v));
     else if (input === 'setspeeddir') go(v * st.max);
-    else if (input === 'setspeeddiraccel') { if (!st.accel && !st.decel) go(v * st.max); else st.goal = Math.max(-st.max, Math.min(st.max, v * st.max)); }
+    else if (input === 'setspeeddiraccel') {
+      const sp = v * st.max * (v > 0 ? st.fwdMod ?? 1 : 1);
+      if (!st.accel && !st.decel) go(sp); else st.goal = Math.max(-st.max, Math.min(st.max, sp));
+    }
     else if (input === 'setmaxspeed') st.max = Math.abs(v) || st.max;
+    else if (input === 'setspeedforwardmodifier') st.fwdMod = Math.max(0, num(param, 1));
     else if (input === 'teleporttopathtrack') {
       const p = this._pathNamed(param);
       if (p) { st.a = p; st.b = this._nextPath(p, 1); st.s = 0; this._trackPose(e); }
@@ -480,7 +534,9 @@ export class EntitySystem {
     let move = st.speed * dt;
     const halt = () => { st.speed = 0; st.goal = null; move = 0; };
     const pass = (p) => {
-      this.fire(p, 'onpass', null);
+      this.fire(p, 'onpass', e);
+      if (st.watcher && st.speed > 0) this._watcherPass(st.watcher, p);
+      if (st.speed < 0 && p === st.recedeStop) { halt(); return; } // a payload cart rolls back only to its last checkpoint
       const ps = num(p.kv.speed, 0);
       if (ps > 0) { st.speed = Math.sign(st.speed) * Math.min(ps, st.max); st.last = Math.abs(st.speed); move = Math.sign(move) * Math.min(Math.abs(move), Math.abs(st.speed) * dt); }
       if (sf(p) & 8) halt(); // "disable train": stop here
@@ -493,6 +549,7 @@ export class EntitySystem {
         move -= len - st.s; st.s = len;
         const n = this._nextPath(st.b, 1);
         pass(st.b);
+        if (!move) break;
         if (!n || n.st.disabled) { halt(); break; }
         st.a = st.b; st.b = n; st.s = 0;
       } else {
@@ -500,6 +557,7 @@ export class EntitySystem {
         move += st.s; st.s = 0;
         const n = this._nextPath(st.a, -1);
         pass(st.a);
+        if (!move) break;
         if (!n || n.st.disabled) { halt(); break; }
         st.b = st.a; st.a = n;
         const q = this._nodePos(n, e); st.s = Math.hypot(pa[0] - q[0], pa[1] - q[1], pa[2] - q[2]);
@@ -507,6 +565,77 @@ export class EntitySystem {
     }
     this._trackPose(e);
     return true;
+  }
+
+  /** the cart reached a checkpoint: its control point is captured; the goal node wins the round */
+  _watcherPass(w, p) {
+    const t = w.st.train, team = this._attackers(w);
+    for (const l of w.st.links) {
+      if (l.done || l.path !== p) continue;
+      l.done = true; t.st.recedeStop = p;
+      if (l.cp && !l.cp.st.captured) { l.cp.st.captured = true; this.fire(l.cp, 'oncapteam' + (team - 1), null); this.fire(l.cp, 'onownerchangedtoteam' + (team - 1), null); }
+    }
+    if (p === w.st.goalNode && !w.st.won) {
+      w.st.won = true;
+      for (const m of this.ents) if (m.cls === 'team_control_point_master') this.fire(m, 'onwonbyteam' + (team - 1), null);
+    }
+  }
+  /** stop following the parent, staying where it is now */
+  _unparent(e) {
+    const par = e.parent;
+    if (!par) return;
+    const list = this.children.get(par);
+    if (list) list.splice(list.indexOf(e), 1);
+    e.parent = null;
+    if (e.body >= 0) { const b = this.bodies[e.body]; b.ownRot = b.rot; b.ownOff = b.offset; }
+  }
+  /** a capture area's CaptureCurrentCP: its point goes to the attackers; the payload's last point wins the round */
+  _capture(area) {
+    const cp = (this.byName.get((area.kv.area_cap_point || '').toLowerCase()) || [])[0];
+    const w = this.watchers.find((x) => area.parent === x.st.train || x.st.links.some((l) => l.cp === cp));
+    const team = w ? this._attackers(w) : 3;
+    if (!cp || cp.st.captured) return;
+    cp.st.captured = true;
+    this.fire(cp, 'oncapteam' + (team - 1), null); this.fire(cp, 'onownerchangedtoteam' + (team - 1), null);
+    if (!w) return;
+    for (const l of w.st.links) if (l.cp === cp) l.done = true;
+    if (!w.st.won && w.st.links.length && w.st.links.every((l) => l.done)) {
+      w.st.won = true;
+      for (const m of this.ents) if (m.cls === 'team_control_point_master') this.fire(m, 'onwonbyteam' + (team - 1), null);
+    }
+  }
+  /** the team pushing the cart (BLU unless the capture areas only let RED capture) */
+  _attackers(w) {
+    const area = this.ents.find((a) => a.cls === 'trigger_capture_area' && a.parent === w.st.train);
+    return area && area.kv.team_cancap_3 === '0' && area.kv.team_cancap_2 !== '0' ? 2 : 3;
+  }
+  /** team_train_watcher think: 1/2/3+ pushers move the cart at 55/77/100% of its top speed; left alone, it rolls back */
+  _watch(w, dt) {
+    const st = w.st, t = st.train;
+    let want;
+    const setup = this._inSetup(); // the cart is locked during setup
+    if (setup) st.idle = 0;
+    // hills (path_track flags 32 uphill, 64 downhill on both ends of the stretch): the cart rolls down by itself
+    const a = t.st.a, b = t.st.b, hill = b && (sf(a) & 32) && (sf(b) & 32) ? 1 : b && (sf(a) & 64) && (sf(b) & 64) ? 2 : 0;
+    if (hill === 2 && !setup) { want = 1; st.idle = 0; st.receding = false; }
+    else if (st.cappers > 0 && !setup) { want = [0, 0.55, 0.77, 1][Math.min(3, st.cappers)] * st.modifier; st.idle = 0; st.receding = false; }
+    else if (hill === 1) { want = -1; st.idle = 0; st.receding = false; }
+    else {
+      st.idle += dt;
+      if (st.receding) { if (!t.st.speed && t.st.goal === null) st.receding = false; want = null; }
+      else want = 0;
+      const home = t.st.a === t.st.recedeStop && t.st.s === 0;
+      if (st.canRecede && !st.receding && !st.won && st.idle >= st.recedeTime && !home) {
+        st.receding = true; want = null; st.idle = 0;
+        this.fire(w, 'ontrainstartrecede', null);
+        if (w.kv.handle_train_movement === '1') this._trainInput(t, 'setspeeddiraccel', '-0.1'); // the watcher rolls it back itself
+      }
+    }
+    // older payload maps move the cart with their own logic (math_remap -> logic_case -> SetSpeedDirAccel); the
+    // watcher only times the roll back. With handle_train_movement it drives the cart itself, hills included.
+    if (w.kv.handle_train_movement !== '1') return;
+    if (want !== null && want !== st.applied) { st.applied = want; this._trainInput(t, 'setspeeddiraccel', String(want)); }
+    if (want === null) st.applied = null;
   }
 
   _moveTo(e, target, activator) {
@@ -741,6 +870,7 @@ export class EntitySystem {
         if (e.st.next <= 0) { this.fire(e, 'ontimer', null); e.st.next = this._timerDelay(e); }
       }
     }
+    for (const w of this.watchers) this._watch(w, dt);
     // movers
     for (const e of this.ents) {
       const st = e.st;
@@ -799,6 +929,7 @@ export class EntitySystem {
     }
     // triggers and touch-activated movers
     if (player) this._touch(player);
+    else this._capturers(new Set());
   }
 
   _arrived(e) {
@@ -850,6 +981,9 @@ export class EntitySystem {
         case 'trigger_hurt':
           if (num(e.kv.damage, 10) >= 100 && first) this.hooks.kill('trigger_hurt');
           break;
+        case 'trigger_capture_area':
+          now.cap = now.cap || new Set(); now.cap.add(e);
+          break;
         case 'trigger_once':
           if (first) { this.fire(e, 'ontrigger', null); e.st.enabled = false; }
           break;
@@ -869,7 +1003,22 @@ export class EntitySystem {
       const e = this.ents[id];
       if (this.bodies[e.body] && this.bodies[e.body].kind === 'trigger') { this.fire(e, 'onendtouch', null); this.fire(e, 'onendtouchall', null); }
     }
+    this._capturers(now.cap || new Set());
     this.touching = now;
+  }
+  /** the player counts as one capper in a capture area their team may capture (no team: may push anything) */
+  _inSetup() { return this.ents.some((r) => r.cls === 'team_round_timer' && r.st.setupAt !== undefined); }
+  _capturers(inside) {
+    const setup = this._inSetup(); // nobody captures (or pushes) during setup
+    for (const e of this.ents) {
+      if (e.cls !== 'trigger_capture_area') continue;
+      const t = this.playerTeam, may = !t || e.kv['team_cancap_' + t] !== '0';
+      const n = inside.has(e) && e.st.enabled && may && !setup ? 1 : 0;
+      if (n === e.st.count) continue;
+      e.st.count = n; this.fire(e, 'onnumcapperschanged', null, n);
+      // the watcher counts the pushers in its cart's own area itself (maps need not wire SetNumTrainCappers)
+      for (const w of this.watchers || []) if (e.parent === w.st.train) w.st.cappers = n;
+    }
   }
 }
 
