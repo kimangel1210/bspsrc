@@ -514,8 +514,8 @@ export class EntitySystem {
       else if (next && st.s > len - B) d = mix(cur, next, 0.5 * (st.s - (len - B)) / B);
       const yaw = Math.atan2(d[1], d[0]), pitch = st.noPitch ? 0 : -Math.asin(Math.max(-1, Math.min(1, d[2])));
       const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
-      // columns: forward, left, up (Source angles with no roll)
-      b.ownRot = [cp * cy, -sy, sp * cy, cp * sy, cy, sp * sy, -sp, 0, cp];
+      // a brush train is built facing west (-X), like Half-Life's: columns -forward, -left, up
+      b.ownRot = [-cp * cy, sy, sp * cy, -cp * sy, -cy, sp * sy, sp, 0, cp];
     } else b.ownRot = IDENT;
     this._place(e);
   }
@@ -890,19 +890,15 @@ export class EntitySystem {
         if (!this._trackStep(e, dt) || !player || !this.blocks(b)) continue;
         const hits = this.bodyHit(b, player.center(), player.half());
         if (!riding && !hits) continue;
-        // a deadly train ("dmg" 100+) kills on contact, like the viewer's other deadly things; otherwise it carries or pushes
-        if (!riding && st.dmg >= 100) { this.hooks.kill('train'); continue; }
+        // like the game: the train carries a rider and shoves whoever is in its way along with its own movement;
+        // only someone it can't shove (pinned against a wall) takes its "dmg", and 100+ kills
         const c = player.center(), r = saved.rot, q = [c[0] - saved.pivot[0] - saved.offset[0], c[1] - saved.pivot[1] - saved.offset[1], c[2] - saved.pivot[2] - saved.offset[2]];
         const local = [r[0] * q[0] + r[3] * q[1] + r[6] * q[2] + saved.pivot[0], r[1] * q[0] + r[4] * q[1] + r[7] * q[2] + saved.pivot[1], r[2] * q[0] + r[5] * q[1] + r[8] * q[2] + saved.pivot[2]];
-        const w = riding ? this.toWorld(b, local) : null;
-        let d;
-        if (w) d = [w[0] - c[0], w[1] - c[1], w[2] - c[2]];
-        else { // pushed: the way the train went
-          const pa = this._nodePos(st.a, e), pb = this._nodePos(st.b, e), l = Math.hypot(pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]) || 1;
-          const m = Math.abs(st.speed) * dt + 0.5, sg = Math.sign(st.speed);
-          d = [(pb[0] - pa[0]) / l * m * sg, (pb[1] - pa[1]) / l * m * sg, Math.max(0, (pb[2] - pa[2]) / l * m * sg)];
-        }
-        if (!player.carry(d, e.body) && !st.unblockable) { st.a = saved.a; st.b = saved.b; st.s = saved.s; this._trackPose(e); }
+        const w = this.toWorld(b, local), d = [w[0] - c[0], w[1] - c[1], w[2] - c[2]];
+        if (!riding) { const l = Math.hypot(d[0], d[1]) || 1; d[0] += d[0] / l * 0.5; d[1] += d[1] / l * 0.5; d[2] = Math.max(0, d[2]); } // a little clear of it
+        if (player.carry(d, e.body)) continue;
+        if (st.dmg >= 100) this.hooks.kill('train');
+        else if (!st.unblockable) { st.a = saved.a; st.b = saved.b; st.s = saved.s; this._trackPose(e); }
         continue;
       }
       if (st.kind !== 'linear' && st.kind !== 'rotate') continue;
