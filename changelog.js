@@ -3,6 +3,10 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.12.1', date: '2026-12-17', items: [
+    '"공식 맵"으로 연 맵에서 TF2 폴더를 연결하지 않아도 발소리가 납니다',
+    ['받은 발소리도 앱에 저장돼서 인터넷이 없어도 납니다', 'app'],
+  ] },
   { v: '1.12.0', date: '2026-12-16', items: [
     ['공식 맵: TF2를 설치하지 않아도(아이폰 포함) 타이틀의 "공식 맵"에서 TF2 공식 맵 243개 전부를 텍스처·모델까지 받아서 엽니다 (맵 하나에 보통 100~150MB)', 'pc', 'mobile'],
     ['공식 맵: "공식 맵"에서 TF2 공식 맵 243개를 텍스처·모델까지 받아서 엽니다. 전에 Steam에서 받던 공식 맵은 텍스처 없이 맵만 나왔습니다 (서버에 닿지 못할 때만 예전 방식으로 받음)', 'app'],
