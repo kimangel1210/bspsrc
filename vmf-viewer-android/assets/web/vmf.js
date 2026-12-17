@@ -154,11 +154,13 @@ const MOVER_CLASS = /^(func_door|func_door_rotating|func_button|func_rot_button|
 const TOGGLE_CLASS = /^(func_brush|func_wall_toggle|func_illusionary|func_breakable|func_wall|func_physbox|func_reflective_glass|func_lod)$/;
 const TRIGGER_BODY = /^(trigger_teleport|trigger_multiple|trigger_once|trigger_push|trigger_hurt|trigger_capture_area)$/;
 export { RENDER_SKIP_CLASS, NONSOLID_CLASS };
+const NONSOLID_ONLY = /^(func_areaportal|func_occluder|func_viscluster|func_nav_|func_ladder)/;
 
 export function bodyKind(cls, kv) {
   if (TRIGGER_BODY.test(cls)) return 'trigger';
   if (cls === 'func_respawnroomvisualizer') return 'teamwall'; // solid only for the other team
   if (MOVER_CLASS.test(cls)) return 'mover';
+  if (kv.parentname && !NONSOLID_ONLY.test(cls)) return 'toggle'; // follows its parent (a train's walls, a door's handle)
   if (TOGGLE_CLASS.test(cls) && (kv.targetname || kv.startdisabled === '1' || (cls === 'func_wall_toggle' && (Number(kv.spawnflags) & 1)))) return 'toggle';
   return null;
 }

@@ -514,8 +514,8 @@ export class EntitySystem {
       else if (next && st.s > len - B) d = mix(cur, next, 0.5 * (st.s - (len - B)) / B);
       const yaw = Math.atan2(d[1], d[0]), pitch = st.noPitch ? 0 : -Math.asin(Math.max(-1, Math.min(1, d[2])));
       const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
-      // a brush train is built facing west (-X), like Half-Life's: columns -forward, -left, up
-      b.ownRot = [-cp * cy, sy, sp * cy, -cp * sy, -cy, sp * sy, sp, 0, cp];
+      // columns: forward, left, up (Source angles with no roll; the train's +X faces the way it goes)
+      b.ownRot = [cp * cy, -sy, sp * cy, cp * sy, cy, sp * sy, -sp, 0, cp];
     } else b.ownRot = IDENT;
     this._place(e);
   }
@@ -954,6 +954,7 @@ export class EntitySystem {
       if (!isTrigger && !touchMover) continue;
       if (isTrigger && (!e.st.enabled || !b.active)) continue;
       if (isTrigger && !(sf(e) & (1 | 4096 | 64)) && sf(e) !== 0) continue; // not triggered by clients
+      if (isTrigger && e.kv.filtername && !this._playerPasses(e.kv.filtername)) continue; // e.g. the cart's "filter_noplayers" hurt
       if (!this.bodyHit(b, c, isTrigger ? h : [h[0] + 2, h[1] + 2, h[2] + 2], isTrigger ? -1 : 0.03)) continue;
       now.add(e.id);
       if (touchMover) { if (!this.touching.has(e.id)) this.press(e, null); continue; }
@@ -1002,13 +1003,35 @@ export class EntitySystem {
     this._capturers(now.cap || new Set());
     this.touching = now;
   }
-  /** the player counts as one capper in a capture area their team may capture (no team: may push anything) */
+  /** the player counts as one capper in any cart's capture area, whatever their team: alone in the viewer, a RED
+   *  player could otherwise never see the cart move. Other capture areas (control points) keep the team rule. */
+  /** does the player pass the named filter entity? (class "player", no name, their team; unknown filters pass) */
+  _playerPasses(name, depth = 0) {
+    const f = (this.byName.get(String(name).toLowerCase()) || [])[0];
+    if (!f || depth > 8) return true;
+    const neg = f.kv.negated === '1' || /out|disallow/i.test(f.kv.negated || '');
+    let match;
+    switch (f.cls) {
+      case 'filter_activator_class': match = (f.kv.filterclass || '').toLowerCase() === 'player'; break;
+      case 'filter_activator_name': match = false; break;
+      case 'filter_activator_tfteam': case 'filter_activator_team': match = !!this.playerTeam && num(f.kv.teamnum ?? f.kv.filterteam, -1) === this.playerTeam; break;
+      case 'filter_multi': {
+        const subs = [];
+        for (let i = 1; i <= 10; i++) { const n = f.kv['filter' + String(i).padStart(2, '0')]; if (n) subs.push(this._playerPasses(n, depth + 1)); }
+        match = f.kv.filtertype === '1' ? subs.some(Boolean) : subs.every(Boolean);
+        break;
+      }
+      default: return true;
+    }
+    return neg ? !match : match;
+  }
   _inSetup() { return this.ents.some((r) => r.cls === 'team_round_timer' && r.st.setupAt !== undefined); }
   _capturers(inside) {
     const setup = this._inSetup(); // nobody captures (or pushes) during setup
     for (const e of this.ents) {
       if (e.cls !== 'trigger_capture_area') continue;
-      const t = this.playerTeam, may = !t || e.kv['team_cancap_' + t] !== '0';
+      const t = this.playerTeam, cart = e.parent && e.parent.cls === 'func_tracktrain';
+      const may = cart || !t || e.kv['team_cancap_' + t] !== '0';
       const n = inside.has(e) && e.st.enabled && may && !setup ? 1 : 0;
       if (n === e.st.count) continue;
       e.st.count = n; this.fire(e, 'onnumcapperschanged', null, n);
