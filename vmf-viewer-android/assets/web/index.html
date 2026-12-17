@@ -2,7 +2,7 @@
 <html lang="ko"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Spawnpoint · TF2 맵 뷰어</title>
+<title data-en="Spawnpoint · TF2 map viewer">Spawnpoint · TF2 맵 뷰어</title>
 <meta name="description" content="스폰포인트(Spawnpoint): 설치 없이 PC · 모바일에서 TF2 공식 맵 243개와 BSP 맵 파일을 열어 직접 걸어 다니는 비공식 맵 뷰어.">
 <link rel="canonical" href="https://kimangel1210.github.io/bspsrc/">
 <meta name="google-site-verification" content="B4Kz_a0_75A5FJX6-Q1VrPjB69GdIpnp76rUKrhnX7M">
@@ -95,9 +95,11 @@
   #tTop { position: absolute; right: max(14px, env(safe-area-inset-right)); top: max(10px, env(safe-area-inset-top)); display: flex; gap: 10px; align-items: center;
     font-size: 11px; color: rgba(255,255,255,.4); }
   #tTop button { padding: 2px 8px; font-size: 13px; border-radius: 6px; background: rgba(0,0,0,.3); color: rgba(255,255,255,.7); }
-  #tTop { align-items: flex-start; }
-  #tTop .tver { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; padding-top: 3px; }
-  #tTop .tlinks { display: flex; gap: 12px; }
+  #tTop { flex-direction: column; align-items: flex-end; gap: 7px; }
+  #tTop .tbtns { display: flex; gap: 6px; }
+  #tTop .tbtns button { height: 24px; min-width: 28px; display: inline-flex; align-items: center; justify-content: center; padding: 0 7px; font-size: 12px; line-height: 1; }
+  #tTop .tlinks { display: flex; gap: 12px; align-items: baseline; }
+  #tTop #verLabel { margin-right: 4px; }
   #aboutBtn { color: rgba(233,236,239,.7); text-decoration: none; letter-spacing: 1px; border-bottom: 1px solid rgba(233,236,239,.25); }
   #aboutBtn:hover { color: var(--accent); border-color: var(--accent); }
   #notesBtn { color: rgba(233,236,239,.7); text-decoration: none; letter-spacing: 1px; border-bottom: 1px solid rgba(233,236,239,.25); position: relative; }
@@ -387,23 +389,22 @@
 <script type="importmap">{ "imports": { "three": "./three.module.min.js" } }</script>
 </head>
 <body>
-<div id="rotate">📱↻<br><br>폰을 가로로 돌려 주세요</div>
+<div id="rotate" data-en="📱↻<br><br>Turn your phone sideways">📱↻<br><br>폰을 가로로 돌려 주세요</div>
 <div id="start">
   <div id="tBg"></div><div id="tShade"></div>
-  <div id="tLogo"><div class="w clogo" aria-label="Spawnpoint"><span class="p">]</span>spawnpoint<span class="c"></span></div><div class="s cmd">info_player_start</div><div class="t">소스 맵을 탐험해 보세요</div></div>
+  <div id="tLogo"><div class="w clogo" aria-label="Spawnpoint"><span class="p">]</span>spawnpoint<span class="c"></span></div><div class="s cmd">info_player_start</div><div class="t" data-en="Explore Source maps">소스 맵을 탐험해 보세요</div></div>
   <nav id="tMenu" class="vmenu">
-    <div class="ti app-only" data-act="official" id="officialItem"><span class="k">공식 맵 받기</span><span class="tl" id="officialLine"></span></div>
-    <div class="ti" data-act="open" id="openBtn"><span class="k">맵 파일 열기</span><span class="tl">BSP · VMF</span></div>
-    <div class="ti web-only gone" data-act="hosted" id="hostedItem"><span class="k">공식 맵</span><span class="tl" id="hostedLine"></span></div>
-    <div class="ti web-only" data-act="maps" id="mapsItem"><span class="k">맵 목록</span><span class="tl" id="mapsLine"></span></div>
-    <div class="ti" data-act="demo" id="demoBtn"><span class="k">예제 맵</span><span class="tl">jump_sketchy2</span></div>
-    <div class="ti web-only" data-act="folder" id="folderItem"><span class="k" id="folderLabel">TF2 폴더 연결</span><span class="tl" id="gameLine">연결하지 않으면 텍스처·모델이 빠집니다</span></div>
-    <a class="ti web-only" id="appPromo" style="display:none" href="./VmfViewer.apk" download="VmfViewer.apk"><span class="k">Android 앱 받기</span><span class="tl">설치해서 앱으로 쓰기 (주소창 없이 전체 화면)</span></a>
-    <div class="ti" data-act="settings"><span class="k">설정</span></div>
+    <div class="ti app-only" data-act="official" id="officialItem"><span class="k" data-en="Get official maps">공식 맵 받기</span><span class="tl" id="officialLine"></span></div>
+    <div class="ti" data-act="open" id="openBtn"><span class="k" data-en="Open map file">맵 파일 열기</span><span class="tl">BSP · VMF</span></div>
+    <div class="ti web-only gone" data-act="hosted" id="hostedItem"><span class="k" data-en="Official maps">공식 맵</span><span class="tl" id="hostedLine"></span></div>
+    <div class="ti web-only" data-act="maps" id="mapsItem"><span class="k" data-en="Map list">맵 목록</span><span class="tl" id="mapsLine"></span></div>
+    <div class="ti web-only" data-act="folder" id="folderItem"><span class="k" id="folderLabel" data-en="Link TF2 folder">TF2 폴더 연결</span><span class="tl" id="gameLine" data-en="Without it, textures and models are missing">연결하지 않으면 텍스처·모델이 빠집니다</span></div>
+    <a class="ti web-only" id="appPromo" style="display:none" href="./VmfViewer.apk" download="VmfViewer.apk"><span class="k" data-en="Get the Android app">Android 앱 받기</span><span class="tl" data-en="Full screen, no address bar">설치해서 앱으로 쓰기 (주소창 없이 전체 화면)</span></a>
+    <div class="ti" data-act="settings"><span class="k" data-en="Settings">설정</span></div>
   </nav>
-  <div id="tLoad"><div id="status"></div><div id="bar"><i></i></div><button id="dlCancel" style="display:none">취소</button></div>
+  <div id="tLoad"><div id="status"></div><div id="bar"><i></i></div><button id="dlCancel" style="display:none" data-en="Cancel">취소</button></div>
   <div id="tRecent"></div>
-  <div id="tTop"><button id="tFullBtn" aria-label="전체 화면">⛶</button><button id="musicBtn" aria-label="타이틀 음악">♪</button><div class="tver"><span id="verLabel">v1.12.2</span><span class="tlinks"><a id="notesBtn" href="#">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html">소개</a></span></div></div>
+  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel">v1.12.2</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div></div>
   <div id="tFoot"><div id="tCredit"></div><div id="tLegal" class="legalText"></div></div>
 
   <div class="tpop" id="mapsPop"><div class="tbox">

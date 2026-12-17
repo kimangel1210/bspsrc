@@ -8,14 +8,19 @@ import { loadStepTable } from './footsteps.js';
 import { TICK, CLASSES, newPlayer, playerTick, clipBoxToBrush } from './movement.js';
 import { titleMusic } from './music.js';
 import { CHANGELOG } from './changelog.js';
+import { L, EN, applyStatic, setLang } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
+applyStatic();
+$('langBtn').lang = EN ? 'ko' : 'en';
+$('langBtn').onclick = () => setLang(EN ? 'ko' : 'en');
 
 // Unofficial-project notice (title, map list, settings → 정보). The address is put together here so it is not plain text in the page.
 {
   const mail = ['wiwwow1210', 'gmail.com'].join('@');
   for (const el of document.querySelectorAll('.legalText')) {
-    el.textContent = '비공식 팬 프로젝트이며 Valve와 관련이 없습니다. Team Fortress 2와 게임 콘텐츠의 권리는 Valve에 있습니다. 삭제 요청: ';
+    el.textContent = L('비공식 팬 프로젝트이며 Valve와 관련이 없습니다. Team Fortress 2와 게임 콘텐츠의 권리는 Valve에 있습니다. 삭제 요청: ',
+      'Unofficial fan project, not affiliated with Valve. Team Fortress 2 and its game content belong to Valve. Takedown requests: ');
     const a = document.createElement('a');
     a.href = 'mailto:' + mail; a.textContent = mail;
     el.appendChild(a);
@@ -34,8 +39,6 @@ document.addEventListener('contextmenu', (e) => { if (!/^(INPUT|TEXTAREA)$/.test
 if ('serviceWorker' in navigator && !IN_ANDROID_APP && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
-// hide the demo button when the sample map is not bundled
-fetch('./sample.vmfz', { method: 'HEAD' }).then((r) => { if (!r.ok) $('demoBtn').classList.add('gone'); }).catch(() => { $('demoBtn').classList.add('gone'); });
 const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
@@ -1145,7 +1148,7 @@ function setGame(entries, label, extra) {
   if (!all.length) {
     el.className = '';
     el.textContent = `${label ? label + ': ' : ''}TF2 VPK 파일을 찾지 못했습니다. "Team Fortress 2" 폴더를 골라 주세요.`;
-    gameLine('VPK를 찾지 못했습니다', 'warn');
+    gameLine(L('VPK를 찾지 못했습니다', 'No VPK files found'), 'warn');
     return;
   }
   const missing = [];
@@ -1158,7 +1161,7 @@ function setGame(entries, label, extra) {
     (missing.length ? ` (없음: ${missing.join(', ')})` : '') +
     (noHl2 ? ' — hl2 폴더가 빠졌습니다. tf 폴더 말고 그 위의 "Team Fortress 2" 폴더를 다시 연결해 주세요.' : '');
   $('gameBtn').textContent = '다른 폴더 고르기';
-  gameLine(noHl2 ? 'hl2 폴더가 빠졌습니다 · 다시 연결해 주세요' : `✓ ${label && !extra ? label : 'Team Fortress 2'} 연결됨`, noHl2 ? 'warn' : 'ok');
+  gameLine(noHl2 ? L('hl2 폴더가 빠졌습니다 · 다시 연결해 주세요', 'The hl2 folder is missing · link again') : `✓ ${label && !extra ? label : 'Team Fortress 2'} ${L('연결됨', 'linked')}`, noHl2 ? 'warn' : 'ok');
 }
 // the short line under 'TF2 폴더 연결' on the title (the full text is in the folder window)
 function gameLine(t, cls = '') { const l = $('gameLine'); l.textContent = t; l.className = 'tl ' + cls; }
@@ -1327,7 +1330,7 @@ async function loadStoredGame() {
   setGame(entries, '저장된 콘텐츠');
   GAME.stored = true;
   $('gameStatus').textContent = `저장된 콘텐츠 ${entries.length}개 (${gb(storedBytes())}) 사용 중 · 처음 여는 맵은 TF2 폴더를 연결해야 텍스처가 나옵니다`;
-  gameLine(`저장된 콘텐츠 ${gb(storedBytes())} 사용 중`, '');
+  gameLine(L(`저장된 콘텐츠 ${gb(storedBytes())} 사용 중`, `Using saved content (${gb(storedBytes())})`), '');
 }
 // Browsers cannot open a picker at an arbitrary path (and Chrome's folder-access API refuses
 // Program Files, where Steam installs by default), so we use the plain folder picker and put the
@@ -1377,12 +1380,6 @@ $('addDir').onchange = () => {
   if (!entries.length) $('addDirStatus').textContent = `${top}: models나 materials 폴더 안의 파일을 찾지 못했습니다.`;
   else { GAME.stored = false; setGame(entries, `+ ${top}`, true); $('addDirStatus').textContent = `${top}: 파일 ${entries.length}개를 더 연결했습니다.`; }
   $('addDir').value = '';
-};
-
-$('demoBtn').onclick = async () => {
-  status('예제 맵 불러오는 중…');
-  const r = await fetch('./sample.vmfz');
-  loadText(await bytesToText(await r.arrayBuffer()), 'jump_sketchy2_rc1.vmf');
 };
 
 function enterMap(map, name) {
@@ -2064,7 +2061,7 @@ function renderMapList() {
   const ix = MAPS.index;
   const cached = Object.keys(ix.cache).length;
   if (MOBILE_WEB) $('mapsItem').classList.toggle('gone', !ix.list.length && !MAPS.folder.size);
-  $('mapsLine').textContent = MAPS.folder.size ? `${MAPS.folder.size}개` : ix.list.length ? `${ix.list.length}개 · 저장된 맵 ${cached}개만 열 수 있음` : '';
+  $('mapsLine').textContent = MAPS.folder.size ? L(`${MAPS.folder.size}개`, `${MAPS.folder.size} maps`) : ix.list.length ? L(`${ix.list.length}개 · 저장된 맵 ${cached}개만 열 수 있음`, `${ix.list.length} maps · only the ${cached} saved can open`) : '';
   renderRecent();
   if (!ix.list.length && !ix.recent.length) {
     $('mapRecent').innerHTML = ''; $('mapAll').innerHTML = '';
@@ -2133,7 +2130,8 @@ function renderOfficial() {
     : `<h3>${!online ? '인터넷에 연결하면 공식 맵 목록을 받아 옵니다' : OFFICIAL.err ? '공식 맵 목록을 받지 못했습니다: ' + esc(OFFICIAL.err) : '공식 맵 목록을 받는 중…'}</h3>`;
   $('mapNote').textContent = '맵과 모델은 Valve의 Steam 서버(TF2 전용 서버 콘텐츠)에서 받습니다. 텍스처는 포함되지 않습니다.';
   const ol = $('officialLine');
-  ol.textContent = list.length ? `${list.length}개${haveN ? ` · 받은 맵 ${haveN}개` : ''}` : !online ? '인터넷 연결이 필요합니다' : OFFICIAL.err ? '목록을 받지 못했습니다' : '목록 받는 중…';
+  ol.textContent = list.length ? L(`${list.length}개${haveN ? ` · 받은 맵 ${haveN}개` : ''}`, `${list.length} maps${haveN ? ` · ${haveN} downloaded` : ''}`)
+    : !online ? L('인터넷 연결이 필요합니다', 'Needs an internet connection') : OFFICIAL.err ? L('목록을 받지 못했습니다', 'Could not get the list') : L('목록 받는 중…', 'Getting the list…');
   ol.className = 'tl' + (OFFICIAL.err && !list.length ? ' warn' : '');
 }
 function officialBusy(job) {
@@ -2202,7 +2200,7 @@ async function initHosted() {
   if (!base) { if (IN_ANDROID_APP) initOfficial(); return; }
   HOSTED.base = base.endsWith('/') ? base : base + '/';
   $('hostedItem').classList.remove('gone');
-  $('hostedLine').textContent = '목록 받는 중…';
+  $('hostedLine').textContent = L('목록 받는 중…', 'Getting the list…');
   // kept maps (app and browsers): the list is kept too, so they open with no internet
   if (typeof indexedDB !== 'undefined') { HOSTED.store = mod.hostedStore(); refreshKept(); }
   try {
@@ -2228,8 +2226,9 @@ async function refreshKept() {
 }
 function renderHosted() {
   const names = hostedNames();
-  $('hostedLine').textContent = HOSTED.offline ? `인터넷 없음 · 저장된 맵 ${HOSTED.kept.size}개만 열 수 있습니다`
-    : names.length ? `${names.length}개 · TF2 없이 텍스처까지` : HOSTED.err ? '목록을 받지 못했습니다' : '목록 받는 중…';
+  $('hostedLine').textContent = HOSTED.offline ? L(`인터넷 없음 · 저장된 맵 ${HOSTED.kept.size}개만 열 수 있습니다`, `No internet · only the ${HOSTED.kept.size} saved maps can open`)
+    : names.length ? L(`${names.length}개 · TF2 없이 텍스처까지`, `${names.length} maps · with textures, no TF2 needed`)
+    : HOSTED.err ? L('목록을 받지 못했습니다', 'Could not get the list') : L('목록 받는 중…', 'Getting the list…');
   $('hostedLine').className = 'tl' + (HOSTED.err && !names.length ? ' warn' : '');
   if (MAPS.mode !== 'hosted') return;
   const q = $('mapSearch').value.trim().toLowerCase();
@@ -2732,7 +2731,7 @@ addEventListener('beforeunload', (e) => { if (FINE_POINTER && inMap()) { e.preve
 // the title has the same full screen switch (full screen stays on when leaving a map: this is the way out there too)
 if (!CAN_FS || IN_ANDROID_APP || STANDALONE) $('tFullBtn').remove();
 else {
-  const tf = () => { $('tFullBtn').classList.toggle('on', isFullscreen()); $('tFullBtn').title = isFullscreen() ? '전체 화면 끄기' : '전체 화면'; };
+  const tf = () => { $('tFullBtn').classList.toggle('on', isFullscreen()); $('tFullBtn').title = isFullscreen() ? L('전체 화면 끄기', 'Exit full screen') : L('전체 화면', 'Full screen'); };
   $('tFullBtn').onclick = () => { PAUSE_ACTIONS.full(); $('tFullBtn').blur(); };
   for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, tf);
   tf();
@@ -2770,13 +2769,13 @@ function pauseKey(e) {
 var TITLE = null; // var: applySettingEffects may call applyMusic before this runs
 const THUMB = { t: 0, key: '' };
 const RECENT_KEY = 'spawnpoint.recent', THUMB_KEY = 'spawnpoint.thumb:';
-const DEMO_NAME = 'jump_sketchy2_rc1.vmf';
-const readRecent = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY)) || []; } catch { return []; } };
+// the bundled sample map is gone (1.12.3): its old cards are dropped
+const readRecent = () => { try { return (JSON.parse(localStorage.getItem(RECENT_KEY)) || []).filter((r) => r.src !== 'demo'); } catch { return []; } };
 function noteRecent(name) {
   const key = mapKey(name), base = key.replace(/\.(bsp|vmf)$/, '');
   const hosted = HOSTED.ix && HOSTED.ix.maps[base] && !MAPS.folder.has(key);
   const official = IN_ANDROID_APP && OFFICIAL.sc && OFFICIAL.sc.maps().some((m) => m.name === base);
-  const src = name === DEMO_NAME ? 'demo' : hosted ? 'hosted' : official ? 'official' : 'file';
+  const src = hosted ? 'hosted' : official ? 'official' : 'file';
   const list = [{ key, label: base, src }, ...readRecent().filter((r) => r.key !== key)];
   for (const r of list.slice(6)) localStorage.removeItem(THUMB_KEY + r.key);
   try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 6))); } catch {}
@@ -2797,21 +2796,19 @@ function grabThumb(now) {
 function renderRecent() {
   if (!TITLE) return; // called from the map list before this section ran
   const list = readRecent();
-  const avail = (r) => r.src === 'demo' ? !$('demoBtn').classList.contains('gone')
-    : r.src === 'official' ? !!(OFFICIAL.sc || (HOSTED.ix && HOSTED.ix.maps[r.label])) : r.src === 'hosted' ? !!(HOSTED.ix && HOSTED.ix.maps[r.label]) || MAPS.folder.has(r.key) : IN_ANDROID_APP ? false : MAPS.folder.has(r.key) || !!MAPS.index.cache[r.key];
+  const avail = (r) => r.src === 'official' ? !!(OFFICIAL.sc || (HOSTED.ix && HOSTED.ix.maps[r.label])) : r.src === 'hosted' ? !!(HOSTED.ix && HOSTED.ix.maps[r.label]) || MAPS.folder.has(r.key) : IN_ANDROID_APP ? false : MAPS.folder.has(r.key) || !!MAPS.index.cache[r.key];
   $('tRecent').innerHTML = list.length ? '<span class="rl">Recent</span>' + list.map((r) => {
     const th = localStorage.getItem(THUMB_KEY + r.key);
-    return `<div class="rc${avail(r) ? '' : ' off'}" data-key="${esc(r.key)}" title="${avail(r) ? '' : esc(IN_ANDROID_APP ? '파일로 연 맵은 맵 파일 열기로 다시 고르세요' : 'TF2 폴더를 다시 연결하면 열 수 있습니다')}">` +
+    return `<div class="rc${avail(r) ? '' : ' off'}" data-key="${esc(r.key)}" title="${avail(r) ? '' : esc(IN_ANDROID_APP ? L('파일로 연 맵은 맵 파일 열기로 다시 고르세요', 'Maps opened from a file: pick it again with Open map file') : L('TF2 폴더를 다시 연결하면 열 수 있습니다', 'Link the TF2 folder again to open it'))}">` +
       `<div class="th"${th ? ` style="background-image:url(${th})"` : ''}></div><div class="nm">${esc(r.label)}</div></div>`;
   }).join('') : '';
 }
 $('tRecent').addEventListener('click', (e) => {
   const c = e.target.closest('.rc'); if (!c) return;
   const r = readRecent().find((x) => x.key === c.dataset.key); if (!r) return;
-  if (r.src === 'demo') $('demoBtn').click();
-  else if ((r.src === 'official' || r.src === 'hosted') && HOSTED.ix && HOSTED.ix.maps[r.label] && !MAPS.folder.has(r.key)) openHosted(r.label);
+  if ((r.src === 'official' || r.src === 'hosted') && HOSTED.ix && HOSTED.ix.maps[r.label] && !MAPS.folder.has(r.key)) openHosted(r.label);
   else if (r.src === 'official') openOfficial(r.label);
-  else if (IN_ANDROID_APP) status(`${r.label}: 파일로 연 맵입니다. 맵 파일 열기로 다시 골라 주세요.`);
+  else if (IN_ANDROID_APP) status(L(`${r.label}: 파일로 연 맵입니다. 맵 파일 열기로 다시 골라 주세요.`, `${r.label} was opened from a file. Pick it again with Open map file.`));
   else openMapByName(r.key);
 });
 
@@ -2865,7 +2862,7 @@ function showBg(fresh) {
     box.appendChild(el);
     if (fresh) old.forEach((o) => o.remove());
     else { void el.offsetWidth; el.classList.add('in'); setTimeout(() => old.forEach((o) => o.remove()), 2600); }
-    $('tCredit').innerHTML = `<b>${esc(bg.map)}</b> · 스크린샷 ${esc(bg.by)}`;
+    $('tCredit').innerHTML = `<b>${esc(bg.map)}</b> · ${L('스크린샷', 'screenshot by')} ${esc(bg.by)}`;
   }
   if (TITLE_BGS.length > 1) BG.timer = setTimeout(() => { if (titleShown()) showBg(false); }, 12000 + 8000);
 }
@@ -2908,7 +2905,7 @@ const ACTIONS = {
   settings: () => openSettings(),
 };
 for (const el of document.querySelectorAll('#tMenu [data-act]')) if (ACTIONS[el.dataset.act]) el.addEventListener('click', ACTIONS[el.dataset.act]);
-if (IS_IOS) $('folderLabel').textContent = 'TF2 VPK 파일 연결';
+if (IS_IOS) $('folderLabel').textContent = L('TF2 VPK 파일 연결', 'Link TF2 VPK files');
 if (MOBILE_WEB) $('folderItem').classList.add('gone');
 
 // keyboard: up/down through the menu, down again into the recent cards, left/right along them, Enter

@@ -27,7 +27,7 @@ const srv = http.createServer((q, r) => {
   await pg.goto(`http://127.0.0.1:${srv.address().port}/index.html`);
   await pg.setInputFiles('#vpkFiles', vpks);
   const status = await pg.textContent('#gameStatus');
-  await pg.setInputFiles('#file', path.join(root, 'sample.vmfz'));
+  await pg.setInputFiles('#file', path.join(__dirname, 'sample.vmfz'));
   await pg.waitForFunction('window.__viewer && window.__viewer.S.map && window.__viewer.S.ents', null, { timeout: 300000 });
   await pg.waitForTimeout(500);
   if (await pg.evaluate(() => window.__viewer.S.picking)) await pg.click('#picker [data-cls="soldier"]');

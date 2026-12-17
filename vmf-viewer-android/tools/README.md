@@ -10,7 +10,7 @@
 | `surftest.mjs` | 실제 서프 맵의 가장 긴 경사로 60개를 양방향으로 서핑(공기 가속 150) | `node surftest.mjs surf_utopia_v3.bsp` | runs 98, dead stops 4(전부 경사로 끝 벽에 부딪힌 것), 거리 약 104000 (이전 코드 14번 멈춤, 약 85000) |
 | `surfsteptest.js` | 재질별 발소리: TF2 폴더 연결 → 맵에서 재질마다 한 곳에 서서 걷고 점프, 재생된 소리 목록 | `node surfsteptest.js $W pl_badwater.bsp 폴더` (`폴더/tf`에 tf2_misc_dir·000·017·맵 재질 VPK, tf2_sound_misc_dir·007, `폴더/hl2`에 hl2_misc_dir·000, hl2_sound_misc_dir·002) | `dirt @dirt step:dirt:dirt1.wav …`, `prop:metal @metal step:metal:metal1.wav …`, 오류 0 (WebGL 성능 경고는 무시) |
 | `footsteptest.js` | 소리 VPK만 연결(스크립트 없음, 흙 소리로 대체) 후 예제 맵에서 걸을 때 발소리 재생 | `node footsteptest.js $W hl2_sound_misc_dir.vpk hl2_sound_misc_002.vpk` (TF2 소리는 `tf2_sound_misc_dir.vpk` + `_007`) | 4초 걷기에 8~9번 재생, 오류 0 |
-| `maplisttest.js` | 타이틀 맵 목록: 폴더 연결 → 목록·검색 → 열기 → 새로고침 후 저장된 맵 열기, 기억 여부 묻기 | `node maplisttest.js $W 가짜TF2폴더` (`tf/maps`, `tf/download/maps`에 `sample.vmfz`를 `.bsp` 이름으로 복사, `tf/tf2_misc_dir.vpk` 더미 파일) | 목록 3개, (기억하기를 누른 뒤) 새로고침 후 연 맵만 열림, 오류 0 |
+| `maplisttest.js` | 타이틀 맵 목록: 폴더 연결 → 목록·검색 → 열기 → 새로고침 후 저장된 맵 열기, 기억 여부 묻기 | `node maplisttest.js $W 가짜TF2폴더` (`tf/maps`, `tf/download/maps`에 `tools/sample.vmfz`를 `.bsp` 이름으로 복사, `tf/tf2_misc_dir.vpk` 더미 파일) | 목록 3개, (기억하기를 누른 뒤) 새로고침 후 연 맵만 열림, 오류 0 |
 | `hostedtest.js` | R2 공식 맵(hosted.js): `?hosted=`를 로컬 export 결과로 돌려(Range 요청 지원 서버) 공식 맵 목록, 맵 열기, 빠진 파일 수, 요청 수, 최근 카드 | `node hostedtest.js $W <export 결과 폴더> [맵] [스크린샷.png]` | 목록 4개(시범), 빠진 모델·재질·텍스처 0, 오류 0. 묶음(v2) badwater 요청 182회·2fort 78회(낱개 v1은 1700여 회) |
 | `packexport.mjs` | 낱개 파일(v1) export 결과를 묶음(v2: packs/ + 새 index)으로 변환. 옛 index는 index.v1.json.gz로 남김 | `node packexport.mjs <export 결과 폴더>` | 4개 맵 → 묶음 3개(96·96·56MB) |
 | `r2upload.mjs` | export 결과를 R2에 올림(Cloudflare REST API, 파일 → 맵 → index 순, work/ 제외) | `CF_API_TOKEN=… node r2upload.mjs <export 결과 폴더> <계정 ID> spawnpoint [--only c\|maps\|index] [--dry]` | 실패 0. 클라우드 세션에서는 프록시가 토큰을 넣으므로 CF_API_TOKEN 불필요 |
@@ -18,7 +18,7 @@
 | `keeptest.cjs` | 앱 저장(hosted.js): 가짜 묶음(파일 N개)을 Range로 받아 IndexedDB에 저장한 뒤 네트워크를 끊고 다시 읽음. 실제 R2 불필요 | `[N=3000] node keeptest.cjs $W` | first fail 0, offline have = N, fail 0, 요청 0, recBuf = recLen(파일마다 제 크기만 저장) |
 | `storetest.js` | 저장(v1.6.6, v1.11.13부터 묻지 않고 기본 켬): 옛 `tf2-content` 자동 삭제, 폴더 연결 시 질문 없음·바로 저장, 새로고침 후 폴더 없이 텍스처, 설정에서 끄면 저장 안 함, 저장된 데이터 지우기 | `node storetest.js $W 가짜TF2폴더` (`tf/maps/*.bsp`에 테스트 BSP, `tf/tf2_misc_dir.vpk`에 그 맵의 vmt·vtf, `tf/tf2_sound_misc_dir.vpk`에 dirt1~4.wav. bspsrc-decompiler 테스트 리소스의 `gmod_tooltextures.bsp`로 만들 수 있다) | noQuestion true, 저장된 콘텐츠 있음, 폴더 연결 때와 같은 텍스처 수, 끄면 gammaKeptWhenOff false, 지운 뒤 0 MB, 오류 0 |
 | `animtest.mjs` | 모델 애니메이션: 뼈대 계산(rest 자세 = 항등), 셔터 문 시퀀스 | `node animtest.mjs VPK폴더` (`tf2_misc_dir.vpk` + `tf2_misc_007.vpk`) | 뼈대 13, idle 1f/open 10f/close 10f, 오차 0, idle 크기 192x58x128 |
-| `settingstest.js` | Esc 설정 창, 시야각, 설정 저장, 속도계(P) | `node settingstest.js $W 출력폴더` | 예제 맵(sample.vmfz)으로 돌아서 게임 데이터 불필요. FOV 75 → 세로 59.84, 오류 0 |
+| `settingstest.js` | Esc 설정 창, 시야각, 설정 저장, 속도계(P) | `node settingstest.js $W 출력폴더` | tools/sample.vmfz(jump_sketchy2)로 돌아서 게임 데이터 불필요. FOV 75 → 세로 59.84, 오류 0 |
 | `tfmove.js` | 병과 선택 창 스크린샷, 팀 벽, 수영 | `node tfmove.js $W ctf_2fort.bsp 출력폴더` | 팀 벽 8개 상대 팀만 막음, 물에서 가라앉고 점프로 떠오름 |
 | `doorwalk.js` | 2fort 문틀 프롭 통과 | `node doorwalk.js $W ctf_2fort.bsp VPK폴더` | 22/24 (실패 2개는 정상, HANDOFF 참고) |
 | `dispwalk.js` | 디스플레이스먼트 지형 착지 | `node dispwalk.js $W pl_borneo.bsp 스크린샷.png` | 40/40 |
