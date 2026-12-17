@@ -2489,7 +2489,7 @@ $('setApply').onclick = () => { saveSettings(); setSaved = { ...SET }; };
 $('setOk').onclick = () => closeSettings(true, true);
 $('setCancel').onclick = () => closeSettings(true, false);
 $('setX').onclick = () => closeSettings(true, true);
-// tabs, like the old Valve options dialog
+// tabs, like the old Valve options dialog: 마우스 (PC) or 터치, 화면 (with the HUD), 소리, 저장, 기타 (이동 · 콘텐츠 · 정보)
 let setTab = FINE_POINTER ? 'mouse' : 'video';
 function showTab(t) {
   setTab = t;
@@ -2506,8 +2506,10 @@ function openSettings() {
   $('rawNote').style.display = FINE_POINTER && rawMouse === false ? '' : 'none';
   $('tabMouse').style.display = FINE_POINTER ? '' : 'none';
   if (!FINE_POINTER && setTab === 'mouse') setTab = 'video';
-  $('tabContent').style.display = ADD_DIR_OK ? '' : 'none';
-  if (!ADD_DIR_OK && setTab === 'content') setTab = 'video';
+  // touch on phones and tablets (and the app), mouse on PC: never both
+  $('tabTouch').style.display = FINE_POINTER ? 'none' : '';
+  if (FINE_POINTER && setTab === 'touch') setTab = 'mouse';
+  $('contentSec').style.display = ADD_DIR_OK ? '' : 'none';
   const storeTab = OPFS_OK || IN_ANDROID_APP;
   $('tabStore').style.display = storeTab ? '' : 'none';
   if (!storeTab && setTab === 'store') setTab = 'video';

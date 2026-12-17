@@ -358,6 +358,10 @@
   .vg-tabs button:active { border-color: var(--hi) var(--lo) var(--lo) var(--hi); }
   .vg-page { display: none; margin: 0 6px; padding: 18px 22px 14px; min-height: 190px; border: 1px solid; border-top: none; border-color: var(--hi) var(--lo) var(--lo) var(--hi); }
   .vg-page.on { display: block; }
+  #settings .vg { width: 560px; height: min(560px, 96vh); height: min(560px, 96dvh); display: flex; flex-direction: column; }
+  #settings .vg-page.on { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; }
+  .vg-sec { margin: 18px 0 8px; padding-bottom: 3px; font-size: 13px; font-weight: 400; color: var(--yel); border-bottom: 1px solid var(--lo); box-shadow: 0 1px 0 var(--hi); }
+  .vg-page > .vg-sec:first-child, .vg-page > div:first-child > .vg-sec:first-child { margin-top: 0; }
   .vg-row { display: grid; grid-template-columns: 1fr 64px; column-gap: 14px; align-items: end; margin-bottom: 4px; }
   .vg-row > label:first-child { grid-column: 1 / -1; color: var(--txt); margin-bottom: 2px; }
   .vg-row:hover > label, .vg-row:focus-within > label { color: var(--yel); }
@@ -517,7 +521,7 @@
   <div id="settings"><div class="vg" role="dialog" aria-label="설정" data-en-aria="Settings">
     <div class="vg-title"><span class="vg-icon"></span><span data-en="Settings">설정</span><button class="vg-x" id="setX" aria-label="닫기" data-en-aria="Close"></button></div>
     <div class="vg-tabs">
-      <button data-tab="mouse" id="tabMouse" data-en="Mouse">마우스</button><button data-tab="video" data-en="Video">화면</button><button data-tab="hud">HUD</button><button data-tab="audio" data-en="Audio">소리</button><button data-tab="touch" data-en="Touch">터치</button><button data-tab="move" data-en="Movement">이동</button><button data-tab="content" class="web-only" id="tabContent" data-en="Content">콘텐츠</button><button data-tab="store" id="tabStore" data-en="Storage">저장</button><button data-tab="about" data-en="About">정보</button>
+      <button data-tab="mouse" id="tabMouse" data-en="Mouse">마우스</button><button data-tab="video" data-en="Video">화면</button><button data-tab="audio" data-en="Audio">소리</button><button data-tab="touch" id="tabTouch" data-en="Touch">터치</button><button data-tab="store" id="tabStore" data-en="Storage">저장</button><button data-tab="others" data-en="Others">기타</button>
     </div>
     <div class="vg-page" data-page="mouse">
       <div class="vg-row"><label for="set_sensN" data-en="Mouse sensitivity">마우스 감도</label>
@@ -539,8 +543,7 @@
       <p class="vg-note" data-en="The title picture slowly pushes in. If this is on, it moves even when the device is set to reduce motion.">타이틀 사진이 천천히 다가오는 효과입니다. 기기에서 애니메이션을 줄여 두었어도 여기서 켜져 있으면 움직입니다.</p>
       <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setPattern"><b></b><span data-en="Patterns where textures are missing">텍스처 없는 곳에 무늬</span></label></div>
       <p class="vg-note" data-en="When TF2 textures are missing (official maps from Steam, no game folder linked), faces and models get patterns and colors that match their material, like wood, brick or metal. They are look-alikes, not the real textures. Changes the next time a map opens.">TF2 텍스처가 없을 때(공식 맵 받기, 게임 폴더 연결 안 함) 면과 모델에 나무·벽돌·금속 같은 재질에 맞춘 무늬와 색을 그립니다. 진짜 텍스처가 아니라 비슷하게 꾸민 것입니다. 다음에 맵을 열 때 바뀝니다.</p>
-    </div>
-    <div class="vg-page" data-page="hud">
+      <h4 class="vg-sec" data-en="HUD">HUD</h4>
       <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setSpeedo"><b></b><span data-en="Show speedometer (P key)">속도계 표시 (P 키)</span></label></div>
       <p class="vg-note" data-en="Shows the horizontal speed (units/s) at the bottom center.">화면 가운데 아래에 수평 속도(유닛/초)를 보여 줍니다.</p>
       <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setFps"><b></b><span data-en="Show fps">fps 표시</span></label></div>
@@ -553,18 +556,6 @@
       <div class="vg-row"><label for="set_musicN" data-en="Title music volume">타이틀 음악 볼륨</label>
         <div class="vg-slide"><input type="range" id="set_musicR"><i class="ticks"></i></div><input type="number" id="set_musicN"></div>
       <p class="vg-note" data-en="Effects are footsteps and landing sounds. With the &quot;Team Fortress 2&quot; folder linked, each floor material gets its own sound from the game files; with only the tf folder, every step sounds like dirt. Without a folder, maps opened from &quot;Official maps&quot; download their footsteps from the server.">효과음은 발소리와 착지 소리입니다. "Team Fortress 2" 폴더를 연결하면 게임의 소리 파일에서 바닥 재질마다 다른 소리를 읽어 옵니다. tf 폴더만 연결하면 흙 소리만 납니다. 연결하지 않았을 때 "공식 맵"으로 연 맵에서는 서버에서 발소리를 받아 씁니다.</p>
-    </div>
-    <div class="vg-page" data-page="content">
-      <div><button id="addDirBtn" data-en="Add content folder…">콘텐츠 폴더 추가…</button></div>
-      <p class="vg-note" id="addDirNote" data-en="Links more content outside the TF2 folder: server content packs or custom model and texture folders (ones with models or materials folders inside). Models shipped apart from the map file, like cars or weapons, then stop showing as &quot;missing model&quot;. The custom and download folders inside TF2 are read with the TF2 folder already.">TF2 폴더 밖에 있는 서버 콘텐츠 팩이나 커스텀 모델·텍스처 폴더(안에 models·materials 폴더가 있는 폴더)를 더 연결합니다. 맵 파일 밖에 따로 배포되는 차·무기 같은 모델이 "모델 없음"으로 나오지 않게 됩니다. TF2 폴더의 custom·download 폴더는 TF2 폴더 연결만으로 함께 읽습니다.</p>
-      <p class="vg-note" id="addDirStatus"></p>
-    </div>
-    <div class="vg-page" data-page="move">
-      <div class="vg-row"><label data-en="Air acceleration">공기 가속</label>
-        <div id="setAirMode" class="vg-seg"><button data-a="auto" data-en="Auto">자동</button><button data-a="manual" data-en="Manual">직접 입력</button></div></div>
-      <div class="vg-row"><label for="set_airAccelN" data-en="Value (sv_airaccelerate)">값 (sv_airaccelerate)</label>
-        <div class="vg-slide"><input type="range" id="set_airAccelR"><i class="ticks"></i></div><input type="number" id="set_airAccelN"></div>
-      <p class="vg-note" id="airNote" data-en="How much speed you gain turning left and right in the air. Auto uses 150, like surf servers, for maps whose name starts with surf_, and TF2's default 10 otherwise.">공중에서 좌우로 방향을 틀 때 속도가 붙는 정도입니다. 자동이면 맵 이름이 surf_로 시작할 때 서프 서버처럼 150, 아니면 TF2 기본값 10을 씁니다.</p>
     </div>
     <div class="vg-page" data-page="touch">
       <div class="vg-row"><label for="set_touchN" data-en="Touch sensitivity">터치 감도</label>
@@ -580,7 +571,20 @@
       <div><button id="storeClear" data-en="Clear saved data">저장된 데이터 지우기</button></div>
       <p class="vg-note" data-en="Turning storage on or off and clearing apply at once, whatever OK or Cancel.">저장 켜기·끄기와 지우기는 확인·취소와 상관없이 바로 적용됩니다.</p>
     </div>
-    <div class="vg-page" data-page="about">
+    <div class="vg-page" data-page="others">
+      <h4 class="vg-sec" data-en="Movement">이동</h4>
+      <div class="vg-row"><label data-en="Air acceleration">공기 가속</label>
+        <div id="setAirMode" class="vg-seg"><button data-a="auto" data-en="Auto">자동</button><button data-a="manual" data-en="Manual">직접 입력</button></div></div>
+      <div class="vg-row"><label for="set_airAccelN" data-en="Value (sv_airaccelerate)">값 (sv_airaccelerate)</label>
+        <div class="vg-slide"><input type="range" id="set_airAccelR"><i class="ticks"></i></div><input type="number" id="set_airAccelN"></div>
+      <p class="vg-note" id="airNote" data-en="How much speed you gain turning left and right in the air. Auto uses 150, like surf servers, for maps whose name starts with surf_, and TF2's default 10 otherwise.">공중에서 좌우로 방향을 틀 때 속도가 붙는 정도입니다. 자동이면 맵 이름이 surf_로 시작할 때 서프 서버처럼 150, 아니면 TF2 기본값 10을 씁니다.</p>
+      <div id="contentSec">
+      <h4 class="vg-sec" data-en="Content">콘텐츠</h4>
+      <div><button id="addDirBtn" data-en="Add content folder…">콘텐츠 폴더 추가…</button></div>
+      <p class="vg-note" id="addDirNote" data-en="Links more content outside the TF2 folder: server content packs or custom model and texture folders (ones with models or materials folders inside). Models shipped apart from the map file, like cars or weapons, then stop showing as &quot;missing model&quot;. The custom and download folders inside TF2 are read with the TF2 folder already.">TF2 폴더 밖에 있는 서버 콘텐츠 팩이나 커스텀 모델·텍스처 폴더(안에 models·materials 폴더가 있는 폴더)를 더 연결합니다. 맵 파일 밖에 따로 배포되는 차·무기 같은 모델이 "모델 없음"으로 나오지 않게 됩니다. TF2 폴더의 custom·download 폴더는 TF2 폴더 연결만으로 함께 읽습니다.</p>
+      <p class="vg-note" id="addDirStatus"></p>
+      </div>
+      <h4 class="vg-sec" data-en="About">정보</h4>
       <div class="vg-row"><label>언어 · Language</label>
         <div id="setLang" class="vg-seg"><button data-l="ko" lang="ko">한국어</button><button data-l="en" lang="en">English</button></div></div>
       <p class="vg-note" id="langNote" style="display:none" data-en="Changes the next time Spawnpoint opens. To change it now, pick it on the title screen.">다음에 Spawnpoint를 열 때 바뀝니다. 지금 바꾸려면 타이틀 화면에서 고르세요.</p>
