@@ -463,6 +463,13 @@
 - 위치: 타이틀 오른쪽 아래(배경 작가 표시 `#tCredit` 아래, `#tFoot`이 둘을 감쌈, 폭 400px. 그래서 `#tRecent` 오른쪽 여백 430px), 맵 목록 팝업 아래, 설정 → 정보 탭.
 - 앱 저장 기능과 함께 v1.12.0 덮어 배포할 때 나간다. 패치 내역 줄은 아직 안 씀.
 
+## 검색 노출 (v1.12.2, 2026-12-17, grilling으로 합의, 사이트만)
+- 탭 제목 `Spawnpoint · TF2 맵 뷰어`, 설명 "설치 없이 PC · 모바일에서 TF2 공식 맵 243개와 BSP 맵 파일을 열어 직접 걸어 다니는 비공식 맵 뷰어." (index.html·about.html 머리말에 description, canonical, og:*, twitter:card). 미리보기 그림 `og-image.jpg`(1200×630, 사용자가 찍은 badwater + 로고 + "TF2 맵 뷰어"; 만든 HTML은 scratchpad에만, 다시 만들 땐 JetBrains Mono + Noto Sans CJK KR로 렌더).
+- 소개글은 숨긴 글 대신 진짜 페이지 `about.html`(할 수 있는 것, 스크린샷 badwater·cs_office(둘 다 사용자 사진), 지원 환경, 사용법, 비공식 고지, 영어 요약). 링크: 타이틀 "패치 내역" 옆 `#aboutBtn`, 설정 → 정보. 둘 다 web-only. sw.js FILES에 about.html. `sitemap.xml`(두 주소).
+- 언어: 한국어 위주 + 소개 페이지 끝 영어 한 문단. robots.txt는 도메인 맨 위에만 둘 수 있어 못 둠.
+- 다음(사용자 몫): Google Search Console에 URL 접두어 `https://kimangel1210.github.io/bspsrc/` 추가 → HTML 태그 확인 줄을 받으면 index.html 머리말에 넣어 배포 → sitemap.xml 제출, 색인 요청. 네이버 서치어드바이저도 같은 방식.
+- 사용자가 원래 1.12.2로 하려던 일은 1.12.3으로 밀림(사용자 결정).
+
 ## 모델 양면 그리기 z-fighting (2026-12-17, 잠수함 패치: v1.12.1 그대로, 사이트만)
 - 사용자 제보(2fort, pos -38 707 414, 골판지 지붕 `props_farm/awning001.mdl`에 검은 줄무늬). 이 모델은 삼각형의 92%(면적)가 반대 방향 쌍둥이와 겹친다(양면 판을 두 겹으로 만듦). 게임은 모델 뒷면을 그리지 않는데 뷰어는 prop·묶음 셰이더가 모두 `DoubleSide`라 두 겹이 싸웠다.
 - 이제 `side: mat.nocull ? DoubleSide : FrontSide`(prop, 정적 프롭 묶음; 묶음 키에 nocull 추가). bsp.js `resolveMaterial`이 `$nocull`을 읽는다(patch insert 포함). 불러온 모델 삼각형은 법선 기준 반시계(2fort 326개 모델 308,436 대 943)라 FrontSide가 맞다.

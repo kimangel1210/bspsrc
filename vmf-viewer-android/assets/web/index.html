@@ -2,7 +2,19 @@
 <html lang="ko"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Spawnpoint</title>
+<title>Spawnpoint · TF2 맵 뷰어</title>
+<meta name="description" content="설치 없이 PC · 모바일에서 TF2 공식 맵 243개와 BSP 맵 파일을 열어 직접 걸어 다니는 비공식 맵 뷰어.">
+<link rel="canonical" href="https://kimangel1210.github.io/bspsrc/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Spawnpoint">
+<meta property="og:title" content="Spawnpoint · TF2 맵 뷰어">
+<meta property="og:description" content="설치 없이 PC · 모바일에서 TF2 공식 맵 243개와 BSP 맵 파일을 열어 직접 걸어 다니는 비공식 맵 뷰어.">
+<meta property="og:url" content="https://kimangel1210.github.io/bspsrc/">
+<meta property="og:image" content="https://kimangel1210.github.io/bspsrc/og-image.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="ko_KR">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="manifest" href="./manifest.webmanifest">
 <meta name="theme-color" content="#101215">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -84,6 +96,9 @@
   #tTop button { padding: 2px 8px; font-size: 13px; border-radius: 6px; background: rgba(0,0,0,.3); color: rgba(255,255,255,.7); }
   #tTop { align-items: flex-start; }
   #tTop .tver { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; padding-top: 3px; }
+  #tTop .tlinks { display: flex; gap: 12px; }
+  #aboutBtn { color: rgba(233,236,239,.7); text-decoration: none; letter-spacing: 1px; border-bottom: 1px solid rgba(233,236,239,.25); }
+  #aboutBtn:hover { color: var(--accent); border-color: var(--accent); }
   #notesBtn { color: rgba(233,236,239,.7); text-decoration: none; letter-spacing: 1px; border-bottom: 1px solid rgba(233,236,239,.25); position: relative; }
   #notesBtn:hover { color: var(--accent); border-color: var(--accent); }
   #notesBtn.new::before { content: ""; position: absolute; left: -10px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--accent); }
@@ -387,7 +402,7 @@
   </nav>
   <div id="tLoad"><div id="status"></div><div id="bar"><i></i></div><button id="dlCancel" style="display:none">취소</button></div>
   <div id="tRecent"></div>
-  <div id="tTop"><button id="tFullBtn" aria-label="전체 화면">⛶</button><button id="musicBtn" aria-label="타이틀 음악">♪</button><div class="tver"><span id="verLabel">v1.12.1</span><a id="notesBtn" href="#">패치 내역</a></div></div>
+  <div id="tTop"><button id="tFullBtn" aria-label="전체 화면">⛶</button><button id="musicBtn" aria-label="타이틀 음악">♪</button><div class="tver"><span id="verLabel">v1.12.2</span><span class="tlinks"><a id="notesBtn" href="#">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html">소개</a></span></div></div>
   <div id="tFoot"><div id="tCredit"></div><div id="tLegal" class="legalText"></div></div>
 
   <div class="tpop" id="mapsPop"><div class="tbox">
@@ -556,6 +571,7 @@
     </div>
     <div class="vg-page" data-page="about">
       <p class="vg-note legalText"></p>
+      <p class="vg-note web-only"><a href="./about.html" style="color: inherit">소개 페이지</a>: 할 수 있는 것, 지원 환경, 사용법</p>
       <p class="vg-note">공식 맵의 게임 파일은 맵을 보는 데 필요한 것만, 텍스처는 줄여서 올려 두었습니다. 권리자가 요청하면 바로 내립니다.</p>
     </div>
     <div class="vg-foot">

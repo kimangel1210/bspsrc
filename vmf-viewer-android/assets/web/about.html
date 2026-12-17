@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ko"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>소개 · Spawnpoint · TF2 맵 뷰어</title>
+<meta name="description" content="Spawnpoint는 설치 없이 PC · 모바일 브라우저에서 TF2 공식 맵 243개와 BSP 맵 파일을 열어 직접 걸어 다니는 비공식 맵 뷰어입니다. 할 수 있는 것, 지원 환경, 사용법.">
+<link rel="canonical" href="https://kimangel1210.github.io/bspsrc/about.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Spawnpoint">
+<meta property="og:title" content="소개 · Spawnpoint · TF2 맵 뷰어">
+<meta property="og:description" content="설치 없이 PC · 모바일에서 TF2 공식 맵 243개와 BSP 맵 파일을 열어 직접 걸어 다니는 비공식 맵 뷰어.">
+<meta property="og:url" content="https://kimangel1210.github.io/bspsrc/about.html">
+<meta property="og:image" content="https://kimangel1210.github.io/bspsrc/og-image.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="ko_KR">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="./icon-192.png">
+<meta name="theme-color" content="#101215">
+<style>
+  @font-face { font-family: SpMono; src: url(title/jbmono-600.woff2) format('woff2'); font-weight: 600; font-display: swap; }
+  :root { --text: #eef1f4; --dim: #9aa3ad; --line: rgba(255,255,255,.12); --accent: #e8a23a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0b0c0e; color: var(--text); font: 16px/1.7 system-ui, -apple-system, "Noto Sans KR", "Malgun Gothic", sans-serif; }
+  a { color: var(--accent); }
+  .hero { position: relative; min-height: 340px; display: flex; align-items: flex-end; padding: 48px max(24px, calc(50% - 376px)); overflow: hidden; }
+  .hero::before { content: ""; position: absolute; inset: 0; background: url(title/bg_pl_badwater.webp) center 60% / cover; }
+  .hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(11,12,14,.35) 0, rgba(11,12,14,.75) 60%, #0b0c0e 100%); }
+  .hero > * { position: relative; z-index: 1; }
+  .logo { font: 600 clamp(40px, 8vw, 72px)/1 SpMono, "JetBrains Mono", ui-monospace, monospace; letter-spacing: -.02em; white-space: nowrap; }
+  .logo .p { color: rgba(233,236,239,.35); margin-right: .22em; }
+  .logo .c { display: inline-block; width: .55em; height: .09em; background: var(--accent); vertical-align: -.05em; margin-left: .06em; }
+  .cmd { font: 13px SpMono, ui-monospace, monospace; letter-spacing: 3px; color: rgba(233,236,239,.55); margin-top: 14px; }
+  .lead { font-size: 19px; margin: 22px 0 0; max-width: 640px; }
+  .go { display: inline-block; margin-top: 22px; padding: 10px 22px; background: var(--accent); color: #1a1205; font-weight: 700; text-decoration: none; border-radius: 4px; }
+  main { max-width: 800px; margin: 0 auto; padding: 8px 24px 64px; }
+  h2 { font-size: 20px; margin: 44px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  ul { padding-left: 20px; margin: 0; } li { margin: 4px 0; }
+  .dim { color: var(--dim); }
+  .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-top: 12px; }
+  .shots figure { margin: 0; } .shots img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; display: block; }
+  .shots figcaption { font-size: 13px; color: var(--dim); margin-top: 4px; }
+  .legal { font-size: 14px; color: var(--dim); }
+  footer { max-width: 800px; margin: 0 auto; padding: 0 24px 40px; font-size: 13px; color: var(--dim); }
+</style>
+</head><body>
+<header class="hero"><div>
+  <div class="logo" aria-label="Spawnpoint"><span class="p">]</span>spawnpoint<span class="c"></span></div>
+  <div class="cmd">info_player_start</div>
+  <p class="lead">설치 없이 PC · 모바일 브라우저에서 TF2 맵 안으로 들어가, 게임과 같은 움직임으로 직접 걸어 다녀 보는 맵 뷰어입니다.</p>
+  <a class="go" href="./">바로 시작하기</a>
+</div></header>
+<main>
+  <h2>할 수 있는 것</h2>
+  <ul>
+    <li><b>공식 맵 243개</b>: 타이틀의 "공식 맵"에서 고르면 TF2를 설치하지 않아도 텍스처와 모델까지 받아서 엽니다. 한 번 받은 맵은 저장돼서 다음에는 바로, 인터넷이 없어도 열립니다.</li>
+    <li><b>내 맵 파일 열기</b>: 커뮤니티 맵, 점프 맵, 서프 맵, 직접 만든 맵의 BSP 파일과 Hammer의 VMF 파일을 엽니다.</li>
+    <li><b>TF2와 같은 움직임</b>: 병과 9개의 속도, 스카웃 2단 점프, 앉기, 공중 제어, 계단과 경사로, 서프. 노클립으로 날아다닐 수도 있습니다.</li>
+    <li><b>움직이는 맵</b>: 문, 버튼, 텔레포트, 트리거, 스폰 문 같은 맵 장치가 게임처럼 작동합니다.</li>
+    <li><b>게임 같은 화면과 소리</b>: 라이트맵 조명, 하늘, 물, 데칼과 오버레이, 바닥 재질마다 다른 발소리.</li>
+  </ul>
+  <p class="dim">무기, 적, 멀티플레이는 없습니다. 맵을 구경하고 돌아다니는 데 집중한 뷰어입니다.</p>
+
+  <div class="shots">
+    <figure><img src="title/bg_pl_badwater.webp" alt="Spawnpoint로 본 pl_badwater" loading="lazy"><figcaption>pl_badwater</figcaption></figure>
+    <figure><img src="title/bg_cs_office.webp" alt="Spawnpoint로 본 cs_office" loading="lazy"><figcaption>cs_office</figcaption></figure>
+  </div>
+
+  <h2>지원 환경</h2>
+  <ul>
+    <li><b>PC</b>: 크롬, 엣지 권장. 마우스와 키보드로 TF2처럼 조작하고, 전체 화면에서는 키보드 전체를 게임이 받습니다.</li>
+    <li><b>모바일</b>: 폰과 태블릿 브라우저. 화면 왼쪽 조이스틱과 오른쪽 버튼으로 움직입니다. 가로 화면에서 쓰세요.</li>
+    <li><b>Android 앱</b>: 주소창 없이 전체 화면으로 씁니다. <a href="./VmfViewer.apk" download="VmfViewer.apk">APK 받기</a></li>
+  </ul>
+
+  <h2>사용법</h2>
+  <ul>
+    <li><b>공식 맵</b>: 타이틀에서 "공식 맵"을 누르고 맵을 고릅니다. 팀과 병과를 고르면 시작합니다.</li>
+    <li><b>내 맵 파일</b>: "맵 파일 열기"로 BSP 또는 VMF 파일을 고릅니다.</li>
+    <li><b>TF2 폴더 연결</b> (PC): TF2가 설치돼 있으면 "TF2 폴더 연결"로 "Team Fortress 2" 폴더를 고르세요. 커뮤니티 맵도 게임의 텍스처, 모델, 소리로 보입니다. 폴더 전체를 복사하지 않고, 연 맵이 쓰는 파일만 브라우저에 저장합니다.</li>
+    <li><b>조작</b>: 이동 WASD, 점프 Space, 앉기 Ctrl 또는 C, 노클립 F, 메뉴 Esc. 맵 안의 메뉴 → 조작법에서 전부 볼 수 있습니다.</li>
+  </ul>
+
+  <h2>비공식 팬 프로젝트</h2>
+  <p class="legal">비공식 팬 프로젝트이며 Valve와 관련이 없습니다. Team Fortress 2와 게임 콘텐츠의 권리는 Valve에 있습니다. 공식 맵의 게임 파일은 맵을 보는 데 필요한 것만, 텍스처는 줄여서 올려 두었습니다. 광고나 후원은 받지 않습니다. 삭제 요청: <a href="#" id="mail">이메일</a></p>
+
+  <h2 lang="en">In English</h2>
+  <p lang="en">Spawnpoint is an unofficial, free Team Fortress 2 map viewer that runs in your browser on PC and mobile. Open any of the 243 official TF2 maps or your own BSP file and walk around with TF2 movement. The interface is in Korean for now.</p>
+</main>
+<footer><a href="./">Spawnpoint 시작하기</a></footer>
+<script>
+  // the address is put together here so it is not plain text in the page
+  (function () { var m = ['wiwwow1210', 'gmail.com'].join('@'), a = document.getElementById('mail'); a.href = 'mailto:' + m; a.textContent = m; })();
+</script>
+</body></html>
