@@ -519,6 +519,34 @@ export class EntitySystem {
     } else b.ownRot = IDENT;
     this._place(e);
   }
+  /** push the player out of the train's way: along its own movement first; when a wall or a low ceiling is in the
+   *  way (a cart tilting into a dip lifts its back end), flat, then straight away from the cart, then to either side */
+  _shove(e, b, player, d) {
+    const c = player.center(), h = player.half();
+    const len = Math.hypot(d[0], d[1]) + 1;
+    const mid = [(b.wmin[0] + b.wmax[0]) / 2, (b.wmin[1] + b.wmax[1]) / 2];
+    let ax = c[0] - mid[0], ay = c[1] - mid[1], al = Math.hypot(ax, ay) || 1; ax /= al; ay /= al;
+    const f = [b.rot[0], b.rot[3]], fl = Math.hypot(f[0], f[1]) || 1, side = [-f[1] / fl, f[0] / fl];
+    const tries = [
+      [d[0] + d[0] / len * 0.5, d[1] + d[1] / len * 0.5, Math.max(0, d[2])],
+      [d[0] * 1.5 + d[0] / len, d[1] * 1.5 + d[1] / len, 0],
+    ];
+    // then ever further: away from the cart, to either side, off its back or its front (a rider under a low ceiling
+    // slides off), until there is room
+    const fd = [f[0] / fl, f[1] / fl];
+    for (const k of [len * 1.5, 8, 16, 32, 48]) {
+      for (const v of [[ax, ay], side, [-side[0], -side[1]], [-fd[0], -fd[1]], fd]) tries.push([v[0] * k, v[1] * k, 0], [v[0] * k, v[1] * k, Math.min(0, d[2]) - 2]);
+    }
+    for (const t of tries) {
+      if (!player.carry(t, e.body)) continue;
+      if (!this.bodyHit(b, player.center(), h)) return true;
+      player.carry([-t[0], -t[1], -t[2]], e.body); // still inside the cart: undo and try the next way
+    }
+    // nothing clears it in one go: the first way that at least moves the player (they get out over the next steps);
+    // only someone with no room at all is crushed
+    for (const t of tries) if (player.carry(t, e.body)) return true;
+    return false;
+  }
   /** run the train along its path for dt; passing a node fires its OnPass and may change the speed or stop the train */
   _trackStep(e, dt) {
     const st = e.st;
@@ -886,7 +914,8 @@ export class EntitySystem {
       }
       if (st.kind === 'track') {
         const saved = { a: st.a, b: st.b, s: st.s, rot: b.rot, offset: b.offset, pivot: b.pivot };
-        const riding = player && this.blocks(b) && player.onBody(e.body);
+        // riding: standing on it (touching it just below the feet, not already in it from the side as when pushing)
+        const riding = player && this.blocks(b) && player.onBody(e.body) && !this.bodyHit(b, player.center(), player.half());
         if (!this._trackStep(e, dt) || !player || !this.blocks(b)) continue;
         const hits = this.bodyHit(b, player.center(), player.half());
         if (!riding && !hits) continue;
@@ -895,8 +924,7 @@ export class EntitySystem {
         const c = player.center(), r = saved.rot, q = [c[0] - saved.pivot[0] - saved.offset[0], c[1] - saved.pivot[1] - saved.offset[1], c[2] - saved.pivot[2] - saved.offset[2]];
         const local = [r[0] * q[0] + r[3] * q[1] + r[6] * q[2] + saved.pivot[0], r[1] * q[0] + r[4] * q[1] + r[7] * q[2] + saved.pivot[1], r[2] * q[0] + r[5] * q[1] + r[8] * q[2] + saved.pivot[2]];
         const w = this.toWorld(b, local), d = [w[0] - c[0], w[1] - c[1], w[2] - c[2]];
-        if (!riding) { const l = Math.hypot(d[0], d[1]) || 1; d[0] += d[0] / l * 0.5; d[1] += d[1] / l * 0.5; d[2] = Math.max(0, d[2]); } // a little clear of it
-        if (player.carry(d, e.body)) continue;
+        if ((riding && player.carry(d, e.body)) || this._shove(e, b, player, d)) continue;
         if (st.dmg >= 100) this.hooks.kill('train');
         else if (!st.unblockable) { st.a = saved.a; st.b = saved.b; st.s = saved.s; this._trackPose(e); }
         continue;
