@@ -5,6 +5,8 @@
 <title>소개 · Spawnpoint · TF2 맵 뷰어</title>
 <meta name="description" content="스폰포인트(Spawnpoint)는 설치 없이 PC · 모바일 브라우저에서 TF2 공식 맵 243개와 BSP 맵 파일을 열어 직접 걸어 다니는 비공식 맵 뷰어입니다. 할 수 있는 것, 지원 환경, 사용법.">
 <link rel="canonical" href="https://kimangel1210.github.io/bspsrc/about.html">
+<link rel="alternate" hreflang="ko" href="https://kimangel1210.github.io/bspsrc/about.html">
+<link rel="alternate" hreflang="en" href="https://kimangel1210.github.io/bspsrc/about-en.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Spawnpoint">
 <meta property="og:title" content="소개 · Spawnpoint · TF2 맵 뷰어">
@@ -48,7 +50,7 @@
   <div class="logo" aria-label="Spawnpoint"><span class="p">]</span>spawnpoint<span class="c"></span></div>
   <div class="cmd">info_player_start</div>
   <p class="lead">스폰포인트(Spawnpoint)는 설치 없이 PC · 모바일 브라우저에서 TF2 맵 안으로 들어가, 게임과 같은 움직임으로 직접 걸어 다녀 보는 맵 뷰어입니다.</p>
-  <a class="go" href="./">바로 시작하기</a>
+  <a class="go" href="./" data-start>바로 시작하기</a>
 </div></header>
 <main>
   <h2>할 수 있는 것</h2>
@@ -84,12 +86,13 @@
   <h2>비공식 팬 프로젝트</h2>
   <p class="legal">비공식 팬 프로젝트이며 Valve와 관련이 없습니다. Team Fortress 2와 게임 콘텐츠의 권리는 Valve에 있습니다. 공식 맵의 게임 파일은 맵을 보는 데 필요한 것만, 텍스처는 줄여서 올려 두었습니다. 광고나 후원은 받지 않습니다. 삭제 요청: <a href="#" id="mail">이메일</a></p>
 
-  <h2 lang="en">In English</h2>
-  <p lang="en">Spawnpoint is an unofficial, free Team Fortress 2 map viewer that runs in your browser on PC and mobile. Open any of the 243 official TF2 maps or your own BSP file and walk around with TF2 movement. The interface is in Korean for now.</p>
+  <p class="dim" lang="en"><a href="./about-en.html">English</a></p>
 </main>
-<footer><a href="./">Spawnpoint 시작하기</a></footer>
+<footer><a href="./" data-start>Spawnpoint 시작하기</a></footer>
 <script>
   // the address is put together here so it is not plain text in the page
   (function () { var m = ['wiwwow1210', 'gmail.com'].join('@'), a = document.getElementById('mail'); a.href = 'mailto:' + m; a.textContent = m; })();
+  // starting from this page opens the viewer in this page's language
+  document.querySelectorAll('[data-start]').forEach(function (a) { a.onclick = function () { try { localStorage.setItem('spawnpoint.lang', 'ko'); } catch (e) {} }; });
 </script>
 </body></html>

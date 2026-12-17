@@ -20,6 +20,7 @@ function axisAngleMatrix(ax, ang) {
 }
 import { clipBoxToBrush } from './movement.js';
 import { findSeq, seqDuration } from './anim.js';
+import { L } from './i18n.js';
 const IDENT = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 const ARENA_PREROUND = 10; // seconds, TF2 tf_arena_preround_time
 const mul3 = (a, b) => [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]));
@@ -160,10 +161,10 @@ export class EntitySystem {
       const len = num(e.kv.setup_length, 0);
       if (len > 0) { this.fire(e, 'onsetupstart', null); e.st.setupAt = this.time + len; setup = Math.max(setup, len); }
     }
-    if (setup) this.hooks.message(`셋업 시간 ${Math.round(setup)}초 — 끝나면 셋업 문이 열립니다`);
+    if (setup) this.hooks.message(L(`셋업 시간 ${Math.round(setup)}초 — 끝나면 셋업 문이 열립니다`, `Setup time ${Math.round(setup)}s — the setup doors open when it ends`));
     // arena: the round starts after the wait (tf_arena_preround_time, 10 s), then the spawn doors open
     this.arena = this.ents.find((e) => e.cls === 'tf_logic_arena' && e.alive) || null;
-    if (this.arena) { this.arena.st.startAt = this.time + ARENA_PREROUND; this.hooks.message(`라운드 시작까지 ${ARENA_PREROUND}초`); }
+    if (this.arena) { this.arena.st.startAt = this.time + ARENA_PREROUND; this.hooks.message(L(`라운드 시작까지 ${ARENA_PREROUND}초`, `Round starts in ${ARENA_PREROUND}s`)); }
   }
 
   // ------------------------------------------------------------ I/O
@@ -588,13 +589,13 @@ export class EntitySystem {
     if (this.arena && this.arena.st.startAt !== undefined && this.time >= this.arena.st.startAt) {
       this.arena.st.startAt = undefined;
       this.fire(this.arena, 'onarenaroundstart', null);
-      this.hooks.message('라운드 시작 — 문이 열립니다');
+      this.hooks.message(L('라운드 시작 — 문이 열립니다', 'Round start — the doors open'));
     }
     for (const e of this.ents) {
       if (e.cls === 'team_round_timer' && e.st.setupAt !== undefined && this.time >= e.st.setupAt) {
         e.st.setupAt = undefined;
         this.fire(e, 'onsetupfinished', null);
-        this.hooks.message('셋업 종료 — 문이 열립니다');
+        this.hooks.message(L('셋업 종료 — 문이 열립니다', 'Setup over — the doors open'));
       }
       if (e.cls === 'logic_timer' && e.alive && e.st.enabled) {
         e.st.next -= dt;
