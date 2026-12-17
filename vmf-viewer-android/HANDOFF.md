@@ -612,3 +612,4 @@
 - 병과 칸: Scout의 영어 "double jump"를 둘째 줄로, 폰 칸 높이 78px.
 
 - 잠수함 패치(v1.12.3 그대로, 2026-12-17): `$translucent` 재질 중 알파가 켜짐/꺼짐뿐(중간값 5% 미만, `cutoutAlpha`)이거나 `$alphatest`도 붙은 것은 깊이를 쓰는 잘라내기(alphatest)로 그린다. 반투명 면을 게임처럼 면마다 정렬하지 않아서 마크 맵(trade_minecraft_realms_v2)의 밀·나뭇잎 너머가 비쳐 보였다. 진짜 반투명(유리 알파 중간값, `$alpha`<1, 물)은 그대로. APK는 다음 빌드 때.
+- 열차 1단계 (2026-12-17, 버전 그대로 배포, 1.13.0 패치 노트는 B·C 끝나고): `func_tracktrain`이 `path_track` 사슬을 따라 달린다 (entities.js `_spawn` case, `_trackStep`/`_trackPose`/`_trainInput`, vmf.js MOVER_CLASS). speed=시작 속도, startspeed=최대. 모서리에서 방향을 섞어 돌고(`+X`가 앞), spawnflag 1 피치 없음, 16/orientationtype 0 고정, 8 통과, 512 막히지 않음. path_track: OnPass, speed, flag 8(열차 정지), Enable/Disable(Alternate)Path. 입력: StartForward/Backward, Stop, Resume, Reverse, Toggle, SetSpeed(Real/Dir/DirAccel), SetMaxSpeed, TeleportToPathTrack. dmg 100 이상 열차에 닿으면 즉사(사용자 결정), 그 외엔 태우거나 민다. phys_constraint로 열차에 묶인 것(수레 프롭)도 자식으로 따라간다.
