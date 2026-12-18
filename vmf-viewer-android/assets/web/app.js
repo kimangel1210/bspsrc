@@ -594,9 +594,10 @@ function waterFog() {
 }
 
 // 2D skybox: six faces in Source's order (rt bk lf ft up dn), each given as
-// [direction, image-right axis, image-up axis]
+// [direction, image-right axis, image-up axis]. rt +X, bk +Y, lf -X, ft -Y (the engine's skytexorder swaps bk and lf
+// against the axis order): the side images join rt -> ft -> lf -> bk -> rt
 const SKY_FACES = [
-  [[1, 0, 0], [0, -1, 0], [0, 0, 1]], [[-1, 0, 0], [0, 1, 0], [0, 0, 1]], [[0, 1, 0], [1, 0, 0], [0, 0, 1]],
+  [[1, 0, 0], [0, -1, 0], [0, 0, 1]], [[0, 1, 0], [1, 0, 0], [0, 0, 1]], [[-1, 0, 0], [0, 1, 0], [0, 0, 1]],
   [[0, -1, 0], [-1, 0, 0], [0, 0, 1]], [[0, 0, 1], [0, -1, 0], [-1, 0, 0]], [[0, 0, -1], [0, -1, 0], [1, 0, 0]]];
 function makeSky(map, T) {
   const R = 30000, g = new THREE.Group();
