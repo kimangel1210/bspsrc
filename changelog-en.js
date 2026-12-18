@@ -1,6 +1,11 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.13.1': [
+    'Fixed the sky breaking off at the corners of the sky box: two of its four sides had swapped places',
+    'Fixed hazy walls inside maps that hid the buildings behind them (cp_badlands and others). As in the game, sky faces themselves are not drawn',
+    'Fixed overlays, decals and objects floating in mid-air when looking past a sky wall from up high (over the pl_badwater roofs and elsewhere). As in the game, what cannot be seen from there is hidden with the rest',
+  ],
   '1.13.0': [
     'Trains on tracks move. They leave at the speed the map sets and turn at the corners; ride on top or get in the way and they carry or shove you as in the game',
     'Payload: stand next to the cart to push it. Left alone for 30 seconds it rolls back to the last captured point, and on uphill stretches it rolls down on its own. It stays put during setup',

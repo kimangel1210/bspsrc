@@ -879,16 +879,57 @@ function pvsIndex(geo, triSigs, idx) {
   return { all, attr, sig: Int32Array.from(sig), start: Uint32Array.from(start), count: Uint32Array.from(count) };
 }
 const NO_PVS = /[?&]nopvs\b/.test(location.search); // for comparing pictures in tests
+// props and brush entities, culled whole like the engine culls entities: by the clusters their box touches, worked out
+// again whenever they move
+const pvsBox = new THREE.Box3();
+function pvsObjects(V, all) {
+  if (!S.pvsObjs) {
+    S.pvsObjs = [];
+    for (const o of [...(S.propObjs || []), ...(S.bodyObjs || [])]) if (o && (o.isMesh || o.children.length)) S.pvsObjs.push(o);
+  }
+  const row = S.pvsRow, nLeaf = V.leafCluster.length, B = V.leafBox;
+  for (const o of S.pvsObjs) {
+    const u = o.userData;
+    o.updateWorldMatrix(true, false);
+    const e = o.matrixWorld.elements;
+    let moved = !u.pvsM;
+    if (!moved) for (let k = 0; k < 16; k++) if (u.pvsM[k] !== e[k]) { moved = true; break; }
+    if (moved) {
+      (u.pvsM || (u.pvsM = new Float64Array(16))).set(e);
+      pvsBox.setFromObject(o);
+      const cl = [];
+      if (!pvsBox.isEmpty()) {
+        const mn = pvsBox.min, mx = pvsBox.max;
+        for (let i = 0; i < nLeaf; i++) {
+          const x = V.leafCluster[i], b = i * 6;
+          if (x < 0 || B[b] > mx.x + 1 || B[b + 3] < mn.x - 1 || B[b + 1] > mx.y + 1 || B[b + 4] < mn.y - 1 || B[b + 2] > mx.z + 1 || B[b + 5] < mn.z - 1) continue;
+          cl.push(x);
+        }
+      }
+      u.pvsCl = cl;
+    } else if (!all) continue;
+    // no clusters (outside the map): always drawn
+    const off = !!row && u.pvsCl.length > 0 && !u.pvsCl.some((x) => row[x >> 3] & (1 << (x & 7)));
+    if (off !== !!u.pvsOff) { u.pvsOff = off; cullLayer(o); }
+  }
+}
+// hidden by area or PVS culling: layer 1, which the camera does not draw
+function cullLayer(o) {
+  const layer = o.userData.areaOff || o.userData.pvsOff ? 1 : o.userData.water ? WATER_LAYER : 0;
+  o.traverse((c) => c.layers.set(layer));
+}
 function updatePvs() {
   const V = CULL && !NO_PVS && S.map && S.map.vis;
-  if (!V || !S.pvsMeshes || !S.pvsMeshes.length) return;
+  if (!V) return;
   const p = camera.position, leaf = pointLeaf(V.tree, [p.x, p.y, p.z]);
   const c = leaf >= 0 ? V.leafCluster[leaf] : -1; // -1: in solid or outside the map, draw everything
-  if (c === S.pvsCluster) return;
-  S.pvsCluster = c;
+  const changed = c !== S.pvsCluster;
+  if (changed) { S.pvsCluster = c; S.pvsRow = c >= 0 ? pvsRow(V, c) : null; }
+  pvsObjects(V, changed);
+  if (!changed || !S.pvsMeshes || !S.pvsMeshes.length) return;
   let seen = null;
   if (c >= 0) {
-    const row = pvsRow(V, c);
+    const row = S.pvsRow;
     seen = new Uint8Array(V.sigs.length);
     V.sigs.forEach((cl, s) => { for (const x of cl) if (row[x >> 3] & (1 << (x & 7))) { seen[s] = 1; break; } });
   }
@@ -1458,7 +1499,7 @@ function enterMap(map, name) {
     const o = makeProp(map, p, T, geoCache); o.visible = !p.hidden; o.userData.area = p.area || 0; S.group.add(o); return o;
   });
   S.camArea = -1; S.areaObjs = null;
-  S.pvsMeshes = []; S.pvsCluster = -2;
+  S.pvsMeshes = []; S.pvsCluster = -2; S.pvsRow = null; S.pvsObjs = null;
   S.group.traverse((o) => { if (o.userData.pvs) S.pvsMeshes.push(o); });
   S.P = { ...newPlayer(), cls: S.P.cls }; S.acc = 0; S.baseVel = [0, 0, 0];
   S.ents = new EntitySystem(map, {
@@ -2013,10 +2054,7 @@ function updateAreas() {
     while (q.length) for (const b of A.links[q.pop()] || []) if (!reach.has(b)) { reach.add(b); q.push(b); }
   }
   if (!S.areaObjs) { S.areaObjs = []; S.group.traverse((o) => { if (o.userData.area) S.areaObjs.push(o); }); }
-  for (const o of S.areaObjs) {
-    const layer = !reach || reach.has(o.userData.area) ? (o.userData.water ? WATER_LAYER : 0) : 1;
-    o.traverse((c) => c.layers.set(layer));
-  }
+  for (const o of S.areaObjs) { o.userData.areaOff = !!reach && !reach.has(o.userData.area); cullLayer(o); }
 }
 
 // ---------------------------------------------------------------- map list and recent maps
