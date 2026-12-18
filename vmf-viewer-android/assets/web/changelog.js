@@ -3,6 +3,11 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.13.1', date: '2026-12-18', items: [
+    '하늘 상자 모서리에서 하늘 그림이 뚝 끊겨 보이던 것을 고쳤습니다. 하늘 네 옆면 중 두 면이 서로 자리가 바뀌어 있었습니다',
+    '맵 안쪽에 희뿌연 벽이 생겨 너머의 건물을 가리던 것을 고쳤습니다 (cp_badlands 등). 게임처럼 하늘 면 자체는 그리지 않습니다',
+    '높은 곳에서 하늘 벽 너머를 볼 때 오버레이·데칼과 물건이 허공에 떠 보이던 것을 고쳤습니다 (pl_badwater 지붕 위 등). 게임처럼 안 보이는 곳의 것은 함께 숨깁니다',
+  ] },
   { v: '1.13.0', date: '2026-12-17', items: [
     '선로를 따라 달리는 열차가 움직입니다. 맵이 정한 속도로 출발해 모서리에서 방향을 틀며 달리고, 위에 올라타거나 부딪히면 게임처럼 태우거나 밀어냅니다',
     '페이로드: 수레 옆에 서면 수레를 밉니다. 30초 동안 아무도 안 밀면 마지막으로 점령한 거점까지 뒤로 굴러가고, 오르막에서는 혼자 굴러 내려갑니다. 셋업 시간에는 밀리지 않습니다',

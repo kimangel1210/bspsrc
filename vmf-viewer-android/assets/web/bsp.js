@@ -648,6 +648,15 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   try { await loadSky(); } catch (err) { out.stats.warnings.push('sky: ' + err.message); }
   for (const g of groups.values()) {
     if (g.decal) faceNormals(g);
+    // overlays and decals: the clusters each triangle touches, so PVS hides them with the faces they lie on
+    if (g.decal && out.vis) {
+      g.sig = [];
+      for (let i = 0; i < g.pos.length; i += 9) {
+        const mn = [0, 1, 2].map((k) => Math.min(g.pos[i + k], g.pos[i + 3 + k], g.pos[i + 6 + k]) - 2);
+        const mx = [0, 1, 2].map((k) => Math.max(g.pos[i + k], g.pos[i + 3 + k], g.pos[i + 6 + k]) + 2);
+        g.sig.push(sigFor(boxClusters(mn, mx)));
+      }
+    }
     const done = { name: g.name, mat: g.mat, positions: new Float32Array(g.pos), normals: new Float32Array(g.nrm),
       uvs: new Float32Array(g.uv), uv2s: new Float32Array(g.uv2), blends: g.mat.tex2 !== undefined ? new Float32Array(g.bl) : null, decal: !!g.decal, area: g.area || 0,
       sigs: g.sig && g.sig.length === g.pos.length / 9 && g.sig.some((x) => x >= 0) ? Int32Array.from(g.sig) : null }; // per triangle
