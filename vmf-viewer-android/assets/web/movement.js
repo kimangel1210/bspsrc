@@ -131,6 +131,22 @@ export function clipBoxToBrush(b, s, e, h, tr) {
 }
 
 // ---------------------------------------------------------------- the player
+// gamemovement.cpp CreateStuckTable: the 54 nudges CheckStuck tries, one at a time
+const STUCK_TABLE = (() => {
+  const t = [];
+  for (let z = -0.125; z <= 0.125; z += 0.125) t.push([0, 0, z]);
+  for (let y = -0.125; y <= 0.125; y += 0.125) t.push([0, y, 0]);
+  for (let x = -0.125; x <= 0.125; x += 0.125) t.push([x, 0, 0]);
+  for (let x = -0.125; x <= 0.125; x += 0.25) for (let y = -0.125; y <= 0.125; y += 0.25) for (let z = -0.125; z <= 0.125; z += 0.25) t.push([x, y, z]);
+  const zi = [0, 1, 6];
+  for (const z of zi) t.push([0, 0, z]);
+  for (let y = -2; y <= 2; y += 2) t.push([0, y, 0]);
+  for (let x = -2; x <= 2; x += 2) t.push([x, 0, 0]);
+  for (const z of zi) for (let x = -2; x <= 2; x += 2) for (let y = -2; y <= 2; y += 2) t.push([x, y, z]);
+  while (t.length < 54) t.push([0, 0, 0]); // the game's table is 54 long; the rest stays zero
+  return t;
+})();
+
 export function newPlayer() {
   return {
     onGround: false, ducking: false, oldJump: false, airDashed: false, water: 0, waterJump: 0, eye: 68, cls: CLASSES[1],
@@ -164,8 +180,11 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   const jumpPressed = inp.jump && !P.oldJump;
   P.oldJump = inp.jump;
 
-  // ---- stuck inside something (spawned or pushed into a wall): nudge out, like the engine's CheckStuck
-  if (env.trace(o, o, hullOf(P)).startSolid) unstick();
+  // ---- stuck inside something: just placed at a spawn, a wide search (the viewer's own); otherwise the engine's
+  // CheckStuck (a train pushed us into a wall): one small nudge from its table every 0.05 s, and no move while stuck
+  P.clock = (P.clock || 0) + dt;
+  if (P.placed) { P.placed = false; if (env.trace(o, o, hullOf(P)).startSolid) unstick(); }
+  if (checkStuck()) { pos.x = o[0]; pos.y = o[1]; pos.z = o[2]; return 0; }
   // ---- timers, view punch, fall speed (Source PlayerMove)
   P.duckT = Math.min(1, P.duckT + dt);
   P.duckTimer = Math.max(0, P.duckTimer - dt);
@@ -213,6 +232,17 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   return wasGround && P.onGround ? o[2] - z0 : 0;
 
   // ------------------------------------------------------------ pieces
+  // CGameMovement::CheckStuck (server side, as the game decides): returns true while still stuck
+  function checkStuck() {
+    if (!env.trace(o, o, hullOf(P)).startSolid) { P.stuckLast = 0; return false; }
+    if (P.stuckTime !== undefined && P.stuckTime >= P.clock - 0.05) return true; // CHECKSTUCK_MINTIME
+    P.stuckTime = P.clock;
+    const i = P.stuckLast || 0; P.stuckLast = i + 1;
+    const d = STUCK_TABLE[i % 54];
+    const p = [o[0] + d[0], o[1] + d[1], o[2] + d[2]];
+    if (!env.trace(p, p, hullOf(P)).startSolid) { P.stuckLast = 0; o = p; return false; }
+    return true;
+  }
   function unstick() {
     for (let r = 1; r <= 36; r += r < 8 ? 1 : 4) {
       for (const d of [[0, 0, 1], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, -1], [1, 1, 0], [-1, 1, 0], [1, -1, 0], [-1, -1, 0]]) {

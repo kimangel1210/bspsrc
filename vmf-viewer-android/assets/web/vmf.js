@@ -150,15 +150,17 @@ export function materialStyle(mat) {
 const RENDER_SKIP_CLASS = /^(trigger_|func_areaportal|func_occluder|func_viscluster|func_respawnroom$|func_regenerate|func_nobuild|func_clip_vphysics|func_capturezone|func_flagdetectionzone|func_upgradestation|func_bomb_target|func_ladder|func_nogrenades|func_forcefield|func_croc|func_suggested_build|func_dustmotes|func_smokevolume|func_precipitation|env_)/;
 const NONSOLID_CLASS = /^(trigger_|dispenser_touch_trigger$|func_croc$|func_passtime_|func_powerupvolume$|func_nav_|func_tfbot_hint$|func_proprespawnzone$|func_respawnflag$|func_illusionary|func_areaportal|func_occluder|func_viscluster|func_respawnroom$|func_regenerate|func_nobuild|func_capturezone|func_flagdetectionzone|func_upgradestation|func_ladder|func_nogrenades|func_dustmotes|func_smokevolume|func_precipitation|func_respawnroomvisualizer|func_suggested_build|env_|func_bomb_target)/;
 // brush entities that move, toggle or detect the player get their own body
-const MOVER_CLASS = /^(func_door|func_door_rotating|func_button|func_rot_button|func_movelinear|func_rotating|func_water_analog)$/;
+const MOVER_CLASS = /^(func_door|func_door_rotating|func_button|func_rot_button|func_movelinear|func_rotating|func_water_analog|func_tracktrain)$/;
 const TOGGLE_CLASS = /^(func_brush|func_wall_toggle|func_illusionary|func_breakable|func_wall|func_physbox|func_reflective_glass|func_lod)$/;
-const TRIGGER_BODY = /^(trigger_teleport|trigger_multiple|trigger_once|trigger_push|trigger_hurt)$/;
+const TRIGGER_BODY = /^(trigger_teleport|trigger_multiple|trigger_once|trigger_push|trigger_hurt|trigger_capture_area)$/;
 export { RENDER_SKIP_CLASS, NONSOLID_CLASS };
+const NONSOLID_ONLY = /^(func_areaportal|func_occluder|func_viscluster|func_nav_|func_ladder)/;
 
 export function bodyKind(cls, kv) {
   if (TRIGGER_BODY.test(cls)) return 'trigger';
   if (cls === 'func_respawnroomvisualizer') return 'teamwall'; // solid only for the other team
   if (MOVER_CLASS.test(cls)) return 'mover';
+  if (kv.parentname && !NONSOLID_ONLY.test(cls)) return 'toggle'; // follows its parent (a train's walls, a door's handle)
   if (TOGGLE_CLASS.test(cls) && (kv.targetname || kv.startdisabled === '1' || (cls === 'func_wall_toggle' && (Number(kv.spawnflags) & 1)))) return 'toggle';
   return null;
 }

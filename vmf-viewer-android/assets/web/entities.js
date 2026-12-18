@@ -70,7 +70,22 @@ export class EntitySystem {
       if (!this.children.has(par)) this.children.set(par, []);
       this.children.get(par).push(e);
     }
+    // the payload cart prop is held to its train by a phys_constraint, not parented: it rides the train all the same
+    for (const c of this.ents) {
+      if (!/^phys_(constraint|lengthconstraint|ballsocket)$/.test(c.cls)) continue;
+      const a1 = (this.byName.get((c.kv.attach1 || '').toLowerCase()) || [])[0], a2 = (this.byName.get((c.kv.attach2 || '').toLowerCase()) || [])[0];
+      const [tr, o] = a1 && a1.cls === 'func_tracktrain' ? [a1, a2] : a2 && a2.cls === 'func_tracktrain' ? [a2, a1] : [];
+      if (!tr || !o || o.parent || o === tr) continue;
+      o.parent = tr;
+      if (!this.children.has(tr)) this.children.set(tr, []);
+      this.children.get(tr).push(o);
+    }
     for (const e of this.ents) this._spawn(e);
+    this._spawned = true;
+    for (const e of this.ents) if (e.cls === 'team_train_watcher') this._spawn(e);
+    // payload: team_train_watcher drives its train from the number of players in the cart's capture area
+    this.watchers = this.ents.filter((w) => w.cls === 'team_train_watcher' && w.st.train);
+    for (const w of this.watchers) w.st.train.st.watcher = w;
   }
 
   // ------------------------------------------------------------ setup
@@ -118,6 +133,46 @@ export class EntitySystem {
         st.on = (f & 1) !== 0; st.angle = 0; st.kind = 'spin';
         break;
       }
+      case 'func_tracktrain': {
+        // rides its path_track chain at "height" above the nodes; "speed" is the starting speed, "startspeed" the most
+        const f = sf(e), a = this._pathNamed(kv.target);
+        if (!a) break;
+        st.kind = 'track';
+        st.max = Math.abs(num(kv.startspeed, 100)) || 100;
+        st.speed = Math.max(-st.max, Math.min(st.max, num(kv.speed, 0)));
+        st.dir = st.speed < 0 ? -1 : 1; st.last = Math.abs(st.speed) || st.max; st.goal = null;
+        st.accel = num(kv.manualaccelspeed, 0); st.decel = num(kv.manualdecelspeed, 0);
+        st.height = num(kv.height, 0);
+        st.noPitch = (f & 1) !== 0; st.fixed = (f & 16) !== 0 || kv.orientationtype === '0';
+        st.dmg = num(kv.dmg, 0); st.unblockable = (f & 512) !== 0;
+        if (body && (f & 8)) body.solid = false; // passable
+        st.a = a; st.b = this._nextPath(a, 1); st.s = 0;
+        this._trackPose(e);
+        break;
+      }
+      case 'team_train_watcher': {
+        if (!this._spawned) break; // after the trains (see the constructor)
+        const t = (this.byName.get((kv.train || '').toLowerCase()) || []).find((x) => x.cls === 'func_tracktrain');
+        if (!t || t.st.kind !== 'track') break;
+        st.train = t; st.cappers = 0; st.idle = 0; st.receding = false; st.applied = null;
+        st.recedeTime = num(kv.train_recede_time, 0) || 30; // tf_escort_recede_time
+        st.canRecede = kv.train_can_recede !== '0';
+        st.modifier = num(kv.speed_forward_modifier, 1) || 1;
+        st.links = [];
+        for (let i = 1; i <= 8; i++) {
+          const p = this._pathNamed(kv['linked_pathtrack_' + i]), cp = (this.byName.get((kv['linked_cp_' + i] || '').toLowerCase()) || [])[0];
+          if (p) st.links.push({ path: p, cp: cp || null, done: false });
+        }
+        st.goalNode = this._pathNamed(kv.goal_node);
+        t.st.recedeStop = this._pathNamed(kv.start_node) || t.st.a;
+        break;
+      }
+      case 'trigger_capture_area':
+        st.enabled = kv.startdisabled !== '1'; st.count = 0;
+        break;
+      case 'path_track':
+        st.disabled = (sf(e) & 1) !== 0; st.alt = false;
+        break;
       case 'func_brush': case 'func_illusionary': case 'func_breakable': case 'func_wall': case 'func_physbox':
       case 'func_reflective_glass': case 'func_lod':
         if (body && kv.startdisabled === '1') this._setBody(body, false);
@@ -179,7 +234,8 @@ export class EntitySystem {
 
   _targets(name, caller, activator) {
     if (name === '!self' || name === '!caller') return caller ? [caller] : [];
-    if (name === '!activator' || name === '!player' || name === '!pvsplayer') return []; // the viewer's player takes no inputs
+    if (name === '!activator') return activator && activator.cls ? [activator] : []; // the train passing a path_track; never the player
+    if (name === '!player' || name === '!pvsplayer') return []; // the viewer's player takes no inputs
     if (name.endsWith('*')) {
       const pre = name.slice(0, -1);
       return this.ents.filter((e) => e.alive && (e.name.startsWith(pre) || e.cls.startsWith(pre)));
@@ -193,14 +249,36 @@ export class EntitySystem {
     const st = e.st, body = e.body >= 0 ? this.bodies[e.body] : null;
     switch (input) {
       case 'kill': case 'killhierarchy': case 'break':
+        // a broken constraint lets go of what it held to a train (the payload cart drops off at the end)
+        if (/^phys_(constraint|lengthconstraint|ballsocket)$/.test(e.cls)) { for (const n of [e.kv.attach1, e.kv.attach2]) for (const o of this.byName.get((n || '').toLowerCase()) || []) if (o.parent && o.parent.cls === 'func_tracktrain') this._unparent(o); }
         this._kill(e);
         if (input === 'break') this.fire(e, 'onbreak', activator);
         return;
       case 'fireuser1': case 'fireuser2': case 'fireuser3': case 'fireuser4':
         this.fire(e, 'onuser' + input.slice(-1), activator); return;
       case 'addoutput': this._addOutput(e, param); return;
+      case 'clearparent': this._unparent(e); return;
+    }
+    if (e.cls === 'trigger_capture_area') {
+      if (input === 'setcontrolpoint') { e.kv.area_cap_point = param; return; }
+      if (input === 'capturecurrentcp') { this._capture(e); return; }
     }
     if (st.kind === 'linear' || st.kind === 'rotate') return this._moverInput(e, input, param, activator);
+    if (st.kind === 'track') return this._trainInput(e, input, param);
+    if (e.cls === 'team_train_watcher') {
+      if (input === 'setnumtraincappers') st.cappers = Math.max(0, num(param, 0));
+      else if (input === 'setspeedforwardmodifier') st.modifier = num(param, 1);
+      return;
+    }
+    if (e.cls === 'path_track') {
+      if (input === 'enablepath') st.disabled = false;
+      else if (input === 'disablepath') st.disabled = true;
+      else if (input === 'togglepath') st.disabled = !st.disabled;
+      else if (input === 'enablealternatepath') st.alt = true;
+      else if (input === 'disablealternatepath') st.alt = false;
+      else if (input === 'togglealternatepath') st.alt = !st.alt;
+      return;
+    }
     if (st.kind === 'spin') {
       if (input === 'start') st.on = true;
       else if (input === 'stop') st.on = false;
@@ -288,6 +366,18 @@ export class EntitySystem {
         }
         break;
       }
+      case 'math_remap': {
+        // InValue maps in1..in2 onto out1..out2 (flag 1: ignore values outside, 2: clamp)
+        if (input === 'enable') { st.off = false; break; }
+        if (input === 'disable') { st.off = true; break; }
+        if (input !== 'invalue' || st.off) break;
+        const v = num(param, 0), i1 = num(e.kv.in1, 0), i2 = num(e.kv.in2, 1), o1 = num(e.kv.out1, 0), o2 = num(e.kv.out2, 1);
+        const lo = Math.min(i1, i2), hi = Math.max(i1, i2);
+        if ((sf(e) & 1) && (v < lo || v > hi)) break;
+        const x = (sf(e) & 2) ? Math.min(hi, Math.max(lo, v)) : v;
+        this.fire(e, 'outvalue', activator, i2 === i1 ? o1 : o1 + (x - i1) * (o2 - o1) / (i2 - i1));
+        break;
+      }
       case 'logic_compare': {
         if (input === 'setvalue') st.value = num(param, 0);
         else if (input === 'setvaluecompare') { st.value = num(param, 0); this._compare(e, activator); }
@@ -368,6 +458,281 @@ export class EntitySystem {
     if (input === 'open') this._moveTo(e, 1, activator);
     else if (input === 'close') this._moveTo(e, 0, activator);
     else if (input === 'toggle') this._moveTo(e, st.target > 0.5 ? 0 : 1, activator);
+  }
+
+  // ------------------------------------------------------------ trains (func_tracktrain on path_track)
+  _pathNamed(name) { return name ? (this.byName.get(name.toLowerCase()) || []).find((p) => p.cls === 'path_track' && p.alive) || null : null; }
+  /** the node after p (dir 1: its target, or altpath when switched) or before it (dir -1: the node whose next is p) */
+  _nextPath(p, dir) {
+    if (!p) return null;
+    if (dir > 0) return this._pathNamed(p.st.alt && p.kv.altpath ? p.kv.altpath : p.kv.target);
+    if (!this.paths) this.paths = this.ents.filter((q) => q.cls === 'path_track');
+    return this.paths.find((q) => q.alive && q !== p && this._nextPath(q, 1) === p) || null;
+  }
+  _nodePos(p, e) { return [p.origin[0], p.origin[1], p.origin[2] + e.st.height]; }
+  _trainInput(e, input, param) {
+    const st = e.st, v = num(param, 0);
+    const go = (speed) => { const was = st.speed; st.goal = null; st.speed = Math.max(-st.max, Math.min(st.max, speed)); if (st.speed) { st.dir = Math.sign(st.speed); st.last = Math.abs(st.speed); } if (!was && st.speed) this.fire(e, 'onstart', null); };
+    if (input === 'startforward') go(st.max);
+    else if (input === 'startbackward') go(-st.max);
+    else if (input === 'stop') go(0);
+    else if (input === 'resume') go(st.dir * st.last);
+    else if (input === 'reverse') { st.dir = -st.dir; go(-st.speed); }
+    else if (input === 'toggle') go(st.speed ? 0 : st.dir * st.last);
+    else if (input === 'setspeed') go(st.dir * Math.abs(v) * st.max);
+    else if (input === 'setspeedreal') go(st.dir * Math.abs(v));
+    else if (input === 'setspeeddir') go(v * st.max);
+    else if (input === 'setspeeddiraccel') {
+      const sp = v * st.max * (v > 0 ? st.fwdMod ?? 1 : 1);
+      if (!st.accel && !st.decel) go(sp); else st.goal = Math.max(-st.max, Math.min(st.max, sp));
+    }
+    else if (input === 'setmaxspeed') st.max = Math.abs(v) || st.max;
+    else if (input === 'setspeedforwardmodifier') st.fwdMod = Math.max(0, num(param, 1));
+    else if (input === 'teleporttopathtrack') {
+      const p = this._pathNamed(param);
+      if (p) { st.a = p; st.b = this._nextPath(p, 1); st.s = 0; this._trackPose(e); }
+    }
+  }
+  /** place the train at distance s along a -> b, facing along the path (blended around the corners) */
+  _trackPose(e) {
+    const st = e.st, b = this.bodies[e.body];
+    if (!b) return;
+    const pa = this._nodePos(st.a, e), pb = st.b ? this._nodePos(st.b, e) : pa;
+    const seg = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]], len = Math.hypot(...seg);
+    const t = len ? st.s / len : 0;
+    const pos = [pa[0] + seg[0] * t, pa[1] + seg[1] * t, pa[2] + seg[2] * t];
+    b.ownOff = [pos[0] - b.pivot[0], pos[1] - b.pivot[1], pos[2] - b.pivot[2]];
+    if (!st.fixed && len) {
+      const unit = (p, q) => { const d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], l = Math.hypot(...d); return l ? d.map((x) => x / l) : null; };
+      const cur = seg.map((x) => x / len);
+      const pp = this._nextPath(st.a, -1), np = st.b && this._nextPath(st.b, 1);
+      const prev = pp && unit(this._nodePos(pp, e), pa), next = np && unit(pb, this._nodePos(np, e));
+      const B = Math.min(len / 2, 48);
+      let d = cur;
+      const mix = (x, y, w) => { const m = [x[0] + (y[0] - x[0]) * w, x[1] + (y[1] - x[1]) * w, x[2] + (y[2] - x[2]) * w], l = Math.hypot(...m); return l > 1e-3 ? m.map((k) => k / l) : y; };
+      if (prev && st.s < B) d = mix(prev, cur, 0.5 + 0.5 * st.s / B);
+      else if (next && st.s > len - B) d = mix(cur, next, 0.5 * (st.s - (len - B)) / B);
+      const yaw = Math.atan2(d[1], d[0]), pitch = st.noPitch ? 0 : -Math.asin(Math.max(-1, Math.min(1, d[2])));
+      const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+      // columns: forward, left, up (Source angles with no roll; the train's +X faces the way it goes)
+      b.ownRot = [cp * cy, -sy, sp * cy, cp * sy, cy, sp * sy, -sp, 0, cp];
+    } else b.ownRot = IDENT;
+    this._place(e);
+  }
+  /** the train and the brushes riding on it (parented), as body indices: they push together */
+  _hierarchy(e) {
+    if (e.st.hier) return e.st.hier;
+    const out = [], walk = (x) => { if (x.body >= 0) out.push(x.body); for (const c of this.children.get(x) || []) walk(c); };
+    walk(e);
+    return (e.st.hier = out);
+  }
+  _hierHit(hier, c, h) { return hier.some((k) => this.blocks(this.bodies[k]) && this.bodyHit(this.bodies[k], c, h)); }
+  /**
+   * Move the player out of a train's way, as Source does after a pusher moves (physics_main.cpp
+   * CPhysicsPushedEntities, and on payload maps TF2's tf_pushentity.cpp). Rotation first, then the linear move.
+   * Payload maps (a team_train_watcher): the player never stops the train and is never hurt by it; a rider is moved
+   * with the train (and lifted as it tilts), anyone else is shoved away from it, sliding along walls.
+   * Other maps: the player is moved the way the train's motion carries the point they stand on; a train marked
+   * unblockable (spawnflag 512) always goes on and never hurts the player; any other train is blocked (it goes back)
+   * and deals its "dmg" (100+ kills).
+   */
+  _trainPush(e, b, old, hier, player, riding) {
+    const st = e.st, skip = new Set(hier), h = player.half();
+    const O0 = [old.pivot[0] + old.offset[0], old.pivot[1] + old.offset[1], old.pivot[2] + old.offset[2]];
+    const O1 = [b.pivot[0] + b.offset[0], b.pivot[1] + b.offset[1], b.pivot[2] + b.offset[2]];
+    const lin = [O1[0] - O0[0], O1[1] - O0[1], O1[2] - O0[2]];
+    const pitchOf = (r) => Math.asin(Math.max(-1, Math.min(1, -r[6])));
+    const turned = old.rot !== b.rot && old.rot.some((x, k) => Math.abs(x - b.rot[k]) > 1e-6);
+    const hit = () => this._hierHit(hier, player.center(), h);
+    // TF2 CTFPhysicsPushEntities::MovePlayer: sweep up to 4 times, sliding along what it hits
+    const movePlayer = (dir, dist) => {
+      let v = dir.slice();
+      for (let i = 0; i < 4 && dist > 0; i++) {
+        const f = player.feet(), a = [f[0], f[1], f[2] + 4], to = [f[0] + v[0] * dist, f[1] + v[1] * dist, f[2] + v[2] * dist];
+        const tr = player.sweep(a, to, skip);
+        if (tr.allSolid || tr.startSolid) return;
+        if (tr.fraction > 0) player.setFeet([a[0] + (to[0] - a[0]) * tr.fraction, a[1] + (to[1] - a[1]) * tr.fraction, a[2] + (to[2] - a[2]) * tr.fraction]);
+        if (tr.fraction >= 1) return;
+        const n = tr.normal, dn = v[0] * n[0] + v[1] * n[1] + v[2] * n[2];
+        dist = (1 - tr.fraction) * dist * (1 + (1 - Math.abs(dn)));
+        v = [v[0] - n[0] * dn, v[1] - n[1] * dn, v[2] - n[2] * dn];
+        const adj = v[0] * n[0] + v[1] * n[1] + v[2] * n[2];
+        if (adj < 0) v = [v[0] - n[0] * adj, v[1] - n[1] * adj, v[2] - n[2] * adj];
+      }
+    };
+    const norm = (v) => { const l = Math.hypot(v[0], v[1], v[2]); return l ? v.map((x) => x / l) : [0, 0, 0]; };
+    if (this.watchers.length) {
+      // ---- payload (escort) push logic
+      if (turned) {
+        if (riding) {
+          const dp = Math.abs(pitchOf(b.rot) - pitchOf(old.rot));
+          if (dp) { const rp = Math.hypot(...[0, 1, 2].map((k) => (b.max[k] - b.min[k]) / 2)); movePlayer([0, 0, 1], Math.abs(Math.tan(dp)) * rp * 1.1); }
+        } else if (hit()) {
+          const f = player.feet(), d = [f[0] - O1[0], f[1] - O1[1], f[2] - O1[2]];
+          const rp = Math.hypot(...[0, 1, 2].map((k) => (b.max[k] - b.min[k]) / 2)), rpl = Math.hypot(h[0], h[1], h[2]);
+          const dir = norm(d), dist = Math.abs(rp + rpl - Math.hypot(...d)) * 1.1;
+          for (let i = 0; i < 3 && hit(); i++) movePlayer(dir, dist * 0.35);
+          if (hit()) movePlayer(dir, dist);
+        }
+      }
+      const len = Math.hypot(...lin);
+      if (len && (riding || hit())) {
+        if (riding) movePlayer(norm(lin), len);
+        else {
+          const dir = norm([lin[0], lin[1], 0]);
+          movePlayer(dir, len);
+          if (!player.valid()) movePlayer(dir, len);
+        }
+      }
+      return;
+    }
+    // ---- everything else (Source's CPhysicsPushedEntities): the point the player stands on goes where the train takes it
+    const f = player.feet(), r = old.rot, q = [f[0] - old.pivot[0] - old.offset[0], f[1] - old.pivot[1] - old.offset[1], f[2] - old.pivot[2] - old.offset[2]];
+    const local = [r[0] * q[0] + r[3] * q[1] + r[6] * q[2] + old.pivot[0], r[1] * q[0] + r[4] * q[1] + r[7] * q[2] + old.pivot[1], r[2] * q[0] + r[5] * q[1] + r[8] * q[2] + old.pivot[2]];
+    const w = this.toWorld(b, local), dest = w;
+    if (st.unblockable) {
+      // never blocked by the player: put them there, nudge half a unit along the train's axes if that is inside
+      // something, and otherwise leave them there even inside a wall (the movement code's CheckStuck nudges them out)
+      player.setFeet(dest);
+      if (player.valid()) return;
+      const ax = [[b.rot[0], b.rot[3], b.rot[6]], [b.rot[1], b.rot[4], b.rot[7]]];
+      for (let k = 0; k < 4; k++) {
+        const a = ax[k >> 1], fac = k & 1 ? -0.5 : 0.5;
+        player.setFeet([dest[0] + a[0] * fac, dest[1] + a[1] * fac, dest[2] + a[2] * fac]);
+        if (player.valid()) return;
+      }
+      player.setFeet(dest);
+      return;
+    }
+    const tr = player.sweep(f, dest, skip);
+    if (!tr.startSolid && tr.fraction > 0) player.setFeet([f[0] + (dest[0] - f[0]) * tr.fraction, f[1] + (dest[1] - f[1]) * tr.fraction, f[2] + (dest[2] - f[2]) * tr.fraction]);
+    if (player.valid()) return;
+    // blocked: the train goes back where it was, and CFuncTrackTrain::Blocked hurts whoever is in the way
+    player.setFeet(f);
+    b.ownRot = old.rot; // _trackPose will redo it from the path; put it back for now
+    st.blockedAt = this.time;
+    this._trackUndo(e);
+    if (st.dmg >= 100) this.hooks.kill('train');
+  }
+  /** run the train along its path for dt; passing a node fires its OnPass and may change the speed or stop the train */
+  _trackUndo(e) { const st = e.st, u = st.undo; if (!u) return; st.a = u.a; st.b = u.b; st.s = u.s; st.speed = u.speed; this._trackPose(e); }
+  _trackStep(e, dt) {
+    const st = e.st;
+    st.undo = { a: st.a, b: st.b, s: st.s, speed: st.speed };
+    if (st.goal !== null) {
+      const rate = Math.abs(st.goal) > Math.abs(st.speed) || Math.sign(st.goal) !== Math.sign(st.speed) ? st.accel : st.decel;
+      const was = st.speed;
+      st.speed = rate ? (st.speed < st.goal ? Math.min(st.goal, st.speed + rate * dt) : Math.max(st.goal, st.speed - rate * dt)) : st.goal;
+      if (st.speed === st.goal) st.goal = null;
+      if (st.speed) { st.dir = Math.sign(st.speed); st.last = Math.abs(st.speed); }
+      if (!was && st.speed) this.fire(e, 'onstart', null);
+    }
+    if (!st.speed || !st.b) return false;
+    let move = st.speed * dt;
+    const halt = () => { st.speed = 0; st.goal = null; move = 0; };
+    const pass = (p) => {
+      this.fire(p, 'onpass', e);
+      if (st.watcher && st.speed > 0) this._watcherPass(st.watcher, p);
+      if (st.speed < 0 && p === st.recedeStop) { halt(); return; } // a payload cart rolls back only to its last checkpoint
+      const ps = num(p.kv.speed, 0);
+      if (ps > 0) { st.speed = Math.sign(st.speed) * Math.min(ps, st.max); st.last = Math.abs(st.speed); move = Math.sign(move) * Math.min(Math.abs(move), Math.abs(st.speed) * dt); }
+      if (sf(p) & 8) halt(); // "disable train": stop here
+    };
+    for (let guard = 0; guard < 64 && move; guard++) {
+      const pa = this._nodePos(st.a, e), pb = this._nodePos(st.b, e);
+      const len = Math.hypot(pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]);
+      if (move > 0) {
+        if (st.s + move < len) { st.s += move; break; }
+        move -= len - st.s; st.s = len;
+        const n = this._nextPath(st.b, 1);
+        pass(st.b);
+        if (!move) break;
+        if (!n || n.st.disabled) { halt(); break; }
+        st.a = st.b; st.b = n; st.s = 0;
+      } else {
+        if (st.s + move > 0) { st.s += move; break; }
+        move += st.s; st.s = 0;
+        const n = this._nextPath(st.a, -1);
+        pass(st.a);
+        if (!move) break;
+        if (!n || n.st.disabled) { halt(); break; }
+        st.b = st.a; st.a = n;
+        const q = this._nodePos(n, e); st.s = Math.hypot(pa[0] - q[0], pa[1] - q[1], pa[2] - q[2]);
+      }
+    }
+    this._trackPose(e);
+    return true;
+  }
+
+  /** the cart reached a checkpoint: its control point is captured; the goal node wins the round */
+  _watcherPass(w, p) {
+    const t = w.st.train, team = this._attackers(w);
+    for (const l of w.st.links) {
+      if (l.done || l.path !== p) continue;
+      l.done = true; t.st.recedeStop = p;
+      if (l.cp && !l.cp.st.captured) { l.cp.st.captured = true; this.fire(l.cp, 'oncapteam' + (team - 1), null); this.fire(l.cp, 'onownerchangedtoteam' + (team - 1), null); }
+    }
+    if (p === w.st.goalNode && !w.st.won) {
+      w.st.won = true;
+      for (const m of this.ents) if (m.cls === 'team_control_point_master') this.fire(m, 'onwonbyteam' + (team - 1), null);
+    }
+  }
+  /** stop following the parent, staying where it is now */
+  _unparent(e) {
+    const par = e.parent;
+    if (!par) return;
+    const list = this.children.get(par);
+    if (list) list.splice(list.indexOf(e), 1);
+    e.parent = null;
+    if (e.body >= 0) { const b = this.bodies[e.body]; b.ownRot = b.rot; b.ownOff = b.offset; }
+  }
+  /** a capture area's CaptureCurrentCP: its point goes to the attackers; the payload's last point wins the round */
+  _capture(area) {
+    const cp = (this.byName.get((area.kv.area_cap_point || '').toLowerCase()) || [])[0];
+    const w = this.watchers.find((x) => area.parent === x.st.train || x.st.links.some((l) => l.cp === cp));
+    const team = w ? this._attackers(w) : 3;
+    if (!cp || cp.st.captured) return;
+    cp.st.captured = true;
+    this.fire(cp, 'oncapteam' + (team - 1), null); this.fire(cp, 'onownerchangedtoteam' + (team - 1), null);
+    if (!w) return;
+    for (const l of w.st.links) if (l.cp === cp) l.done = true;
+    if (!w.st.won && w.st.links.length && w.st.links.every((l) => l.done)) {
+      w.st.won = true;
+      for (const m of this.ents) if (m.cls === 'team_control_point_master') this.fire(m, 'onwonbyteam' + (team - 1), null);
+    }
+  }
+  /** the team pushing the cart (BLU unless the capture areas only let RED capture) */
+  _attackers(w) {
+    const area = this.ents.find((a) => a.cls === 'trigger_capture_area' && a.parent === w.st.train);
+    return area && area.kv.team_cancap_3 === '0' && area.kv.team_cancap_2 !== '0' ? 2 : 3;
+  }
+  /** team_train_watcher think: 1/2/3+ pushers move the cart at 55/77/100% of its top speed; left alone, it rolls back */
+  _watch(w, dt) {
+    const st = w.st, t = st.train;
+    let want;
+    const setup = this._inSetup(); // the cart is locked during setup
+    if (setup) st.idle = 0;
+    // hills (path_track flags 32 uphill, 64 downhill on both ends of the stretch): the cart rolls down by itself
+    const a = t.st.a, b = t.st.b, hill = b && (sf(a) & 32) && (sf(b) & 32) ? 1 : b && (sf(a) & 64) && (sf(b) & 64) ? 2 : 0;
+    if (hill === 2 && !setup) { want = 1; st.idle = 0; st.receding = false; }
+    else if (st.cappers > 0 && !setup) { want = [0, 0.55, 0.77, 1][Math.min(3, st.cappers)] * st.modifier; st.idle = 0; st.receding = false; }
+    else if (hill === 1) { want = -1; st.idle = 0; st.receding = false; }
+    else {
+      st.idle += dt;
+      if (st.receding) { if (!t.st.speed && t.st.goal === null) st.receding = false; want = null; }
+      else want = 0;
+      const home = t.st.a === t.st.recedeStop && t.st.s === 0;
+      if (st.canRecede && !st.receding && !st.won && st.idle >= st.recedeTime && !home) {
+        st.receding = true; want = null; st.idle = 0;
+        this.fire(w, 'ontrainstartrecede', null);
+        if (w.kv.handle_train_movement === '1') this._trainInput(t, 'setspeeddiraccel', '-0.1'); // the watcher rolls it back itself
+      }
+    }
+    // older payload maps move the cart with their own logic (math_remap -> logic_case -> SetSpeedDirAccel); the
+    // watcher only times the roll back. With handle_train_movement it drives the cart itself, hills included.
+    if (w.kv.handle_train_movement !== '1') return;
+    if (want !== null && want !== st.applied) { st.applied = want; this._trainInput(t, 'setspeeddiraccel', String(want)); }
+    if (want === null) st.applied = null;
   }
 
   _moveTo(e, target, activator) {
@@ -507,11 +872,11 @@ export class EntitySystem {
     return false;
   }
   /** sweep a box (centers s -> e, half extents h) through the blocking bodies; updates tr */
-  traceBodies(s, e, h, tr) {
+  traceBodies(s, e, h, tr, skip = null) {
     const mn = [0, 1, 2].map((k) => Math.min(s[k], e[k]) - h[k]), mx = [0, 1, 2].map((k) => Math.max(s[k], e[k]) + h[k]);
     for (let i = 0; i < this.bodies.length; i++) {
       const b = this.bodies[i];
-      if (!this.blocks(b)) continue;
+      if (!this.blocks(b) || (skip && skip.has(i))) continue;
       if (mx[0] <= b.wmin[0] || mn[0] >= b.wmax[0] || mx[1] <= b.wmin[1] || mn[1] >= b.wmax[1] || mx[2] <= b.wmin[2] || mn[2] >= b.wmax[2]) continue;
       const r = b.rot;
       const ls = this.toLocal(b, s), le = this.toLocal(b, e);
@@ -602,6 +967,7 @@ export class EntitySystem {
         if (e.st.next <= 0) { this.fire(e, 'ontimer', null); e.st.next = this._timerDelay(e); }
       }
     }
+    for (const w of this.watchers) this._watch(w, dt);
     // movers
     for (const e of this.ents) {
       const st = e.st;
@@ -613,6 +979,16 @@ export class EntitySystem {
         st.angle = (st.angle + st.max * (st.scale ?? 1) * dt) % 360;
         this._applyMover(e);
         if (player && b.solid && this.bodyHit(b, player.center(), player.half())) { st.angle = prev; this._applyMover(e); }
+        continue;
+      }
+      if (st.kind === 'track') {
+        const saved = { rot: b.rot, offset: b.offset, pivot: b.pivot };
+        const hier = this._hierarchy(e);
+        // riding: standing on it (touching it just below the feet, not in it from the side as when pushing)
+        const riding = player && hier.some((k) => this.blocks(this.bodies[k]) && player.onBody(k)) && !this._hierHit(hier, player.center(), player.half());
+        if (!this._trackStep(e, dt) || !player || !hier.some((k) => this.blocks(this.bodies[k]))) continue;
+        if (!riding && !this._hierHit(hier, player.center(), player.half())) continue;
+        this._trainPush(e, b, saved, hier, player, riding);
         continue;
       }
       if (st.kind !== 'linear' && st.kind !== 'rotate') continue;
@@ -639,6 +1015,7 @@ export class EntitySystem {
     }
     // triggers and touch-activated movers
     if (player) this._touch(player);
+    else this._capturers(new Set());
   }
 
   _arrived(e) {
@@ -667,6 +1044,7 @@ export class EntitySystem {
       if (!isTrigger && !touchMover) continue;
       if (isTrigger && (!e.st.enabled || !b.active)) continue;
       if (isTrigger && !(sf(e) & (1 | 4096 | 64)) && sf(e) !== 0) continue; // not triggered by clients
+      if (isTrigger && e.kv.filtername && !this._playerPasses(e.kv.filtername)) continue; // e.g. the cart's "filter_noplayers" hurt
       if (!this.bodyHit(b, c, isTrigger ? h : [h[0] + 2, h[1] + 2, h[2] + 2], isTrigger ? -1 : 0.03)) continue;
       now.add(e.id);
       if (touchMover) { if (!this.touching.has(e.id)) this.press(e, null); continue; }
@@ -690,6 +1068,9 @@ export class EntitySystem {
         case 'trigger_hurt':
           if (num(e.kv.damage, 10) >= 100 && first) this.hooks.kill('trigger_hurt');
           break;
+        case 'trigger_capture_area':
+          now.cap = now.cap || new Set(); now.cap.add(e);
+          break;
         case 'trigger_once':
           if (first) { this.fire(e, 'ontrigger', null); e.st.enabled = false; }
           break;
@@ -709,7 +1090,44 @@ export class EntitySystem {
       const e = this.ents[id];
       if (this.bodies[e.body] && this.bodies[e.body].kind === 'trigger') { this.fire(e, 'onendtouch', null); this.fire(e, 'onendtouchall', null); }
     }
+    this._capturers(now.cap || new Set());
     this.touching = now;
+  }
+  /** the player counts as one capper in any cart's capture area, whatever their team: alone in the viewer, a RED
+   *  player could otherwise never see the cart move. Other capture areas (control points) keep the team rule. */
+  /** does the player pass the named filter entity? (class "player", no name, their team; unknown filters pass) */
+  _playerPasses(name, depth = 0) {
+    const f = (this.byName.get(String(name).toLowerCase()) || [])[0];
+    if (!f || depth > 8) return true;
+    const neg = f.kv.negated === '1' || /out|disallow/i.test(f.kv.negated || '');
+    let match;
+    switch (f.cls) {
+      case 'filter_activator_class': match = (f.kv.filterclass || '').toLowerCase() === 'player'; break;
+      case 'filter_activator_name': match = false; break;
+      case 'filter_activator_tfteam': case 'filter_activator_team': match = !!this.playerTeam && num(f.kv.teamnum ?? f.kv.filterteam, -1) === this.playerTeam; break;
+      case 'filter_multi': {
+        const subs = [];
+        for (let i = 1; i <= 10; i++) { const n = f.kv['filter' + String(i).padStart(2, '0')]; if (n) subs.push(this._playerPasses(n, depth + 1)); }
+        match = f.kv.filtertype === '1' ? subs.some(Boolean) : subs.every(Boolean);
+        break;
+      }
+      default: return true;
+    }
+    return neg ? !match : match;
+  }
+  _inSetup() { return this.ents.some((r) => r.cls === 'team_round_timer' && r.st.setupAt !== undefined); }
+  _capturers(inside) {
+    const setup = this._inSetup(); // nobody captures (or pushes) during setup
+    for (const e of this.ents) {
+      if (e.cls !== 'trigger_capture_area') continue;
+      const t = this.playerTeam, cart = e.parent && e.parent.cls === 'func_tracktrain';
+      const may = cart || !t || e.kv['team_cancap_' + t] !== '0';
+      const n = inside.has(e) && e.st.enabled && may && !setup ? 1 : 0;
+      if (n === e.st.count) continue;
+      e.st.count = n; this.fire(e, 'onnumcapperschanged', null, n);
+      // the watcher counts the pushers in its cart's own area itself (maps need not wire SetNumTrainCappers)
+      for (const w of this.watchers || []) if (e.parent === w.st.train) w.st.cappers = n;
+    }
   }
 }
 

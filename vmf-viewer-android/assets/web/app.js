@@ -594,9 +594,10 @@ function waterFog() {
 }
 
 // 2D skybox: six faces in Source's order (rt bk lf ft up dn), each given as
-// [direction, image-right axis, image-up axis]
+// [direction, image-right axis, image-up axis]. rt +X, bk +Y, lf -X, ft -Y (the engine's skytexorder swaps bk and lf
+// against the axis order): the side images join rt -> ft -> lf -> bk -> rt
 const SKY_FACES = [
-  [[1, 0, 0], [0, -1, 0], [0, 0, 1]], [[-1, 0, 0], [0, 1, 0], [0, 0, 1]], [[0, 1, 0], [1, 0, 0], [0, 0, 1]],
+  [[1, 0, 0], [0, -1, 0], [0, 0, 1]], [[0, 1, 0], [1, 0, 0], [0, 0, 1]], [[-1, 0, 0], [0, 1, 0], [0, 0, 1]],
   [[0, -1, 0], [-1, 0, 0], [0, 0, 1]], [[0, 0, 1], [0, -1, 0], [-1, 0, 0]], [[0, 0, -1], [0, -1, 0], [1, 0, 0]]];
 function makeSky(map, T) {
   const R = 30000, g = new THREE.Group();
@@ -878,16 +879,57 @@ function pvsIndex(geo, triSigs, idx) {
   return { all, attr, sig: Int32Array.from(sig), start: Uint32Array.from(start), count: Uint32Array.from(count) };
 }
 const NO_PVS = /[?&]nopvs\b/.test(location.search); // for comparing pictures in tests
+// props and brush entities, culled whole like the engine culls entities: by the clusters their box touches, worked out
+// again whenever they move
+const pvsBox = new THREE.Box3();
+function pvsObjects(V, all) {
+  if (!S.pvsObjs) {
+    S.pvsObjs = [];
+    for (const o of [...(S.propObjs || []), ...(S.bodyObjs || [])]) if (o && (o.isMesh || o.children.length)) S.pvsObjs.push(o);
+  }
+  const row = S.pvsRow, nLeaf = V.leafCluster.length, B = V.leafBox;
+  for (const o of S.pvsObjs) {
+    const u = o.userData;
+    o.updateWorldMatrix(true, false);
+    const e = o.matrixWorld.elements;
+    let moved = !u.pvsM;
+    if (!moved) for (let k = 0; k < 16; k++) if (u.pvsM[k] !== e[k]) { moved = true; break; }
+    if (moved) {
+      (u.pvsM || (u.pvsM = new Float64Array(16))).set(e);
+      pvsBox.setFromObject(o);
+      const cl = [];
+      if (!pvsBox.isEmpty()) {
+        const mn = pvsBox.min, mx = pvsBox.max;
+        for (let i = 0; i < nLeaf; i++) {
+          const x = V.leafCluster[i], b = i * 6;
+          if (x < 0 || B[b] > mx.x + 1 || B[b + 3] < mn.x - 1 || B[b + 1] > mx.y + 1 || B[b + 4] < mn.y - 1 || B[b + 2] > mx.z + 1 || B[b + 5] < mn.z - 1) continue;
+          cl.push(x);
+        }
+      }
+      u.pvsCl = cl;
+    } else if (!all) continue;
+    // no clusters (outside the map): always drawn
+    const off = !!row && u.pvsCl.length > 0 && !u.pvsCl.some((x) => row[x >> 3] & (1 << (x & 7)));
+    if (off !== !!u.pvsOff) { u.pvsOff = off; cullLayer(o); }
+  }
+}
+// hidden by area or PVS culling: layer 1, which the camera does not draw
+function cullLayer(o) {
+  const layer = o.userData.areaOff || o.userData.pvsOff ? 1 : o.userData.water ? WATER_LAYER : 0;
+  o.traverse((c) => c.layers.set(layer));
+}
 function updatePvs() {
   const V = CULL && !NO_PVS && S.map && S.map.vis;
-  if (!V || !S.pvsMeshes || !S.pvsMeshes.length) return;
+  if (!V) return;
   const p = camera.position, leaf = pointLeaf(V.tree, [p.x, p.y, p.z]);
   const c = leaf >= 0 ? V.leafCluster[leaf] : -1; // -1: in solid or outside the map, draw everything
-  if (c === S.pvsCluster) return;
-  S.pvsCluster = c;
+  const changed = c !== S.pvsCluster;
+  if (changed) { S.pvsCluster = c; S.pvsRow = c >= 0 ? pvsRow(V, c) : null; }
+  pvsObjects(V, changed);
+  if (!changed || !S.pvsMeshes || !S.pvsMeshes.length) return;
   let seen = null;
   if (c >= 0) {
-    const row = pvsRow(V, c);
+    const row = S.pvsRow;
     seen = new Uint8Array(V.sigs.length);
     V.sigs.forEach((cl, s) => { for (const x of cl) if (row[x >> 3] & (1 << (x & 7))) { seen[s] = 1; break; } });
   }
@@ -1442,14 +1484,8 @@ function enterMap(map, name) {
   uniforms.fogColor.value.set(SKY.r, SKY.g, SKY.b);
   S.sky = map.sky && T ? makeSky(map, T) : null;
   if (S.sky) S.group.add(S.sky);
-  // sky faces: invisible but they hide what lies behind them, as in the game (the skybox shows through)
-  if (map.skyFaces) {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(map.skyFaces, 3));
-    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.FrontSide }));
-    m.renderOrder = -5; m.frustumCulled = false;
-    S.skyMask = m; S.group.add(m);
-  }
+  // sky faces are not drawn: as in the game, the sky is only the background. What lies past them stays hidden by
+  // area and PVS culling, as in the engine (a mask here hid real parts of the map behind thin sky brushes)
   S.collObjs = null; S.collView = false;
   // props
   const geoCache = new Map(), batched = new Set();
@@ -1463,7 +1499,7 @@ function enterMap(map, name) {
     const o = makeProp(map, p, T, geoCache); o.visible = !p.hidden; o.userData.area = p.area || 0; S.group.add(o); return o;
   });
   S.camArea = -1; S.areaObjs = null;
-  S.pvsMeshes = []; S.pvsCluster = -2;
+  S.pvsMeshes = []; S.pvsCluster = -2; S.pvsRow = null; S.pvsObjs = null;
   S.group.traverse((o) => { if (o.userData.pvs) S.pvsMeshes.push(o); });
   S.P = { ...newPlayer(), cls: S.P.cls }; S.acc = 0; S.baseVel = [0, 0, 0];
   S.ents = new EntitySystem(map, {
@@ -1560,7 +1596,7 @@ function goSpawn(i) {
   if (!list.length) return;
   S.spawnIdx = (i + list.length) % list.length;
   const sp = list[S.spawnIdx];
-  S.pos.set(sp.origin[0], sp.origin[1], sp.origin[2] + 1); S.eyeZ = null;
+  S.pos.set(sp.origin[0], sp.origin[1], sp.origin[2] + 1); S.eyeZ = null; S.P.placed = true; // a spawn in a floor gets the wide unstick once (movement.js)
   S.vel.set(0, 0, 0);
   S.yaw = sp.yaw; S.pitch = 0; S.P = { ...newPlayer(), cls: S.P.cls }; S.P.eye = S.P.cls.eye; S.prevPos.copy(S.pos); S.acc = 0;
   if (S.gyro) S.gyroOffset = null;
@@ -1891,6 +1927,11 @@ const player = {
   center: () => hullCenter(), half: () => hull(),
   onBody: (i) => S.mode === 'walk' && S.ents.bodyHit(S.ents.bodies[i], [S.pos.x, S.pos.y, S.pos.z + hull()[2] - 2], hull()),
   // move the player with a platform (or out of a door's way); false if blocked
+  // for trains (entities.js _trainPush, after Source's pushers): feet position, sweeps that ignore the pushing train
+  feet: () => [S.pos.x, S.pos.y, S.pos.z],
+  setFeet: (p) => S.pos.set(p[0], p[1], p[2]),
+  sweep: (a, b, skip) => moveEnv.trace(a, b, hull(), skip),
+  valid: () => free(S.pos.x, S.pos.y, S.pos.z),
   carry: (d, skip) => {
     const nx = S.pos.x + d[0], ny = S.pos.y + d[1], nz = S.pos.z + d[2];
     if (!free(nx, ny, nz, skip)) return false;
@@ -1900,12 +1941,12 @@ const player = {
 };
 // sweep the player box (feet origins a -> b) through the world and the blocking bodies
 const moveEnv = {
-  trace(a, b, h) {
+  trace(a, b, h, skip = null) {
     const s = [a[0], a[1], a[2] + h[2]], e = [b[0], b[1], b[2] + h[2]];
     const tr = { fraction: 1, normal: [0, 0, 1], startSolid: false, allSolid: false };
     const mn = [0, 1, 2].map((k) => Math.min(s[k], e[k]) - h[k] - 1), mx = [0, 1, 2].map((k) => Math.max(s[k], e[k]) + h[k] + 1);
     S.world.query(mn, mx, (br) => { if (!tr.allSolid) clipBoxToBrush(br, s, e, h, tr); });
-    if (!tr.allSolid) S.ents.traceBodies(s, e, h, tr);
+    if (!tr.allSolid) S.ents.traceBodies(s, e, h, tr, skip);
     return tr;
   },
   inWater(p) { return !!S.waterWorld && S.waterWorld.boxHits(p, [0.05, 0.05, 0.05]); },
@@ -2013,10 +2054,7 @@ function updateAreas() {
     while (q.length) for (const b of A.links[q.pop()] || []) if (!reach.has(b)) { reach.add(b); q.push(b); }
   }
   if (!S.areaObjs) { S.areaObjs = []; S.group.traverse((o) => { if (o.userData.area) S.areaObjs.push(o); }); }
-  for (const o of S.areaObjs) {
-    const layer = !reach || reach.has(o.userData.area) ? (o.userData.water ? WATER_LAYER : 0) : 1;
-    o.traverse((c) => c.layers.set(layer));
-  }
+  for (const o of S.areaObjs) { o.userData.areaOff = !!reach && !reach.has(o.userData.area); cullLayer(o); }
 }
 
 // ---------------------------------------------------------------- map list and recent maps
