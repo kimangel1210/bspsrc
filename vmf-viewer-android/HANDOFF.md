@@ -620,6 +620,12 @@
 - 열차 밀기를 Source 코드대로 옮김 (같은 날, `_shove` 삭제 → `_trainPush`). 원본: Source SDK 2013 (ValveSoftware/source-sdk-2013, 공개) src/game/server/physics_main.cpp `CPhysicsPushedEntities`, src/game/server/tf/tf_pushentity.cpp `CTFPhysicsPushEntities`, trains.cpp `CFuncTrackTrain::Blocked`. 열차 + parentname 자식 브러시가 한 덩어리(`_hierarchy`), 밀기 판정·스윕에서 그 덩어리는 빼고(`traceBodies` skip). **페이로드 맵**(team_train_watcher 있으면, TF2 GameModeUsesEscortPushLogic 대신): 플레이어는 열차를 절대 못 막고 절대 안 다침. 회전 → 타고 있으면 기울기만큼 위로(tan·반지름·1.1), 아니면 중심 반대쪽으로 (반지름 합 − 거리)·1.1을 0.35씩 3번 + 남으면 한 번 더; 직선 → 타면 이동량 그대로, 아니면 수평 방향으로, 자리가 안 맞으면 한 번 더. 이동은 MovePlayer(4번 스윕하며 벽 따라 미끄러짐). **그 외 맵**: 서 있는 점을 열차 변환대로 옮김; spawnflag 512(막히지 않음)이면 그 자리로(안 되면 ±0.5 비틀기, 그래도 안 되면 벽에 박지 않게 스윕까지만) 절대 안 다침; 아니면 막힘 → 열차 되돌림 + dmg 100+ 즉사. app.js player에 feet/setFeet/sweep/valid 추가. 시뮬레이션: badwater·upward 밀기 끝까지 즉사 0.
 - 완전 게임대로 (사용자 요청): 막히지 않는 열차(512)는 플레이어를 벽 속이라도 그 자리에 둔다(±0.5 비틀기만). 끼임 탈출도 엔진 그대로: movement.js `checkStuck` = gamemovement.cpp CheckStuck 서버판(CreateStuckTable 54개 표에서 0.05초마다 하나씩, 끼어 있는 동안 이동 없음). 예전의 넓은 탐색 `unstick`(최대 36유닛)은 스폰 직후 한 번만 (`P.placed`, app.js goSpawn에서 켬). 노클립을 벽 속에서 끄면 게임처럼 끼인다. 바닥에 딱 닿은 위치도 엔진처럼 끼임으로 친다(0.1초쯤 뒤 +0.125로 빠짐) — movetest.mjs는 시작을 스폰처럼(`P.placed`) 둬서 결과 전과 같음.
 
+## v1.13.1 (2026-12-18, 사이트 + APK versionCode 33)
+- 하늘 면 방향(rt +X, bk +Y, lf −X, ft −Y), 하늘 가림막 삭제(위 "하늘" 참고).
+- **물체 단위 PVS**(app.js `pvsObjects`): 묶이지 않은 프롭과 브러시 엔티티를 월드 상자가 닿는 클러스터로 숨긴다(엔진의 엔티티 컬링). 움직이면(matrixWorld가 바뀌면) 다시 계산. 오버레이·데칼은 bsp.js에서 삼각형마다 `boxClusters`로 sig(2fort 로딩 +0.15초). 영역 컬링과 같이 레이어 1을 쓰며 `cullLayer`가 `areaOff || pvsOff`로 정한다. 계기: pl_badwater 지붕 위(−136 −816 1044)에서 하늘 벽(x≈−410) 너머 건물은 PVS 밖이라 안 보이는데(게임과 같음) 데칼·프롭만 허공에 떠 있었다(사용자 제보).
+- `tools/apphost.cjs`는 이제 `locale: 'ko-KR'`(1.12.3부터 영어 브라우저는 영어 화면이라 한국어 문구를 기다리다 멈췄음). 이번 결과: cp_steel 빠짐 0, 오류 0.
+- **다음 APK는 versionCode 34.**
+
 ## v1.13.0 (2026-12-17)
 열차·페이로드 (위 열차 항목들), 트리거 필터, 붙은 브러시, CheckStuck. 패치 노트 7개 항목. APK는 아직 1.12.3 (다음 빌드 versionCode 33에 들어감).
 

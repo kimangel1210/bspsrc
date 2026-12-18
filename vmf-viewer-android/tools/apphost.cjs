@@ -10,7 +10,7 @@ const srv = https.createServer({ key: fs.readFileSync(T + '/key.pem'), cert: fs.
 }).listen(443, async () => {
   const proxy = process.env.HTTPS_PROXY || process.env.https_proxy;
   const b = await chromium.launch({ args: ['--host-resolver-rules=MAP appassets.androidplatform.net 127.0.0.1:443', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'], proxy: { server: proxy, bypass: 'appassets.androidplatform.net' } });
-  const ctx = await b.newContext({ ...devices['Pixel 7 landscape'], ignoreHTTPSErrors: true, serviceWorkers: 'block' });
+  const ctx = await b.newContext({ ...devices['Pixel 7 landscape'], ignoreHTTPSErrors: true, serviceWorkers: 'block', locale: 'ko-KR' });
   const pg = await ctx.newPage(); const errors = []; let r2 = 0, steam = 0;
   pg.on('pageerror', (e) => errors.push(e.message)); pg.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
   pg.on('request', (rq) => { if (rq.url().startsWith(BASE)) r2++; if (/steam/.test(rq.url())) { steam++; console.log('STEAM', rq.url()); } });
