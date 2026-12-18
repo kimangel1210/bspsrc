@@ -84,6 +84,7 @@
   - worldspawn의 `skyname`을 쓴다. 면 순서는 rt, bk, lf, ft, up, dn.
   - TF2의 옆면 4개는 하나의 "side" vtf를 함께 쓰고 `$basetexturetransform scale 1 2`가 걸려 있다. 그래서 이미지가 각 면의 위쪽 절반만 덮는다.
   - 안개색은 수평선 색에서 가져온다.
+  - **면 방향(2026-12-18 고침, 잠수함 패치)**: rt +X, bk +Y, lf −X, ft −Y(엔진 skytexorder가 축 순서에서 bk·lf를 바꿈). 옆면 그림은 rt → ft → lf → bk 순으로 이어진다. 예전엔 bk·lf가 뒤바뀌어 모서리 두 곳에서 하늘이 끊겼다(사용자 제보, cp_badlands). 확인은 하늘 vtf의 맞닿는 가장자리 픽셀 비교(badlands·badwater, 오차 0.2~2).
 - **하늘 면(SURF_SKY 0x4, SKY2D 0x2)**: 게임에서는 스카이박스를 보여 주면서 그 뒤에 있는 것을 가린다.
   - 점프맵은 단계마다 하늘 브러시로 감싸서 다른 단계가 안 보이게 한다(jump_gaylord).
   - 뷰어는 월드의 하늘 면을 `out.skyFaces`(삼각형 위치)로 내보낸다.
