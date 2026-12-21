@@ -543,7 +543,7 @@ function renderWithWater() {
   const refract = visible && Q().name !== QUALITY.low.name;
   waterShared.refractOn.value = refract;
   if (!refract) {
-    camera.layers.enable(WATER_LAYER); renderer.render(scene, camera); camera.layers.disable(WATER_LAYER);
+    camera.layers.enable(WATER_LAYER); renderView(); camera.layers.disable(WATER_LAYER);
     return;
   }
   // Depth from a multisampled target does not come back on every GPU (EXT_multisampled_render_to_texture keeps
@@ -571,9 +571,9 @@ function renderWithWater() {
   }
   waterShared.cNear.value = camera.near; waterShared.cFar.value = camera.far;
   renderer.setRenderTarget(WATER.rt);
-  renderer.render(scene, camera);
+  renderView();
   renderer.setRenderTarget(null);
-  if (msaa) renderer.render(scene, camera);
+  if (msaa) renderView();
   else renderer.render(WATER.blit.scene, WATER.blit.cam);
   const bg = scene.background; scene.background = null;
   renderer.autoClear = false;
@@ -879,13 +879,14 @@ function pvsIndex(geo, triSigs, idx) {
   return { all, attr, sig: Int32Array.from(sig), start: Uint32Array.from(start), count: Uint32Array.from(count) };
 }
 const NO_PVS = /[?&]nopvs\b/.test(location.search); // for comparing pictures in tests
+const NO_SKY3D = /[?&]nosky3d\b/.test(location.search); // likewise, without the 3D skybox
 // props and brush entities, culled whole like the engine culls entities: by the clusters their box touches, worked out
 // again whenever they move
 const pvsBox = new THREE.Box3();
 function pvsObjects(V, all) {
   if (!S.pvsObjs) {
     S.pvsObjs = [];
-    for (const o of [...(S.propObjs || []), ...(S.bodyObjs || [])]) if (o && (o.isMesh || o.children.length)) S.pvsObjs.push(o);
+    for (const o of [...(S.propObjs || []), ...(S.bodyObjs || [])]) if (o && !o.userData.sky3d && (o.isMesh || o.children.length)) S.pvsObjs.push(o);
   }
   const row = S.pvsRow, nLeaf = V.leafCluster.length, B = V.leafBox;
   for (const o of S.pvsObjs) {
@@ -915,8 +916,63 @@ function pvsObjects(V, all) {
 }
 // hidden by area or PVS culling: layer 1, which the camera does not draw
 function cullLayer(o) {
-  const layer = o.userData.areaOff || o.userData.pvsOff ? 1 : o.userData.water ? WATER_LAYER : 0;
+  const u = o.userData;
+  const layer = u.sky3d && S.sky3d && S.sky3d.on ? (u.water ? 1 : SKY_LAYER)
+    : u.areaOff || u.pvsOff ? 1 : u.water ? WATER_LAYER : 0;
   o.traverse((c) => c.layers.set(layer));
+}
+
+// ---------------------------------------------------------------- 3D skybox
+// The room around sky_camera holds the far scenery at 1/scale. Like the engine, it is drawn first from the matching
+// place in that room (camera position / scale), the 2D sky behind it, then the depth is cleared and the map drawn
+// over it. Its meshes live on SKY_LAYER, which only skyCam sees. Inside the room itself (noclip) it is drawn as is.
+const SKY_LAYER = 3, skyCam = new THREE.PerspectiveCamera(70, 1, 0.5, 80000);
+skyCam.layers.set(SKY_LAYER);
+function setupSky3d(map) {
+  S.sky3d = null;
+  const sc = map.skyCamera, A = map.areas;
+  if (!sc || !A || NO_SKY3D) return;
+  const reach = new Set([sc.area]), q = [sc.area];
+  while (q.length) for (const b of A.links[q.pop()] || []) if (!reach.has(b)) { reach.add(b); q.push(b); }
+  // a sky room joined to where the players are is no sky room
+  if (map.spawns.some((sp) => reach.has(pointArea(A, [sp.origin[0], sp.origin[1], sp.origin[2] + 40])))) return;
+  const f = sc.fog;
+  S.sky3d = { origin: sc.origin, scale: sc.scale, areas: reach, on: true,
+    // our fog reaches 85% at 2.55 x fogDist; fogend is in map units, the sky pass measures in sky room units
+    fog: f && f.end > 0 ? { color: new THREE.Vector3(...f.color), dist: f.end / 2.55 / sc.scale } : null };
+  S.group.traverse((o) => { if (o !== S.group && o.userData.area && reach.has(o.userData.area)) o.userData.sky3d = true; });
+  if (S.sky) S.sky.traverse((c) => c.layers.set(SKY_LAYER));
+}
+// the camera went into or out of the sky room
+function skyRoomCheck(area) {
+  const k = S.sky3d;
+  if (!k) return;
+  const on = !(area > 0 && k.areas.has(area));
+  if (on === k.on) return;
+  k.on = on;
+  if (S.sky) S.sky.traverse((c) => c.layers.set(on ? SKY_LAYER : 0));
+}
+function skyPass() {
+  const k = S.sky3d;
+  skyCam.fov = camera.fov; skyCam.aspect = camera.aspect; skyCam.updateProjectionMatrix();
+  skyCam.position.set(k.origin[0] + camera.position.x / k.scale, k.origin[1] + camera.position.y / k.scale, k.origin[2] + camera.position.z / k.scale);
+  skyCam.quaternion.copy(camera.quaternion);
+  if (S.sky) S.sky.position.copy(skyCam.position);
+  const c = uniforms.fogColor.value.clone(), d = uniforms.fogDist.value;
+  if (k.fog) { uniforms.fogColor.value.copy(k.fog.color); uniforms.fogDist.value = k.fog.dist; } else uniforms.fogDist.value = 1e9;
+  renderer.render(scene, skyCam);
+  uniforms.fogColor.value.copy(c); uniforms.fogDist.value = d;
+}
+// the view: the 3D skybox (when there is one and we are not in it), then the map over it
+function renderView() {
+  if (!S.sky3d || !S.sky3d.on) { renderer.render(scene, camera); return; }
+  skyPass();
+  // a colour background clears the screen even without autoClear: none while the map goes over the sky
+  const bg = scene.background; scene.background = null;
+  renderer.autoClear = false;
+  renderer.clearDepth();
+  renderer.render(scene, camera);
+  renderer.autoClear = true; scene.background = bg;
 }
 function updatePvs() {
   const V = CULL && !NO_PVS && S.map && S.map.vis;
@@ -1499,8 +1555,9 @@ function enterMap(map, name) {
     const o = makeProp(map, p, T, geoCache); o.visible = !p.hidden; o.userData.area = p.area || 0; S.group.add(o); return o;
   });
   S.camArea = -1; S.areaObjs = null;
+  setupSky3d(map);
   S.pvsMeshes = []; S.pvsCluster = -2; S.pvsRow = null; S.pvsObjs = null;
-  S.group.traverse((o) => { if (o.userData.pvs) S.pvsMeshes.push(o); });
+  S.group.traverse((o) => { if (o.userData.pvs && !o.userData.sky3d) S.pvsMeshes.push(o); }); // the sky room is drawn whole
   S.P = { ...newPlayer(), cls: S.P.cls }; S.acc = 0; S.baseVel = [0, 0, 0];
   S.ents = new EntitySystem(map, {
     teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.prevPos.copy(S.pos); S.vel.set(0, 0, 0); S.eyeZ = null; S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
@@ -2053,6 +2110,7 @@ function updateAreas() {
     const q = [a];
     while (q.length) for (const b of A.links[q.pop()] || []) if (!reach.has(b)) { reach.add(b); q.push(b); }
   }
+  skyRoomCheck(a);
   if (!S.areaObjs) { S.areaObjs = []; S.group.traverse((o) => { if (o.userData.area) S.areaObjs.push(o); }); }
   for (const o of S.areaObjs) { o.userData.areaOff = !!reach && !reach.has(o.userData.area); cullLayer(o); }
 }
@@ -2629,7 +2687,7 @@ function frame(now) {
   updateAnims();
   WATER.time.value = now / 1000;
   const fogKeep = waterFog();
-  if (WATER.meshes.length) renderWithWater(); else renderer.render(scene, camera);
+  if (WATER.meshes.length) renderWithWater(); else renderView();
   if (fogKeep) { uniforms.fogColor.value.copy(fogKeep.c); uniforms.fogDist.value = fogKeep.d; scene.background = fogKeep.bg; }
   if (S.map && now - THUMB.t > 8000) grabThumb(now);
   frames++; fpsT += realDt; // real time: dt is capped, which would hide frame rates under 20
@@ -2956,7 +3014,7 @@ function leaveTitle(name) {
 function showTitle() {
   if (S.paused) closePause(false);
   showScore(false, false, true);
-  if (S.map) { renderer.render(scene, camera); grabThumb(performance.now()); } // the view as it was left
+  if (S.map) { renderView(); grabThumb(performance.now()); } // the view as it was left
   $('hud').style.display = 'none';
   $('start').style.display = '';
   document.body.classList.remove('inmap');
