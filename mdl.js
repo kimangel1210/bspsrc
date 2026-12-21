@@ -17,7 +17,7 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0) {
   const version = m.getInt32(4, true);
   const i32 = (o) => m.getInt32(o, true);
   const vec3 = (o) => [m.getFloat32(o, true), m.getFloat32(o + 4, true), m.getFloat32(o + 8, true)];
-  const hullMin = vec3(104), hullMax = vec3(116);
+  const hullMin = vec3(104), hullMax = vec3(116), illum = vec3(92); // illumposition: where the game samples the model's light
   const viewMin = vec3(128), viewMax = vec3(140);
   const numTex = i32(204), texIdx = i32(208), numCd = i32(212), cdIdx = i32(216);
   const numSkinRef = i32(220), numSkinFam = i32(224), skinIdx = i32(228);
@@ -123,7 +123,7 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0) {
   // one bone: the engine still draws every vertex through it. Usually it is identity, but some models (Badwater's
   // pit lid) are built standing and laid flat by their bone
   if (numBones === 1) { try { bakeBone(meshes, poseAt(parseSkeleton(mdl, m), 0, 0)); } catch (err) { /* keep bind pose */ } }
-  return { meshes, textures, cdtextures, skins, surfaceprop, hullMin: valid(hullMin) ? hullMin : viewMin, hullMax: valid(hullMax) ? hullMax : viewMax, version, anim, checksum: m.getUint32(8, true) };
+  return { meshes, textures, cdtextures, skins, surfaceprop, hullMin: valid(hullMin) ? hullMin : viewMin, hullMax: valid(hullMax) ? hullMax : viewMax, illum: illum.every(Number.isFinite) ? illum : null, version, anim, checksum: m.getUint32(8, true) };
 }
 
 function bakeBone(meshes, M) {

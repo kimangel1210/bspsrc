@@ -822,7 +822,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           idx = out.models.length;
           if (files[3]) { try { const ph = parsePhy(files[3]); if (ph) phyOf.set(idx, ph.hulls); } catch (err) { /* box fallback */ } }
           else noPhy.add(idx); // the game gives such a prop no collision at all (rails, decorations)
-          out.models.push({ name: p.model, meshes: m.meshes, skins: m.skins, materials, surf: m.surfaceprop, surfKind: surfaceKind(String(m.surfaceprop || '') + ' ' + p.model, 0), hullMin: m.hullMin, hullMax: m.hullMax, anim: m.anim, checksum: m.checksum });
+          out.models.push({ name: p.model, meshes: m.meshes, skins: m.skins, materials, surf: m.surfaceprop, surfKind: surfaceKind(String(m.surfaceprop || '') + ' ' + p.model, 0), hullMin: m.hullMin, hullMax: m.hullMax, illum: m.illum, anim: m.anim, checksum: m.checksum });
         } catch (err) { idx = -1; }
       }
       modelCache.set(p.model, idx);
@@ -1198,14 +1198,22 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     }
     return -1 - n;
   };
+  // The game lights a model at its illumposition (the model's centre unless the modeller moved it), turned
+  // with the model: a door turned 270 degrees samples inside its frame, not out in the sun beside it.
+  const lightAt = (p) => {
+    if (p.lightingOrigin) return p.lightingOrigin;
+    const mdl = p.modelIndex >= 0 ? out.models[p.modelIndex] : null;
+    const c = !mdl ? [0, 0, 8] : mdl.illum || [0, 1, 2].map((a) => (mdl.hullMin[a] + mdl.hullMax[a]) / 2);
+    const R = angleMatrix(p.angles || [0, 0, 0]);
+    const w = [0, 1, 2].map((r) => R[r * 3] * c[0] + R[r * 3 + 1] * c[1] + R[r * 3 + 2] * c[2]);
+    return [p.origin[0] + w[0], p.origin[1] + w[1], p.origin[2] + Math.max(w[2], 4)];
+  };
   // ambient cubes are stored on a 0..1 scale (no /255 like lightmaps)
   const rgbe = (o) => { const e = Math.pow(2, (u8[o + 3] << 24 >> 24)); return [u8[o] * e, u8[o + 1] * e, u8[o + 2] * e]; };
   for (const p of out.props) {
     p.light = null;
     if (!ambIdx.len || !ambLight.len || !nodesL.len) continue;
-    const mdl = p.modelIndex >= 0 ? out.models[p.modelIndex] : null;
-    const c = mdl ? [(mdl.hullMin[0] + mdl.hullMax[0]) / 2, (mdl.hullMin[1] + mdl.hullMax[1]) / 2, (mdl.hullMin[2] + mdl.hullMax[2]) / 2] : [0, 0, 8];
-    const at = p.lightingOrigin || [p.origin[0] + c[0], p.origin[1] + c[1], p.origin[2] + Math.max(c[2], 4)];
+    const at = lightAt(p);
     const leaf = findLeaf(at);
     if (leaf < 0 || (leaf + 1) * 4 > ambIdx.len) continue;
     const cnt = dv.getUint16(ambIdx.ofs + leaf * 4, true), first = dv.getUint16(ambIdx.ofs + leaf * 4 + 2, true);
@@ -1242,7 +1250,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const clearPath = (a, b) => {
     const n = Math.ceil(Math.hypot(...sub3(b, a)) / 8);
     for (let i = 1; i < n; i++) if (solidAt(lerp3(a, b, i / n))) return false;
-    return true;
+    return !occluded(a, b);
   };
   const sky = out.skyFaces || [];
   const hitsSky = (a, b) => { // does segment a-b cross a sky triangle?
@@ -1260,20 +1268,45 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     }
     return false;
   };
+  // Detail brushes and light blockers (toolsblocklight) leave their leaves open, so the leaf walk passes
+  // through them, but they stop light: the game's sun test is a world trace against opaque contents.
+  // pl_badwater shades a whole street with a blocklight brush up on the cliff.
+  const occluders = [];
+  if (brL.len && nodesL.len) for (const bi of brushesOfModel(model(0).head)) {
+    const cb = contents(bi);
+    if (!(cb & 0x81) || ((cb & 0x1) && !(cb & 0x8000000))) continue; // structural solids are in the leaf walk
+    const b = brushPlanes(bi, [0, 0, 0]);
+    if (b) occluders.push(b);
+  }
+  const occluded = (a, b) => {
+    const d = sub3(b, a);
+    for (const br of occluders) {
+      if ([0, 1, 2].some((k) => Math.max(a[k], b[k]) < br.min[k] || Math.min(a[k], b[k]) > br.max[k])) continue;
+      let t0 = 0, t1 = 1;
+      for (const pl of br.planes) {
+        const dn = dot3(pl.n, d), an = dot3(pl.n, a) - pl.d;
+        if (Math.abs(dn) < 1e-9) { if (an > 0) { t1 = -1; break; } continue; }
+        const t = -an / dn;
+        if (dn < 0) t0 = Math.max(t0, t); else t1 = Math.min(t1, t);
+        if (t0 >= t1) break;
+      }
+      if (t0 < t1) return true;
+    }
+    return false;
+  };
+  out.stats.occluders = occluders.length;
   const seesSky = (q, dir) => { // walk toward the sun until something solid; it must be the sky
     let prev = q;
     for (let k = 1; k <= 1024; k++) {
       const cur = [q[0] + dir[0] * k * 16, q[1] + dir[1] * k * 16, q[2] + dir[2] * k * 16];
-      if (solidAt(cur)) return hitsSky(prev, cur);
+      if (solidAt(cur)) return hitsSky(prev, cur) && !occluded(q, prev);
       prev = cur;
     }
     return false;
   };
   for (const p of out.props) {
     if (!p.light || p.vlight || p.modelIndex < 0) continue;
-    const mdl = p.modelIndex >= 0 ? out.models[p.modelIndex] : null;
-    const c = mdl ? [(mdl.hullMin[0] + mdl.hullMax[0]) / 2, (mdl.hullMin[1] + mdl.hullMax[1]) / 2, (mdl.hullMin[2] + mdl.hullMax[2]) / 2] : [0, 0, 8];
-    const at = p.lightingOrigin || [p.origin[0] + c[0], p.origin[1] + c[1], p.origin[2] + Math.max(c[2], 4)];
+    const at = lightAt(p);
     const cand = [];
     for (const L of lights) {
       let dir, col;
