@@ -1031,7 +1031,10 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       if (tiIdx < 0) continue;
       const faceItems = [];
       for (let k = 0; k < Math.min(nFaces, 64); k++) { const fi = dv.getInt32(o + 8 + k * 4, true); if (itemOfFace.has(fi)) faceItems.push(itemOfFace.get(fi)); }
-      const faceItem = faceItems.length ? faceItems[0] : -1;
+      // no faces: the compiler could not lay it on anything, and the engine draws nothing (pl_badwater has one in front
+      // of a BLU door, which used to show as a bright square lit by the atlas's default luxel)
+      if (!faceItems.length) continue;
+      const faceItem = faceItems[0];
       const r = (b) => dv.getFloat32(b, true);
       const U = [r(o + 264), r(o + 268)], V = [r(o + 272), r(o + 276)];
       const uvp = [0, 1, 2, 3].map((k) => [r(o + 280 + k * 12), r(o + 284 + k * 12), r(o + 288 + k * 12)]);
