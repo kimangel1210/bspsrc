@@ -3,6 +3,12 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.13.3', date: '2026-12-21', items: [
+    '그늘진 곳의 문과 소품이 햇빛을 받은 것처럼 밝게 나오던 문제를 고쳤습니다. 빛을 막는 보이지 않는 벽과 디테일 벽도 이제 그림자를 드리웁니다 (pl_badwater 차고 문 등)',
+  ] },
+  { v: '1.13.2', date: '2026-12-21', items: [
+    '맵 너머의 먼 풍경(3D 스카이박스)이 게임처럼 보입니다. 지평선의 밋밋한 회색 띠 대신 바위산, 사막, 들판이 펼쳐지고, 움직이면 먼 풍경도 천천히 따라 움직이며, 멀수록 안개로 흐려집니다',
+  ] },
   { v: '1.13.1', date: '2026-12-18', items: [
     '하늘 상자 모서리에서 하늘 그림이 뚝 끊겨 보이던 것을 고쳤습니다. 하늘 네 옆면 중 두 면이 서로 자리가 바뀌어 있었습니다',
     '맵 안쪽에 희뿌연 벽이 생겨 너머의 건물을 가리던 것을 고쳤습니다 (cp_badlands 등). 게임처럼 하늘 면 자체는 그리지 않습니다',

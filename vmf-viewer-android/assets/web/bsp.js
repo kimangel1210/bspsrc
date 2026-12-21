@@ -490,7 +490,10 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       if (!nodraw) itemOfFace.set(fi, items.length);
       let area = 0;
       if (out.areas) {
-        if (mi === 0) area = Math.max(0, faceArea[fi]);
+        if (mi === 0 && f.disp >= 0) { // displacements are not in the leaf face lists either: the area over the base face's middle
+          const c = [0, 1, 2].map((k) => poly.reduce((a, q) => a + q[k], 0) / poly.length);
+          area = areaAt(c, cross3(sub3(poly[1], poly[0]), sub3(poly[2], poly[0])));
+        } else if (mi === 0) area = Math.max(0, faceArea[fi]);
         else { // brush entities are not in the leaf lists: use the area just in front of the face's middle
           const c = [0, 1, 2].map((k) => poly.reduce((a, q) => a + q[k], 0) / poly.length + ent.origin[k]);
           area = areaAt(c, cross3(sub3(poly[1], poly[0]), sub3(poly[2], poly[0])));
@@ -663,6 +666,14 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     (g.body >= 0 ? out.bodies[g.body].groups : out.groups).push(done);
   }
   out.stats.textures = out.textures.length;
+  // 3D skybox: the room around sky_camera, drawn scaled up behind the map (as seen from the camera's place in it)
+  const sc = out.entities.find((e) => e.cls === 'sky_camera');
+  if (sc && out.areas) {
+    const area = pointArea(out.areas, sc.origin), kv = sc.kv;
+    const fc = (kv.fogcolor || '').split(/\s+/).map(Number);
+    if (area > 0) out.skyCamera = { origin: sc.origin, scale: Number(kv.scale) || 16, area,
+      fog: kv.fogenable === '1' && fc.length >= 3 ? { color: fc.slice(0, 3).map((v) => v / 255), start: Number(kv.fogstart) || 0, end: Number(kv.fogend) || 0 } : null };
+  }
   out.bounds = { min: bmin, max: bmax };
   onProgress(0.92);
 
@@ -811,7 +822,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           idx = out.models.length;
           if (files[3]) { try { const ph = parsePhy(files[3]); if (ph) phyOf.set(idx, ph.hulls); } catch (err) { /* box fallback */ } }
           else noPhy.add(idx); // the game gives such a prop no collision at all (rails, decorations)
-          out.models.push({ name: p.model, meshes: m.meshes, skins: m.skins, materials, surf: m.surfaceprop, surfKind: surfaceKind(String(m.surfaceprop || '') + ' ' + p.model, 0), hullMin: m.hullMin, hullMax: m.hullMax, anim: m.anim, checksum: m.checksum });
+          out.models.push({ name: p.model, meshes: m.meshes, skins: m.skins, materials, surf: m.surfaceprop, surfKind: surfaceKind(String(m.surfaceprop || '') + ' ' + p.model, 0), hullMin: m.hullMin, hullMax: m.hullMax, illum: m.illum, anim: m.anim, checksum: m.checksum });
         } catch (err) { idx = -1; }
       }
       modelCache.set(p.model, idx);
@@ -1031,7 +1042,10 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       if (tiIdx < 0) continue;
       const faceItems = [];
       for (let k = 0; k < Math.min(nFaces, 64); k++) { const fi = dv.getInt32(o + 8 + k * 4, true); if (itemOfFace.has(fi)) faceItems.push(itemOfFace.get(fi)); }
-      const faceItem = faceItems.length ? faceItems[0] : -1;
+      // no faces: the compiler could not lay it on anything, and the engine draws nothing (pl_badwater has one in front
+      // of a BLU door, which used to show as a bright square lit by the atlas's default luxel)
+      if (!faceItems.length) continue;
+      const faceItem = faceItems[0];
       const r = (b) => dv.getFloat32(b, true);
       const U = [r(o + 264), r(o + 268)], V = [r(o + 272), r(o + 276)];
       const uvp = [0, 1, 2, 3].map((k) => [r(o + 280 + k * 12), r(o + 284 + k * 12), r(o + 288 + k * 12)]);
@@ -1184,14 +1198,22 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     }
     return -1 - n;
   };
+  // The game lights a model at its illumposition (the model's centre unless the modeller moved it), turned
+  // with the model: a door turned 270 degrees samples inside its frame, not out in the sun beside it.
+  const lightAt = (p) => {
+    if (p.lightingOrigin) return p.lightingOrigin;
+    const mdl = p.modelIndex >= 0 ? out.models[p.modelIndex] : null;
+    const c = !mdl ? [0, 0, 8] : mdl.illum || [0, 1, 2].map((a) => (mdl.hullMin[a] + mdl.hullMax[a]) / 2);
+    const R = angleMatrix(p.angles || [0, 0, 0]);
+    const w = [0, 1, 2].map((r) => R[r * 3] * c[0] + R[r * 3 + 1] * c[1] + R[r * 3 + 2] * c[2]);
+    return [p.origin[0] + w[0], p.origin[1] + w[1], p.origin[2] + Math.max(w[2], 4)];
+  };
   // ambient cubes are stored on a 0..1 scale (no /255 like lightmaps)
   const rgbe = (o) => { const e = Math.pow(2, (u8[o + 3] << 24 >> 24)); return [u8[o] * e, u8[o + 1] * e, u8[o + 2] * e]; };
   for (const p of out.props) {
     p.light = null;
     if (!ambIdx.len || !ambLight.len || !nodesL.len) continue;
-    const mdl = p.modelIndex >= 0 ? out.models[p.modelIndex] : null;
-    const c = mdl ? [(mdl.hullMin[0] + mdl.hullMax[0]) / 2, (mdl.hullMin[1] + mdl.hullMax[1]) / 2, (mdl.hullMin[2] + mdl.hullMax[2]) / 2] : [0, 0, 8];
-    const at = p.lightingOrigin || [p.origin[0] + c[0], p.origin[1] + c[1], p.origin[2] + Math.max(c[2], 4)];
+    const at = lightAt(p);
     const leaf = findLeaf(at);
     if (leaf < 0 || (leaf + 1) * 4 > ambIdx.len) continue;
     const cnt = dv.getUint16(ambIdx.ofs + leaf * 4, true), first = dv.getUint16(ambIdx.ofs + leaf * 4 + 2, true);
@@ -1228,7 +1250,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const clearPath = (a, b) => {
     const n = Math.ceil(Math.hypot(...sub3(b, a)) / 8);
     for (let i = 1; i < n; i++) if (solidAt(lerp3(a, b, i / n))) return false;
-    return true;
+    return !occluded(a, b);
   };
   const sky = out.skyFaces || [];
   const hitsSky = (a, b) => { // does segment a-b cross a sky triangle?
@@ -1246,20 +1268,45 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     }
     return false;
   };
+  // Detail brushes and light blockers (toolsblocklight) leave their leaves open, so the leaf walk passes
+  // through them, but they stop light: the game's sun test is a world trace against opaque contents.
+  // pl_badwater shades a whole street with a blocklight brush up on the cliff.
+  const occluders = [];
+  if (brL.len && nodesL.len) for (const bi of brushesOfModel(model(0).head)) {
+    const cb = contents(bi);
+    if (!(cb & 0x81) || ((cb & 0x1) && !(cb & 0x8000000))) continue; // structural solids are in the leaf walk
+    const b = brushPlanes(bi, [0, 0, 0]);
+    if (b) occluders.push(b);
+  }
+  const occluded = (a, b) => {
+    const d = sub3(b, a);
+    for (const br of occluders) {
+      if ([0, 1, 2].some((k) => Math.max(a[k], b[k]) < br.min[k] || Math.min(a[k], b[k]) > br.max[k])) continue;
+      let t0 = 0, t1 = 1;
+      for (const pl of br.planes) {
+        const dn = dot3(pl.n, d), an = dot3(pl.n, a) - pl.d;
+        if (Math.abs(dn) < 1e-9) { if (an > 0) { t1 = -1; break; } continue; }
+        const t = -an / dn;
+        if (dn < 0) t0 = Math.max(t0, t); else t1 = Math.min(t1, t);
+        if (t0 >= t1) break;
+      }
+      if (t0 < t1) return true;
+    }
+    return false;
+  };
+  out.stats.occluders = occluders.length;
   const seesSky = (q, dir) => { // walk toward the sun until something solid; it must be the sky
     let prev = q;
     for (let k = 1; k <= 1024; k++) {
       const cur = [q[0] + dir[0] * k * 16, q[1] + dir[1] * k * 16, q[2] + dir[2] * k * 16];
-      if (solidAt(cur)) return hitsSky(prev, cur);
+      if (solidAt(cur)) return hitsSky(prev, cur) && !occluded(q, prev);
       prev = cur;
     }
     return false;
   };
   for (const p of out.props) {
     if (!p.light || p.vlight || p.modelIndex < 0) continue;
-    const mdl = p.modelIndex >= 0 ? out.models[p.modelIndex] : null;
-    const c = mdl ? [(mdl.hullMin[0] + mdl.hullMax[0]) / 2, (mdl.hullMin[1] + mdl.hullMax[1]) / 2, (mdl.hullMin[2] + mdl.hullMax[2]) / 2] : [0, 0, 8];
-    const at = p.lightingOrigin || [p.origin[0] + c[0], p.origin[1] + c[1], p.origin[2] + Math.max(c[2], 4)];
+    const at = lightAt(p);
     const cand = [];
     for (const L of lights) {
       let dir, col;

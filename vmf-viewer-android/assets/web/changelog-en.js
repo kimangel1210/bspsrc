@@ -1,6 +1,12 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.13.3': [
+    'Doors and props in shade no longer show as if in sunlight: invisible light blockers and detail walls now cast their shadow on them too (the garage door on pl_badwater, among others)',
+  ],
+  '1.13.2': [
+    'The far scenery past the map (the 3D skybox) shows as in the game: mesas, desert and fields instead of a flat grey band on the horizon. It drifts slowly as you move and fades into haze with distance',
+  ],
   '1.13.1': [
     'Fixed the sky breaking off at the corners of the sky box: two of its four sides had swapped places',
     'Fixed hazy walls inside maps that hid the buildings behind them (cp_badlands and others). As in the game, sky faces themselves are not drawn',
