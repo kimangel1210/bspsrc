@@ -490,7 +490,10 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       if (!nodraw) itemOfFace.set(fi, items.length);
       let area = 0;
       if (out.areas) {
-        if (mi === 0) area = Math.max(0, faceArea[fi]);
+        if (mi === 0 && f.disp >= 0) { // displacements are not in the leaf face lists either: the area over the base face's middle
+          const c = [0, 1, 2].map((k) => poly.reduce((a, q) => a + q[k], 0) / poly.length);
+          area = areaAt(c, cross3(sub3(poly[1], poly[0]), sub3(poly[2], poly[0])));
+        } else if (mi === 0) area = Math.max(0, faceArea[fi]);
         else { // brush entities are not in the leaf lists: use the area just in front of the face's middle
           const c = [0, 1, 2].map((k) => poly.reduce((a, q) => a + q[k], 0) / poly.length + ent.origin[k]);
           area = areaAt(c, cross3(sub3(poly[1], poly[0]), sub3(poly[2], poly[0])));
@@ -663,6 +666,14 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     (g.body >= 0 ? out.bodies[g.body].groups : out.groups).push(done);
   }
   out.stats.textures = out.textures.length;
+  // 3D skybox: the room around sky_camera, drawn scaled up behind the map (as seen from the camera's place in it)
+  const sc = out.entities.find((e) => e.cls === 'sky_camera');
+  if (sc && out.areas) {
+    const area = pointArea(out.areas, sc.origin), kv = sc.kv;
+    const fc = (kv.fogcolor || '').split(/\s+/).map(Number);
+    if (area > 0) out.skyCamera = { origin: sc.origin, scale: Number(kv.scale) || 16, area,
+      fog: kv.fogenable === '1' && fc.length >= 3 ? { color: fc.slice(0, 3).map((v) => v / 255), start: Number(kv.fogstart) || 0, end: Number(kv.fogend) || 0 } : null };
+  }
   out.bounds = { min: bmin, max: bmax };
   onProgress(0.92);
 
