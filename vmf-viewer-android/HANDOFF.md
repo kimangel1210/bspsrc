@@ -620,6 +620,11 @@
 - 열차 밀기를 Source 코드대로 옮김 (같은 날, `_shove` 삭제 → `_trainPush`). 원본: Source SDK 2013 (ValveSoftware/source-sdk-2013, 공개) src/game/server/physics_main.cpp `CPhysicsPushedEntities`, src/game/server/tf/tf_pushentity.cpp `CTFPhysicsPushEntities`, trains.cpp `CFuncTrackTrain::Blocked`. 열차 + parentname 자식 브러시가 한 덩어리(`_hierarchy`), 밀기 판정·스윕에서 그 덩어리는 빼고(`traceBodies` skip). **페이로드 맵**(team_train_watcher 있으면, TF2 GameModeUsesEscortPushLogic 대신): 플레이어는 열차를 절대 못 막고 절대 안 다침. 회전 → 타고 있으면 기울기만큼 위로(tan·반지름·1.1), 아니면 중심 반대쪽으로 (반지름 합 − 거리)·1.1을 0.35씩 3번 + 남으면 한 번 더; 직선 → 타면 이동량 그대로, 아니면 수평 방향으로, 자리가 안 맞으면 한 번 더. 이동은 MovePlayer(4번 스윕하며 벽 따라 미끄러짐). **그 외 맵**: 서 있는 점을 열차 변환대로 옮김; spawnflag 512(막히지 않음)이면 그 자리로(안 되면 ±0.5 비틀기, 그래도 안 되면 벽에 박지 않게 스윕까지만) 절대 안 다침; 아니면 막힘 → 열차 되돌림 + dmg 100+ 즉사. app.js player에 feet/setFeet/sweep/valid 추가. 시뮬레이션: badwater·upward 밀기 끝까지 즉사 0.
 - 완전 게임대로 (사용자 요청): 막히지 않는 열차(512)는 플레이어를 벽 속이라도 그 자리에 둔다(±0.5 비틀기만). 끼임 탈출도 엔진 그대로: movement.js `checkStuck` = gamemovement.cpp CheckStuck 서버판(CreateStuckTable 54개 표에서 0.05초마다 하나씩, 끼어 있는 동안 이동 없음). 예전의 넓은 탐색 `unstick`(최대 36유닛)은 스폰 직후 한 번만 (`P.placed`, app.js goSpawn에서 켬). 노클립을 벽 속에서 끄면 게임처럼 끼인다. 바닥에 딱 닿은 위치도 엔진처럼 끼임으로 친다(0.1초쯤 뒤 +0.125로 빠짐) — movetest.mjs는 시작을 스폰처럼(`P.placed`) 둬서 결과 전과 같음.
 
+## v1.13.3 (2026-12-21, 사이트 + APK versionCode 34)
+- 모델 조명 위치 = MDL illumposition(헤더 오프셋 92)을 모델 각도로 돌린 점(`lightAt`). 전에는 hull 중심을 돌리지 않고 더해서, 270도 돌린 pl_badwater 차고 문이 벽 밖 햇빛 쪽에서 조명을 받았다.
+- 태양/빛 가림: 잎 걷기(solidAt)는 detail 브러시와 toolsblocklight(CONTENTS_OPAQUE 0x80)를 지나친다 → 월드 모델의 그런 브러시를 `occluders`로 모아 seesSky/clearPath에서 선분 검사. badwater는 서쪽 절벽 위 blocklight가 골목 전체를 그늘지게 한다.
+- 확인 못 한 것: 이 수정 뒤 ctf_2fort 스폰 스크린샷(shot.cjs)이 시간 초과(이전 코드는 정상). node 로드는 정상(18.7초). 사용자가 직접 확인하기로 하고 배포함. 문제면 롤백.
+
 ## v1.13.2 (2026-12-21, 사이트만. APK는 아직 1.13.1)
 - **3D 스카이박스**: bsp.js가 `out.skyCamera`(sky_camera 위치·scale·안개, 그 영역). app.js `setupSky3d`가 그 영역과 포털로 이어진 영역의 물체에 `userData.sky3d`를 달고 `SKY_LAYER`(3)로 옮긴다(`cullLayer`). `renderView()`: `skyPass()`(skyCam 위치 = sky 원점 + 카메라/scale, 2D 하늘도 이 레이어, 안개는 sky_camera 색·fogend/2.55/scale) → 배경 null로 깊이만 지우고 본 장면. 물 경로(`renderWithWater`)도 renderView를 쓴다. 카메라가 그 영역 안이면(노클립) 끄고 평소처럼(`skyRoomCheck`). sky 물체는 PVS에서 뺀다. 스폰 영역과 이어진 하늘 방이면 쓰지 않음. `?nosky3d`로 끔.
 - 주의: three.js는 배경이 Color면 autoClear가 꺼져도 화면을 지운다(그래서 본 장면 동안 scene.background = null).
