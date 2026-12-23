@@ -1,6 +1,9 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.16.1': [
+    'Evened out the sound effects: hitting walls and breaking things is quieter, footsteps are louder',
+  ],
   '1.16.0': [
     "On Team Fortress 2 maps you hold your class's default weapons. Guns are only held; melee weapons can be swung. The settings can hide them or change their size",
     'Number keys or the mouse wheel switch weapons, and a click swings the melee weapon',
