@@ -1772,6 +1772,7 @@ function openPicker(onOpen) {
   for (const b of el.querySelectorAll('[data-team]')) b.onclick = () => { team = Number(b.dataset.team); mark(); };
   for (const b of box.querySelectorAll('[data-cls]')) b.onclick = () => { cls = b.dataset.cls; mark(); done(); };
   S.pickDone = done;
+  if (onOpen) loadArms(cls); // the last class picked is likely picked again: its weapons come meanwhile
   S.pickNum = (n) => { const c = classes[n - 1]; if (c) { cls = c.id; mark(); done(); } };
   mark();
   if (document.pointerLockElement) document.exitPointerLock();
@@ -3099,8 +3100,7 @@ const armFragment = `
     c *= 1.6; c = pow(c / (1.0 + c * 0.25), vec3(1.0 / 2.2));
     gl_FragColor = vec4(c, translucent ? t.a : 1.0);
   }`;
-function loadArms() {
-  const cls = S.P.cls.id;
+function loadArms(cls = S.P.cls.id) {
   if (!armsOn() || (ARMS.set && ARMS.set.cls === cls) || (ARMS.job && ARMS.job.cls === cls)) return;
   const job = ARMS.job = { cls }; // another class picked meanwhile: this one is dropped
   (async () => {
