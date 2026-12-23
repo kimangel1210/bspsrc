@@ -25,6 +25,8 @@
 - **파일.** R2 `packs/items-2.bin`(빛 그림, 풍덩 mp3, 할로윈 대형 구급상자·고기·수정 구슬)과 `css/packs/lights-1.bin`(빛 그림), 두 목록의 `items`·`steps`. 이전 목록은 `index.before-lights.json.gz`(css/에도). 사용자가 `tools/tf/lightfiles.html`로 뽑아 줌(tf2_lights.zip). 만드는 도구는 `itempack.mjs`.
 - **없는 그림: `sprites/glow`**(CS:S 맵에서 319개, TF2 설치본에 없음)와 yelflare2. 지금은 직접 그린 둥근 빛으로 대신한다. CS:S 폴더에 있을 가능성이 크다(확인 안 함).
 - koth_lakeside_event 바깥 벽 하나가 밝은 초록 판으로 보인다(이번 변경 전부터, 원인 안 봄).
+**배포 안 한 것: 폰에서 설정 창이 안 열리던 문제** (1.15.0부터, 폰에서 지우는 `setHop` 칸을 찾다가 오류). **APK 1.16.1에도 있다. 다음 APK에 꼭 넣을 것.** 폰용 화면에서 요소를 지울 때는 그걸 쓰는 코드도 볼 것. 배포 전 `tools/phonesettings.cjs`를 돌릴 것(폰 브라우저·앱에서 설정을 열고 모든 탭을 눌러 봄).
+koth_lakeside_event 초록 벽: 재질 `test/color_green`(게임 파일에도 있는 진짜 초록색), 월드 면이고 맵 가운데 ±1480 상자를 둘러쌈. 게임에서 왜 안 보이는지 조사하다 멈춤.
 **전체 맵 조사 (2026-12-23, `tools/scan/`, 올려 둔 맵 264개)**: 많이 쓰이는데 아예 없는 것(맵 수): 환경음 env_soundscape 261·ambient_generic 232, 맵 안개 env_fog_controller(켜진 맵 249, 지금은 하늘색으로 만든 안개), 탄약 상자 241·구급상자 237(맵당 약 27개), 빛줄기 point_spotlight 234·빛 번짐 env_sprite 226·env_lightglow 161, 파티클 221, 전선·밧줄 move_rope 199, color_correction 86, env_sun 67. 플레이 쪽은 적다: 상태 효과 구역 52, VScript 45, 도중에 생기는 물체 31, 날려 보내는 구역 20, 돌리는 손잡이 12, 중력 구역 1. 사용자에게 다음 할 일 후보로 알렸다.
 **검색 노출**: 사용자 말로는 색인은 이미 됐다. 제목·소개글 바꾸기는 "걍 놔두자"(2026-12-23). 다시 제안하지 말 것.
 **환경**: 새 세션은 `bspsrc-steam` 환경으로 열 것(Steam·사이트 주소와 R2 토큰이 거기 있다). `Default`로 열렸으면 `switch_environment`로 옮긴다.
