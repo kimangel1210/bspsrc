@@ -1,6 +1,10 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.16.2': [
+    'Official and community maps now ask before they download. Maps already saved open at once, and you can choose not to be asked again',
+    'Fixed the language button sometimes doing nothing',
+  ],
   '1.16.1': [
     'Evened out the sound effects: hitting walls and breaking things is quieter, footsteps are louder',
   ],

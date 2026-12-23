@@ -3,6 +3,10 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.16.2', date: '2026-12-23', items: [
+    '공식 맵과 커뮤니티 맵을 받기 전에 먼저 물어봅니다. 이미 저장된 맵은 바로 열리고, 다시 보지 않기를 고를 수 있습니다',
+    '언어 버튼을 눌러도 가끔 바뀌지 않던 문제를 고쳤습니다',
+  ] },
   { v: '1.16.1', date: '2026-12-23', items: [
     '효과음 크기를 고르게 맞췄습니다. 근접 무기로 벽을 때리는 소리와 깨지는 소리는 줄이고 발소리는 키웠습니다',
   ] },
