@@ -76,10 +76,10 @@ export function planRanges(list) {
   }
   return ranges;
 }
-async function retry(what, fn) {
+async function retry(what, fn, tries = () => 3) {
   for (let attempt = 0; ; attempt++) {
     try { return await fn(); } catch (err) {
-      if (attempt >= 2) throw new Error(`${what}: ${err.message}`);
+      if (attempt >= tries() - 1) throw new Error(`${what}: ${err.message}`);
       await new Promise((res) => setTimeout(res, 500 * (attempt + 1)));
     }
   }
@@ -88,11 +88,12 @@ async function retry(what, fn) {
 // network is written to it when `save` is set. flush() waits for those writes.
 // lazy: nothing is fetched until asked for: a map opened from a file has no list of what it reads, so the loader names
 // what it needs in batches (prefetch) and only those come down; onNet then also gets how many were named so far.
-// Once the network is found down, the rest fails at once instead of trying file by file (the map opens without them).
+// Once the network is found down, the rest fails at once instead of trying file by file (the map opens without them);
+// a short break is waited out: longer once something has come down, and down is only down for 5 s.
 export function hostedFs(base, list, packs, onNet, lanes = 6, store = null, have = [], save = false, lazy = false) {
   const meta = new Map(list.map(([p, s, w, h, k, at]) => [p, { s, orig: w ? [w, h] : undefined, k, at }]));
   const haveSet = new Set(store ? have : []);
-  let n = 0, bytes = 0, named = 0, down = false;
+  let n = 0, bytes = 0, named = 0, downAt = -Infinity, okAt = -Infinity;
   const count = (files, b) => { n += files; bytes += b; if (onNet) onNet(n, bytes, named); };
   const got = new Map(); // path -> Promise<Uint8Array>
   const writes = [];
@@ -104,20 +105,21 @@ export function hostedFs(base, list, packs, onNet, lanes = 6, store = null, have
     const ranges = lazy ? [] : planRanges(list.filter((f) => !haveSet.has(f[0]))), rangeOf = new Map();
     for (const r of ranges) for (const p of r.files) rangeOf.set(p, r);
     const load = (r) => {
-      if (!r.pr && down) r.pr = Promise.reject(new Error('offline'));
+      if (!r.pr && performance.now() - downAt < 5000) r.pr = Promise.reject(new Error('offline'));
       else if (!r.pr) {
         r.pr = retry(packs[r.k], async () => {
           const res = await fetch(base + packs[r.k], { headers: { Range: `bytes=${r.start}-${r.end - 1}` } });
           if (res.status !== 206 && res.status !== 200) throw new Error(`HTTP ${res.status}`);
           let u8 = new Uint8Array(await res.arrayBuffer());
+          okAt = performance.now();
           if (res.status === 200) u8 = u8.subarray(r.start, r.end); // a host that ignored the range: whole pack
           count(r.files.length, u8.length);
           // slice, not subarray: IndexedDB stores a view's whole buffer, so every file would take the whole range
           // with it (a range of hundreds of small files then grew too big to write, and those files were never kept)
           keep(r.files.map((p) => { const m = meta.get(p); return [p, u8.slice(m.at - r.start, m.at - r.start + m.s)]; }));
           return u8;
-        });
-        if (lazy) r.pr.catch((err) => { if (!/HTTP \d/.test(err.message)) down = true; }); // no answer at all, not a refused file
+        }, () => (lazy && okAt > 0 ? 6 : 3));
+        if (lazy) r.pr.catch((err) => { if (!/HTTP \d/.test(err.message) && performance.now() - okAt > 5000) downAt = performance.now(); }); // no answer at all, and nothing else came in the last 5 s
       }
       if (!r.shared) {
         r.shared = true; r.pr.catch(() => {});
