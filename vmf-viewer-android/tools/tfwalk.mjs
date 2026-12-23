@@ -1,12 +1,13 @@
-// random players running, jumping and ducking around real TF2 maps from the official bucket: never inside a wall,
+// random players running, jumping and ducking around real maps (css/<map> for CS:S) from the official bucket: never inside a wall,
 // never out of the map, no broken numbers. usage: node tfwalk.mjs [movement.js] map ...   (a proxy may need NODE_USE_ENV_PROXY=1)
 const W = new URL('../assets/web/', import.meta.url).href, args = process.argv.slice(2);
 const mod = /\.m?js$/.test(args[0]) ? 'file://' + args.shift() : W + 'movement.js';
 const h = await import(W + 'hosted.js'), { loadBsp } = await import(W + 'bsp.js');
-const { playerTick, newPlayer, CLASSES, clipBoxToBrush } = await import(mod);
-const ix = await h.fetchIndex(h.HOSTED_DEFAULT), C = 256;
+const { playerTick, newPlayer, CLASSES, CS_CLASSES, clipBoxToBrush } = await import(mod);
+const C = 256;
 await Promise.all(args.map(async (name) => {
-  const b = await h.fetchMap(h.HOSTED_DEFAULT, name, 0), m = await loadBsp(b.buffer.slice(b.byteOffset, b.byteOffset + b.length), () => {}, {});
+  const css = name.startsWith('css/'), classes = css ? CS_CLASSES : CLASSES;
+  const b = await h.fetchMap(h.HOSTED_DEFAULT + (css ? 'css/' : ''), name.replace('css/', ''), 0), m = await loadBsp(b.buffer.slice(b.byteOffset, b.byteOffset + b.length), () => {}, {});
   const list = m.brushes.filter((x) => !x.k || x.k === 'clip' || x.k === 'disp'), grid = new Map();
   list.forEach((x) => { for (let i = Math.floor(x.min[0] / C); i <= Math.floor(x.max[0] / C); i++) for (let j = Math.floor(x.min[1] / C); j <= Math.floor(x.max[1] / C); j++) { const k = i * 1e5 + j; (grid.get(k) || grid.set(k, []).get(k)).push(x); } });
   const near = (mn, mx, f) => { const seen = new Set(); for (let i = Math.floor(mn[0] / C); i <= Math.floor(mx[0] / C); i++) for (let j = Math.floor(mn[1] / C); j <= Math.floor(mx[1] / C); j++) for (const x of grid.get(i * 1e5 + j) || []) if (!seen.has(x)) { seen.add(x); if ([0, 1, 2].every((k) => x.max[k] >= mn[k] && x.min[k] <= mx[k])) f(x); } };
@@ -19,7 +20,7 @@ await Promise.all(args.map(async (name) => {
   const N = Math.min(24, m.spawns.length);
   for (let q = 0; q < N; q++) {
     const sp = m.spawns[Math.floor(q * m.spawns.length / N)], o = sp.pos || sp.origin || [sp.x, sp.y, sp.z];
-    const P = newPlayer(); P.cls = CLASSES[q % CLASSES.length]; P.placed = true;
+    const P = newPlayer(); P.cls = classes[q % classes.length]; P.placed = true;
     const pos = { x: o[0], y: o[1], z: o[2] + 1 }, vel = { x: 0, y: 0, z: 0 }; let inp = {}, yaw = 0;
     for (let i = 0; i < 1500; i++) {
       if (i % 40 === 0) { yaw += (rnd() - 0.5) * (idle ? 300 : 120); inp = { fwd: rnd() < 0.85 ? 1 : -1, side: Math.round(rnd() * 2 - 1), jump: rnd() < 0.35, duck: rnd() < 0.2, pitch: 0 }; }

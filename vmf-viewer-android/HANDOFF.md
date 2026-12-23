@@ -632,13 +632,15 @@
 - 받는 방식: `fillFor`(목록 고르기) → worker `fill` → `hostedFs(lazy)` + `layeredFs`(폴더 먼저, 다른 게임 폴더면 나중) → `bsp.js` `warmMaterials`/`warmModels`가 이름을 모아 한꺼번에 요청. 게임 판별은 T/CT 스폰(`gameOfBsp`).
 - 첫 스폰(`firstSpawn`): `team_control_point_round` 우선순위가 가장 높은 라운드의 `round_redspawn`/`round_bluespawn`이 스폰의 팀 값보다 먼저다(pl_goldrush는 팀 없음, plr_hightower는 팀이 반대로 적힘).
 - CS:S 점프: 엔진이 중력 반 틱을 두 번 더 빼서 57이 아니라 54.7. 점프 피로 최대 100·비용 25·초당 회복 19.
-- **TF2 이동을 공개 코드와 똑같이 다시 씀(2026-12-23, 사용자 요청 "TF2 완전히 게임과 같게")**: `movement.js`의 `tf...` 함수들. CS:S는 예전 경로(`basePlayerMove`, `stepMove`) 그대로. 근거는 ValveSoftware/source-sdk-2013 master의 `tf_gamemovement.cpp`, `gamemovement.cpp`.
+- **TF2 이동을 공개 코드와 똑같이 다시 씀(2026-12-23, 사용자 요청 "TF2 완전히 게임과 같게")**: CS:S도 같은 날 같은 경로로 합쳤다(아래). 근거는 ValveSoftware/source-sdk-2013 master의 `tf_gamemovement.cpp`, `gamemovement.cpp`.
   - 점프 50(앉으며 뛰면 속도를 더하지 않고 정해서 52.2 + 다리 20), 스카웃 2단 점프는 289가 아니라 268.33이고 중력을 안 뺌.
   - 공중에서 0~250으로 올라가는 동안 공중 조작은 1/4(`m_surfaceFriction` 0.25).
   - 바닥 재질 마찰(`TF_FLOORS`): 얼음 0.1, 자갈 0.4, 유리 0.5 …×1.25. 눈은 `surfaceproperties_tf.txt`가 0.8로 덮어써서 안 미끄럽다.
   - 바닥 판정: 걷는 중에는 20 아래까지 보고 따라 내려감, 가파르면 상자를 넷으로 나눠 다시 봄, 착지는 바닥 2유닛 위에서도 됨.
   - 계단: 위로 먼저 가 보고 안 될 때만 아래로. 벽 미끄러짐: `sv_wallbug 0`(면에서 0.03 띄움). 앉기는 자취 검사 없이 20 올리고 끼면 1씩 36까지.
   - 물: 허리 기준 +12, 가장자리에서 300으로 뛰어오름(뒤에 설 곳이 있을 때만), 물속 계단.
+  - **CS:S**: 공개된 공통 코드 `CGameMovement`까지 맞춤(CS:S 전용 코드는 비공개. 110% 제한·점프 피로·앉은 속도 0.34는 예전에 따로 찾은 값). `R.tf`로 갈리는 곳: 땅에서 최고 속도로 자르지 않음(착지 후 마찰만), 올라가는 속도 0~140에서 공중 조작 1/4, 계단은 위·아래 둘 다 해 보고 멀리 간 쪽, `StayOnGround`, 앉기 제한 없음, 물 허리 기준은 상자 가운데, 물에서 위를 보면 더 빨리 뜸, 뛰어오르기 256·24, 자갈은 보통 바닥. 벽에서 0.03 뜨는 속도 때문에 물 밖으로 못 나가는 것만 뷰어가 봐준다(`checkWaterJump`).
+  - 시험: `tools/tfcheck.mjs`, `tools/css/cshop.mjs`, `tools/tfwalk.mjs`(CS:S는 `css/de_dust2`처럼).
   - 안 한 것: 무기·상태 이상, 움직이는 바닥 위 착지 속도 보정, 위아래로 움직이는 열차에 끼었을 때의 특수 처리.
 
 ## v1.14.0 (2026-12-23, 사이트만)

@@ -14,6 +14,6 @@
 - `cssexport.mjs`: R2용 묶음(export.html과 같은 index v2 형식). `CSS_DATA`, `CSS_OUT`, `HL2_DATA`(설치된 게임의 hl2 VPK 폴더: hl2_textures·hl2_sound_misc. TF2의 hl2로 521개 전부 채워짐, CRC 동일). 작업 파일과 읽지 못한 파일 목록은 `work/`(업로드 안 됨).
 - `csshosted.cjs <map> <out.png>`: 공식 맵 목록 → 열기 → T → 걷기(발소리) → 버킷 끊고 다시 열기. `BUCKET=<로컬 버킷 모양 폴더>` 없으면 실제 R2.
 - `cssmore.mjs`: 커뮤니티 맵용 추가 묶음(`css/more/`). 공식 맵이 안 쓰는 CS:S·hl2 맵 재료 14,737개 664MB. 무기·캐릭터·UI·시험용 파일과 뷰어가 안 그리는 텍스처(범프 등)는 뺌. `CSS_DATA`, `HL2_DATA`, `CSS_MAIN=<cssexport 결과>`, `CSS_OUT`. 업로드는 `r2upload.mjs <폴더> <계정> spawnpoint --prefix css/more`.
-- `cshop.mjs`: CS 점프 규칙(높이 54.7, 속도 제한 1.1배, 점프 피로, 모드 맵에서는 둘 다 없음, 자동 버니합). FAIL 없어야 함.
+- `cshop.mjs`: CS 점프 규칙(높이 54.7, 속도 제한 1.1배, 점프 피로, 모드 맵에서는 둘 다 없음, 자동 버니합)과 공중 조작·바닥 재질·계단·물. FAIL 없어야 함.
 - `filemap.cjs <map.bsp|""> <out.png> [커뮤니티 맵 이름]`: 파일로 연 맵·커뮤니티 맵이 버킷에서 게임 파일을 받는지, 체크포인트·다시 시작·자동 버니합, 서버 끊김. `BUCKET=` 필요.
 - `foldermix.cjs <map.bsp>`: 게임 폴더(`CSS=`) 먼저 + 나머지만 버킷, 설정에서 끄면 0MB. `BUCKET=` 필요.
