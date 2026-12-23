@@ -42,7 +42,7 @@ srv.listen(APP ? 8443 : 0, async () => {
   const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'];
   if (APP) args.push('--host-resolver-rules=MAP appassets.androidplatform.net 127.0.0.1:8443');
   const b = await chromium.launch({ args, ...(APP ? { proxy: { server: 'http://127.0.0.1:9', bypass: 'appassets.androidplatform.net' } } : {}) });
-  const ctx = await b.newContext({ ...(APP ? devices['Pixel 7 landscape'] : { viewport: { width: 1280, height: 720 } }), ignoreHTTPSErrors: true, serviceWorkers: 'block' });
+  const ctx = await b.newContext({ ...(APP ? devices['Pixel 7 landscape'] : { viewport: { width: 1280, height: 720 } }), ignoreHTTPSErrors: true, locale: 'ko-KR', serviceWorkers: 'block' });
   const pg = await ctx.newPage(); const errors = [];
   pg.on('pageerror', (e) => errors.push(e.message)); pg.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
   const url = `${origin}/index.html?hosted=${origin}/r2/`;

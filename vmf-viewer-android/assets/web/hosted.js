@@ -190,19 +190,18 @@ export function hostedStore(ns = '') {
       const all = await this.allMeta();
       return files.filter(([p, s]) => { const m = all.get(fk(p)); return m && m.s === s; }).map((f) => f[0]);
     },
-    allMeta: () => tx(['meta'], 'readonly', (m) => {
-      const out = new Map(), c = m.openCursor();
-      c.onsuccess = () => { const cur = c.result; if (cur) { out.set(cur.key, cur.value); cur.continue(); } };
-      return out;
-    }),
+    // read whole in two requests: a cursor takes an event per file, which a busy page (slow drawing) stretched to
+    // half a minute for one map, holding up the footsteps
+    async allMeta() {
+      const [k, v] = await tx(['meta'], 'readonly', (m) => [m.getAllKeys(), m.getAll()]);
+      return new Map(k.result.map((key, i) => [key, v.result[i]]));
+    },
     fileKey: fk,
     // a map was opened: it and its files are the newest; then drop the oldest over max (never these)
     async touch(keys, max) {
-      const now = Date.now();
-      await tx(['meta'], 'readwrite', (m) => {
-        for (const k of keys) { const r = m.get(k); r.onsuccess = () => { if (r.result) { r.result.t = now; m.put(r.result, k); } }; }
-      });
-      const all = [...(await this.allMeta())].sort((a, b) => a[1].t - b[1].t);
+      const now = Date.now(), meta = await this.allMeta();
+      await tx(['meta'], 'readwrite', (m) => { for (const k of keys) { const v = meta.get(k); if (v) { v.t = now; m.put(v, k); } } });
+      const all = [...meta].sort((a, b) => a[1].t - b[1].t);
       let total = all.reduce((a, [, v]) => a + v.s, 0);
       const drop = [];
       for (const [k, v] of all) { if (total <= max) break; if (v.t >= now) continue; drop.push(k); total -= v.s; }

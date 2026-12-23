@@ -48,6 +48,8 @@ const LOOSE_EXT = /\.(mdl|vvd|vtx|phy|vmt|vtf)$/;
 const LOOSE_SOUND = /^sound\/player\/footsteps\/[^/]+\.wav$/; // the only sounds the viewer plays so far
 export function loosePath(relPath) {
   const parts = relPath.toLowerCase().replace(/\\/g, '/').split('/');
+  // CS:S keeps the base floor materials (footsteps) here, not in a VPK
+  if (/(^|\/)hl2\/scripts\/surfaceproperties\.txt$/.test(parts.join('/'))) return { path: 'scripts/surfaceproperties.txt', prio: 'tf' };
   const i = parts.findIndex((p) => p === 'models' || p === 'materials' || p === 'sound');
   if (i < 0) return null;
   const rest = parts.slice(i).join('/');

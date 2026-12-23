@@ -10,6 +10,7 @@ const map = process.argv[2] || 'de_dust2', out = process.argv[3];
 const SITE = 'https://kimangel1210.github.io/bspsrc/', types = { '.html': 'text/html', '.js': 'text/javascript', '.woff2': 'font/woff2', '.webp': 'image/webp' };
 const type = (f) => types[path.extname(f)] || 'application/octet-stream';
 const local = (rel) => { const f = path.join(root, rel || 'index.html'); return f.startsWith(root) && fs.existsSync(f) && fs.statSync(f).isFile() ? f : null; };
+const SMALL = !!process.env.SMALL; // a small window: heavy maps are slow without a GPU
 let cut = false, reqs = 0;
 const srv = http.createServer((q, r) => {
   const u = decodeURIComponent(q.url.split('?')[0]).slice(1);
@@ -27,7 +28,7 @@ const srv = http.createServer((q, r) => {
 }).listen(0, async () => {
   const here = `http://127.0.0.1:${srv.address().port}/`, proxy = !bucket && process.env.HTTPS_PROXY;
   const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'], ...(proxy ? { proxy: { server: proxy } } : {}) });
-  const ctx = await b.newContext({ viewport: { width: 1280, height: 720 }, locale: 'ko-KR', serviceWorkers: 'block' });
+  const ctx = await b.newContext({ viewport: SMALL ? { width: 640, height: 360 } : { width: 1280, height: 720 }, locale: 'ko-KR', serviceWorkers: 'block' });
   if (!bucket) {
     await ctx.route(SITE + '**', (rt) => { const f = local(decodeURIComponent(new URL(rt.request().url()).pathname.replace('/bspsrc/', ''))); return f ? rt.fulfill({ path: f, contentType: type(f) }) : rt.fulfill({ status: 404 }); });
     await ctx.route('https://*.r2.dev/**', (rt) => { if (cut) return rt.abort(); reqs++; return rt.continue(); });
@@ -52,14 +53,15 @@ const srv = http.createServer((q, r) => {
     await pg.keyboard.press('Enter'); await pg.waitForTimeout(1500);
     if (out && !cut) await pg.screenshot({ path: out });
     await pg.evaluate(() => { window.__viewer.S.stepLog = []; });
-    await pg.keyboard.press('KeyX'); await pg.waitForTimeout(1500);
+    await pg.keyboard.press('KeyX'); await pg.waitForTimeout(4000); // software drawing is slow: time to load the sounds
     for (const k of ['KeyW', 'KeyS']) { await pg.keyboard.down(k); await pg.waitForTimeout(2500); await pg.keyboard.up(k); }
-    Object.assign(r, await pg.evaluate(() => { const S = window.__viewer.S, mi = S.map.missing; return { cs: S.map.csTeams, missing: [mi.models, mi.materials, mi.textures].map((x) => x.length ?? x.size), steps: S.stepLog.length, waves: [...new Set(S.stepLog.map((s) => s.wave))] }; }));
+    Object.assign(r, await pg.evaluate(() => { const S = window.__viewer.S, mi = S.map.missing; return { cs: S.map.csTeams, missing: [mi.models, mi.materials, mi.textures].map((x) => [...x]), steps: S.stepLog.length, waves: [...new Set(S.stepLog.map((s) => s.wave))] }; }));
     return r;
   };
   res.first = await open();
   await pg.waitForTimeout(3000); // the store finishes writing
-  res.errors = errors.splice(0);
+  res.errors = [...new Set(errors.splice(0))].filter((e) => !/GPU stall/.test(e)).slice(0, 10);
+  res.keptSteps = await pg.evaluate(async () => { const h = await import('./hosted.js'), st = h.hostedStore('css/'), f = h.stepFiles(await st.getIndex()); return `${(await st.have(f)).length} / ${f.length}`; });
   cut = true;
   res.offline = await open();
   res.recent = await pg.evaluate(() => JSON.parse(localStorage.getItem('spawnpoint.recent')));

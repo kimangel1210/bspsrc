@@ -2462,13 +2462,15 @@ async function hostedStepFs() {
   if (!g) return null;
   const ix = g.ix, files = mod.stepFiles(ix), st = g.store;
   const have = st ? await st.have(files).catch(() => []) : [];
-  return Object.assign(mod.hostedFs(g.base, files, ix.packs || [], null, 0, st, have, !!(st && hostedKeep())), { game: g });
+  return mod.hostedFs(g.base, files, ix.packs || [], null, 0, st, have, !!(st && hostedKeep()));
 }
 // the footstep table and decoded sounds, built once per linked content (tried again on the next step if it failed)
 function stepState() {
-  if (steps && steps.fs && steps.fs.game && steps.fs.game !== stepGame()) steps = null; // a map of another game was opened
+  if (!S.map) return { table: null, fs: null, bufs: new Map() }; // which game's sounds: known once a map is open
+  const game = stepGame();
+  if (steps && steps.game !== game) steps = null; // a map of another game was opened, even while the last one's load
   if (steps) return steps;
-  const st = steps = { table: null, fs: null, bufs: new Map() };
+  const st = steps = { table: null, fs: null, bufs: new Map(), game };
   (async () => {
     const fs = await stepFs();
     if (steps !== st) return;

@@ -7,9 +7,16 @@ import fs from 'fs'; import path from 'path';
 const D = process.env.CSS_DATA || 'css-data', OUT = process.env.CSS_OUT || 'css-export';
 const list = [];
 for (const sub of ['cstrike', 'hl2', 'platform']) for (const n of fs.readdirSync(path.join(D, sub))) if (n.endsWith('.vpk')) list.push({ name: n, file: await fs.openAsBlob(path.join(D, sub, n)) });
+list.push({ name: 'surfaceproperties.txt', path: 'scripts/surfaceproperties.txt', prio: 'tf', file: await fs.openAsBlob(path.join(D, 'hl2/scripts/surfaceproperties.txt')) }); // loose in CS:S
 const vfs = await openVpks(list);
-// files that are listed but cannot be read (hl2_textures data is not in the server depot) count as absent
-const fsx = { get(p) { const e = vfs.get(p); if (!e) return e; return { size: e.size, read: () => e.read() }; } };
+// hl2_textures and hl2_sound_misc are only listed in the server depot, without their data: those files are read from an
+// installed game's hl2 folder (HL2_DATA; TF2's has the same files), kept apart since its VPKs are split differently
+const H = process.env.HL2_DATA, hl2 = H ? await openVpks(await Promise.all(fs.readdirSync(H).filter((n) => /^hl2_(textures|sound_misc)_\w+\.vpk$/.test(n)).map(async (n) => ({ name: n, file: await fs.openAsBlob(path.join(H, n)) })))) : null;
+const fromHl2 = new Set();
+const fsx = { get(p) {
+  const e = vfs.get(p); if (!e) return e;
+  return { size: e.size, async read() { try { return await e.read(); } catch (err) { const h = hl2 && hl2.get(p); if (!h) throw err; const b = await h.read(); fromHl2.add(p); return b; } } };
+} };
 const files = new Map(), maps = new Map(), unread = new Set();
 // some of those hl2 textures are in the TF2 bundle already online (same path, shrunk the same way): taken from there
 const tf = await fetchIndex(HOSTED_DEFAULT), tfFiles = new Map(tf.files.map((f) => [f[0], f])), filled = [];
@@ -29,7 +36,7 @@ async function fromTf2(p) {
 }
 async function keep(p) {
   if (files.has(p) || unread.has(p)) return files.has(p);
-  let h; try { h = core.hostedFile(p, await vfs.get(p).read()); } catch { h = await fromTf2(p); if (!h) { unread.add(p); return false; } }
+  let h; try { h = core.hostedFile(p, await fsx.get(p).read()); } catch { h = await fromTf2(p); if (!h) { unread.add(p); return false; } }
   const dst = path.join(OUT, 'work/c', p); fs.mkdirSync(path.dirname(dst), { recursive: true }); fs.writeFileSync(dst, h.bytes);
   files.set(p, { s: h.bytes.length, ...(h.orig ? { o: h.orig } : {}) });
   return true;
@@ -54,5 +61,5 @@ fs.writeFileSync(path.join(OUT, core.INDEX_NAME), await core.makeIndex(files, ma
 // not for upload (work/): what is still missing
 fs.mkdirSync(path.join(OUT, 'work'), { recursive: true });
 fs.writeFileSync(path.join(OUT, 'work/unreadable.txt'), [...unread].sort().join('\n'));
-console.log('steps', steps.length, 'files', files.size, 'packs', plan.packs.length, 'from the TF2 bundle', filled.length, 'unreadable (hl2_textures)', unread.size);
+console.log('steps', steps.length, 'files', files.size, 'packs', plan.packs.length, 'from HL2_DATA', fromHl2.size, 'from the TF2 bundle', filled.length, 'unreadable (hl2_textures)', unread.size);
 process.exit(0);

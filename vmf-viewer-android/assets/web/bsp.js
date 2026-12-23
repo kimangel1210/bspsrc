@@ -792,7 +792,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const modelNames = [...new Set(out.props.map((p) => p.model))];
   const ahead = new Map();
   const modelFiles = (name) => {
-    const base = name.replace(/\.mdl$/, '');
+    const base = name.replace(/^(\.\/)+/, '').replace(/\.mdl$/, ''); // some CS:S maps name models ./models/...
     const es = [get(base + '.mdl'), get(base + '.vvd'), get(base + '.dx90.vtx') || get(base + '.vtx') || get(base + '.dx80.vtx'), get(base + '.phy')];
     if (!es[0] || !es[1] || !es[2]) return Promise.resolve(null);
     return Promise.all(es.map((e) => (e ? e.read().catch(() => null) : null)));
