@@ -105,7 +105,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const out = {
     kind: 'bsp', version, groups: [], textures: [], lightmap: null, brushes: [], bodies: [], entities: [], props: [], models: [],
     spawns: [], destinations: {}, sun: null,
-    stats: { faces: 0, displacements: 0, entities: 0, textures: 0, brushes: 0, props: 0, models: 0, missingModels: 0, extTextures: 0, dispBrushes: 0, phyHulls: 0, nodrawFaces: 0, overlays: 0, decals: 0, warnings: [] },
+    stats: { faces: 0, displacements: 0, entities: 0, textures: 0, brushes: 0, props: 0, models: 0, missingModels: 0, extTextures: 0, phyHulls: 0, nodrawFaces: 0, overlays: 0, decals: 0, warnings: [] },
     missing: { models: [], materials: [], textures: [] }, sky: null, skyFaces: null, water: [], waterTex: [],
   };
   const modelEnt = new Map();
@@ -607,7 +607,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
 
   // ---- build per-material geometry
   const groups = new Map();
-  const dispColl = [], dispBases = [], dispMat = []; // dispMat: per collision triangle [material, second-texture side]
+  const dispColl = [], dispMat = []; // dispMat: per collision triangle [material, second-texture side]
   const bmin = [Infinity, Infinity, Infinity], bmax = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < items.length; i++) {
     if (i % 400 === 0) onProgress(0.3 + 0.6 * i / items.length);
@@ -645,7 +645,6 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     };
     if (f.disp >= 0 && diL.len && poly.length === 4) {
       out.stats.displacements++;
-      if (it.body < 0) dispBases.push(poly.map((q) => [q[0] + origin[0], q[1] + origin[1], q[2] + origin[2]]));
       const di = dispInfo(f.disp);
       const size = (1 << di.power) + 1;
       let best = 0, bd = Infinity;
@@ -762,28 +761,6 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     return { planes, min: mn, max: mx, sideMats };
   };
   const contents = (bi) => dv.getInt32(brL.ofs + bi * 12 + 8, true);
-  // a displacement's flat base quad lies on one side of the brush it was made from
-  const baseIndex = new Map(), BC = 512;
-  dispBases.forEach((q, i) => {
-    const mn = [0, 1, 2].map((k) => Math.min(...q.map((p) => p[k]))), mx = [0, 1, 2].map((k) => Math.max(...q.map((p) => p[k])));
-    for (let x = Math.floor(mn[0] / BC); x <= Math.floor(mx[0] / BC); x++) for (let y = Math.floor(mn[1] / BC); y <= Math.floor(mx[1] / BC); y++) {
-      const k = x + ',' + y; (baseIndex.get(k) || baseIndex.set(k, []).get(k)).push(i);
-    }
-  });
-  const carriesDisp = (b) => {
-    const seen = new Set();
-    for (let x = Math.floor(b.min[0] / BC); x <= Math.floor(b.max[0] / BC); x++) for (let y = Math.floor(b.min[1] / BC); y <= Math.floor(b.max[1] / BC); y++) {
-      for (const i of baseIndex.get(x + ',' + y) || []) {
-        if (seen.has(i)) continue; seen.add(i);
-        const q = dispBases[i];
-        if (!q.every((p) => b.planes.every((pl) => dot3(pl.n, p) <= pl.d + 0.5))) continue; // quad inside the brush
-        const n = cross3(sub3(q[1], q[0]), sub3(q[2], q[0])), l = Math.hypot(...n);
-        if (l < 1e-6) continue;
-        if (b.planes.some((pl) => Math.abs(Math.abs(dot3(pl.n, n) / l) - 1) < 1e-3 && Math.abs(dot3(pl.n, q[0]) - pl.d) < 0.5)) return true; // quad on a side
-      }
-    }
-    return false;
-  };
   if (brL.len && nodesL.len) {
     for (let mi = 0; mi < nModels; mi++) {
       const ent = mi === 0 ? { cls: 'worldspawn', kv: {}, origin: [0, 0, 0], body: -1 } : modelEnt.get(mi);
@@ -796,8 +773,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         if (!trigger && !(contents(bi) & MASK_PLAYERSOLID)) continue;
         const b = brushPlanes(bi, ent.origin);
         if (!b) continue;
-        // like the game: a brush with a displacement face does not collide, its displacement surface does
-        if (mi === 0 && carriesDisp(b)) { out.stats.dispBrushes++; continue; }
+        // terrain needs no exception: vbsp leaves the brush a displacement was made on out of the file, so every brush
+        // here collides in the game too (up to v1.15.4 those touching terrain were dropped, floors among them)
         const cb = contents(bi);
         if (!(cb & 0x1) && (cb & 0x10000)) b.k = 'clip'; // player clip: blocks players, never drawn
         (body ? body.brushes : out.brushes).push(b);
