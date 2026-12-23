@@ -3,6 +3,9 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.16.1', date: '2026-12-23', items: [
+    '효과음 크기를 고르게 맞췄습니다. 근접 무기로 벽을 때리는 소리와 깨지는 소리는 줄이고 발소리는 키웠습니다',
+  ] },
   { v: '1.16.0', date: '2026-12-23', items: [
     '팀 포트리스 2 맵에서 병과별 기본 무기를 손에 듭니다. 총은 들고만 있고, 근접 무기는 휘두를 수 있습니다. 설정에서 끄거나 크기를 바꿀 수 있습니다',
     ['숫자 키나 마우스 휠로 무기를 바꾸고, 클릭으로 근접 무기를 휘두릅니다', 'pc'],
