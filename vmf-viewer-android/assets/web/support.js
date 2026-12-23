@@ -15,7 +15,6 @@ export function missingFeatures(map) {
   else if (weapons.length) out.push(L('맵에 놓인 무기 줍기', 'picking up weapons'));
   const speed = targets('modifyspeed');
   if (has(/^player_speedmod$/) && speed.size) out.push(L('이동 속도 바꾸기', 'speed changes'));
-  if (map.csTeams && map.ladders) out.push(L('사다리', 'ladders'));
   // things made while playing: only what can be stood on, touched or run into
   const forced = targets('forcespawn');
   const made = ents.some((t) => t.cls === 'point_template' && forced.has(low(t.kv.targetname)) && Object.keys(t.kv).some((k) => {

@@ -3,6 +3,11 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.15.6', date: '2026-12-23', items: [
+    '카운터 스트라이크 맵에서 사다리를 탈 수 있습니다. 사다리를 보고 앞으로 가면 올라가고, 뒤로 가면 내려가고, 점프하면 떨어집니다',
+    '맵에 아직 지원하지 않는 기능이 있으면 들어갈 때 화면 위에 10초 동안 알려 줍니다',
+    '일부 맵에서 떨어지면 죽어야 하는 구덩이가 게임처럼 작동합니다',
+  ] },
   { v: '1.15.5', date: '2026-12-23', items: [
     '지형에 맞닿은 바닥과 벽을 그대로 통과하던 문제를 고쳤습니다. 여러 맵에서 빠져 있던 바닥, 벽, 투명 벽이 게임처럼 막습니다',
   ] },

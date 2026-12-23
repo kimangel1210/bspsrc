@@ -1,6 +1,11 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.15.6': [
+    'You can climb ladders on Counter-Strike maps. Face a ladder and walk forward to go up, back to go down, and jump to let go',
+    'When a map uses features that do not work here yet, a note at the top of the screen says so for 10 seconds as you enter',
+    'Pits that should kill you on some maps now do, as in the game',
+  ],
   '1.15.5': [
     'Fixed floors and walls next to terrain that you could pass straight through. The floors, walls and invisible walls missing on many maps now block you as in the game',
   ],
