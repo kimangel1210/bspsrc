@@ -19,6 +19,8 @@
   - 파일: R2 `packs/items-1.bin`(683KB) + index.json.gz의 `items`(모든 TF2 맵이 같이 받는 목록), 소리는 `steps`에 붙임. 만드는 도구 `tools/tf/itempack.mjs`(모델은 `tfserver.mjs`, 소리는 사용자가 준 tf2_items.zip). 이전 목록은 R2 `index.before-items.json.gz`. **목록을 새로 만들면(export) `items`와 소리도 다시 넣어야 한다.**
   - 텍스처가 없어 기본 모양으로 나오는 것: 할로윈 대형 구급상자(13개), 중세 고기(10개), 수정 구슬(4개). `tools/tf/itemsounds.html`의 새 판이 이 텍스처 4개도 뽑는다(사용자는 옛 판으로 소리만 줌).
 
+**배포 안 한 것 (`claude/web`에만 있음, 버전은 아직 1.17.0)**: 물 소리(movement.js `waterSounds`, app.js `playWater`, `tools/swimtest.mjs`). 헤엄 소리(wade1~4, 이미 R2에 있음)는 점프로 떠오를 때 1초마다. TF2는 물에 들어갈 때 풍덩 소리(200 넘게 떨어지거나 발밑 물이 20 이상 깊을 때)만 나고 나올 때는 없다. CS:S는 들어가고 나올 때 헤엄 소리. 풍덩 파일 `sound/ambient_mp3/water/water_splash1~3.mp3`(tf2_sound_misc_004)이 R2에 없어 지금은 헤엄 소리로 대신한다. 실제 물에서 걸어 들어가 듣는 확인은 안 함.
+**다음 할 일: 빛줄기와 빛 번짐** (사용자가 시작하자고 함, 질문 중). 맵 수: point_spotlight 234, env_sprite 226, env_lightglow 161, env_sun 67. 텍스처(light_glow01~03, glow01~04, 스포트라이트 빛줄기)가 R2에 하나도 없어 사용자가 뽑아 줘야 한다. 그때 풍덩 소리 3개와 상자 텍스처 4개도 같이 뽑을 것.
 **전체 맵 조사 (2026-12-23, `tools/scan/`, 올려 둔 맵 264개)**: 많이 쓰이는데 아예 없는 것(맵 수): 환경음 env_soundscape 261·ambient_generic 232, 맵 안개 env_fog_controller(켜진 맵 249, 지금은 하늘색으로 만든 안개), 탄약 상자 241·구급상자 237(맵당 약 27개), 빛줄기 point_spotlight 234·빛 번짐 env_sprite 226·env_lightglow 161, 파티클 221, 전선·밧줄 move_rope 199, color_correction 86, env_sun 67. 플레이 쪽은 적다: 상태 효과 구역 52, VScript 45, 도중에 생기는 물체 31, 날려 보내는 구역 20, 돌리는 손잡이 12, 중력 구역 1. 사용자에게 다음 할 일 후보로 알렸다.
 **검색 노출**: 사용자 말로는 색인은 이미 됐다. 제목·소개글 바꾸기는 "걍 놔두자"(2026-12-23). 다시 제안하지 말 것.
 **환경**: 새 세션은 `bspsrc-steam` 환경으로 열 것(Steam·사이트 주소와 R2 토큰이 거기 있다). `Default`로 열렸으면 `switch_environment`로 옮긴다.

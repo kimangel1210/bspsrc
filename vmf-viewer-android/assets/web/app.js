@@ -2780,6 +2780,18 @@ function stepBuffer(st, p) {
   }
   return st.bufs.get(p);
 }
+async function playWater(st, ev) {
+  if (!st.fs) return;
+  let s = WATER_SOUNDS[ev.type];
+  if (!s.waves.some((w) => st.fs.get(w))) s = WATER_SOUNDS.swim; // no splash files here: the wading ones stand in
+  const w = s.waves[Math.floor(Math.random() * s.waves.length)], buf = await stepBuffer(st, w);
+  if (!buf) return;
+  const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
+  src.buffer = buf; src.playbackRate.value = (s.pitch[0] + Math.random() * (s.pitch[1] - s.pitch[0])) / 100;
+  gain.gain.value = Math.min(1, ev.vol * 2) * SET.volume; // as loud beside the footsteps as in the game
+  src.connect(gain).connect(audioCtx.destination); src.start();
+  (S.stepLog || (S.stepLog = [])).push({ type: ev.type, wave: w.split('/').pop() }); // for tests
+}
 // a health kit or ammo box taken (heard at full level) or back in its place (a quarter of it, fading with the distance)
 const ITEM_SOUNDS = { healthkit: 'sound/items/smallmedkit1.wav', ammopack: 'sound/items/gunpickup2.wav', back: 'sound/items/spawn_item.wav' };
 function itemSound(what, p) {
@@ -2823,9 +2835,13 @@ function unlockAudio() {
 addEventListener('keydown', unlockAudio, true);
 addEventListener('pointerdown', unlockAudio, true);
 // a step, jump or landing: one of the material's sounds for that foot, at the game's volume and a random pitch
+// in the water (movement.js): scripts/game_sounds_footsteps.txt Player.Swim, game_sounds_physics.txt Physics.WaterSplash
+const WATER_SOUNDS = { swim: { waves: [1, 2, 3, 4].map((i) => `sound/player/footsteps/wade${i}.wav`), pitch: [95, 105] },
+  splash: { waves: [1, 2, 3].map((i) => `sound/ambient_mp3/water/water_splash${i}.mp3`), pitch: [85, 115] } };
 function playStep(ev) {
   if (!audioCtx || SET.volume <= 0) return;
   const st = stepState();
+  if (WATER_SOUNDS[ev.type]) { playWater(st, ev); return; }
   if (!st.table) return;
   // a sound whose wav files are all missing (hl2 not linked, a partly kept copy) falls back to the default floor's, then to dirt
   let e = null;
