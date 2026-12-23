@@ -18,7 +18,7 @@ function run(deg, v0, yawOff) {
     const sp = Math.hypot(vel.x, vel.y, vel.z);
     if (pos.x > 200 && pos.z > 1) contact++;
     // a dead stop: lost half the speed in one tick while sliding on the ramp, above the floor
-    if (contact > 3 && pos.z > 1 && prev > 100 && sp < prev * 0.5) return true;
+    if (contact > 3 && pos.z > 1 && !P.onGround && prev > 100 && sp < prev * 0.5) return true;
     if (P.onGround && deg < 45) return false; // walkable ramp: landing on it ends the slide (TF2 behaviour)
     prev = sp;
   }

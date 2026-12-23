@@ -5,7 +5,9 @@
 
 | 스크립트 | 확인하는 것 | 실행 | 기대값(v1.6.1) |
 |---|---|---|---|
-| `movetest.mjs` | 이동 공식 숫자(브라우저 없이 node만) | `node movetest.mjs` | 50° 경사 2초에 약 953 미끄러져 내려감(예전 -21은 경사로 버그), 속도 240, 점프 약 55, 2단 점프 약 110, 16 계단 오름/24 못 오름, 뒤로 216, 느린 입력 20으로 전진, 빠른 착지는 240으로 (HANDOFF 참고) |
+| `movetest.mjs` | 이동 공식 숫자(브라우저 없이 node만) | `node movetest.mjs` | 50° 경사 2초에 약 953 미끄러져 내려감(예전 -21은 경사로 버그), 속도 240, 점프 약 51(+1은 시험이 내려놓는 높이), 2단 점프 약 98, 16 계단 오름/24 못 오름, 뒤로 216, 느린 입력 20으로 전진, 빠른 착지는 240으로 (HANDOFF 참고) |
+| `tfcheck.mjs` | TF2 이동을 공개 게임 코드에서 손으로 계산한 값과 비교(점프, 2단 점프, 공중 조작, 바닥 재질, 계단, 물) | `node tfcheck.mjs` | 마지막 줄 `all ok` |
+| `tfwalk.mjs` | 공식 맵을 R2에서 받아 무작위로 뛰어다니기 | `node tfwalk.mjs [movement.js] cp_dustbowl ctf_2fort …` | nan 0, stuckTicks 0. cp_dustbowl은 마지막 거점 구덩이에 떨어질 수 있음, cp_granary는 스폰 2개가 원래 끼임(엔티티를 안 돌려서) |
 | `ramptest.mjs` | 경사로 버그: 20~70° 경사로에 여러 속도·각도로 날아들어 미끄러지다 갑자기 멈추는 횟수(게임 데이터 불필요) | `node ramptest.mjs` | `{"walkable":0,"surf":0,"runs":858}`, 종료 코드 0 (v1.9.0 코드는 376번 멈춤) |
 | `surftest.mjs` | 실제 서프 맵의 가장 긴 경사로 60개를 양방향으로 서핑(공기 가속 150) | `node surftest.mjs surf_utopia_v3.bsp` | runs 98, dead stops 4(전부 경사로 끝 벽에 부딪힌 것), 거리 약 104000 (이전 코드 14번 멈춤, 약 85000) |
 | `surfsteptest.js` | 재질별 발소리: TF2 폴더 연결 → 맵에서 재질마다 한 곳에 서서 걷고 점프, 재생된 소리 목록 | `node surfsteptest.js $W pl_badwater.bsp 폴더` (`폴더/tf`에 tf2_misc_dir·000·017·맵 재질 VPK, tf2_sound_misc_dir·007, `폴더/hl2`에 hl2_misc_dir·000, hl2_sound_misc_dir·002) | `dirt @dirt step:dirt:dirt1.wav …`, `prop:metal @metal step:metal:metal1.wav …`, 오류 0 (WebGL 성능 경고는 무시) |
