@@ -620,6 +620,37 @@
 - 열차 밀기를 Source 코드대로 옮김 (같은 날, `_shove` 삭제 → `_trainPush`). 원본: Source SDK 2013 (ValveSoftware/source-sdk-2013, 공개) src/game/server/physics_main.cpp `CPhysicsPushedEntities`, src/game/server/tf/tf_pushentity.cpp `CTFPhysicsPushEntities`, trains.cpp `CFuncTrackTrain::Blocked`. 열차 + parentname 자식 브러시가 한 덩어리(`_hierarchy`), 밀기 판정·스윕에서 그 덩어리는 빼고(`traceBodies` skip). **페이로드 맵**(team_train_watcher 있으면, TF2 GameModeUsesEscortPushLogic 대신): 플레이어는 열차를 절대 못 막고 절대 안 다침. 회전 → 타고 있으면 기울기만큼 위로(tan·반지름·1.1), 아니면 중심 반대쪽으로 (반지름 합 − 거리)·1.1을 0.35씩 3번 + 남으면 한 번 더; 직선 → 타면 이동량 그대로, 아니면 수평 방향으로, 자리가 안 맞으면 한 번 더. 이동은 MovePlayer(4번 스윕하며 벽 따라 미끄러짐). **그 외 맵**: 서 있는 점을 열차 변환대로 옮김; spawnflag 512(막히지 않음)이면 그 자리로(안 되면 ±0.5 비틀기, 그래도 안 되면 벽에 박지 않게 스윕까지만) 절대 안 다침; 아니면 막힘 → 열차 되돌림 + dmg 100+ 즉사. app.js player에 feet/setFeet/sweep/valid 추가. 시뮬레이션: badwater·upward 밀기 끝까지 즉사 0.
 - 완전 게임대로 (사용자 요청): 막히지 않는 열차(512)는 플레이어를 벽 속이라도 그 자리에 둔다(±0.5 비틀기만). 끼임 탈출도 엔진 그대로: movement.js `checkStuck` = gamemovement.cpp CheckStuck 서버판(CreateStuckTable 54개 표에서 0.05초마다 하나씩, 끼어 있는 동안 이동 없음). 예전의 넓은 탐색 `unstick`(최대 36유닛)은 스폰 직후 한 번만 (`P.placed`, app.js goSpawn에서 켬). 노클립을 벽 속에서 끄면 게임처럼 끼인다. 바닥에 딱 닿은 위치도 엔진처럼 끼임으로 친다(0.1초쯤 뒤 +0.125로 빠짐) — movetest.mjs는 시작을 스폰처럼(`P.placed`) 둬서 결과 전과 같음.
 
+## 다음 세션 시작점 (2026-12-23 세션 끝) — 먼저 읽을 것
+> 사용자에게는 모두 한국어로. 배포 상태는 직접 확인할 것.
+
+**배포 상태**
+- 사이트 v1.13.3, APK 1.13.3(versionCode 34, 사이트 루트 VmfViewer.apk). **다음 APK는 versionCode 35.**
+- `claude/web`에 **배포 안 한 CS:S 지원**이 있다(아래 "CS:S 지원"). 사용자 결정: 1.14.0으로 낼 예정, "배포 좀 이따가". APK도 같이 낼지 물어볼 것.
+- 사용자는 CS:S가 없다. 실제 CS:S 설치본 확인은 다른 사람을 모집해서 하기로 함.
+
+**사용자 결정 (2026-12-23)**
+- 범위 넓히기: 다른 Source 1 게임부터, CS:S 먼저. 그다음 후보 HL2, 포탈, 개리스모드, CS:GO, L4D2(아직 안 고름).
+- 문구 "TF2 폴더 연결" → "게임 폴더 연결", 사이트 제목 "Spawnpoint · 소스 맵 뷰어"(완료).
+- CS 맵(T/CT 스폰)이면 CS 이동(완료, 병과는 "칼" 하나).
+- CS:S 공식 맵도 R2에 올려서 폴더 없이 열리게 한다. 업로드는 Cloudflare API 토큰 방식(사용자 선택).
+- 순서: (1) 지금 있는 것으로 먼저 올리기 → (2) 사용자 PC의 TF2 hl2 폴더에서 빠진 텍스처 채우기.
+
+**R2 업로드 권한 (중요)**
+- 이 환경 Network secrets에 api.cloudflare.com 토큰이 있다(R2 "Admin Read & Write" 계정 토큰, Bearer). 2026-12-23 PUT·DELETE 성공 확인. R2 화면의 "Object Read & Write" 토큰은 REST API에서 Unauthorized였다(S3 전용).
+- 사용자가 처음에 이메일·비밀번호를 입력 창에 넣었고, 그다음 토큰 하나를 채팅에 붙였다(Object Read & Write, 쓸모없음). 둘 다 지우라고(비밀번호는 바꾸라고) 안내함. 끝까지 정리됐는지 확인 안 됨 → 다음 세션에서 한 번 물어볼 것.
+- 업로드: `tools/r2upload.mjs`(CF_API_TOKEN=proxy-injected). **R2 안 위치는 `css/` 접두어로 하기로 했다**(TF2 index.json.gz와 따로). r2upload에 접두어 옵션이 없어서 추가해야 함(index가 마지막에 올라가는 순서 유지).
+
+**CS:S R2 묶음: 할 일**
+1. 시험 데이터 다시 받기(`tools/css/README.md`, 2~3분) → `cssexport.mjs`(2분): 맵 18개, maps 98MB + packs 443MB(5개), 파일 10,426개, 걸음 파일 73개.
+2. **빠진 hl2 텍스처 677개**: hl2_textures 데이터는 어떤 익명 서버 디포에도 없다(CS:S·HL2DM·DoD:S·SDK 2013 서버 확인). 그중 156개는 TF2 R2 묶음에 같은 경로로 있다 → export 때 TF2 묶음에서 받아 CS 묶음에 넣기(hostedFs로 읽으면 됨, 이미 512px로 줄어 있음). 나머지 521개는 무늬로 나온다.
+3. 뷰어: 공식 맵 목록에 CS:S 맵(`css/index.json.gz`) 추가. hosted.js는 base 주소 하나만 받으니 `HOSTED_DEFAULT + 'css/'`를 두 번째 목록으로. 맵 목록에서 게임별로 나눠 보이게 할지는 사용자에게 물을 것. 걸음 소리(index.steps)도 CS 것으로.
+4. 업로드(maps·packs 먼저, index 마지막) → r2.dev로 실제 열어 보기.
+5. (2단계) 521개 채우기: 사용자 PC의 "Team Fortress 2/hl2/hl2_textures_*.vpk"에서 뽑는 작은 페이지(export.html 비슷하게, 목록은 unreadable.txt에서 TF2 묶음에 있는 것 뺀 것) → 파일 하나로 만들어 사용자가 R2 대시보드에 올림 → 이쪽에서 r2.dev로 받아 CS 묶음·index에 합치기. TF2의 hl2_textures에 같은 파일이 있는지는 아직 확인 안 함.
+
+**알게 된 것**
+- CS:S 전용 서버(앱 232330, 디포 232330)는 cstrike_pak 전체(텍스처 포함)를 익명으로 준다. TF2 전용 서버와 다름.
+- de_dust2에서 스폰하면 갇히던 원인: func_buyzone 같은 CS 트리거 브러시(TOOLSTRIGGER, contents 1)를 단단한 벽으로 처리했었다 → NONSOLID_CLASS에 추가함.
+
 ## CS:S 지원 (2026-12-23, `claude/web`에만, 배포 전)
 - 사용자 결정: 범위 넓히기 1번(다른 Source 1 게임) 진행, CS:S부터.
 - 시험 데이터: CS:S 전용 서버(앱 232330, 디포 232330, 익명)에 **cstrike_pak 전체(vtf 4,673개 포함)**와 공식 맵 23개가 있다(TF2 전용 서버와 달리 텍스처까지). hl2_textures는 목차만 있어서 hl2 텍스처(벽 일부, 데칼 몇 개)는 시험에서 빠진다(실제 설치본에는 있음). 받는 도구: scratchpad `css/list.mjs`, `css/dl.mjs`(steam.js + ws + https-proxy-agent, CM은 cmp1-iad1 고정, 콘텐츠는 cache1-lax2). 브라우저 시험 `css/ui.cjs`(실제 UI로 폴더 연결 → 맵 목록 → T 선택), 폴더는 하드링크 복사(`cp -al`; 심볼릭 링크는 Playwright가 안 따라감).

@@ -1,0 +1,11 @@
+const W = new URL('../../assets/web/', import.meta.url).href;
+const { fetchIndex, HOSTED_DEFAULT } = await import(W + 'hosted.js');
+import fs from 'fs';
+const ix = await fetchIndex(HOSTED_DEFAULT);
+console.log(Object.keys(ix));
+const tfFiles = ix.files instanceof Map ? ix.files : new Map((ix.files || []).map((f) => [f[0], f]));
+const un = fs.readFileSync((process.env.CSS_OUT || 'css-export') + '/unreadable.txt', 'utf8').split('\n').filter(Boolean);
+const have = un.filter((p) => tfFiles.has(p));
+console.log('unreadable', un.length, 'in TF2 bucket', have.length);
+console.log('not there, sample:', un.filter((p) => !tfFiles.has(p)).slice(0, 15).join(' '));
+process.exit(0);
