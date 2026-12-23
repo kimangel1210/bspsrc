@@ -173,7 +173,7 @@ export function newPlayer() {
     onGround: false, ducking: false, oldJump: false, airDashed: false, water: 0, waterJump: 0, eye: 68, cls: CLASSES[1],
     // ducking: hull ducked (FL_DUCKING), in a transition (m_bDucking), seconds since the transition began, eye fraction
     inTrans: false, duckT: 1, duckFrac: 0, oldDuck: false, duckTimer: 0, airDucks: 0,
-    stamina: 0, fallVel: 0, punch: 0, punchVel: 0, stepTime: 0, stepSide: 0, events: [], surf: null,
+    stamina: 0, fallVel: 0, punch: 0, punchVel: 0, stepTime: 0, swimTime: 0, stepSide: 0, events: [], surf: null,
     ladder: null, // normal of the ladder being climbed (MOVETYPE_LADDER)
     base: [0, 0, 0], pushed: false, // m_vecBaseVelocity and FL_BASEVELOCITY (trigger_push)
     gravity: 1, fric: 1, wjVel: [0, 0], // m_surfaceFriction, and the push while leaping out of water
@@ -235,6 +235,8 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   P.duckT = Math.min(1, P.duckT + dt);
   P.duckTimer = Math.max(0, P.duckTimer - dt);
   P.stepTime = Math.max(0, P.stepTime - dt);
+  P.swimTime = Math.max(0, P.swimTime - dt);
+  const waterWas = P.water, fallWas = v[2], leaping = P.waterJump > 0;
   P.stamina = tired ? Math.max(0, P.stamina - tired.recover * dt) : 0;
   decayPunch();
   if (v[2] > 250) P.onGround = false;
@@ -247,6 +249,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
 
   if (R.ladders && !ladderMove()) P.ladder = null;
   if (P.ladder) fullLadderMove(); else fullWalkMove();
+  if (!P.ladder) waterSounds(waterWas, fallWas, leaping);
   stepSound();
 
   P.eye = eyeNow();
@@ -312,7 +315,10 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     if (P.water >= 2) {
       if (P.water === 2) checkWaterJump();
       if (v[2] < 0) P.waterJump = 0;
-      if (inp.jump && !P.waterJump) { P.onGround = false; v[2] = SWIM_UP; }
+      if (inp.jump && !P.waterJump) {
+        P.onGround = false; v[2] = SWIM_UP;
+        if (P.swimTime <= 0) { P.swimTime = 1; stepEvent('swim', 0.2); }
+      }
       waterMove();
       categorizePosition();
       return;
@@ -690,6 +696,13 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   function stepEvent(type, vol, surf) {
     P.stepSide ^= 1;
     P.events.push({ type, vol, side: P.stepSide, surf: surf || wetness() || P.surf || null });
+  }
+  // into or out of the water. TF2 splashes on the way in when falling fast or with water 20 deep below the feet, and
+  // says nothing on the way out; the shared code (CS:S) plays the swimming sound both ways
+  function waterSounds(was, fall, leaping) {
+    if (!was === !P.water) return;
+    if (!TF) { if (!leaping) stepEvent('swim', 0.2); return; }
+    if (P.water && (fall <= -200 || env.trace(o, [o[0], o[1], o[2] - 20], [0.1, 0.1, 0.1]).fraction >= 1)) stepEvent('splash', 0.9);
   }
   function categorizeWater() {
     P.water = 0;

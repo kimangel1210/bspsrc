@@ -12,6 +12,7 @@ import { CHANGELOG_EN } from './changelog-en.js';
 import { missingFeatures } from './support.js';
 import { MapFog } from './fog.js';
 import { mapRopes } from './rope.js';
+import { BEAM_TEX, HALO_TEX } from './lights.js';
 import { L, EN, LANG, applyStatic, setLang, saveLang } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
@@ -828,6 +829,130 @@ function ropeMeshes(map) {
     m.userData.area = area; m.userData.ropes = true; m.renderOrder = 1;
     return m;
   });
+}
+// ---------------------------------------------------------------- light beams and glows (lights.js says what shows, here it is drawn).
+// One instanced quad mesh for each texture, refilled every frame. Not on the app's low quality (the user's decision).
+// The game's Sprite shader adds straight onto the screen's own (gamma) colours; the others (linear) add light, which on
+// a gamma-space screen 1 - (1 - a)(1 - b) comes close to.
+const lightVertex = `
+  attribute vec3 aAt; attribute vec3 aTo; attribute vec4 aSize; attribute vec3 aColor; // aSize: half width, half height, roll, 1 for a beam
+  varying vec3 vView; varying vec2 vUv; varying vec3 vCol;
+  void main() {
+    vec4 a = modelViewMatrix * vec4(aAt, 1.0);
+    vUv = uv; vCol = aColor;
+    if (aSize.w > 0.5) {
+      vec4 b = modelViewMatrix * vec4(aTo, 1.0);
+      vec3 p = mix(a.xyz, b.xyz, uv.y), n = cross(b.xyz - a.xyz, p);
+      float l = length(n);
+      if (l > 1e-4) p += n / l * position.x * aSize.x;
+      vCol *= 1.0 - uv.y;
+      vView = p;
+    } else {
+      float c = cos(aSize.z), s = sin(aSize.z);
+      vec2 q = position.xy * aSize.xy;
+      vView = a.xyz + vec3(q.x * c - q.y * s, q.x * s + q.y * c, 0.0);
+    }
+    gl_Position = projectionMatrix * vec4(vView, 1.0);
+  }`;
+const lightFragment = `
+  ${FOG_GLSL}
+  uniform sampler2D map; uniform bool linear; varying vec2 vUv; varying vec3 vCol;
+  void main() {
+    vec4 t = texture2D(map, vUv);
+    vec3 c = clamp(t.rgb * t.a * vCol, 0.0, 1.0);
+    if (fogRange.z > 0.0) { // into fog light only gets weaker
+      float f = clamp(min(fogRange.z, ((fogRange.w > 0.5 ? length(vView) : -vView.z) - fogRange.x) * fogRange.y), 0.0, 1.0);
+      c *= linear ? pow(1.0 - f * f, 1.0 / 2.2) : 1.0 - f * f;
+    }
+    gl_FragColor = vec4(c, 0.0);
+  }`;
+let plainGlows = null; // for a texture that is not there: a round glow, a cone of light
+function plainGlow(beam) {
+  if (!plainGlows) plainGlows = [false, true].map((cone) => {
+    const n = 64, data = new Uint8Array(n * n * 4);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const u = (x + 0.5) / n * 2 - 1, v = (y + 0.5) / n, r = cone ? Math.abs(u) / (0.15 + 0.85 * v) : Math.hypot(u, v * 2 - 1), k = Math.max(0, 1 - r), i = (y * n + x) * 4;
+      data[i] = data[i + 1] = data[i + 2] = 255 * (cone ? k * (1 - v) : k * k); data[i + 3] = 255;
+    }
+    const t = new THREE.DataTexture(data, n, n, THREE.RGBAFormat); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true;
+    return t;
+  });
+  return { tex: plainGlows[beam ? 1 : 0], w: 64, h: 64 };
+}
+function setupLights(map, T) {
+  S.lights = null;
+  const L = S.ents.lights;
+  if (map.kind !== 'bsp' || !L.list.length) return;
+  for (const l of L.list) l.area = map.areas && l.kind !== 'sun' ? pointArea(map.areas, l.pos) : 0;
+  const texs = new Map();
+  for (const [name, t] of Object.entries(map.lightTex || {})) { const tex = T.texs[t.tex]; tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping; tex.needsUpdate = true; texs.set(name, { tex, w: t.w, h: t.h, linear: t.linear }); }
+  const most = new Map(), more = (t) => most.set(t, (most.get(t) || 0) + 1); // room for every light of a texture
+  for (const l of L.list) { more(l.tex); if (l.tex2) more(l.tex2); if (l.kind === 'beam') more(HALO_TEX); }
+  S.lights = { texs, batches: new Map(), most };
+}
+function lightBatch(name, over, sky) {
+  const K = S.lights, key = `${name}|${over ? 1 : 0}|${sky ? 1 : 0}`;
+  let b = K.batches.get(key);
+  if (b) return b;
+  const t = K.texs.get(name) || plainGlow(name === BEAM_TEX), most = K.most.get(name) || 1, geo = new THREE.InstancedBufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, 1, 0, 1, 1, 0, 1, -1, 0, -1, -1, 0], 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2)); // the first row of an image is its top
+  geo.setIndex([0, 2, 1, 0, 3, 2]);
+  const attr = (n, size) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(most * size), size); a.setUsage(THREE.DynamicDrawUsage); geo.setAttribute(n, a); return a; };
+  b = { t, n: 0, most, at: attr('aAt', 3), to: attr('aTo', 3), size: attr('aSize', 4), color: attr('aColor', 3) };
+  b.mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: lightVertex, fragmentShader: lightFragment, side: THREE.DoubleSide, transparent: true, depthWrite: false, depthTest: !over,
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: t.linear ? THREE.OneMinusSrcColorFactor : THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    uniforms: { map: { value: t.tex }, linear: { value: !!t.linear }, fogColor: uniforms.fogColor, fogRange: uniforms.fogRange } }));
+  b.mesh.frustumCulled = false; b.mesh.renderOrder = over ? 7 : 6; b.mesh.userData.lights = true;
+  if (sky) b.mesh.layers.set(SKY_LAYER);
+  S.group.add(b.mesh); K.batches.set(key, b);
+  return b;
+}
+// how far of the way from a to b nothing stands (0..1): the world, doors and, for a glow at `target`, big props, but not
+// the lamp it sits in. Glass and grates do not hide a light. target null: only the map's own walls (a beam's reach).
+function lightRay(a, b, sky, target) {
+  const door = { fraction: 1, normal: [0, 0, 1], startSolid: false, allSolid: false };
+  S.ents.traceBodies(a, b, [0, 0, 0], door);
+  const doors = door.startSolid ? 1 : door.fraction;
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), n = Math.max(1, Math.ceil(len / 256)), h = [0, 0, 0], p = (t) => [0, 1, 2].map((k) => a[k] + (b[k] - a[k]) * t);
+  const own = (br) => target && [0, 1, 2].every((k) => target[k] > br.min[k] - 8 && target[k] < br.max[k] + 8);
+  for (let i = 0; i < n; i++) {
+    const s = p(i / n), e = p((i + 1) / n);
+    let best = 1, open = false;
+    S.world.query([0, 1, 2].map((k) => Math.min(s[k], e[k])), [0, 1, 2].map((k) => Math.max(s[k], e[k])), (br) => {
+      if (br.k === 'clip' || br.clear || (br.prop && (!target && !sky || own(br)))) return;
+      const tr = { fraction: 1, normal: null, startSolid: false, allSolid: false };
+      clipBoxToBrush(br, s, e, h, tr);
+      if (!tr.startSolid && tr.fraction < best) { best = tr.fraction; open = !!br.sky; }
+    });
+    if (best < 1) return sky && open ? doors : Math.min(doors, (i + best) / n); // the sky itself: nothing stands before the sun
+  }
+  return doors;
+}
+function updateLights(dt) {
+  const K = S.lights;
+  if (!K) return;
+  for (const b of K.batches.values()) b.n = 0;
+  if (Q().name !== QUALITY.low.name) {
+    const L = S.ents.lights, k3 = S.sky3d && S.sky3d.on ? S.sky3d : null, inSky = (l) => !!k3 && l.area > 0 && k3.areas.has(l.area);
+    const fwd = viewForward(), c = camera.position, move = (e, p) => S.ents.carried(e, p);
+    for (const sky of k3 ? [false, true] : [false]) {
+      const eye = sky ? [k3.origin[0] + c.x / k3.scale, k3.origin[1] + c.y / k3.scale, k3.origin[2] + c.z / k3.scale] : [c.x, c.y, c.z];
+      const mine = (l) => inSky(l) === sky && (sky || !S.areaReach || !(l.area > 0) || S.areaReach.has(l.area));
+      L.each(eye, fwd, S.ents.time, dt, lightRay, move, (d) => {
+        const b = lightBatch(d.tex, !!d.over, sky), i = b.n++;
+        if (i >= b.most) { b.n = b.most; return; }
+        b.color.setXYZ(i, ...d.color);
+        if (d.beam) { b.at.setXYZ(i, ...d.beam[0]); b.to.setXYZ(i, ...d.beam[1]); b.size.setXYZW(i, d.beam[2], 0, 0, 1); return; }
+        const [w, h] = d.half || [b.t.w / 2 * d.scale, b.t.h / 2 * d.scale];
+        b.at.setXYZ(i, ...d.at); b.size.setXYZW(i, w, h, (d.roll || 0) * DEG, 0);
+      }, mine);
+    }
+  }
+  for (const b of K.batches.values()) {
+    b.mesh.visible = b.n > 0; b.mesh.geometry.instanceCount = b.n;
+    if (b.n) for (const a of [b.at, b.to, b.size, b.color]) a.needsUpdate = true;
+  }
 }
 function additiveMaterial(tex) {
   return new THREE.MeshBasicMaterial({ map: tex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide });
@@ -1712,6 +1837,7 @@ function enterMap(map, name) {
   S.ents.bodies.forEach((_, i) => S.ents.hooks.bodyChanged(i, S.ents));
   S.ents.start();
   findPortalWindows();
+  setupLights(map, T);
   for (const sp of map.spawns) {
     const mk = spawnMarker(sp.team);
     mk.position.set(...sp.origin);
@@ -2301,6 +2427,7 @@ function updateAreas() {
     const q = [a];
     while (q.length) for (const b of A.links[q.pop()] || []) if (!reach.has(b)) { reach.add(b); q.push(b); }
   }
+  S.areaReach = reach;
   skyRoomCheck(a);
   if (!S.areaObjs) { S.areaObjs = []; S.group.traverse((o) => { if (o.userData.area) S.areaObjs.push(o); }); }
   for (const o of S.areaObjs) { o.userData.areaOff = !!reach && !reach.has(o.userData.area); cullLayer(o); }
@@ -2780,6 +2907,18 @@ function stepBuffer(st, p) {
   }
   return st.bufs.get(p);
 }
+async function playWater(st, ev) {
+  if (!st.fs) return;
+  let s = WATER_SOUNDS[ev.type];
+  if (!s.waves.some((w) => st.fs.get(w))) s = WATER_SOUNDS.swim; // no splash files here: the wading ones stand in
+  const w = s.waves[Math.floor(Math.random() * s.waves.length)], buf = await stepBuffer(st, w);
+  if (!buf) return;
+  const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
+  src.buffer = buf; src.playbackRate.value = (s.pitch[0] + Math.random() * (s.pitch[1] - s.pitch[0])) / 100;
+  gain.gain.value = Math.min(1, ev.vol * 2) * SET.volume; // as loud beside the footsteps as in the game
+  src.connect(gain).connect(audioCtx.destination); src.start();
+  (S.stepLog || (S.stepLog = [])).push({ type: ev.type, wave: w.split('/').pop() }); // for tests
+}
 // a health kit or ammo box taken (heard at full level) or back in its place (a quarter of it, fading with the distance)
 const ITEM_SOUNDS = { healthkit: 'sound/items/smallmedkit1.wav', ammopack: 'sound/items/gunpickup2.wav', back: 'sound/items/spawn_item.wav' };
 function itemSound(what, p) {
@@ -2823,9 +2962,13 @@ function unlockAudio() {
 addEventListener('keydown', unlockAudio, true);
 addEventListener('pointerdown', unlockAudio, true);
 // a step, jump or landing: one of the material's sounds for that foot, at the game's volume and a random pitch
+// in the water (movement.js): scripts/game_sounds_footsteps.txt Player.Swim, game_sounds_physics.txt Physics.WaterSplash
+const WATER_SOUNDS = { swim: { waves: [1, 2, 3, 4].map((i) => `sound/player/footsteps/wade${i}.wav`), pitch: [95, 105] },
+  splash: { waves: [1, 2, 3].map((i) => `sound/ambient_mp3/water/water_splash${i}.mp3`), pitch: [85, 115] } };
 function playStep(ev) {
   if (!audioCtx || SET.volume <= 0) return;
   const st = stepState();
+  if (WATER_SOUNDS[ev.type]) { playWater(st, ev); return; }
   if (!st.table) return;
   // a sound whose wav files are all missing (hl2 not linked, a partly kept copy) falls back to the default floor's, then to dirt
   let e = null;
@@ -3408,6 +3551,7 @@ function frame(now) {
   updateAnims();
   WATER.time.value = now / 1000;
   setFog(S.ents.fog.at(S.ents.time, viewForward()));
+  updateLights(dt);
   const fogKeep = waterFog();
   if (WATER.meshes.length) renderWithWater(); else renderView();
   if (S.collView) showTriggers();
