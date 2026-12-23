@@ -10,6 +10,10 @@ import { L } from './i18n.js';
 // the bucket's public address; ?hosted=<url> on the page overrides it (for testing a copy elsewhere)
 export const HOSTED_DEFAULT = 'https://pub-d6aafcb9e8fb403f9cadba48f9bc9d1b.r2.dev/'; // bucket spawnpoint (r2.dev: rate-limited, fine for a trial)
 
+// one bundle per game, each with its own index, maps and packs: TF2 at the top of the bucket, the others under a folder.
+// ns keeps their files apart in the browser's store (the same path can be a different file in another game)
+export const HOSTED_GAMES = [{ id: 'tf', name: 'Team Fortress 2', dir: '', ns: '' }, { id: 'css', name: 'Counter-Strike: Source', dir: 'css/', ns: 'css/' }];
+
 const isGzip = (u8) => u8.length > 2 && u8[0] === 0x1f && u8[1] === 0x8b;
 // gzip bytes -> bytes (a host that already sent them decoded, with Content-Encoding, passes them through)
 export async function gunzipBytes(u8) {
@@ -149,11 +153,12 @@ export function hostedFs(base, list, packs, onNet, lanes = 6, store = null, have
 }
 
 // ---------------------------------------------------------------- keeping downloaded maps (Android app)
-// IndexedDB "hosted" (page and worker): data holds the bytes ('m:<map>' the map, 'f:<path>' a game file, '#index'
-// the list for offline use), meta holds {s: size, t: last used, z: the map's download size} per key, small enough
+// IndexedDB "hosted" (page and worker): data holds the bytes ('m:<map>' the map, 'f:<ns><path>' a game file,
+// '#index<ns>' the list for offline use; ns: HOSTED_GAMES, '' for TF2), meta holds {s: size, t: last used, z: the map's download size} per key, small enough
 // to read whole for the size total and trimming (least recently used first).
 export const HOSTED_KEEP_MAX = 3 * 1024 ** 3;
-export function hostedStore() {
+export function hostedStore(ns = '') {
+  const fk = (p) => 'f:' + ns + p;
   let dbp = null;
   const db = () => dbp || (dbp = new Promise((resolve, reject) => {
     const r = indexedDB.open('hosted', 1);
@@ -175,21 +180,22 @@ export function hostedStore() {
     async getMap(name, z) { const m = await get('meta', 'm:' + name); return m && m.z === z ? (await get('data', 'm:' + name)) || null : null; },
     // the bytes are copied when this is called, so the caller may hand the buffer on right after
     putMap: (name, z, u8) => tx(['data', 'meta'], 'readwrite', (d, m) => { d.put(u8, 'm:' + name); m.put({ s: u8.length, t: Date.now(), z }, 'm:' + name); }),
-    async getFile(p, size) { const u8 = await get('data', 'f:' + p); return u8 && u8.length === size ? u8 : null; },
+    async getFile(p, size) { const u8 = await get('data', fk(p)); return u8 && u8.length === size ? u8 : null; },
     putFiles: (entries) => tx(['data', 'meta'], 'readwrite', (d, m) => {
       const t = Date.now();
-      for (const [p, u8] of entries) { d.put(u8, 'f:' + p); m.put({ s: u8.length, t }, 'f:' + p); }
+      for (const [p, u8] of entries) { d.put(u8, fk(p)); m.put({ s: u8.length, t }, fk(p)); }
     }),
     // which of a map's files are kept at the right size
     async have(files) {
       const all = await this.allMeta();
-      return files.filter(([p, s]) => { const m = all.get('f:' + p); return m && m.s === s; }).map((f) => f[0]);
+      return files.filter(([p, s]) => { const m = all.get(fk(p)); return m && m.s === s; }).map((f) => f[0]);
     },
     allMeta: () => tx(['meta'], 'readonly', (m) => {
       const out = new Map(), c = m.openCursor();
       c.onsuccess = () => { const cur = c.result; if (cur) { out.set(cur.key, cur.value); cur.continue(); } };
       return out;
     }),
+    fileKey: fk,
     // a map was opened: it and its files are the newest; then drop the oldest over max (never these)
     async touch(keys, max) {
       const now = Date.now();
@@ -207,8 +213,13 @@ export function hostedStore() {
       for (const [k, v] of await this.allMeta()) { bytes += v.s; if (k.startsWith('m:')) maps.push(k.slice(2)); }
       return { bytes, maps };
     },
-    getIndex: () => get('data', '#index'),
-    putIndex: (ix) => tx(['data'], 'readwrite', (d) => { d.put(ix, '#index'); }),
-    clear: () => tx(['data', 'meta'], 'readwrite', (d, m) => { d.clear(); m.clear(); }),
+    getIndex: () => get('data', '#index' + ns),
+    putIndex: (ix) => tx(['data'], 'readwrite', (d) => { d.put(ix, '#index' + ns); }),
+    // every game's maps and files; the lists stay
+    clear: () => tx(['data', 'meta'], 'readwrite', (d, m) => {
+      m.clear();
+      const c = d.openKeyCursor();
+      c.onsuccess = () => { const cur = c.result; if (cur) { if (!String(cur.key).startsWith('#')) d.delete(cur.key); cur.continue(); } };
+    }),
   };
 }

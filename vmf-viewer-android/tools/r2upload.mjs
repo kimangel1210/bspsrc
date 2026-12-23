@@ -2,12 +2,14 @@
 // the Cloudflare REST API (PUT /accounts/{account}/r2/buckets/{bucket}/objects/{key}, Bearer API token with
 // Workers R2 Storage: Edit). The token comes from CF_API_TOKEN; in a cloud session the network proxy injects it
 // instead, so any placeholder will do there.
-// usage: CF_API_TOKEN=... node r2upload.mjs <export folder> <account id> <bucket> [--only maps|c|index] [--dry]
+// usage: CF_API_TOKEN=... node r2upload.mjs <export folder> <account id> <bucket> [--only maps|packs|c|index] [--prefix css/] [--dry]
+// --prefix css/ puts everything under css/ in the bucket (CS:S; TF2 is at the top).
 // index.json.gz goes last, so the site never lists a map whose files are not all up yet.
 import fs from 'fs'; import path from 'path';
 const [dir, account, bucket, ...rest] = process.argv.slice(2);
-if (!dir || !account || !bucket) { console.error('usage: node r2upload.mjs <export folder> <account id> <bucket> [--only maps|c|index] [--dry]'); process.exit(2); }
+if (!dir || !account || !bucket) { console.error('usage: node r2upload.mjs <export folder> <account id> <bucket> [--only maps|packs|c|index] [--prefix css/] [--dry]'); process.exit(2); }
 const only = rest.includes('--only') ? rest[rest.indexOf('--only') + 1] : null, dry = rest.includes('--dry');
+const prefix = rest.includes('--prefix') ? rest[rest.indexOf('--prefix') + 1].replace(/\/*$/, '/') : ''; // where in the bucket (another game's bundle)
 const token = process.env.CF_API_TOKEN || 'placeholder';
 const list = (d, pre = '') => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? list(path.join(d, e.name), pre + e.name + '/') : [pre + e.name]));
 const keys = list(path.resolve(dir)).filter((k) => !k.startsWith('work/'));
@@ -18,7 +20,7 @@ let done = 0, bytes = 0, failed = [];
 const t0 = Date.now();
 async function put(k) {
   const body = fs.readFileSync(path.join(dir, k));
-  const url = `https://api.cloudflare.com/client/v4/accounts/${account}/r2/buckets/${bucket}/objects/${k.split('/').map(encodeURIComponent).join('/')}`;
+  const url = `https://api.cloudflare.com/client/v4/accounts/${account}/r2/buckets/${bucket}/objects/${(prefix + k).split('/').map(encodeURIComponent).join('/')}`;
   for (let a = 0; ; a++) {
     try {
       const r = await fetch(url, { method: 'PUT', headers: { Authorization: `Bearer ${token}`, 'Content-Type': type(k) }, body });

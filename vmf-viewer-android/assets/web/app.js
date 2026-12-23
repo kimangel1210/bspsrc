@@ -1417,12 +1417,12 @@ $('storeClear').onclick = async () => {
   try {
     if (IN_ANDROID_APP) {
       if (OFFICIAL.sc) await OFFICIAL.sc.clear();
-      if (HOSTED.store) { const ix = await HOSTED.store.getIndex().catch(() => null); await HOSTED.store.clear(); if (ix) await HOSTED.store.putIndex(ix); HOSTED.kept = new Set(); }
+      if (HOSTED.store) { await HOSTED.store.clear(); HOSTED.kept = new Set(); }
       await updateStoreUi(); if (OFFICIAL.sc) renderOfficial(); renderHosted();
     }
     else {
       if (OPFS_OK) await clearStore();
-      if (HOSTED.store) { const ix = await HOSTED.store.getIndex().catch(() => null); await HOSTED.store.clear(); if (ix) await HOSTED.store.putIndex(ix); HOSTED.kept = new Set(); renderHosted(); }
+      if (HOSTED.store) { await HOSTED.store.clear(); HOSTED.kept = new Set(); renderHosted(); }
       await updateStoreUi();
     }
     $('storeUse').textContent += L(' · 지웠습니다', ' · cleared');
@@ -2329,32 +2329,42 @@ if (IN_ANDROID_APP) {
 // Maps and exactly the game files they read, put on Cloudflare R2 from a TF2 install (export.html), so a browser
 // with no TF2 (an iPhone, a PC without the game) opens official maps with their textures. Listed under 공식 맵;
 // a linked game folder is not needed and not used for these.
-const HOSTED = { base: '', ix: null, err: '', job: null, mod: null, store: null, kept: new Set() };
+// HOSTED.games: one bundle per game that could be listed, { id, name, ns, base, ix, store } (hosted.js HOSTED_GAMES).
+const HOSTED = { games: [], err: '', job: null, mod: null, store: null, kept: new Set() };
+const hostedGame = (map) => HOSTED.games.find((g) => g.ix.maps[map]); // the bundle a map is in
 async function initHosted() {
   const mod = HOSTED.mod = await import('./hosted.js');
   let base = new URLSearchParams(location.search).get('hosted') || mod.HOSTED_DEFAULT;
   if (!base) { if (IN_ANDROID_APP) initOfficial(); return; }
-  HOSTED.base = base.endsWith('/') ? base : base + '/';
+  if (!base.endsWith('/')) base += '/';
   $('hostedItem').classList.remove('gone');
   $('hostedLine').textContent = L('목록 받는 중…', 'Getting the list…');
-  // kept maps (app and browsers): the list is kept too, so they open with no internet
-  if (typeof indexedDB !== 'undefined') { HOSTED.store = mod.hostedStore(); refreshKept(); }
-  try {
-    HOSTED.ix = await mod.fetchIndex(HOSTED.base); HOSTED.err = '';
-    if (HOSTED.store) HOSTED.store.putIndex(HOSTED.ix).catch((err) => console.warn('hosted index keep', err));
-  } catch (err) {
-    HOSTED.err = err.message || String(err); console.warn('hosted index', err);
-    if (HOSTED.store) { HOSTED.ix = await HOSTED.store.getIndex().catch(() => null); if (HOSTED.ix) HOSTED.offline = true; }
-  }
+  // kept maps (app and browsers): the lists are kept too, so they open with no internet
+  const canStore = typeof indexedDB !== 'undefined';
+  if (canStore) { HOSTED.store = mod.hostedStore(); refreshKept(); }
+  const got = await Promise.all(mod.HOSTED_GAMES.map(async (def) => {
+    const g = { ...def, base: base + def.dir, ix: null, store: canStore ? mod.hostedStore(def.ns) : null };
+    try {
+      g.ix = await mod.fetchIndex(g.base);
+      if (g.store) g.store.putIndex(g.ix).catch((err) => console.warn('hosted index keep', err));
+    } catch (err) {
+      g.err = err.message || String(err); console.warn('hosted index', def.id, err);
+      if (g.store) { g.ix = await g.store.getIndex().catch(() => null); g.offline = !!g.ix; }
+    }
+    return g;
+  }));
+  HOSTED.games = got.filter((g) => g.ix);
+  HOSTED.offline = HOSTED.games.length > 0 && HOSTED.games.every((g) => g.offline);
+  HOSTED.err = HOSTED.games.length ? '' : got[0].err;
   if (IN_ANDROID_APP) {
     // the app: official maps from the bucket, with textures, in place of Steam's (none); Steam only when the bucket
     // cannot be reached
-    if (HOSTED.ix) { $('hostedItem').classList.remove('web-only'); $('officialItem').classList.add('gone'); }
+    if (HOSTED.games.length) { $('hostedItem').classList.remove('web-only'); $('officialItem').classList.add('gone'); }
     else { $('hostedItem').classList.add('gone'); initOfficial(); }
   }
   renderHosted(); renderRecent();
 }
-const hostedNames = () => (HOSTED.ix ? Object.keys(HOSTED.ix.maps).sort() : []);
+const hostedNames = () => HOSTED.games.flatMap((g) => Object.keys(g.ix.maps));
 async function refreshKept() {
   if (!HOSTED.store) return;
   try { HOSTED.kept = new Set((await HOSTED.store.usage()).maps); } catch (err) { console.warn('hosted kept', err); }
@@ -2363,20 +2373,26 @@ async function refreshKept() {
 function renderHosted() {
   const names = hostedNames();
   $('hostedLine').textContent = HOSTED.offline ? L(`인터넷 없음 · 저장된 맵 ${HOSTED.kept.size}개만 열 수 있습니다`, `No internet · only the ${HOSTED.kept.size} saved maps can open`)
-    : names.length ? L(`${names.length}개 · TF2 없이 텍스처까지`, `${names.length} maps · with textures, no TF2 needed`)
+    : names.length ? L(`${names.length}개 · 게임 없이 텍스처까지`, `${names.length} maps · with textures, no game needed`)
     : HOSTED.err ? L('목록을 받지 못했습니다', 'Could not get the list') : L('목록 받는 중…', 'Getting the list…');
   $('hostedLine').className = 'tl' + (HOSTED.err && !names.length ? ' warn' : '');
   if (MAPS.mode !== 'hosted') return;
   const q = $('mapSearch').value.trim().toLowerCase();
-  const shown = names.filter((n) => !q || n.includes(q));
   $('mapRecent').innerHTML = '';
+  // a heading for each game, its maps under it
+  const section = (g) => {
+    const all = Object.keys(g.ix.maps).sort(), shown = all.filter((n) => !q || n.includes(q));
+    if (q && !shown.length) return '';
+    return `<h3>${esc(g.name)} · ${L(`공식 맵 ${shown.length}${q ? ` / ${all.length}` : ''}개`, `${shown.length}${q ? ` / ${all.length}` : ''} official maps`)}</h3>` +
+      shown.map((n) => `<button data-map="${esc(n)}">${esc(n)}<small class="size">${HOSTED.kept.has(n) ? L('저장됨', 'saved') : mbStr(g.ix.maps[n].z)}</small></button>`).join('');
+  };
   $('mapAll').innerHTML = names.length
-    ? `<h3>${L(`공식 맵 ${shown.length}${q ? ` / ${names.length}` : ''}개`, `${shown.length}${q ? ` / ${names.length}` : ''} official maps`)}</h3>` + shown.map((n) => `<button data-map="${esc(n)}">${esc(n)}<small class="size">${HOSTED.kept.has(n) ? L('저장됨', 'saved') : mbStr(HOSTED.ix.maps[n].z)}</small></button>`).join('')
+    ? HOSTED.games.map(section).join('') || `<h3>${L('찾는 맵이 없습니다', 'No maps found')}</h3>`
     : `<h3>${HOSTED.err ? L('공식 맵 목록을 받지 못했습니다: ', 'Could not get the official map list: ') + esc(HOSTED.err) : L('공식 맵 목록을 받는 중…', 'Getting the official map list…')}</h3>`;
-  $('mapNote').textContent = L('TF2를 설치하지 않아도 텍스처·모델까지 받아서 엽니다. 텍스처는 512px로 줄인 것입니다.', 'Opens with textures and models, no TF2 install needed. Textures are scaled down to 512px.');
+  $('mapNote').textContent = L('게임을 설치하지 않아도 텍스처·모델까지 받아서 엽니다. 텍스처는 512px로 줄인 것입니다.', 'Opens with textures and models, no game install needed. Textures are scaled down to 512px.');
 }
 async function openHosted(name) {
-  const ix = HOSTED.ix, m = ix && ix.maps[name], mod = HOSTED.mod;
+  const g = hostedGame(name), ix = g && g.ix, m = ix && ix.maps[name], mod = HOSTED.mod;
   if (!m || HOSTED.job) return;
   const ac = new AbortController();
   let worker = null;
@@ -2385,24 +2401,24 @@ async function openHosted(name) {
   $('dlCancel').style.display = '';
   $('dlCancel').onclick = () => job.cancel();
   try {
-    const st = HOSTED.store, save = hostedKeep();
+    const st = g.store, save = hostedKeep();
     // ask once that the browser not clear kept maps when space runs low (it may decline; harmless)
     if (save && !IN_ANDROID_APP && !HOSTED.persistAsked && navigator.storage && navigator.storage.persist) { HOSTED.persistAsked = true; navigator.storage.persist().catch(() => false); }
     let bytes = st ? await st.getMap(name, m.z).catch(() => null) : null;
     if (!bytes) {
       status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` 0 / ${mbStr(m.z)}`); progress(0);
-      bytes = await mod.fetchMap(HOSTED.base, name, m.z, (d, t) => { progress(d / t); status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal);
+      bytes = await mod.fetchMap(g.base, name, m.z, (d, t) => { progress(d / t); status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal);
       if (ac.signal.aborted) return;
       if (st && save) st.putMap(name, m.z, bytes).catch((err) => console.warn('hosted keep map', err)); // copied now
     }
     const files = mod.mapFiles(ix, name);
     const have = st ? await st.have(files).catch(() => []) : [];
     const haveSet = new Set(have), total = files.reduce((a, f) => a + (haveSet.has(f[0]) ? 0 : f[1]), 0);
-    worker = runWorker({ buffer: bytes.buffer, hosted: { base: HOSTED.base, files, packs: ix.packs || [], have, save: !!(st && save) }, ...texLimits(), vpks: [] }, [bytes.buffer], name + '.bsp', {
+    worker = runWorker({ buffer: bytes.buffer, hosted: { base: g.base, ns: g.ns, files, packs: ix.packs || [], have, save: !!(st && save) }, ...texLimits(), vpks: [] }, [bytes.buffer], name + '.bsp', {
       onNet: (d) => status(L(`${name}: 텍스처·모델 받는 중… ${d.n} / ${d.total}개`, `${name}: downloading textures and models… ${d.n} / ${d.total}`) + ` · ${mbStr(d.bytes)} / ${mbStr(total)}`),
       onDone: () => {
         if (!st || !save) return;
-        st.touch(['m:' + name, ...files.concat(mod.stepFiles(ix)).map((f) => 'f:' + f[0])], mod.HOSTED_KEEP_MAX).catch((err) => console.warn('hosted trim', err)).then(refreshKept);
+        st.touch(['m:' + name, ...files.concat(mod.stepFiles(ix)).map((f) => st.fileKey(f[0]))], mod.HOSTED_KEEP_MAX).catch((err) => console.warn('hosted trim', err)).then(refreshKept);
       },
       onEnd: () => { worker = null; done(); },
     });
@@ -2437,15 +2453,20 @@ async function stepFs() {
 }
 // no TF2 content linked: the footstep scripts and sounds from the official map bucket (index.steps), read when a step
 // needs them; the app keeps them with its maps, so they play offline too
+const stepGame = () => { // the bundle of the open map's game (by its spawns, so maps opened from a file too)
+  const has = HOSTED.games.filter((g) => g.ix.steps && g.ix.steps.length);
+  return has.find((g) => g.id === (S.map && S.map.csTeams ? 'css' : 'tf')) || has[0] || null;
+};
 async function hostedStepFs() {
-  const ix = HOSTED.ix, mod = HOSTED.mod;
-  if (!ix || !mod || !ix.steps || !ix.steps.length) return null;
-  const files = mod.stepFiles(ix), st = HOSTED.store;
+  const g = stepGame(), mod = HOSTED.mod;
+  if (!g) return null;
+  const ix = g.ix, files = mod.stepFiles(ix), st = g.store;
   const have = st ? await st.have(files).catch(() => []) : [];
-  return mod.hostedFs(HOSTED.base, files, ix.packs || [], null, 0, st, have, !!(st && hostedKeep()));
+  return Object.assign(mod.hostedFs(g.base, files, ix.packs || [], null, 0, st, have, !!(st && hostedKeep())), { game: g });
 }
 // the footstep table and decoded sounds, built once per linked content (tried again on the next step if it failed)
 function stepState() {
+  if (steps && steps.fs && steps.fs.game && steps.fs.game !== stepGame()) steps = null; // a map of another game was opened
   if (steps) return steps;
   const st = steps = { table: null, fs: null, bufs: new Map() };
   (async () => {
@@ -2917,7 +2938,7 @@ const RECENT_KEY = 'spawnpoint.recent', THUMB_KEY = 'spawnpoint.thumb:';
 const readRecent = () => { try { return (JSON.parse(localStorage.getItem(RECENT_KEY)) || []).filter((r) => r.src !== 'demo'); } catch { return []; } };
 function noteRecent(name) {
   const key = mapKey(name), base = key.replace(/\.(bsp|vmf)$/, '');
-  const hosted = HOSTED.ix && HOSTED.ix.maps[base] && !MAPS.folder.has(key);
+  const hosted = hostedGame(base) && !MAPS.folder.has(key);
   const official = IN_ANDROID_APP && OFFICIAL.sc && OFFICIAL.sc.maps().some((m) => m.name === base);
   const src = hosted ? 'hosted' : official ? 'official' : 'file';
   const list = [{ key, label: base, src }, ...readRecent().filter((r) => r.key !== key)];
@@ -2940,7 +2961,7 @@ function grabThumb(now) {
 function renderRecent() {
   if (!TITLE) return; // called from the map list before this section ran
   const list = readRecent();
-  const avail = (r) => r.src === 'official' ? !!(OFFICIAL.sc || (HOSTED.ix && HOSTED.ix.maps[r.label])) : r.src === 'hosted' ? !!(HOSTED.ix && HOSTED.ix.maps[r.label]) || MAPS.folder.has(r.key) : IN_ANDROID_APP ? false : MAPS.folder.has(r.key) || !!MAPS.index.cache[r.key];
+  const avail = (r) => r.src === 'official' ? !!(OFFICIAL.sc || hostedGame(r.label)) : r.src === 'hosted' ? !!hostedGame(r.label) || MAPS.folder.has(r.key) : IN_ANDROID_APP ? false : MAPS.folder.has(r.key) || !!MAPS.index.cache[r.key];
   $('tRecent').innerHTML = list.length ? '<span class="rl">Recent</span>' + list.map((r) => {
     const th = localStorage.getItem(THUMB_KEY + r.key);
     return `<div class="rc${avail(r) ? '' : ' off'}" data-key="${esc(r.key)}" title="${avail(r) ? '' : esc(IN_ANDROID_APP ? L('파일로 연 맵은 맵 파일 열기로 다시 고르세요', 'Maps opened from a file: pick it again with Open map file') : L('게임 폴더를 다시 연결하면 열 수 있습니다', 'Link the game folder again to open it'))}">` +
@@ -2950,7 +2971,7 @@ function renderRecent() {
 $('tRecent').addEventListener('click', (e) => {
   const c = e.target.closest('.rc'); if (!c) return;
   const r = readRecent().find((x) => x.key === c.dataset.key); if (!r) return;
-  if ((r.src === 'official' || r.src === 'hosted') && HOSTED.ix && HOSTED.ix.maps[r.label] && !MAPS.folder.has(r.key)) openHosted(r.label);
+  if ((r.src === 'official' || r.src === 'hosted') && hostedGame(r.label) && !MAPS.folder.has(r.key)) openHosted(r.label);
   else if (r.src === 'official') openOfficial(r.label);
   else if (IN_ANDROID_APP) status(L(`${r.label}: 파일로 연 맵입니다. 맵 파일 열기로 다시 골라 주세요.`, `${r.label} was opened from a file. Pick it again with Open map file.`));
   else openMapByName(r.key);

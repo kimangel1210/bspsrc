@@ -20,7 +20,7 @@ self.onmessage = async (e) => {
         // official map from our bucket: its game files come from there, fetched ahead of the loader
         const { hostedFs, hostedStore } = await import('./hosted.js');
         const h = e.data.hosted, total = h.files.length;
-        const store = h.have.length || h.save ? hostedStore() : null;
+        const store = h.have.length || h.save ? hostedStore(h.ns) : null;
         fs = hostedFs(h.base, h.files, h.packs, (n, bytes) => self.postMessage({ type: 'net', n, bytes, total: total - h.have.length }), 6, store, h.have, h.save);
       } else if (e.data.vpks && e.data.vpks.length) {
         try { fs = await openVpks(e.data.vpks); } catch (err) { fs = null; self.postMessage({ type: 'warn', message: 'VPK: ' + err.message }); }
