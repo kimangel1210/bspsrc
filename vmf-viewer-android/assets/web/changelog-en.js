@@ -1,6 +1,9 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.15.5': [
+    'Fixed floors and walls next to terrain that you could pass straight through. The floors, walls and invisible walls missing on many maps now block you as in the game',
+  ],
   '1.15.4': [
     'On bhop maps, staying on a block or falling to the floor teleports you back as in the game. Until now you could just stand there',
   ],
