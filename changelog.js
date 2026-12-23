@@ -3,6 +3,12 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.16.0', date: '2026-12-23', items: [
+    '팀 포트리스 2 맵에서 병과별 기본 무기를 손에 듭니다. 총은 들고만 있고, 근접 무기는 휘두를 수 있습니다. 설정에서 끄거나 크기를 바꿀 수 있습니다',
+    ['숫자 키나 마우스 휠로 무기를 바꾸고, 클릭으로 근접 무기를 휘두릅니다', 'pc'],
+    ['근접 무기만 보입니다', 'mobile'],
+    ['근접 무기로 때리면 유리창과 부술 수 있는 벽이 게임처럼 깨집니다. 통유리는 맞은 자리부터 조각조각 깨집니다', 'pc'],
+  ] },
   { v: '1.15.7', date: '2026-12-23', items: [
     '카운터 스트라이크 맵에서 앉아서 사다리를 타면 게임처럼 느리게, 소리 없이 움직입니다',
     '몸을 밀어 주는 발판을 떠나도 속도가 게임처럼 그대로 이어집니다. 발판의 힘으로 멀리 날아가는 버니합·서프 구간을 건널 수 있습니다',

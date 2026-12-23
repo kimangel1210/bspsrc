@@ -11,7 +11,7 @@ const cstr = (u8, o) => { let e = o; while (e < u8.length && u8[e]) e++; return 
  * @returns {{ meshes: {positions: Float32Array, normals: Float32Array, uvs: Float32Array, index: Uint32Array, texture: number}[],
  *             textures: string[], cdtextures: string[], skins: number[][], surfaceprop: string, hullMin: number[], hullMax: number[] }}
  */
-export function parseModel(mdl, vvd, vtx, bodygroup = 0) {
+export function parseModel(mdl, vvd, vtx, bodygroup = 0, only = null) {
   const m = new DataView(mdl.buffer, mdl.byteOffset, mdl.byteLength);
   if (m.getUint32(0, true) !== 0x54534449) throw new Error('not an MDL'); // IDST
   const version = m.getInt32(4, true);
@@ -49,7 +49,7 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0) {
     }
   }
   const numBones = i32(156);
-  const skinned = numBones > 1;
+  const skinned = numBones > 1 || !!only; // only: a model whose bones will follow another's, however few it has
   const weights = (i) => {
     const o = vertStart + (order ? order[i] : i) * 48, n = v.getUint8(o + 15);
     const w = [0, 0, 0], b = [0, 0, 0];
@@ -119,10 +119,10 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0) {
   }
   const valid = (a) => a.every(Number.isFinite) && (a[0] || a[1] || a[2]);
   let anim = null;
-  if (skinned) { try { anim = parseSkeleton(mdl, m); } catch (err) { anim = null; } }
+  if (skinned) { try { anim = parseSkeleton(mdl, m, only); } catch (err) { anim = null; } }
   // one bone: the engine still draws every vertex through it. Usually it is identity, but some models (Badwater's
   // pit lid) are built standing and laid flat by their bone
-  if (numBones === 1) { try { bakeBone(meshes, poseAt(parseSkeleton(mdl, m), 0, 0)); } catch (err) { /* keep bind pose */ } }
+  if (numBones === 1 && !skinned) { try { bakeBone(meshes, poseAt(parseSkeleton(mdl, m), 0, 0)); } catch (err) { /* keep bind pose */ } }
   return { meshes, textures, cdtextures, skins, surfaceprop, hullMin: valid(hullMin) ? hullMin : viewMin, hullMax: valid(hullMax) ? hullMax : viewMax, illum: illum.every(Number.isFinite) ? illum : null, version, anim, checksum: m.getUint32(8, true) };
 }
 
@@ -151,7 +151,11 @@ function bakeBone(meshes, M) {
 const ANIM_RAWPOS = 0x01, ANIM_RAWROT = 0x02, ANIM_ANIMPOS = 0x04, ANIM_ANIMROT = 0x08, ANIM_DELTA = 0x10, ANIM_RAWROT2 = 0x20;
 const MAX_ANIM_FLOATS = 4 << 20; // per model; past this the remaining sequences stay in the rest pose
 
-function parseSkeleton(u8, m) {
+/** a model file with nothing but bones and sequences (the arms' c_*_animations.mdl); only(name): which to decode */
+export const parseAnimations = (mdl, only = null) => parseSkeleton(mdl, new DataView(mdl.buffer, mdl.byteOffset, mdl.byteLength), only);
+const EV_SOUND = 5004; // AE_CL_PLAYSOUND
+
+function parseSkeleton(u8, m, only = null) {
   const i32 = (o) => m.getInt32(o, true), f32 = (o) => m.getFloat32(o, true);
   const vec3 = (o) => [f32(o), f32(o + 4), f32(o + 8)];
   const nb = i32(156), boneIdx = i32(160);
@@ -197,8 +201,10 @@ function parseSkeleton(u8, m) {
     const o = seqIdx + s * 212;
     const name = cstr(u8, o + i32(o + 4)).toLowerCase(), act = cstr(u8, o + i32(o + 8)).toLowerCase();
     const flags = i32(o + 12), ai = m.getInt16(o + i32(o + 60), true);
-    const a = animDesc(ai);
-    seqs.push({ name, act, loop: (flags & 1) !== 0, fps: a ? a.fps : 30, frames: a ? a.frames : 1, data: a && !a.delta ? a.data : null });
+    const a = only && !only(name) ? null : animDesc(ai);
+    const events = [];
+    for (let e = 0; e < i32(o + 24); e++) { const x = o + i32(o + 28) + e * 80; if (i32(x + 4) === EV_SOUND) events.push([f32(x), cstr(u8, x + 12).toLowerCase()]); }
+    seqs.push({ name, act, loop: (flags & 1) !== 0, fps: a ? a.fps : 30, frames: a ? a.frames : 1, data: a && !a.delta ? a.data : null, snap: (flags & 2) !== 0, weight: i32(o + 20), events });
   }
   return { bones, seqs };
 }

@@ -161,6 +161,7 @@ export function bodyKind(cls, kv) {
   if (cls === 'func_respawnroomvisualizer') return 'teamwall'; // solid only for the other team
   if (MOVER_CLASS.test(cls)) return 'mover';
   if (kv.parentname && !NONSOLID_ONLY.test(cls)) return 'toggle'; // follows its parent (a train's walls, a door's handle)
+  if (cls === 'func_breakable_surf' || (cls === 'func_breakable' && Number(kv.health) > 0 && !(Number(kv.spawnflags) & 1))) return 'toggle'; // a hit breaks it
   if (TOGGLE_CLASS.test(cls) && (kv.targetname || kv.startdisabled === '1' || (cls === 'func_wall_toggle' && (Number(kv.spawnflags) & 1)))) return 'toggle';
   return null;
 }

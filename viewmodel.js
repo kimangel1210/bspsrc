@@ -42,19 +42,20 @@ export function buildKnife(files) {
 // ---------------------------------------------------------------- swings
 // Primary slashes, secondary stabs; both go on while the button is held. A swing that meets something is a little
 // slower to follow up. Times in seconds, reach in units.
-const SLASH = { reach: 48, miss: 0.4, hit: 0.5 }, STAB = { reach: 32, miss: 1.0, hit: 1.1 };
+const SLASH = { reach: 48, miss: 0.4, hit: 0.5, damage: 20 }, STAB = { reach: 32, miss: 1.0, hit: 1.1, damage: 65 };
 const SWING_BOX = [16, 16, 18];
 export class Knife {
   constructor(anim) { this.anim = anim; this.side = 0; this.seq = -1; this.at = 0; this.next = 0; this.events = []; this.deploy(0); }
   play(name, now) { this.seq = findSeq(this.anim, name); this.at = now; }
   deploy(now) { this.play('draw', now); this.next = now + seqDuration(this.anim, this.seq); this.events.push('deploy'); }
-  /** hit(reach, box): does a swing that far meet something (box: with this half size instead of a line)? */
+  /** hit(reach, box): what a swing that far meets, or null (box: with this half size instead of a line) */
   update(now, slash, stab, hit) {
     if (now >= this.next && (slash || stab)) {
       const s = slash ? SLASH : STAB, met = hit(s.reach, null) || hit(s.reach, SWING_BOX);
       if (slash) { this.play(this.side ? 'midslash2' : 'midslash1', now); this.side ^= 1; } else this.play(met ? 'stab' : 'stab_miss', now);
       this.next = now + (met ? s.hit : s.miss);
       this.events.push(met ? 'wall' : 'slash');
+      if (met) this.struck = { hit: met, damage: s.damage, type: 'bullet' }; // what app.js hurts
     }
     // back to idle once the motion is over, and idle again after idle
     if (now - this.at >= seqDuration(this.anim, this.seq)) this.play('idle', now);

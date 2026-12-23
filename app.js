@@ -58,7 +58,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, keys: true, autoFull: true, titleMotion: true, fill: true }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 54, keys: true, autoFull: true, titleMotion: true, fill: true }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -1583,7 +1583,7 @@ function enterMap(map, name) {
   applyAir();
   S.autoHop = FINE_POINTER && modeOf() === 'bhop'; S.checkpoints = [];
   applyRules();
-  KNIFE.state = null; loadKnife();
+  KNIFE.state = null; ARMS.state = null; ARMS.key = 0; loadKnife();
   setTimeout(prepareSteps, 0); // the floor materials of this map: decode their footsteps ahead
   S.world = new CollisionWorld(map.brushes);
   S.waterWorld = map.water && map.water.length ? new CollisionWorld(map.water) : null;
@@ -1635,6 +1635,8 @@ function enterMap(map, name) {
       if (dir[2] > 0) S.P.onGround = false;
     },
     gravity: (g) => { S.P.gravity = g; },
+    sound: (name) => breakSound(name),
+    panes: (i, g) => cutPanes(S.bodyObjs[i], g),
     kill: () => { goSpawn(S.spawnIdx); toast(L('죽었어요! 스폰으로 돌아갑니다', 'You died! Back to spawn')); },
     message: (t) => toast(t, 4000),
     bodyChanged: (i, es) => {
@@ -1760,7 +1762,8 @@ function openPicker(onOpen) {
     autoFullscreen();
     const c = classes.find((x) => x.id === cls);
     const teamChanged = team !== S.team;
-    S.P.cls = c; S.team = team; S.ents.playerTeam = team;
+    if (c !== S.P.cls) { ARMS.state = null; ARMS.key = 0; }
+    S.P.cls = c; S.team = team; S.ents.playerTeam = team; loadArms();
     localStorage.setItem(PICK_KEY, JSON.stringify({ team: team || last.team, cls }));
     if ((onOpen || teamChanged) && S.map.spawns.length) {
       goSpawn(firstSpawn(team));
@@ -1771,6 +1774,7 @@ function openPicker(onOpen) {
   for (const b of el.querySelectorAll('[data-team]')) b.onclick = () => { team = Number(b.dataset.team); mark(); };
   for (const b of box.querySelectorAll('[data-cls]')) b.onclick = () => { cls = b.dataset.cls; mark(); done(); };
   S.pickDone = done;
+  if (onOpen) loadArms(cls); // the last class picked is likely picked again: its weapons come meanwhile
   S.pickNum = (n) => { const c = classes[n - 1]; if (c) { cls = c.id; mark(); done(); } };
   mark();
   if (document.pointerLockElement) document.exitPointerLock();
@@ -1988,6 +1992,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyF') toggleMode(); if (e.code === 'KeyR' && !e.repeat) restart(); if (e.code === 'KeyE') useAction();
   if (e.code === 'KeyV' && !e.repeat) toggleColl();
   if (e.code === 'Digit3' && !e.repeat) drawKnifeAgain();
+  if (/^Digit[1-5]$/.test(e.code) && !e.repeat) pickWeapon(Number(e.code.slice(-1)));
   if (e.code === 'KeyH' && !e.repeat && FINE_POINTER) { KEYS.due = false; showKeys(!KEYS.on); }
   if (e.code === 'KeyM' && !e.repeat) setMarkers(!SET.markers);
   if (FINE_POINTER && !e.repeat && !e.ctrlKey && !e.metaKey) {
@@ -2778,6 +2783,7 @@ const settingShows = [
   settingRow('sens', 0.1, 10, 0.01),
   settingRow('touch', 0.2, 3, 0.05),
   settingRow('fov', 20, 90, 1, setFov),
+  settingRow('vmFov', 54, 70, 1),
   settingRow('volume', 0, 1, 0.05),
   settingRow('music', 0, 1, 0.05, () => applyMusic()),
 ];
@@ -2792,7 +2798,7 @@ $('setAutoFull').onchange = (e) => { SET.autoFull = e.target.checked; };
 if (!(FINE_POINTER && navigator.keyboard && navigator.keyboard.lock)) for (const id of ['setAutoFullRow', 'setAutoFullNote']) $(id).remove();
 settingShows.push(() => { if ($('setAutoFull')) $('setAutoFull').checked = SET.autoFull !== false; });
 $('setFill').onchange = (e) => { SET.fill = e.target.checked; };
-$('setKnife').onchange = (e) => { SET.knife = e.target.checked; loadKnife(); if (KEYS.on) showKeys(true, KEYS.till); };
+$('setKnife').onchange = (e) => { SET.knife = e.target.checked; loadKnife(); loadArms(); if (KEYS.on) showKeys(true, KEYS.till); };
 $('setKeys').onchange = (e) => { SET.keys = e.target.checked; };
 settingShows.push(() => { if ($('setKeys')) $('setKeys').checked = SET.keys !== false; });
 if (!FINE_POINTER) for (const el of document.querySelectorAll('.keysOnly')) el.remove();
@@ -2896,6 +2902,13 @@ function updateAnims() {
 // The mouse swings it only while the mouse is locked (PC); phones just see it.
 var KNIFE = { data: null, job: null, obj: null, state: null, sway: null, btn: 0, t: 0, light: null, lightAt: null, log: [] };
 const knifeOn = () => SET.knife !== false && !!S.map && !!S.map.csTeams;
+// a bundle from the bucket (gzipped there), kept in the browser's store for offline if maps are
+async function fetchKept(g, file) {
+  const st = g.store, key = '#' + file; let gz = null;
+  try { const r = await fetch(g.base + file); if (!r.ok) throw new Error(`HTTP ${r.status}`); gz = new Uint8Array(await r.arrayBuffer()); if (st && hostedKeep()) st.putKept(key, gz).catch(() => {}); }
+  catch (err) { gz = st ? await st.getKept(key).catch(() => null) : null; if (!gz) throw err; }
+  return HOSTED.mod.gunzipBytes(gz);
+}
 async function loadKnife() {
   if (!knifeOn() || KNIFE.data || KNIFE.job) return;
   KNIFE.job = (async () => {
@@ -2903,12 +2916,9 @@ async function loadKnife() {
     let files = null;
     await HOSTED.ready;
     if (SET.fill !== false && HOSTED.mod) {
-      const g = HOSTED.games.find((x) => x.id === 'css'), st = g && g.store, key = '#' + V.KNIFE_FILE;
+      const g = HOSTED.games.find((x) => x.id === 'css');
       if (g) try {
-        let gz = null;
-        try { const r = await fetch(g.base + V.KNIFE_FILE); if (!r.ok) throw new Error(`HTTP ${r.status}`); gz = new Uint8Array(await r.arrayBuffer()); if (st && hostedKeep()) st.putKept(key, gz).catch(() => {}); }
-        catch (err) { gz = st ? await st.getKept(key).catch(() => null) : null; if (!gz) throw err; }
-        files = V.readBundle(await HOSTED.mod.gunzipBytes(gz));
+        files = V.readBundle(await fetchKept(g, V.KNIFE_FILE));
       } catch (err) { console.warn('knife', err); }
     }
     if (!files && GAME.game === 'cstrike' && gameList().length) {
@@ -2938,17 +2948,18 @@ const lightTrace = (a, b) => { // how far light gets from a to b through the wor
   S.world.query([0, 1, 2].map((k) => Math.min(a[k], b[k])), [0, 1, 2].map((k) => Math.max(a[k], b[k])), (br) => { if (br.k !== 'clip') clipBoxToBrush(br, a, b, [0, 0, 0], tr); });
   return tr.fraction;
 };
-function knifeLight(dt) {
-  const p = camera.position, u = KNIFE.obj.children[0].material.uniforms;
-  if (!KNIFE.lightAt || (KNIFE.t - KNIFE.lightT > 0.1 && p.distanceToSquared(KNIFE.lightAt) > 64)) {
-    const first = !KNIFE.lightAt;
-    KNIFE.lightAt = p.clone(); KNIFE.lightT = KNIFE.t;
-    const vis = S.map.vis ? S.map.vis.tree : S.map.areas, l = S.map.kind === 'bsp' && KNIFE.data.V.eyeLight(S.map, vis, [p.x, p.y, p.z], lightTrace);
-    if (l || first) KNIFE.light = l || { cube: DEFAULT_CUBE.flat(), dl: [] };
-    if (first) KNIFE.snap = true;
+// H: KNIFE or ARMS; u: the uniforms its materials share
+function handLight(H, V, u, dt) {
+  const p = camera.position;
+  if (!H.lightAt || (H.t - H.lightT > 0.1 && p.distanceToSquared(H.lightAt) > 64)) {
+    const first = !H.lightAt;
+    H.lightAt = p.clone(); H.lightT = H.t;
+    const vis = S.map.vis ? S.map.vis.tree : S.map.areas, l = S.map.kind === 'bsp' && V.eyeLight(S.map, vis, [p.x, p.y, p.z], lightTrace);
+    if (l || first) H.light = l || { cube: DEFAULT_CUBE.flat(), dl: [] };
+    if (first) H.snap = true;
   }
   // it fades over about a tenth of a second instead of jumping
-  const L = KNIFE.light, a = KNIFE.snap ? 1 : 1 - Math.exp(-dt * 12); KNIFE.snap = false;
+  const L = H.light, a = H.snap ? 1 : 1 - Math.exp(-dt * 12); H.snap = false;
   u.cube.value.forEach((v, f) => v.lerp(new THREE.Vector3(L.cube[f * 3], L.cube[f * 3 + 1], L.cube[f * 3 + 2]), a));
   for (let k = 0; k < 4; k++) {
     const d = L.dl[k];
@@ -2956,18 +2967,75 @@ function knifeLight(dt) {
     u.dlCol.value[k].lerp(d ? new THREE.Vector3(...d.col) : new THREE.Vector3(), a);
   }
 }
+// does a swing from the eye along f meet something solid within reach? (MASK_SOLID: player clips do not count)
+const swingHits = (f) => (reach, box) => {
+  const h = box || [0, 0, 0], p = camera.position, low = [p.x, p.y, p.z - h[2]]; // moveEnv traces from the feet
+  const d = [f.x, f.y, f.z], tr = moveEnv.trace(low, low.map((x, i) => x + d[i] * reach), h, null, true);
+  return tr.fraction < 1 ? { body: tr.body, at: [p.x, p.y, p.z].map((x, i) => x + d[i] * reach * tr.fraction) } : null;
+};
+// what a swing met takes its damage: glass, crates and walls made to break do, buttons made to be hit are pressed
+function strike(hands) {
+  const s = hands.struck; hands.struck = null;
+  if (s && s.hit.body !== undefined) S.ents.hurt(s.hit.body, s.damage, s.type, s.hit.at);
+}
+// glass broken pane by pane (entities.js _crack): the window's own triangles, cut to the panes still there
+function cutPanes(obj, g) {
+  if (!obj) return;
+  obj.traverse((m) => {
+    if (!m.isMesh) return;
+    const whole = m.userData.whole = m.userData.whole || m.geometry, names = Object.keys(whole.attributes), at = names.map((n) => whole.attributes[n]), P = whole.attributes.position;
+    const ix = whole.index ? whole.index.array : Array.from({ length: P.count }, (_, i) => i), out = names.map(() => []), pi = names.indexOf('position');
+    const corner = (i) => at.map((a) => Array.from({ length: a.itemSize }, (_, k) => a.array[i * a.itemSize + k]));
+    const along = (v, d, size) => (d[0] * (v[pi][0] - g.o[0]) + d[1] * (v[pi][1] - g.o[1]) + d[2] * (v[pi][2] - g.o[2])) / size;
+    const clip = (poly, f) => poly.flatMap((a, i) => { // keeps f >= 0
+      const b = poly[(i + 1) % poly.length], x = f(a), y = f(b), r = x >= 0 ? [a] : [];
+      if ((x >= 0) !== (y >= 0)) { const t = x / (x - y); r.push(a.map((c, n) => c.map((q, k) => q + (b[n][k] - q) * t))); }
+      return r;
+    });
+    for (let t = 0; t + 2 < ix.length; t += 3) {
+      const tri = [corner(ix[t]), corner(ix[t + 1]), corner(ix[t + 2])];
+      for (let y = 0; y < g.nh; y++) for (let x = 0; x < g.nw; x++) {
+        if (g.s[y * g.nw + x] === -1) continue;
+        // the outermost panes keep what lies past the glass's stated corners
+        let p = tri;
+        if (x) p = clip(p, (v) => along(v, g.w, g.pw) - x); if (x < g.nw - 1) p = clip(p, (v) => x + 1 - along(v, g.w, g.pw));
+        if (y) p = clip(p, (v) => along(v, g.h, g.ph) - y); if (y < g.nh - 1) p = clip(p, (v) => y + 1 - along(v, g.h, g.ph));
+        for (let k = 1; k + 1 < p.length; k++) for (const v of [p[0], p[k], p[k + 1]]) v.forEach((c, n) => out[n].push(...c));
+      }
+    }
+    if (m.geometry !== whole) m.geometry.dispose();
+    const geo = new THREE.BufferGeometry();
+    names.forEach((n, i) => geo.setAttribute(n, new THREE.BufferAttribute(new at[i].array.constructor(out[i]), at[i].itemSize, at[i].normalized)));
+    geo.computeBoundingSphere(); m.geometry = geo; m.visible = out[pi].length > 0;
+  });
+}
+// the sounds of things breaking (game_sounds_physics.txt), one small bundle for both games
+var BREAKS = { job: null, bufs: new Map(), log: [] };
+const loadBreaks = () => BREAKS.job = BREAKS.job || (async () => {
+  const [A, V] = await Promise.all([import('./weapons.js'), import('./viewmodel.js')]); await HOSTED.ready;
+  const g = HOSTED.mod && HOSTED.games.find((x) => x.id === 'tf');
+  return { A, files: g ? V.readBundle(await fetchKept(g, A.BREAK_FILE)) : new Map() };
+})().catch((err) => { console.warn('break sounds', err); BREAKS.job = null; return null; });
+async function breakSound(name) {
+  BREAKS.log.push(name); if (BREAKS.log.length > 50) BREAKS.log.shift(); // for tests
+  if (!audioCtx || SET.volume <= 0) return;
+  const b = await loadBreaks(), l = b && b.A.BREAKS[name]; if (!l) return;
+  const w = l[Math.floor(Math.random() * l.length)], u8 = b.files.get(w), bufs = BREAKS.bufs;
+  if (!bufs.has(w)) bufs.set(w, u8 ? audioCtx.decodeAudioData(u8.slice().buffer).catch(() => null) : Promise.resolve(null));
+  const buf = await bufs.get(w); if (!buf) return;
+  const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
+  src.buffer = buf; src.playbackRate.value = Math.random() < 1 / 3 ? 1 : 0.95 + Math.random() * 0.34; gain.gain.value = SET.volume * (0.75 + Math.random() * 0.25);
+  src.connect(gain).connect(audioCtx.destination); src.start();
+}
 function drawKnife(dt) {
   if (!KNIFE.data || !knifeOn() || S.mode !== 'walk' || S.picking) { if (KNIFE.state && S.mode !== 'walk') KNIFE.state = null; return; }
   const V = KNIFE.data.V, anim = KNIFE.data.model.anim;
   if (!KNIFE.obj) KNIFE.obj = knifeObject();
   KNIFE.t += dt;
   if (!KNIFE.state) { KNIFE.t = 0; KNIFE.state = new V.Knife(anim); KNIFE.sway = new V.Sway(); KNIFE.lightAt = null; }
-  const f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), eye = [camera.position.x, camera.position.y, camera.position.z];
+  const f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
   const play = !S.paused && !S.settingsOpen;
-  KNIFE.state.update(KNIFE.t, play && !!(KNIFE.btn & 1), play && !!(KNIFE.btn & 2), (reach, box) => {
-    const h = box || [0, 0, 0], low = [eye[0], eye[1], eye[2] - h[2]]; // moveEnv traces from the feet
-    return moveEnv.trace(low, low.map((x, i) => x + [f.x, f.y, f.z][i] * reach), h).fraction < 1;
-  });
+  KNIFE.state.update(KNIFE.t, play && !!(KNIFE.btn & 1), play && !!(KNIFE.btn & 2), swingHits(f)); strike(KNIFE.state);
   for (const e of KNIFE.state.events.splice(0)) knifeSound(e);
   // pose
   const st = KNIFE.state, pose = KNIFE.pose = poseAt(anim, st.seq, KNIFE.t - st.at, KNIFE.pose);
@@ -2981,12 +3049,16 @@ function drawKnife(dt) {
   const m = new THREE.Matrix4().makeBasis(f, right.clone().negate(), upv).multiply(angleMatrix4([-b.v * 0.4, -b.l * 0.3, b.v * 0.5]));
   const at = camera.position.clone().addScaledVector(f, b.v * 0.1).addScaledVector(right, b.l * 0.8).add(new THREE.Vector3(...b.drag)); at.z += b.v * 0.1;
   KNIFE.obj.matrix.copy(m).setPosition(at); KNIFE.obj.matrixWorldNeedsUpdate = true;
-  knifeLight(dt);
-  knifeCam.fov = 2 * Math.atan(Math.tan(V.KNIFE_FOV * DEG / 2) * 3 / 4) / DEG; knifeCam.aspect = camera.aspect; knifeCam.updateProjectionMatrix();
+  handLight(KNIFE, V, KNIFE.obj.children[0].material.uniforms, dt);
+  renderHands(knifeScene, V.KNIFE_FOV);
+}
+// over the finished picture, with its own field of view (fov: horizontal on a 4:3 screen)
+function renderHands(scene, fov) {
+  knifeCam.fov = 2 * Math.atan(Math.tan(fov * DEG / 2) * 3 / 4) / DEG; knifeCam.aspect = camera.aspect; knifeCam.updateProjectionMatrix();
   knifeCam.position.copy(camera.position); knifeCam.quaternion.copy(camera.quaternion);
   renderer.autoClear = false;
   renderer.clearDepth();
-  renderer.render(knifeScene, knifeCam);
+  renderer.render(scene, knifeCam);
   renderer.autoClear = true;
 }
 // 3, the game's knife slot: drawn anew, whatever it was doing
@@ -2997,6 +3069,7 @@ function showKeys(on, till = null) {
   KEYS.on = on; KEYS.till = on ? till : null;
   if (on) {
     const cs = S.map.csTeams, rows = [...(cs && knifeOn() ? [[L('클릭', 'Click'), L('베기 · 찌르기', 'Slash · stab')], ['3', L('칼 꺼내기', 'Draw the knife')]] : []),
+      ...(cs || !armsOn() ? [] : [[L('클릭', 'Click'), L('근접 무기 휘두르기', 'Swing the melee weapon')], [`1–${Math.max(3, ...(ARMS.set ? ARMS.set.slots.map((x) => x.key) : []))} · ${L('휠', 'wheel')}`, L('무기 바꾸기', 'Switch weapons')]]),
       ...(cs ? [] : [[',', L('병과 변경', 'Change class')]]),
       ['F', L('노클립', 'Noclip')], ['R', L('다시 시작', 'Restart')], ['Q', L('체크포인트 저장', 'Save a checkpoint')], ['T / G', L('최근 / 그 전 체크포인트', 'Last / earlier checkpoint')],
       ['E', L('사용', 'Use')], ['Tab', L('맵 정보', 'Map info')], ['Esc', L('메뉴', 'Menu')], ['H', L('이 안내 켜기 · 끄기', 'Show / hide this')]];
@@ -3020,8 +3093,167 @@ function knifeSound(name) {
   });
 }
 if (FINE_POINTER) {
+  addEventListener('wheel', (e) => { if (locked() && e.deltaY && armsReady()) ARMS.state.step(e.deltaY > 0 ? 1 : -1, ARMS.t); }, { passive: true });
   addEventListener('mousedown', (e) => { if (locked() && (e.button === 0 || e.button === 2)) KNIFE.btn |= e.button ? 2 : 1; });
   addEventListener('mouseup', (e) => { KNIFE.btn &= e.button === 2 ? ~2 : e.button === 0 ? ~1 : ~0; });
+}
+
+// ---------------------------------------------------------------- TF2's weapons in hand (weapons.js)
+// Lit like the game's phong materials (public SDK, skin_ps20b): half-Lambert through the material's light warp, highlights
+// and rim light. No cube-map reflections.
+var ARMS = { set: null, job: null, state: null, sway: null, t: 0, key: 0, objs: new Map(), bufs: new Map(), log: [], u: null };
+const armsOn = () => SET.knife !== false && !!S.map && !S.map.csTeams && !!S.P.cls.id;
+const armsReady = () => !!ARMS.state && armsOn() && S.mode === 'walk' && !S.picking && !S.paused && !S.settingsOpen;
+const armsScene = new THREE.Scene();
+const armVertex = `
+  varying vec3 vN; varying vec2 vUv; varying vec3 vP;
+  void main() { vN = normalize(mat3(modelMatrix) * normal); vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+const armFragment = `
+  uniform sampler2D map, bumpMap, expMap, warpMap, pwarpMap; uniform bool hasMap, hasBump, hasExp, hasWarp, hasPwarp;
+  uniform vec3 cube[6]; uniform vec3 dlDir[4]; uniform vec3 dlCol[4];
+  uniform bool phong, halfLambert, maskInBase, invertMask, albedoTint, rim, rimMask, translucent, additive, alphaTest;
+  uniform float exponent, exponentFactor, boost, rimExponent, rimBoost; uniform vec3 fresnel;
+  varying vec3 vN; varying vec2 vUv; varying vec3 vP;
+  vec3 amb(vec3 n) { vec3 q = n * n; return q.x * (n.x > 0.0 ? cube[0] : cube[1]) + q.y * (n.y > 0.0 ? cube[2] : cube[3]) + q.z * (n.z > 0.0 ? cube[4] : cube[5]); }
+  void main() {
+    vec4 t = hasMap ? texture2D(map, vUv) : vec4(0.45, 0.45, 0.45, 1.0);
+    if (alphaTest && t.a < 0.5) discard;
+    vec3 albedo = pow(t.rgb, vec3(2.2)), n = normalize(vN), eye = normalize(cameraPosition - vP);
+    float mask = maskInBase ? t.a : 1.0;
+    if (hasBump) {
+      vec4 b = texture2D(bumpMap, vUv); vec3 d = b.xyz * 2.0 - 1.0; if (!maskInBase) mask = b.a;
+      vec3 px = dFdx(vP), py = dFdy(vP); vec2 ux = dFdx(vUv), uy = dFdy(vUv);
+      vec3 c1 = cross(py, n), c2 = cross(n, px), T = c1 * ux.x + c2 * uy.x, B = c1 * ux.y + c2 * uy.y;
+      float k = max(dot(T, T), dot(B, B)); if (k > 0.0) n = normalize((T * d.x + B * d.y) / sqrt(k) + n * d.z);
+    }
+    if (invertMask) mask = 1.0 - mask;
+    vec4 ex = hasExp ? texture2D(expMap, vUv) : vec4(1.0);
+    float power = exponent >= 0.0 ? exponent : 1.0 + (exponentFactor > 0.0 ? exponentFactor : 149.0) * ex.r;
+    float nv = clamp(dot(n, eye), 0.0, 1.0), f = (1.0 - nv) * (1.0 - nv);
+    float fres = f > 0.5 ? mix(fresnel.y, fresnel.z, 2.0 * f - 1.0) : mix(fresnel.x, fresnel.y, 2.0 * f);
+    vec3 r = reflect(-eye, n), light = amb(n), spec = vec3(0.0), rimL = vec3(0.0);
+    for (int i = 0; i < 4; i++) {
+      if (dot(dlCol[i], vec3(1.0)) <= 0.0) continue;
+      float nl = dot(n, dlDir[i]), h = halfLambert ? clamp(nl * 0.5 + 0.5, 0.0, 1.0) : clamp(nl, 0.0, 1.0);
+      vec3 w = hasWarp ? 2.0 * pow(texture2D(warpMap, vec2(h, 0.5)).rgb, vec3(2.2)) : vec3(halfLambert ? h * h : h);
+      light += dlCol[i] * w;
+      if (phong) {
+        float lr = clamp(dot(r, dlDir[i]), 0.0, 1.0), face = clamp(nl, 0.0, 1.0);
+        vec3 s = vec3(pow(lr, power));
+        if (hasPwarp) s *= pow(texture2D(pwarpMap, vec2(s.x, fres)).rgb, vec3(2.2));
+        spec += s * face * dlCol[i]; rimL += pow(lr, rimExponent) * face * dlCol[i];
+      }
+    }
+    vec3 c = albedo * light;
+    if (phong) {
+      vec3 tint = albedoTint ? mix(vec3(boost), boost * albedo, ex.g) : vec3(boost);
+      spec *= mask * tint * (hasPwarp ? 1.0 : fres);
+      if (rim) {
+        float m = (rimMask ? ex.a : 1.0) * f * f;
+        spec = max(spec, rimL * m) + amb(eye) * rimBoost * clamp(m * n.z, 0.0, 1.0);
+      }
+      c += spec;
+    }
+    c *= 1.6; c = pow(c / (1.0 + c * 0.25), vec3(1.0 / 2.2));
+    gl_FragColor = vec4(c, translucent ? t.a : 1.0);
+  }`;
+function loadArms(cls = S.P.cls.id) {
+  if (!armsOn() || (ARMS.set && ARMS.set.cls === cls) || (ARMS.job && ARMS.job.cls === cls)) return;
+  const job = ARMS.job = { cls }; // another class picked meanwhile: this one is dropped
+  (async () => {
+    const [A, V] = await Promise.all([import('./weapons.js'), import('./viewmodel.js')]);
+    if (!A.HANDS[cls]) return;
+    await HOSTED.ready;
+    const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === 'tf');
+    let vpk = null;
+    const files = await Promise.all((FINE_POINTER ? ['melee', 'guns'] : ['melee']).map(async (part) => {
+      if (g) try { return [part, V.readBundle(await fetchKept(g, A.bundleFile(cls, part)))]; } catch (err) { console.warn('weapons', err); }
+      if (GAME.game !== 'tf' || !gameList().length) return null;
+      const fs = await (vpk = vpk || openVpks(gameList()));
+      return [part, await A.collect(cls, part, async (p) => { const e = fs.get(p); return e ? e.read() : null; })];
+    }));
+    if (ARMS.job !== job || files.some((x) => !x)) return;
+    let set = null;
+    for (const [part, f] of files) set = A.build(cls, part, f, set);
+    clearArms(); Object.assign(ARMS, { set, A, V });
+    if (KEYS.on) showKeys(true, KEYS.till);
+  })().catch((err) => console.warn('weapons', err)).finally(() => { if (ARMS.job === job) ARMS.job = null; });
+}
+function clearArms() {
+  for (const o of ARMS.objs.values()) for (const m of o.children) { m.geometry.dispose(); m.material.dispose(); }
+  for (const t of ARMS.texs || []) t && t.dispose();
+  armsScene.clear(); ARMS.objs.clear(); ARMS.texs = []; ARMS.bufs.clear(); ARMS.set = ARMS.state = null;
+}
+function armTexture(i, clamp) {
+  if (!(i >= 0)) return null;
+  if (!ARMS.texs[i]) {
+    const t = ARMS.set.textures[i], tex = ARMS.texs[i] = new THREE.DataTexture(t.data, t.w, t.h, THREE.RGBAFormat);
+    tex.wrapS = tex.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping; tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = clamp ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter; tex.generateMipmaps = !clamp; tex.anisotropy = 4; tex.needsUpdate = true;
+  }
+  return ARMS.texs[i];
+}
+// a model in the player's team colours, made the first time it is needed
+function armObject(model) {
+  const row = model.skins.length > 1 && teamOf(S.team) === 'BLU' && model.skins[1].some((i) => model.materials[i] && /blu/.test(model.materials[i].name)) ? 1 : 0, key = model.name + row;
+  let o = ARMS.objs.get(key); if (o) return o;
+  o = new THREE.Group(); o.matrixAutoUpdate = false; o.userData.skin = [];
+  const u = ARMS.u = ARMS.u || { cube: { value: DEFAULT_CUBE.map((c) => new THREE.Vector3(...c)) }, dlDir: { value: [0, 1, 2, 3].map(() => new THREE.Vector3(0, 0, 1)) }, dlCol: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) } };
+  for (const me of model.meshes) {
+    const m = model.materials[(model.skins[row] || [])[me.texture] ?? me.texture] || { tex: -1 }, geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(me.positions.slice(), 3)); geo.setAttribute('normal', new THREE.BufferAttribute(me.normals.slice(), 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(me.uvs, 2)); geo.setIndex(new THREE.BufferAttribute(me.index, 1));
+    const T = { map: armTexture(m.tex), bumpMap: armTexture(m.bump), expMap: armTexture(m.exponentTex), warpMap: armTexture(m.warp, true), pwarpMap: armTexture(m.phongWarp, true) };
+    const v = { ...T, hasMap: !!T.map, hasBump: !!T.bumpMap, hasExp: !!T.expMap, hasWarp: !!T.warpMap, hasPwarp: !!T.pwarpMap, phong: !!m.phong, halfLambert: !!m.halflambert, maskInBase: !!m.maskInBase, invertMask: !!m.invertMask,
+      albedoTint: !!m.albedoTint, rim: !!m.rim, rimMask: !!m.rimMask, translucent: !!m.translucent, additive: !!m.additive, alphaTest: !!m.alphatest, exponent: m.exponent ?? 5, exponentFactor: m.exponentFactor || 0, boost: m.boost ?? 1,
+      rimExponent: m.rimExponent ?? 4, rimBoost: m.rimBoost ?? 1, fresnel: new THREE.Vector3(...(m.fresnel || [0, 0.5, 1])) };
+    const clear = !!(m.translucent || m.additive), mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: armVertex, fragmentShader: armFragment, side: m.nocull ? THREE.DoubleSide : THREE.FrontSide,
+      transparent: clear, depthWrite: !clear, blending: m.additive ? THREE.AdditiveBlending : THREE.NormalBlending, uniforms: { ...Object.fromEntries(Object.entries(v).map(([k, x]) => [k, { value: x }])), ...u } }));
+    mesh.frustumCulled = false; o.add(mesh); o.userData.skin.push({ me, geo });
+  }
+  armsScene.add(o); ARMS.objs.set(key, o);
+  return o;
+}
+function pickWeapon(key) { if (armsReady() && ARMS.set.slots.some((x) => x.key === key)) ARMS.state.draw(key, ARMS.t); }
+function drawArms(dt) {
+  if (!ARMS.set || !armsOn() || S.mode !== 'walk' || S.picking || ARMS.set.cls !== S.P.cls.id) { if (ARMS.state && S.mode !== 'walk') { ARMS.key = ARMS.state.key; ARMS.state = null; } return; }
+  const { A, V } = ARMS;
+  ARMS.t += dt;
+  if (!ARMS.state) { ARMS.t = 0; ARMS.state = new A.Hands(ARMS.set, ARMS.key || (FINE_POINTER ? 1 : 3)); ARMS.sway = new V.Sway(); ARMS.lightAt = null; }
+  const st = ARMS.state, f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), play = !S.paused && !S.settingsOpen;
+  st.update(ARMS.t, play && !!(KNIFE.btn & 1), play && !!(KNIFE.btn & 2), swingHits(f)); strike(st);
+  for (const e of st.events.splice(0)) armSound(e);
+  // the bob of the game's hands; TF2's do not trail behind a turning view
+  const b = ARMS.sway.update(dt, Math.hypot(S.vel.x, S.vel.y), [f.x, f.y, f.z]);
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), upv = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+  const m = new THREE.Matrix4().makeBasis(f, right.clone().negate(), upv).multiply(angleMatrix4([-b.v * 0.4, -b.l * 0.3, b.v * 0.5]));
+  const at = camera.position.clone().addScaledVector(f, b.v * 0.4).addScaledVector(right, b.l * 0.2); at.z += b.v * 0.1;
+  m.setPosition(at);
+  const pose = st.pose(), show = [[ARMS.set.arms, pose.arms], [st.weapon.model, pose.weapon]].filter(([x, p]) => x && p).map(([x, p]) => [armObject(x), p]);
+  for (const o of armsScene.children) o.visible = false;
+  for (const [o, p] of show) {
+    for (const { me, geo } of o.userData.skin) {
+      skinMesh(me, p, geo.attributes.position.array, geo.attributes.normal.array);
+      geo.attributes.position.needsUpdate = geo.attributes.normal.needsUpdate = true;
+    }
+    o.visible = true; o.matrix.copy(m); o.matrixWorldNeedsUpdate = true;
+  }
+  handLight(ARMS, V, ARMS.u, dt);
+  renderHands(armsScene, SET.vmFov);
+}
+function armSound(name) {
+  ARMS.log.push(name); if (ARMS.log.length > 50) ARMS.log.shift(); // for tests
+  const s = ARMS.A.SOUNDS[name]; if (!s || !audioCtx || SET.volume <= 0) return;
+  const w = s.waves[Math.floor(Math.random() * s.waves.length)], u8 = ARMS.set.files.get(w), bufs = ARMS.bufs;
+  if (!bufs.has(w)) bufs.set(w, u8 ? audioCtx.decodeAudioData(u8.slice().buffer).catch((err) => { console.warn('weapon sound', w, err); return null; }) : Promise.resolve(null));
+  const turn = s.channel ? ARMS.turn = (ARMS.turn || 0) + 1 : 0;
+  bufs.get(w).then((buf) => {
+    if (!buf || (s.channel && turn !== ARMS.turn)) return;
+    if (s.channel && ARMS.src) try { ARMS.src.stop(); } catch {}
+    const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), p = s.pitch || [100, 100];
+    src.buffer = buf; src.playbackRate.value = (p[0] + Math.random() * (p[1] - p[0])) / 100; gain.gain.value = SET.volume * s.vol;
+    src.connect(gain).connect(audioCtx.destination); src.start(); if (s.channel) ARMS.src = src;
+  });
 }
 
 // ---------------------------------------------------------------- loop
@@ -3042,7 +3274,7 @@ function frame(now) {
   const fogKeep = waterFog();
   if (WATER.meshes.length) renderWithWater(); else renderView();
   if (S.collView) showTriggers();
-  drawKnife(dt);
+  drawKnife(dt); drawArms(dt);
   if (S.note && S.note.length && !S.picking) showMapNote();
   if (KEYS.due && !S.picking) { KEYS.due = false; showKeys(true, now + 10000); }
   if (KEYS.till && now > KEYS.till) showKeys(false);
@@ -3101,9 +3333,9 @@ function selectPause(i) {
   const items = pauseItems();
   items.forEach((el, k) => el.classList.toggle('sel', k === Math.max(0, Math.min(items.length - 1, i))));
 }
-const CONTROLS_PC = EN ? [['W A S D', 'Move'], ['Space', 'Jump'], ['C or Ctrl', 'Crouch'], ['Shift', 'Faster in noclip'], ['E', 'Use (the button or door you aim at)'], ['Mouse', 'Look around (click the screen to lock the mouse)'], ['Left / right click', 'Slash / stab with the knife (Counter-Strike maps)'], ['3', 'Draw the knife again (Counter-Strike maps)'],
+const CONTROLS_PC = EN ? [['W A S D', 'Move'], ['Space', 'Jump'], ['C or Ctrl', 'Crouch'], ['Shift', 'Faster in noclip'], ['E', 'Use (the button or door you aim at)'], ['Mouse', 'Look around (click the screen to lock the mouse)'], ['Left / right click', 'Swing the melee weapon · Counter-Strike: slash / stab'], ['1–5, wheel', 'Switch weapons (TF2) · 3 draws the knife again (Counter-Strike)'],
   ['F', 'Noclip on/off'], ['R', 'Restart from your team\'s first spawn'], ['Q', 'Save a checkpoint (on the ground)'], ['T', 'Back to the last checkpoint'], ['G', 'Back to the checkpoint before it'], [',', 'Change class'], ['V', 'Collision view'], ['M', 'Markers (spawn points, boxes for props with missing models)'], ['Tab', 'Map info (while held)'], ['P', 'Speedometer'], ['H', 'Show or hide the key list'], ['Esc', 'Menu'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Hold Esc', 'Leave full screen']] : [])]
-  : [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'], ['왼쪽 · 오른쪽 클릭', '칼 베기 · 찌르기 (카운터 스트라이크 맵)'], ['3', '칼 다시 꺼내기 (카운터 스트라이크 맵)'],
+  : [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'], ['왼쪽 · 오른쪽 클릭', '근접 무기 휘두르기 · 카운터 스트라이크는 베기 · 찌르기'], ['1~5 · 휠', '무기 바꾸기 (팀포 2) · 3은 칼 다시 꺼내기 (카운터 스트라이크)'],
   ['F', '노클립 켜기·끄기'], ['R', '다시 시작 (팀의 첫 스폰으로)'], ['Q', '체크포인트 저장 (땅에서만)'], ['T', '최근 체크포인트로'], ['G', '한 단계 이전 체크포인트로'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['H', '키 안내 켜기·끄기'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
 const CONTROLS_TOUCH = EN ? [['Left half', 'Where you press is the joystick center: drag to move'], ['Right half', 'Drag to look around'], ['Jump / Crouch', 'Up / down in noclip'], ['Noclip · Spawn · Settings', 'Top left, next to the menu button'],
   ['Use', 'Use the button or door you aim at'], ['☰', 'Menu'], ['Gyro', 'Turn it on in the menu to look around by tilting the phone']]
@@ -3498,4 +3730,4 @@ $('notesBtn').onclick = (e) => {
 
 renderRecent(); pushIn(); selectTitle(0);
 
-window.__viewer = { S, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, KEYS, RES, updatePvs };
+window.__viewer = { S, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, BREAKS, KEYS, RES, updatePvs };
