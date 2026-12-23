@@ -3,6 +3,18 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.17.0', date: '2026-12-23', items: [
+    '맵에 놓인 구급상자와 탄약 상자가 보입니다. 다가가면 소리와 함께 사라졌다가 10초 뒤 다시 생깁니다. 할로윈 맵에서는 할로윈 모양으로 나옵니다',
+    '전봇대 전깃줄과 밧줄이 게임처럼 늘어져 걸립니다',
+    '안개가 맵마다 정해진 색과 거리대로 보입니다. 먼 풍경의 색이 게임과 비슷해졌습니다',
+    '전등과 해 둘레에 빛이 번지고, 조명 아래로 빛줄기가 보입니다',
+    '물에 뛰어들거나 헤엄칠 때 소리가 납니다',
+    ['앉기 버튼 아래에 공격 버튼이 생겼습니다. 손에 든 근접 무기를 휘두릅니다', 'mobile', 'app'],
+  ] },
+  { v: '1.16.2', date: '2026-12-23', items: [
+    '공식 맵과 커뮤니티 맵을 받기 전에 먼저 물어봅니다. 이미 저장된 맵은 바로 열리고, 다시 보지 않기를 고를 수 있습니다',
+    '언어 버튼을 눌러도 가끔 바뀌지 않던 문제를 고쳤습니다',
+  ] },
   { v: '1.16.1', date: '2026-12-23', items: [
     '효과음 크기를 고르게 맞췄습니다. 근접 무기로 벽을 때리는 소리와 깨지는 소리는 줄이고 발소리는 키웠습니다',
   ] },

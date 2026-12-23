@@ -147,8 +147,9 @@ export function materialStyle(mat) {
 }
 
 // ---------------------------------------------------------------- entities (shared with bsp.js)
-const RENDER_SKIP_CLASS = /^(trigger_|func_areaportal|func_occluder|func_viscluster|func_respawnroom$|func_regenerate|func_nobuild|func_clip_vphysics|func_capturezone|func_flagdetectionzone|func_upgradestation|func_bomb_target|func_ladder|func_nogrenades|func_forcefield|func_croc|func_suggested_build|func_dustmotes|func_smokevolume|func_precipitation|env_)/;
-const NONSOLID_CLASS = /^(trigger_|dispenser_touch_trigger$|func_croc$|func_passtime_|func_powerupvolume$|func_nav_|func_tfbot_hint$|func_proprespawnzone$|func_respawnflag$|func_illusionary|func_areaportal|func_occluder|func_viscluster|func_respawnroom$|func_regenerate|func_nobuild|func_capturezone|func_flagdetectionzone|func_upgradestation|func_ladder|func_nogrenades|func_dustmotes|func_smokevolume|func_precipitation|func_respawnroomvisualizer|func_suggested_build|env_|func_bomb_target|func_buyzone|func_hostage_rescue|func_escapezone|func_vip_safetyzone|func_footstep_control|func_dustcloud)/;
+// zones the game never draws (InitTrigger, EF_NODRAW in the public SDK), whatever texture they were left with
+const RENDER_SKIP_CLASS = /^(trigger_|dispenser_touch_trigger$|func_nav_|func_tfbot_hint$|func_passtime_|func_powerupvolume$|func_proprespawnzone$|func_respawnflag$|func_flag_alert$|func_achievement$|func_buyzone|func_hostage_rescue|func_escapezone|func_vip_safetyzone|func_footstep_control|func_dustcloud|func_areaportal|func_occluder|func_viscluster|func_respawnroom$|func_regenerate|func_nobuild|func_clip_vphysics|func_capturezone|func_flagdetectionzone|func_upgradestation|func_bomb_target|func_ladder|func_nogrenades|func_forcefield|func_croc|func_suggested_build|func_dustmotes|func_smokevolume|func_precipitation|env_)/;
+const NONSOLID_CLASS = /^(trigger_|func_flag_alert$|func_achievement$|dispenser_touch_trigger$|func_croc$|func_passtime_|func_powerupvolume$|func_nav_|func_tfbot_hint$|func_proprespawnzone$|func_respawnflag$|func_illusionary|func_areaportal|func_occluder|func_viscluster|func_respawnroom$|func_regenerate|func_nobuild|func_capturezone|func_flagdetectionzone|func_upgradestation|func_ladder|func_nogrenades|func_dustmotes|func_smokevolume|func_precipitation|func_respawnroomvisualizer|func_suggested_build|env_|func_bomb_target|func_buyzone|func_hostage_rescue|func_escapezone|func_vip_safetyzone|func_footstep_control|func_dustcloud)/;
 // brush entities that move, toggle or detect the player get their own body
 const MOVER_CLASS = /^(func_door|func_door_rotating|func_button|func_rot_button|func_movelinear|func_rotating|func_water_analog|func_tracktrain)$/;
 const TOGGLE_CLASS = /^(func_brush|func_wall_toggle|func_illusionary|func_breakable|func_wall|func_physbox|func_reflective_glass|func_lod)$/;
@@ -183,7 +184,16 @@ export function makeEntity(id, kv, pairs, extraOutputs = []) {
   return { id, cls, name: (kv.targetname || '').toLowerCase(), kv, outputs,
     origin: nums(kv.origin || '0 0 0'), angles: nums(kv.angles || '0 0 0'), body: -1, prop: -1 };
 }
+// health kits and ammo boxes (구급상자, 탄약 상자): the model by the size, or the one the map names when it is there
+const ITEM = /^item_(healthkit|ammopack)_(small|medium|full)$/;
+function itemProp(e, m) {
+  const std = `models/items/${m[1] === 'healthkit' ? 'medkit' : 'ammopack'}_${m[2] === 'full' ? 'large' : m[2]}.mdl`, own = (e.kv.powerup_model || '').toLowerCase().replace(/\\/g, '/');
+  return { model: own || std, fallback: std, item: m[1], origin: e.origin, angles: e.angles, skin: 0, solid: 0, ent: e.id, hidden: e.kv.startdisabled === '1',
+    color: [255, 255, 255], anim: 'idle', hold: false, fade: null };
+}
 export function propFromEntity(e) {
+  const item = ITEM.exec(e.cls);
+  if (item) return itemProp(e, item);
   const model = (e.kv.model || '').toLowerCase().replace(/\\/g, '/');
   if (!/^prop_/.test(e.cls) || !model.endsWith('.mdl')) return null;
   if (e.kv.rendermode === '10') return null;

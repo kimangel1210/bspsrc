@@ -3,6 +3,7 @@
 import { parseKeyValues, makeEntity, registerPointEntity, propFromEntity, fadeRange, bodyKind, isSolidEntity, RENDER_SKIP_CLASS } from './vmf.js';
 import { parseModel, modelMaterials } from './mdl.js';
 import { parsePhy } from './phy.js';
+import { lightTextures } from './lights.js';
 import { lzmaDecode, isValveLzma, decodeValveLzma } from './lzma.js';
 
 const L = { ENT: 0, PLANES: 1, TEXDATA: 2, VERTS: 3, VIS: 4, NODES: 5, TEXINFO: 6, FACES: 7, LIGHT: 8, LEAFS: 10, AREAS: 20, AREAPORTALS: 21,
@@ -715,10 +716,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   // 3D skybox: the room around sky_camera, drawn scaled up behind the map (as seen from the camera's place in it)
   const sc = out.entities.find((e) => e.cls === 'sky_camera');
   if (sc && out.areas) {
-    const area = pointArea(out.areas, sc.origin), kv = sc.kv;
-    const fc = (kv.fogcolor || '').split(/\s+/).map(Number);
-    if (area > 0) out.skyCamera = { origin: sc.origin, scale: Number(kv.scale) || 16, area,
-      fog: kv.fogenable === '1' && fc.length >= 3 ? { color: fc.slice(0, 3).map((v) => v / 255), start: Number(kv.fogstart) || 0, end: Number(kv.fogend) || 0 } : null };
+    const area = pointArea(out.areas, sc.origin);
+    if (area > 0) out.skyCamera = { origin: sc.origin, scale: Number(sc.kv.scale) || 16, area };
   }
   out.bounds = { min: bmin, max: bmax };
   onProgress(0.92);
@@ -778,6 +777,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         const cb = contents(bi);
         if (!(cb & 0x1) && (cb & 0x10000)) b.k = 'clip'; // player clip: blocks players, never drawn
         if (cb & 0x20000000) b.ladder = true; // CONTENTS_LADDER
+        if (b.sideMats.some((m) => /toolsskybox/i.test(m))) b.sky = true;
+        if (!(cb & 0x1) && (cb & 0xa)) b.clear = true; // window, grate: seen through
         (body ? body.brushes : out.brushes).push(b);
       }
     }
@@ -814,6 +815,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   // ---- models from the pakfile
   const modelCache = new Map(), phyOf = new Map(), noPhy = new Set(); // model index → convex hulls of its .phy (collision only, stays in the worker)
   // read the files of the next few models while one is parsed (content read over the network arrives in parallel)
+  // an item's own model is taken only when all of it is there, like the game does
+  for (const p of out.props) if (p.item && p.model !== p.fallback) { const b = modelBase(p.model); if (!get(b + '.mdl') || !get(b + '.vvd') || !get(b + '.dx90.vtx')) p.model = p.fallback; }
   const modelNames = [...new Set(out.props.map((p) => p.model))];
   await warmModels(modelNames);
   const ahead = new Map();
@@ -912,6 +915,16 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   // static props: clusters of the leaves the lump lists for them
   if (out.vis) for (const p of out.props) if (p.leaves) { p.sig = sigFor(p.leaves.map((l) => out.vis.leafCluster[l] ?? -1)); delete p.leaves; }
   out.stats.props = out.props.length;
+  // what the map's light beams and glows are drawn with (lights.js): name -> { tex, w, h, linear }, those that are there
+  out.lightTex = {};
+  for (const name of lightTextures(out.entities)) {
+    try {
+      const r = get(`materials/${name}.vmt`) || pak.get(`materials/${name}.vmt`) ? await resolveMaterial(name) : null, base = (r && r.base) || name.replace(/_(add|noz|nofog)(?=_|$)/g, '');
+      if (!get(`materials/${base}.vtf`) && !pak.get(`materials/${base}.vtf`)) continue;
+      const t = await loadTexture(base);
+      if (t.idx >= 0) out.lightTex[name] = { tex: t.idx, w: t.w, h: t.h, linear: !!r && r.shader !== 'sprite' };
+    } catch (err) { /* drawn with a plain round glow */ }
+  }
   out.stats.models = out.models.length;
   out.stats.textures = out.textures.length;
   out.missing = { models: [...missing.models].sort(), materials: [...missing.materials].sort(), textures: [...missing.textures].sort() };

@@ -10,6 +10,9 @@ import { titleMusic } from './music.js';
 import { CHANGELOG } from './changelog.js';
 import { CHANGELOG_EN } from './changelog-en.js';
 import { missingFeatures } from './support.js';
+import { MapFog } from './fog.js';
+import { mapRopes } from './rope.js';
+import { BEAM_TEX, HALO_TEX } from './lights.js';
 import { L, EN, LANG, applyStatic, setLang, saveLang } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
@@ -58,7 +61,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 54, keys: true, autoFull: true, titleMotion: true, fill: true }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 54, keys: true, autoFull: true, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -71,17 +74,17 @@ function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringif
 
 // ---------------------------------------------------------------- quality levels (화질 단계)
 // high on PCs, mid on phones and tablets. Only low visibly gives up looks. ratio: most device pixels per CSS pixel;
-// auto: automatic resolution; fade: scale on prop fade distances; fog: scale on fog distance; tex/extTex: texture caps;
+// auto: automatic resolution; fade: scale on prop fade distances; tex/extTex: texture caps;
 // dlights: per-pixel world lights on unbaked models. msaa and the texture caps apply when a map is opened.
 // Quality levels are for the Android app only (user's decision): elsewhere the viewer draws at full quality, without
 // prop fading or automatic resolution. Drawing less of what cannot be seen (prop batches, PVS, merged untextured
 // faces) changes nothing on screen and is on everywhere (v1.10.3: badwater fell to 130 fps looking across the map).
 const OPTIMIZE = IN_ANDROID_APP, CULL = true;
-const FULL = { name: '최고', ratio: 2, msaa: true, auto: false, fade: 0, fog: 1, tex: 1024, extTex: 512, dlights: true };
+const FULL = { name: '최고', ratio: 2, msaa: true, auto: false, fade: 0, tex: 1024, extTex: 512, dlights: true };
 const QUALITY = {
-  high: { name: '높음', ratio: 2, msaa: true, auto: false, fade: 1, fog: 1, tex: 1024, extTex: 512, dlights: true },
-  mid: { name: '보통', ratio: 1.5, msaa: true, auto: true, fade: 1, fog: 1, tex: 1024, extTex: 512, dlights: true },
-  low: { name: '낮음', ratio: 1, msaa: false, auto: true, fade: 0.7, fog: 0.6, tex: 512, extTex: 256, dlights: false },
+  high: { name: '높음', ratio: 2, msaa: true, auto: false, fade: 1, tex: 1024, extTex: 512, dlights: true },
+  mid: { name: '보통', ratio: 1.5, msaa: true, auto: true, fade: 1, tex: 1024, extTex: 512, dlights: true },
+  low: { name: '낮음', ratio: 1, msaa: false, auto: true, fade: 0.7, tex: 512, extTex: 256, dlights: false },
 };
 const qualityKey = () => (QUALITY[SET.quality] ? SET.quality : 'mid');
 const Q = () => (OPTIMIZE ? QUALITY[qualityKey()] : FULL);
@@ -149,8 +152,8 @@ const uniforms = {
   sunDir: { value: new THREE.Vector3(0.4, 0.3, -0.8).normalize() },
   sunColor: { value: new THREE.Vector3(1, 0.95, 0.88) },
   ambient: { value: new THREE.Vector3(0.75, 0.75, 0.82) },
-  fogColor: { value: new THREE.Vector3(SKY.r, SKY.g, SKY.b) },
-  fogDist: { value: 14000 },
+  fogColor: { value: new THREE.Vector3() },
+  fogRange: { value: new THREE.Vector4(0, 0, 0, 0) }, // start, 1 / (end - start), most density (0: no fog), 1 = measured all round the eye
   alpha: { value: 1 },
   fadeScale: { value: 1 }, // quality level scale on prop fade distances
   useDl: { value: true },   // quality level: world lights on unbaked models
@@ -166,20 +169,34 @@ function applyQuality() {
   applyResolution();
   uniforms.fadeScale.value = Q().fade || 1e9; // 0: props never fade
   uniforms.useDl.value = Q().dlights;
-  if (S.fogBase) uniforms.fogDist.value = S.fogBase * Q().fog;
 }
+// fog in every shader: the share of the way from start to end, squared, mixed in linear light (the game's BlendPixelFog)
+const FOG_GLSL = `
+  uniform vec3 fogColor; uniform vec4 fogRange; varying vec3 vView;
+  vec3 withFog(vec3 c) {
+    if (fogRange.z <= 0.0) return c;
+    float f = clamp(min(fogRange.z, ((fogRange.w > 0.5 ? length(vView) : -vView.z) - fogRange.x) * fogRange.y), 0.0, 1.0);
+    return f > 0.0 ? pow(mix(pow(max(c, vec3(0.0)), vec3(2.2)), pow(fogColor, vec3(2.2)), f * f), vec3(1.0 / 2.2)) : c;
+  }`;
+function setFog(f) { // { color, start, end, max, radial } or null
+  if (!f || !(f.max > 0)) { uniforms.fogRange.value.set(0, 0, 0, 0); return; }
+  uniforms.fogColor.value.set(...f.color);
+  uniforms.fogRange.value.set(f.start, f.end !== f.start ? 1 / (f.end - f.start) : 1, Math.min(1, f.max), f.radial ? 1 : 0);
+}
+const fogNow = () => [uniforms.fogColor.value.clone(), uniforms.fogRange.value.clone()];
+const fogBack = ([c, v]) => { uniforms.fogColor.value.copy(c); uniforms.fogRange.value.copy(v); };
 const vertexShader = `
   attribute vec3 color;
-  varying vec3 vN; varying vec3 vC; varying vec2 vUv; varying float vDepth;
+  varying vec3 vN; varying vec3 vC; varying vec2 vUv; varying vec3 vView;
   void main() {
     vN = normal; vC = color; vUv = uv;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    vDepth = -mv.z;
+    vView = mv.xyz;
     gl_Position = projectionMatrix * mv;
   }`;
 const fragmentShader = `
-  uniform vec3 sunDir; uniform vec3 sunColor; uniform vec3 ambient; uniform vec3 fogColor; uniform float fogDist; uniform float alpha;
-  varying vec3 vN; varying vec3 vC; varying vec2 vUv; varying float vDepth;
+  uniform vec3 sunDir; uniform vec3 sunColor; uniform vec3 ambient; ${FOG_GLSL} uniform float alpha;
+  varying vec3 vN; varying vec3 vC; varying vec2 vUv;
   float grid(vec2 uv, float size, float width) {
     vec2 g = uv / size;
     vec2 d = abs(fract(g - 0.5) - 0.5) / max(fwidth(g), 1e-4);
@@ -195,9 +212,7 @@ const fragmentShader = `
     // texture alignment grid in texel space: thin every 128 texels, stronger at 512
     float g1 = grid(vUv, 128.0, 1.0), g2 = grid(vUv, 512.0, 1.5);
     vec3 col = vC * (1.0 - 0.10 * g1 - 0.14 * g2) * light;
-    float f = 1.0 - exp(-vDepth / fogDist);
-    col = mix(col, fogColor, clamp(f * f, 0.0, 0.85));
-    gl_FragColor = vec4(col, alpha);
+    gl_FragColor = vec4(withFog(col), alpha);
   }`;
 
 function makeMesh(buf, translucent) {
@@ -224,14 +239,14 @@ const bspVertex = `
   #ifdef VCOLOR
   attribute vec3 wcol; attribute float pkind; varying vec3 vCol; varying float vKind;
   #endif
-  varying vec2 vUv; varying vec2 vUv2; varying float vDepth; varying float vBlend;
+  varying vec2 vUv; varying vec2 vUv2; varying vec3 vView; varying float vBlend;
   void main() {
     vUv = uv; vUv2 = uv2; vBlend = blend;
     #ifdef VCOLOR
     vCol = wcol; vKind = pkind;
     #endif
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    vDepth = -mv.z;
+    vView = mv.xyz;
     gl_Position = projectionMatrix * mv;
   }`;
 // Surfaces and models without a texture (official maps from Steam, no TF2 linked) get a drawn pattern and, for models,
@@ -288,11 +303,11 @@ function modelKind(model, mat) {
 }
 const bspFragment = `
   uniform sampler2D map; uniform sampler2D lightmap; uniform bool hasMap; uniform vec3 color;
-  uniform bool alphaTest; uniform float alpha; uniform vec3 fogColor; uniform float fogDist;
+  uniform bool alphaTest; uniform float alpha; ${FOG_GLSL}
   uniform sampler2D map2; uniform bool hasMap2;  // WorldVertexTransition: second texture, mixed by vertex alpha
   uniform sampler2D detail; uniform int detailMode; uniform float detailScale; uniform float detailFactor;
   uniform int kind;
-  varying vec2 vUv; varying vec2 vUv2; varying float vDepth; varying float vBlend;
+  varying vec2 vUv; varying vec2 vUv2; varying float vBlend;
   #ifdef VCOLOR
   varying vec3 vCol; varying float vKind;
   #endif
@@ -325,8 +340,7 @@ const bspFragment = `
     vec3 c = albedo * light * 1.6;
     c = c / (1.0 + c * 0.25);
     c = pow(c, vec3(1.0 / 2.2));
-    float f = 1.0 - exp(-vDepth / fogDist);
-    c = mix(c, fogColor, clamp(f * f, 0.0, 0.85));
+    c = withFog(c);
     gl_FragColor = vec4(c, alpha * (hasMap ? t.a : 1.0));
   }`;
 
@@ -381,7 +395,7 @@ function mergePlain(list, T) {
     vertexShader: bspVertex, fragmentShader: bspFragment, side: THREE.DoubleSide, defines: { VCOLOR: '' },
     uniforms: {
       map: { value: null }, hasMap: { value: false }, lightmap: { value: T.lm }, color: { value: new THREE.Vector3() }, alphaTest: { value: false },
-      alpha: { value: 1 }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist, map2: { value: null }, hasMap2: { value: false },
+      alpha: { value: 1 }, fogColor: uniforms.fogColor, fogRange: uniforms.fogRange, map2: { value: null }, hasMap2: { value: false },
       detail: { value: null }, detailMode: { value: -1 }, detailScale: { value: 4 }, detailFactor: { value: 1 },
     },
   });
@@ -421,7 +435,7 @@ function makeBspMeshes(groups, T) {
       uniforms: {
         map: { value: m.tex >= 0 ? T.texs[m.tex] : null }, hasMap: { value: m.tex >= 0 }, lightmap: { value: T.lm },
         color: { value: new THREE.Vector3(...m.color) }, alphaTest: { value: !!m.alphatest }, kind: { value: patternOn() ? m.kind || 0 : 0 },
-        alpha: { value: m.tex < 0 ? (translucent ? 0.6 : 1) : m.alpha ?? 1 }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist,
+        alpha: { value: m.tex < 0 ? (translucent ? 0.6 : 1) : m.alpha ?? 1 }, fogColor: uniforms.fogColor, fogRange: uniforms.fogRange,
         map2: { value: g.blends && m.tex2 >= 0 ? T.texs[m.tex2] : null }, hasMap2: { value: !!(g.blends && m.tex2 >= 0) },
         detail: { value: m.detail >= 0 ? T.texs[m.detail] : null }, detailMode: { value: m.detail >= 0 ? m.detailMode : -1 },
         detailScale: { value: m.detailScale || 4 }, detailFactor: { value: m.detailFactor ?? 1 },
@@ -453,11 +467,11 @@ const waterShared = {
   cNear: { value: 2 }, cFar: { value: 80000 }, refractOn: { value: false },
 };
 const waterVertex = `
-  varying vec2 vUv; varying vec3 vWorld; varying float vDepth;
+  varying vec2 vUv; varying vec3 vWorld; varying vec3 vView;
   void main() {
     vUv = uv;
     vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz;
-    vec4 mv = viewMatrix * w; vDepth = -mv.z;
+    vec4 mv = viewMatrix * w; vView = mv.xyz;
     gl_Position = projectionMatrix * mv;
   }`;
 const waterFragment = `
@@ -467,8 +481,8 @@ const waterFragment = `
   uniform float cNear; uniform float cFar; uniform bool refractOn;
   uniform vec3 wFog; uniform vec2 wFogRange; uniform vec3 uFog; uniform vec2 uFogRange; uniform vec3 uTint;
   uniform float refractAmt; uniform vec3 refrTint; uniform vec3 reflTint; uniform vec3 env[6];
-  uniform vec3 fogColor; uniform float fogDist;
-  varying vec2 vUv; varying vec3 vWorld; varying float vDepth;
+  ${FOG_GLSL}
+  varying vec2 vUv; varying vec3 vWorld;
   float linDepth(float d) { float z = d * 2.0 - 1.0; return 2.0 * cNear * cFar / (cFar + cNear - z * (cFar - cNear)); }
   vec3 waveNormal(vec2 uv) {
     if (hasN) {
@@ -483,6 +497,7 @@ const waterFragment = `
     return vec3(x, y, 1.0);
   }
   void main() {
+    float vDepth = -vView.z;
     vec2 drift = vec2(-0.5 * sin(6.2832 * time / 16.0), 0.5 * sin(6.2832 * time / 24.0));
     vec3 n = waveNormal(vUv + drift);
     n = normalize(vec3(n.xy, max(n.z, 0.25)));
@@ -509,8 +524,7 @@ const waterFragment = `
       c = mix(fogC, envC * reflTint, F);
       alpha = below ? 0.6 : mix(0.82, 1.0, F);
     }
-    float f = 1.0 - exp(-vDepth / fogDist);
-    c = mix(c, fogColor, clamp(f * f, 0.0, 0.85));
+    c = withFog(c);
     gl_FragColor = vec4(c, alpha);
   }`;
 function makeWaterMesh(geo, g, T) {
@@ -527,7 +541,7 @@ function makeWaterMesh(geo, g, T) {
       wFog: { value: v3(w.fogColor) }, wFogRange: { value: new THREE.Vector2(w.fogStart, w.fogEnd) },
       uFog: { value: v3(u.fogColor) }, uFogRange: { value: new THREE.Vector2(u.fogStart, u.fogEnd) }, uTint: { value: v3(u.refractTint || [1, 1, 1]) },
       refractAmt: { value: w.refract }, refrTint: { value: v3(w.refractTint) }, reflTint: { value: v3(w.reflectTint) }, env: { value: env },
-      fogColor: uniforms.fogColor, fogDist: uniforms.fogDist,
+      fogColor: uniforms.fogColor, fogRange: uniforms.fogRange,
     },
   });
   const mesh = new THREE.Mesh(geo, mat);
@@ -589,8 +603,8 @@ function waterFog() {
   const under = S.waterWorld && S.waterWorld.boxHits([camera.position.x, camera.position.y, camera.position.z], [0.05, 0.05, 0.05]);
   const w = under && WATER.meshes.length ? (WATER.meshes[0].userData.water.under || WATER.meshes[0].userData.water) : null;
   if (!w) return null;
-  const keep = { c: uniforms.fogColor.value.clone(), d: uniforms.fogDist.value, bg: scene.background };
-  uniforms.fogColor.value.set(...w.fogColor); uniforms.fogDist.value = Math.max(80, w.fogEnd * 0.15);
+  const keep = { fog: fogNow(), bg: scene.background };
+  setFog({ color: w.fogColor, start: 0, end: Math.max(220, w.fogEnd * 0.415), max: 0.922 }); // 85% murk at most
   scene.background = new THREE.Color(...w.fogColor);
   return keep;
 }
@@ -620,13 +634,6 @@ function makeSky(map, T) {
     m.renderOrder = -10; m.frustumCulled = false;
     g.add(m);
   });
-  // fog fades into the horizon colour of the sky
-  const img = map.textures[map.sky.faces[3]];
-  if (img && img.data) {
-    const c = [0, 0, 0], row = Math.floor(img.h * 0.45);
-    for (let x = 0; x < img.w; x++) for (let k = 0; k < 3; k++) c[k] += img.data[(row * img.w + x) * 4 + k];
-    uniforms.fogColor.value.set(c[0] / img.w / 255, c[1] / img.w / 255, c[2] / img.w / 255);
-  }
   return g;
 }
 
@@ -738,7 +745,7 @@ function showTriggers() {
 const propVertex = `
   attribute vec3 vlight;
   uniform vec2 fadeR; uniform float fadeScale;  // fade start and end distance (end 0: never fades)
-  varying vec3 vN; varying vec2 vUv; varying float vDepth; varying vec3 vL; varying float vFade;
+  varying vec3 vN; varying vec2 vUv; varying vec3 vView; varying vec3 vL; varying float vFade;
   void main() {
     vN = normalize(mat3(modelMatrix) * normal); vUv = uv; vL = vlight; vFade = 1.0;
     if (fadeR.y > 0.0) {
@@ -747,15 +754,15 @@ const propVertex = `
       vFade = clamp((e - d) / max(e - b, 1.0), 0.0, 1.0);
     }
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    vDepth = -mv.z;
+    vView = mv.xyz;
     gl_Position = projectionMatrix * mv;
   }`;
 const propFragment = `
   uniform sampler2D map; uniform bool hasMap; uniform vec3 color; uniform vec3 tint; uniform bool alphaTest;
-  uniform vec3 cube[6]; uniform vec3 fogColor; uniform float fogDist; uniform bool translucent; uniform bool baked;
+  uniform vec3 cube[6]; ${FOG_GLSL} uniform bool translucent; uniform bool baked;
   uniform vec3 dlDir[4]; uniform vec3 dlCol[4];  // world lights the model sees (direction toward the light, colour)
   uniform bool useDl; uniform int kind;
-  varying vec3 vN; varying vec2 vUv; varying float vDepth; varying vec3 vL; varying float vFade;
+  varying vec3 vN; varying vec2 vUv; varying vec3 vL; varying float vFade;
   ${FADE_DITHER}
   ${PATTERN_GLSL}
   void main() {
@@ -772,9 +779,181 @@ const propFragment = `
     vec3 c = albedo * light * 1.6;
     c = c / (1.0 + c * 0.25);
     c = pow(c, vec3(1.0 / 2.2));
-    float f = 1.0 - exp(-vDepth / fogDist);
-    gl_FragColor = vec4(mix(c, fogColor, clamp(f * f, 0.0, 0.85)), translucent ? t.a : 1.0);
+    gl_FragColor = vec4(withFog(c), translucent ? t.a : 1.0);
   }`;
+// ---------------------------------------------------------------- ropes (rope.js): ribbons that face the eye, one mesh an area.
+// Their textures are not among the files we have, so they are plain colours; round by shading alone.
+const ROPE_LOOKS = [[/cable_red/, [0.3, 0.09, 0.07]], [/cable_blu/, [0.1, 0.17, 0.3]], [/cable_grey/, [0.3, 0.3, 0.3]], [/white/, [0.75, 0.75, 0.73]], [/hazard/, [0.5, 0.4, 0.12]], [/vine/, [0.17, 0.2, 0.09]],
+  [/rope/, [0.36, 0.28, 0.19]], [/xmas|christmas|bulb/, [0.06, 0.13, 0.07], 1.5]]; // [name, colour, widest: strings of lights are as wide as their bulbs, which are not drawn]
+const ropeVertex = `
+  attribute vec3 along; attribute vec3 look; // side (-1, 1), width
+  attribute vec3 tint; uniform float screenH;
+  varying vec3 vView; varying float vSide; varying float vShow; varying vec3 vTint;
+  void main() {
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vec3 t = (modelViewMatrix * vec4(along, 0.0)).xyz, n = cross(t, mv.xyz);
+    float l = length(n), px = max(-mv.z, 0.1) * 2.0 / (projectionMatrix[1][1] * screenH); // size of a pixel out there
+    float w = max(look.y, px * 1.2);     // thinner than that it would come and go; it turns fainter instead
+    vShow = clamp(look.y / w, 0.2, 1.0);
+    if (l > 1e-4) mv.xyz += n / l * look.x * w * 0.5;
+    vView = mv.xyz; vSide = look.x; vTint = tint;
+    gl_Position = projectionMatrix * mv;
+  }`;
+const ropeFragment = `
+  ${FOG_GLSL}
+  varying float vSide; varying float vShow; varying vec3 vTint;
+  void main() { gl_FragColor = vec4(withFog(vTint * (1.25 - 0.6 * vSide * vSide)), vShow); }`;
+function ropeMeshes(map) {
+  if (map.kind !== 'bsp') return [];
+  const areas = new Map();
+  for (const rope of mapRopes(map.entities)) {
+    const P = rope.points, n = P.length;
+    // the area it hangs in: its middle, or an end when that is inside something
+    const area = map.areas ? pointArea(map.areas, P[n >> 1]) || pointArea(map.areas, P[0]) || pointArea(map.areas, P[n - 1]) : 0;
+    if (!areas.has(area)) areas.set(area, { pos: [], along: [], look: [], tint: [], index: [] });
+    const g = areas.get(area), [, tint, widest] = ROPE_LOOKS.find(([re]) => re.test(rope.material.replace(/^.*\//, ''))) || [0, [0.07, 0.07, 0.075]];
+    const width = widest ? Math.min(rope.width, widest) : rope.width, first = g.pos.length / 3;
+    for (let i = 0; i < n; i++) {
+      const a = P[Math.max(0, i - 1)], b = P[Math.min(n - 1, i + 1)];
+      for (const side of [-1, 1]) { g.pos.push(...P[i]); g.along.push(b[0] - a[0], b[1] - a[1], b[2] - a[2]); g.look.push(side, width, 0); g.tint.push(...tint); }
+      if (i) { const q = first + i * 2; g.index.push(q - 2, q - 1, q, q, q - 1, q + 1); }
+    }
+  }
+  return [...areas].map(([area, g]) => {
+    const geo = new THREE.BufferGeometry();
+    for (const [name, list] of [['position', g.pos], ['along', g.along], ['look', g.look], ['tint', g.tint]]) geo.setAttribute(name, new THREE.Float32BufferAttribute(list, 3));
+    geo.setIndex(g.index); geo.computeBoundingSphere();
+    const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: ropeVertex, fragmentShader: ropeFragment, side: THREE.DoubleSide, transparent: true, depthWrite: false,
+      uniforms: { fogColor: uniforms.fogColor, fogRange: uniforms.fogRange, screenH: { value: 720 } } }));
+    m.onBeforeRender = (r) => { const t = r.getRenderTarget(); m.material.uniforms.screenH.value = t ? t.height : r.domElement.height; m.material.uniformsNeedUpdate = true; };
+    m.userData.area = area; m.userData.ropes = true; m.renderOrder = 1;
+    return m;
+  });
+}
+// ---------------------------------------------------------------- light beams and glows (lights.js says what shows, here it is drawn).
+// One instanced quad mesh for each texture, refilled every frame. Not on the app's low quality (the user's decision).
+// The game's Sprite shader adds straight onto the screen's own (gamma) colours; the others (linear) add light, which on
+// a gamma-space screen 1 - (1 - a)(1 - b) comes close to.
+const lightVertex = `
+  attribute vec3 aAt; attribute vec3 aTo; attribute vec4 aSize; attribute vec3 aColor; // aSize: half width, half height, roll, 1 for a beam
+  varying vec3 vView; varying vec2 vUv; varying vec3 vCol;
+  void main() {
+    vec4 a = modelViewMatrix * vec4(aAt, 1.0);
+    vUv = uv; vCol = aColor;
+    if (aSize.w > 0.5) {
+      vec4 b = modelViewMatrix * vec4(aTo, 1.0);
+      vec3 p = mix(a.xyz, b.xyz, uv.y), n = cross(b.xyz - a.xyz, p);
+      float l = length(n);
+      if (l > 1e-4) p += n / l * position.x * aSize.x;
+      vCol *= 1.0 - uv.y;
+      vView = p;
+    } else {
+      float c = cos(aSize.z), s = sin(aSize.z);
+      vec2 q = position.xy * aSize.xy;
+      vView = a.xyz + vec3(q.x * c - q.y * s, q.x * s + q.y * c, 0.0);
+    }
+    gl_Position = projectionMatrix * vec4(vView, 1.0);
+  }`;
+const lightFragment = `
+  ${FOG_GLSL}
+  uniform sampler2D map; uniform bool linear; varying vec2 vUv; varying vec3 vCol;
+  void main() {
+    vec4 t = texture2D(map, vUv);
+    vec3 c = clamp(t.rgb * t.a * vCol, 0.0, 1.0);
+    if (fogRange.z > 0.0) { // into fog light only gets weaker
+      float f = clamp(min(fogRange.z, ((fogRange.w > 0.5 ? length(vView) : -vView.z) - fogRange.x) * fogRange.y), 0.0, 1.0);
+      c *= linear ? pow(1.0 - f * f, 1.0 / 2.2) : 1.0 - f * f;
+    }
+    gl_FragColor = vec4(c, 0.0);
+  }`;
+let plainGlows = null; // for a texture that is not there: a round glow, a cone of light
+function plainGlow(beam) {
+  if (!plainGlows) plainGlows = [false, true].map((cone) => {
+    const n = 64, data = new Uint8Array(n * n * 4);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const u = (x + 0.5) / n * 2 - 1, v = (y + 0.5) / n, r = cone ? Math.abs(u) / (0.15 + 0.85 * v) : Math.hypot(u, v * 2 - 1), k = Math.max(0, 1 - r), i = (y * n + x) * 4;
+      data[i] = data[i + 1] = data[i + 2] = 255 * (cone ? k * (1 - v) : k * k); data[i + 3] = 255;
+    }
+    const t = new THREE.DataTexture(data, n, n, THREE.RGBAFormat); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true;
+    return t;
+  });
+  return { tex: plainGlows[beam ? 1 : 0], w: 64, h: 64 };
+}
+function setupLights(map, T) {
+  S.lights = null;
+  const L = S.ents.lights;
+  if (map.kind !== 'bsp' || !L.list.length) return;
+  for (const l of L.list) l.area = map.areas && l.kind !== 'sun' ? pointArea(map.areas, l.pos) : 0;
+  const texs = new Map();
+  for (const [name, t] of Object.entries(map.lightTex || {})) { const tex = T.texs[t.tex]; tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping; tex.needsUpdate = true; texs.set(name, { tex, w: t.w, h: t.h, linear: t.linear }); }
+  const most = new Map(), more = (t) => most.set(t, (most.get(t) || 0) + 1); // room for every light of a texture
+  for (const l of L.list) { more(l.tex); if (l.tex2) more(l.tex2); if (l.kind === 'beam') more(HALO_TEX); }
+  S.lights = { texs, batches: new Map(), most };
+}
+function lightBatch(name, over, sky) {
+  const K = S.lights, key = `${name}|${over ? 1 : 0}|${sky ? 1 : 0}`;
+  let b = K.batches.get(key);
+  if (b) return b;
+  const t = K.texs.get(name) || plainGlow(name === BEAM_TEX), most = K.most.get(name) || 1, geo = new THREE.InstancedBufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, 1, 0, 1, 1, 0, 1, -1, 0, -1, -1, 0], 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2)); // the first row of an image is its top
+  geo.setIndex([0, 2, 1, 0, 3, 2]);
+  const attr = (n, size) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(most * size), size); a.setUsage(THREE.DynamicDrawUsage); geo.setAttribute(n, a); return a; };
+  b = { t, n: 0, most, at: attr('aAt', 3), to: attr('aTo', 3), size: attr('aSize', 4), color: attr('aColor', 3) };
+  b.mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: lightVertex, fragmentShader: lightFragment, side: THREE.DoubleSide, transparent: true, depthWrite: false, depthTest: !over,
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: t.linear ? THREE.OneMinusSrcColorFactor : THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    uniforms: { map: { value: t.tex }, linear: { value: !!t.linear }, fogColor: uniforms.fogColor, fogRange: uniforms.fogRange } }));
+  b.mesh.frustumCulled = false; b.mesh.renderOrder = over ? 7 : 6; b.mesh.userData.lights = true;
+  if (sky) b.mesh.layers.set(SKY_LAYER);
+  S.group.add(b.mesh); K.batches.set(key, b);
+  return b;
+}
+// how far of the way from a to b nothing stands (0..1): the world, doors and, for a glow at `target`, big props, but not
+// the lamp it sits in. Glass and grates do not hide a light. target null: only the map's own walls (a beam's reach).
+function lightRay(a, b, sky, target) {
+  const door = { fraction: 1, normal: [0, 0, 1], startSolid: false, allSolid: false };
+  S.ents.traceBodies(a, b, [0, 0, 0], door);
+  const doors = door.startSolid ? 1 : door.fraction;
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), n = Math.max(1, Math.ceil(len / 256)), h = [0, 0, 0], p = (t) => [0, 1, 2].map((k) => a[k] + (b[k] - a[k]) * t);
+  const own = (br) => target && [0, 1, 2].every((k) => target[k] > br.min[k] - 8 && target[k] < br.max[k] + 8);
+  for (let i = 0; i < n; i++) {
+    const s = p(i / n), e = p((i + 1) / n);
+    let best = 1, open = false;
+    S.world.query([0, 1, 2].map((k) => Math.min(s[k], e[k])), [0, 1, 2].map((k) => Math.max(s[k], e[k])), (br) => {
+      if (br.k === 'clip' || br.clear || (br.prop && (!target && !sky || own(br)))) return;
+      const tr = { fraction: 1, normal: null, startSolid: false, allSolid: false };
+      clipBoxToBrush(br, s, e, h, tr);
+      if (!tr.startSolid && tr.fraction < best) { best = tr.fraction; open = !!br.sky; }
+    });
+    if (best < 1) return sky && open ? doors : Math.min(doors, (i + best) / n); // the sky itself: nothing stands before the sun
+  }
+  return doors;
+}
+function updateLights(dt) {
+  const K = S.lights;
+  if (!K) return;
+  for (const b of K.batches.values()) b.n = 0;
+  if (Q().name !== QUALITY.low.name) {
+    const L = S.ents.lights, k3 = S.sky3d && S.sky3d.on ? S.sky3d : null, inSky = (l) => !!k3 && l.area > 0 && k3.areas.has(l.area);
+    const fwd = viewForward(), c = camera.position, move = (e, p) => S.ents.carried(e, p);
+    for (const sky of k3 ? [false, true] : [false]) {
+      const eye = sky ? [k3.origin[0] + c.x / k3.scale, k3.origin[1] + c.y / k3.scale, k3.origin[2] + c.z / k3.scale] : [c.x, c.y, c.z];
+      const mine = (l) => inSky(l) === sky && (sky || !S.areaReach || !(l.area > 0) || S.areaReach.has(l.area));
+      L.each(eye, fwd, S.ents.time, dt, lightRay, move, (d) => {
+        const b = lightBatch(d.tex, !!d.over, sky), i = b.n++;
+        if (i >= b.most) { b.n = b.most; return; }
+        b.color.setXYZ(i, ...d.color);
+        if (d.beam) { b.at.setXYZ(i, ...d.beam[0]); b.to.setXYZ(i, ...d.beam[1]); b.size.setXYZW(i, d.beam[2], 0, 0, 1); return; }
+        const [w, h] = d.half || [b.t.w / 2 * d.scale, b.t.h / 2 * d.scale];
+        b.at.setXYZ(i, ...d.at); b.size.setXYZW(i, w, h, (d.roll || 0) * DEG, 0);
+      }, mine);
+    }
+  }
+  for (const b of K.batches.values()) {
+    b.mesh.visible = b.n > 0; b.mesh.geometry.instanceCount = b.n;
+    if (b.n) for (const a of [b.at, b.to, b.size, b.color]) a.needsUpdate = true;
+  }
+}
 function additiveMaterial(tex) {
   return new THREE.MeshBasicMaterial({ map: tex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide });
 }
@@ -824,14 +1003,16 @@ function makeProp(map, p, T, geoCache) {
   }
   const skinRow = model.skins[Math.min(p.skin || 0, model.skins.length - 1)] || [];
   model.meshes.forEach((me, i) => {
-    let geo = model.anim ? null : geoCache.get(me);
-    if (model.anim) {
+    let geo = model.anim && !p.item ? null : geoCache.get(me); // boxes of a kind turn together: one copy for all
+    if (geo && model.anim) (obj.userData.skin = obj.userData.skin || []).push({ me, geo });
+    else if (model.anim) {
       // animated: this prop's own copy of the vertices, posed by updateAnims()
       geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(me.positions.slice(), 3));
       geo.setAttribute('normal', new THREE.BufferAttribute(me.normals.slice(), 3));
       geo.setAttribute('uv', new THREE.BufferAttribute(me.uvs, 2));
       geo.setIndex(new THREE.BufferAttribute(me.index, 1));
+      if (p.item) geoCache.set(me, geo);
       (obj.userData.skin = obj.userData.skin || []).push({ me, geo });
     } else if (!geo) {
       geo = new THREE.BufferGeometry();
@@ -866,7 +1047,7 @@ function makeProp(map, p, T, geoCache) {
       vertexShader: propVertex, fragmentShader: propFragment, side: mat.nocull ? THREE.DoubleSide : THREE.FrontSide,
       uniforms: { map: { value: tex }, hasMap: { value: !!tex }, kind: { value: kind }, color: { value: new THREE.Vector3(...(kind ? KIND_COLOR[kind] : mat.color || [0.4, 0.4, 0.4])) },
         tint: { value: new THREE.Vector3(...(p.color || [255, 255, 255]).map((c) => c / 255)) }, alphaTest: { value: !!mat.alphatest },
-        cube: { value: cube }, baked: { value: !!vl }, dlDir: { value: dlDir }, dlCol: { value: dlCol }, fogColor: uniforms.fogColor, fogDist: uniforms.fogDist, translucent: { value: !!(mat.translucent && tex) },
+        cube: { value: cube }, baked: { value: !!vl }, dlDir: { value: dlDir }, dlCol: { value: dlCol }, fogColor: uniforms.fogColor, fogRange: uniforms.fogRange, translucent: { value: !!(mat.translucent && tex) },
         fadeR: { value: new THREE.Vector2(...(p.fade || [0, 0])) }, fadeScale: uniforms.fadeScale, useDl: uniforms.useDl },
       transparent: !!(mat.translucent && tex), depthWrite: !(mat.translucent && tex),
     });
@@ -958,10 +1139,9 @@ function setupSky3d(map) {
   while (q.length) for (const b of A.links[q.pop()] || []) if (!reach.has(b)) { reach.add(b); q.push(b); }
   // a sky room joined to where the players are is no sky room
   if (map.spawns.some((sp) => reach.has(pointArea(A, [sp.origin[0], sp.origin[1], sp.origin[2] + 40])))) return;
-  const f = sc.fog;
+  // sky_camera carries its own fog, under the same keys as the map's
   S.sky3d = { origin: sc.origin, scale: sc.scale, areas: reach, on: true,
-    // our fog reaches 85% at 2.55 x fogDist; fogend is in map units, the sky pass measures in sky room units
-    fog: f && f.end > 0 ? { color: new THREE.Vector3(...f.color), dist: f.end / 2.55 / sc.scale } : null };
+    fog: new MapFog(map.entities.filter((e) => e.cls === 'sky_camera').slice(0, 1).map((e) => ({ ...e, cls: 'env_fog_controller' }))) };
   S.group.traverse((o) => { if (o !== S.group && o.userData.area && reach.has(o.userData.area)) o.userData.sky3d = true; });
   if (S.sky) S.sky.traverse((c) => c.layers.set(SKY_LAYER));
 }
@@ -974,16 +1154,17 @@ function skyRoomCheck(area) {
   k.on = on;
   if (S.sky) S.sky.traverse((c) => c.layers.set(on ? SKY_LAYER : 0));
 }
+const viewForward = () => { const v = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion); return [v.x, v.y, v.z]; };
 function skyPass() {
   const k = S.sky3d;
   skyCam.fov = camera.fov; skyCam.aspect = camera.aspect; skyCam.updateProjectionMatrix();
   skyCam.position.set(k.origin[0] + camera.position.x / k.scale, k.origin[1] + camera.position.y / k.scale, k.origin[2] + camera.position.z / k.scale);
   skyCam.quaternion.copy(camera.quaternion);
   if (S.sky) S.sky.position.copy(skyCam.position);
-  const c = uniforms.fogColor.value.clone(), d = uniforms.fogDist.value;
-  if (k.fog) { uniforms.fogColor.value.copy(k.fog.color); uniforms.fogDist.value = k.fog.dist; } else uniforms.fogDist.value = 1e9;
+  const keep = fogNow(), f = k.fog.at(0, viewForward());
+  setFog(f && { ...f, start: f.start / k.scale, end: f.end / k.scale }); // in map units, the sky room is 1 / scale
   renderer.render(scene, skyCam);
-  uniforms.fogColor.value.copy(c); uniforms.fogDist.value = d;
+  fogBack(keep);
 }
 // the view: the 3D skybox (when there is one and we are not in it), then the map over it
 function renderView() {
@@ -1041,7 +1222,7 @@ const batchVertex = `
   attribute vec4 fadeC; attribute float fadeB; // centre + fade end, fade start
   uniform float fadeScale;
   #endif
-  varying vec2 vUv; varying float vDepth; varying vec3 vL; varying float vFade;
+  varying vec2 vUv; varying vec3 vView; varying vec3 vL; varying float vFade;
   void main() {
     vUv = uv; vL = vlight; vFade = 1.0;
     #ifdef FADE
@@ -1050,12 +1231,12 @@ const batchVertex = `
     vFade = clamp((e - d) / max(e - b, 1.0), 0.0, 1.0);
     #endif
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    vDepth = -mv.z;
+    vView = mv.xyz;
     gl_Position = projectionMatrix * mv;
   }`;
 const batchFragment = `
-  uniform sampler2D map; uniform bool hasMap; uniform bool alphaTest; uniform vec3 fogColor; uniform float fogDist; uniform int kind;
-  varying vec2 vUv; varying float vDepth; varying vec3 vL; varying float vFade;
+  uniform sampler2D map; uniform bool hasMap; uniform bool alphaTest; ${FOG_GLSL} uniform int kind;
+  varying vec2 vUv; varying vec3 vL; varying float vFade;
   ${FADE_DITHER}
   ${PATTERN_GLSL}
   void main() {
@@ -1067,8 +1248,7 @@ const batchFragment = `
     vec3 c = albedo * pow(vL * 2.0, vec3(2.2)) * 1.6; // light (tint and untextured colour included), as the prop shader
     c = c / (1.0 + c * 0.25);
     c = pow(c, vec3(1.0 / 2.2));
-    float f = 1.0 - exp(-vDepth / fogDist);
-    gl_FragColor = vec4(mix(c, fogColor, clamp(f * f, 0.0, 0.85)), 1.0);
+    gl_FragColor = vec4(withFog(c), 1.0);
   }`;
 const NO_BATCH = /[?&]nobatch\b/.test(location.search); // for comparing pictures in tests
 function canBatch(map, p) {
@@ -1153,7 +1333,7 @@ function buildStaticBatches(map, T, list) {
       sm = new THREE.ShaderMaterial({
         vertexShader: batchVertex, fragmentShader: batchFragment, side: b.nocull ? THREE.DoubleSide : THREE.FrontSide, defines: b.fade ? { FADE: '' } : {},
         uniforms: { map: { value: b.tex }, hasMap: { value: !!b.tex }, kind: { value: b.kind || 0 }, alphaTest: { value: b.alphaTest },
-          fogColor: uniforms.fogColor, fogDist: uniforms.fogDist, fadeScale: uniforms.fadeScale },
+          fogColor: uniforms.fogColor, fogRange: uniforms.fogRange, fadeScale: uniforms.fadeScale },
       });
       mats.set(b.mkey, sm);
     }
@@ -1602,7 +1782,6 @@ function enterMap(map, name) {
     return g;
   });
   // sky (game folder or the map's own files), otherwise the plain colour
-  uniforms.fogColor.value.set(SKY.r, SKY.g, SKY.b);
   S.sky = map.sky && T ? makeSky(map, T) : null;
   if (S.sky) S.group.add(S.sky);
   // sky faces are not drawn: as in the game, the sky is only the background. What lies past them stays hidden by
@@ -1620,12 +1799,14 @@ function enterMap(map, name) {
     const o = makeProp(map, p, T, geoCache); o.visible = !p.hidden; o.userData.area = p.area || 0; S.group.add(o); return o;
   });
   S.camArea = -1; S.areaObjs = null;
+  for (const m of ropeMeshes(map)) S.group.add(m);
   setupSky3d(map);
   S.pvsMeshes = []; S.pvsCluster = -2; S.pvsRow = null; S.pvsObjs = null;
   S.group.traverse((o) => { if (o.userData.pvs && !o.userData.sky3d) S.pvsMeshes.push(o); }); // the sky room is drawn whole
   // a CS:S map (T/CT spawns) walks by CS:S rules, any other by TF2's
   const classes = classList();
   S.P = { ...newPlayer(), cls: classes.includes(S.P.cls) ? S.P.cls : classes === CS_CLASSES ? CS_CLASSES[0] : CLASSES[1] }; S.acc = 0;
+  map.officialTf = !HOSTED.opening && !!HOSTED.games.some((g) => g.id === 'tf' && g.ix.maps[mapBase(name)]); // TF2 measures the fog of its own maps all round the eye
   S.ents = new EntitySystem(map, {
     teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.prevPos.copy(S.pos); S.vel.set(0, 0, 0); S.P.base = [0, 0, 0]; S.P.pushed = false; S.eyeZ = null; S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
     // a trigger_push that kicks once; the others push in step()
@@ -1636,6 +1817,7 @@ function enterMap(map, name) {
     },
     gravity: (g) => { S.P.gravity = g; },
     sound: (name) => breakSound(name),
+    item: (what, p) => itemSound(what, p),
     panes: (i, g) => cutPanes(S.bodyObjs[i], g),
     kill: () => { goSpawn(S.spawnIdx); toast(L('죽었어요! 스폰으로 돌아갑니다', 'You died! Back to spawn')); },
     message: (t) => toast(t, 4000),
@@ -1655,6 +1837,7 @@ function enterMap(map, name) {
   S.ents.bodies.forEach((_, i) => S.ents.hooks.bodyChanged(i, S.ents));
   S.ents.start();
   findPortalWindows();
+  setupLights(map, T);
   for (const sp of map.spawns) {
     const mk = spawnMarker(sp.team);
     mk.position.set(...sp.origin);
@@ -1672,7 +1855,6 @@ function enterMap(map, name) {
   }
   const b = map.bounds;
   const size = Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1], 2000);
-  S.fogBase = Math.max(6000, size * 0.6);
   S.texCap = Q().tex; // texture cap this map was loaded with
   applyQuality();
   S.spawnIdx = 0;
@@ -1727,7 +1909,7 @@ function goSpawn(i) {
   const sp = list[S.spawnIdx];
   S.pos.set(sp.origin[0], sp.origin[1], sp.origin[2] + 1); S.eyeZ = null; S.P.placed = true; // a spawn in a floor gets the wide unstick once (movement.js)
   S.vel.set(0, 0, 0);
-  S.yaw = sp.yaw; S.pitch = 0; S.P = { ...newPlayer(), cls: S.P.cls }; S.P.eye = S.P.cls.eye; if (S.ents) S.ents.player.name = ''; S.prevPos.copy(S.pos); S.acc = 0;
+  S.yaw = sp.yaw; S.pitch = 0; S.P = { ...newPlayer(), cls: S.P.cls }; S.P.eye = S.P.cls.eye; if (S.ents) { S.ents.player.name = ''; S.ents.fog.reset(); } S.prevPos.copy(S.pos); S.acc = 0;
   if (S.gyro) S.gyroOffset = null;
   return sp;
 }
@@ -1876,6 +2058,18 @@ function holdButton(el, key) {
 }
 holdButton($('upBtn'), 'up');
 holdButton($('downBtn'), 'down');
+// attack: the left mouse button's swing. tap: a touch shorter than a frame still counts
+$('hitBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); KNIFE.btn |= 1; KNIFE.tap = true; $('hitBtn').setPointerCapture(e.pointerId); $('hitBtn').classList.add('down'); });
+for (const t of ['pointerup', 'pointercancel']) $('hitBtn').addEventListener(t, () => { KNIFE.btn &= ~1; $('hitBtn').classList.remove('down'); });
+// after the hands of a frame are drawn: the button shows while there is something to swing
+function attackUi() {
+  KNIFE.tap = false;
+  if (FINE_POINTER) return;
+  const on = S.mode === 'walk' && !S.picking && (knifeOn() ? !!KNIFE.data : armsOn() && !!ARMS.set);
+  if (on === KNIFE.button) return;
+  KNIFE.button = on; $('hitBtn').style.display = on ? 'block' : '';
+  if (!on) { KNIFE.btn = 0; $('hitBtn').classList.remove('down'); }
+}
 $('useBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); useAction(); });
 
 // ---------------------------------------------------------------- touch: joystick + look
@@ -2233,6 +2427,7 @@ function updateAreas() {
     const q = [a];
     while (q.length) for (const b of A.links[q.pop()] || []) if (!reach.has(b)) { reach.add(b); q.push(b); }
   }
+  S.areaReach = reach;
   skyRoomCheck(a);
   if (!S.areaObjs) { S.areaObjs = []; S.group.traverse((o) => { if (o.userData.area) S.areaObjs.push(o); }); }
   for (const o of S.areaObjs) { o.userData.areaOff = !!reach && !reach.has(o.userData.area); cullLayer(o); }
@@ -2354,7 +2549,11 @@ $('maps').addEventListener('click', (e) => {
   const b = e.target.closest('[data-map]');
   if (!b) return;
   closePops();
-  MAPS.mode === 'hosted' ? openHosted(b.dataset.map) : MAPS.mode === 'community' ? openCommunity(b.dataset.map, b.dataset.game) : IN_ANDROID_APP ? openOfficial(b.dataset.map) : openMapByName(b.dataset.map);
+  const { map, game } = b.dataset;
+  if (MAPS.mode === 'hosted') askDownload(map, map, () => openHosted(map), true);
+  else if (MAPS.mode === 'community') askDownload(map, COMMUNITY + map, () => openCommunity(map, game), true);
+  else if (IN_ANDROID_APP) askDownload(map, null, () => openOfficial(map), true);
+  else openMapByName(map);
 });
 if (!IN_ANDROID_APP) loadMapsIndex().then(loadStoredGame);
 
@@ -2530,6 +2729,24 @@ function renderCommunity() {
   }).join('') || `<h3>${L('찾는 맵이 없습니다', 'No maps found')}</h3>`;
   $('mapNote').textContent = '';
 }
+// Before a map comes down from the network: ask first (a tap on a name used to start it at once, which surprised
+// people). Not for a map already kept on this device, nor after "don't show this again". key: the map's name in the
+// store (null: an app map from Steam); fromList: cancel goes back to the map list
+async function askDownload(name, key, go, fromList = false) {
+  if (HOSTED.job) return; // one is coming down already
+  if (SET.askDl === false) return go();
+  const kept = key === null ? !!OFFICIAL.sc && OFFICIAL.sc.maps().some((m) => m.name === name && m.have)
+    : !!HOSTED.store && await HOSTED.store.usage().then((u) => u.maps.includes(key), () => false);
+  if (kept) return go();
+  $('dlName').textContent = name;
+  $('dlSkip').checked = false;
+  $('dlGo').onclick = () => {
+    if ($('dlSkip').checked) { SET.askDl = false; saveSettings(); }
+    closePops(); go();
+  };
+  $('dlNo').onclick = () => (fromList ? openPop('mapsPop') : closePops());
+  openPop('dlPop'); $('dlGo').focus();
+}
 async function openCommunity(name, game) {
   const m = communityMap(name, game) || communityMap(name), mod = HOSTED.mod;
   if (!m || HOSTED.job) return;
@@ -2690,6 +2907,35 @@ function stepBuffer(st, p) {
   }
   return st.bufs.get(p);
 }
+async function playWater(st, ev) {
+  if (!st.fs) return;
+  let s = WATER_SOUNDS[ev.type];
+  if (!s.waves.some((w) => st.fs.get(w))) s = WATER_SOUNDS.swim; // no splash files here: the wading ones stand in
+  const w = s.waves[Math.floor(Math.random() * s.waves.length)], buf = await stepBuffer(st, w);
+  if (!buf) return;
+  const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
+  src.buffer = buf; src.playbackRate.value = (s.pitch[0] + Math.random() * (s.pitch[1] - s.pitch[0])) / 100;
+  gain.gain.value = Math.min(1, ev.vol * 2) * SET.volume; // as loud beside the footsteps as in the game
+  src.connect(gain).connect(audioCtx.destination); src.start();
+  (S.stepLog || (S.stepLog = [])).push({ type: ev.type, wave: w.split('/').pop() }); // for tests
+}
+// a health kit or ammo box taken (heard at full level) or back in its place (a quarter of it, fading with the distance)
+const ITEM_SOUNDS = { healthkit: 'sound/items/smallmedkit1.wav', ammopack: 'sound/items/gunpickup2.wav', back: 'sound/items/spawn_item.wav' };
+function itemSound(what, p) {
+  (S.itemLog || (S.itemLog = [])).push(`${what} ${p.item}`); // for tests
+  if (!audioCtx || SET.volume <= 0) return;
+  const st = stepState(), file = ITEM_SOUNDS[what === 'back' ? 'back' : p.item];
+  if (!st.fs) return;
+  // SNDLVL_75dB: full up to 202 units, then half for every doubling
+  const d = Math.hypot(p.origin[0] - S.pos.x, p.origin[1] - S.pos.y, p.origin[2] - S.pos.z), level = what === 'back' ? 0.25 * Math.min(1, 202 / Math.max(1, d)) : 1;
+  if (level * SET.volume < 0.004) return;
+  Promise.resolve(stepBuffer(st, file)).then((buf) => {
+    if (!buf) return;
+    const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
+    src.buffer = buf; gain.gain.value = level * SET.volume;
+    src.connect(gain).connect(audioCtx.destination); src.start();
+  });
+}
 // decode ahead the sounds of every floor material in this map (and water), so the first step is not silent
 function prepareSteps() {
   const st = steps;
@@ -2704,6 +2950,7 @@ function prepareSteps() {
     if (e) for (const w of e.waves) stepBuffer(st, w);
   }
   for (const side of [0, 1]) for (const w of st.table.last(side).waves) stepBuffer(st, w);
+  if (S.map.props.some((p) => p.item)) for (const f of Object.values(ITEM_SOUNDS)) stepBuffer(st, f);
 }
 // browsers start audio only after a user gesture: the first key or click in the map unlocks it
 function unlockAudio() {
@@ -2715,9 +2962,13 @@ function unlockAudio() {
 addEventListener('keydown', unlockAudio, true);
 addEventListener('pointerdown', unlockAudio, true);
 // a step, jump or landing: one of the material's sounds for that foot, at the game's volume and a random pitch
+// in the water (movement.js): scripts/game_sounds_footsteps.txt Player.Swim, game_sounds_physics.txt Physics.WaterSplash
+const WATER_SOUNDS = { swim: { waves: [1, 2, 3, 4].map((i) => `sound/player/footsteps/wade${i}.wav`), pitch: [95, 105] },
+  splash: { waves: [1, 2, 3].map((i) => `sound/ambient_mp3/water/water_splash${i}.mp3`), pitch: [85, 115] } };
 function playStep(ev) {
   if (!audioCtx || SET.volume <= 0) return;
   const st = stepState();
+  if (WATER_SOUNDS[ev.type]) { playWater(st, ev); return; }
   if (!st.table) return;
   // a sound whose wav files are all missing (hl2 not linked, a partly kept copy) falls back to the default floor's, then to dirt
   let e = null;
@@ -2831,7 +3082,7 @@ settingShows.push(() => { $('setKnife').checked = SET.knife !== false; });
 settingShows.push(() => { $('setFill').checked = SET.fill !== false; });
 // automatic bunny hop belongs to the open map (S.autoHop, set by its name), so it is not among the saved settings
 $('setHop').onchange = (e) => { S.autoHop = e.target.checked; applyRules(); };
-settingShows.push(() => { $('setHop').checked = S.autoHop; $('setHop').disabled = !S.map; });
+settingShows.push(() => { if ($('setHop')) { $('setHop').checked = S.autoHop; $('setHop').disabled = !S.map; } }); // the row is gone on phones
 if (!FINE_POINTER) for (const el of document.querySelectorAll('.hopOnly')) el.remove();
 $('setTitleMotion').onchange = (e) => { SET.titleMotion = e.target.checked; applyTitleMotion(); };
 settingShows.push(() => { $('setTitleMotion').checked = titleMotionOn(); });
@@ -2914,6 +3165,8 @@ function updateAnims() {
     const pose = poseAt(a, p.seq.index, t, o.userData.pose);
     o.userData.pose = pose;
     for (const { me, geo } of o.userData.skin) {
+      if (geo.userData.posed === key) continue; // shared with another box, done
+      geo.userData.posed = key;
       const pos = geo.attributes.position, nrm = geo.attributes.normal;
       if (me.weights) skinMesh(me, pose, pos.array, nrm.array);
       pos.needsUpdate = true; nrm.needsUpdate = true;
@@ -3060,7 +3313,7 @@ function drawKnife(dt) {
   if (!KNIFE.state) { KNIFE.t = 0; KNIFE.state = new V.Knife(anim); KNIFE.sway = new V.Sway(); KNIFE.lightAt = null; }
   const f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
   const play = !S.paused && !S.settingsOpen;
-  KNIFE.state.update(KNIFE.t, play && !!(KNIFE.btn & 1), play && !!(KNIFE.btn & 2), swingHits(f)); strike(KNIFE.state);
+  KNIFE.state.update(KNIFE.t, play && !!(KNIFE.btn & 1 || KNIFE.tap), play && !!(KNIFE.btn & 2), swingHits(f)); strike(KNIFE.state);
   for (const e of KNIFE.state.events.splice(0)) knifeSound(e);
   // pose
   const st = KNIFE.state, pose = KNIFE.pose = poseAt(anim, st.seq, KNIFE.t - st.at, KNIFE.pose);
@@ -3246,7 +3499,7 @@ function drawArms(dt) {
   ARMS.t += dt;
   if (!ARMS.state) { ARMS.t = 0; ARMS.state = new A.Hands(ARMS.set, ARMS.key || (FINE_POINTER ? 1 : 3)); ARMS.sway = new V.Sway(); ARMS.lightAt = null; }
   const st = ARMS.state, f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), play = !S.paused && !S.settingsOpen;
-  st.update(ARMS.t, play && !!(KNIFE.btn & 1), play && !!(KNIFE.btn & 2), swingHits(f)); strike(st);
+  st.update(ARMS.t, play && !!(KNIFE.btn & 1 || KNIFE.tap), play && !!(KNIFE.btn & 2), swingHits(f)); strike(st);
   for (const e of st.events.splice(0)) armSound(e);
   // the bob of the game's hands; TF2's do not trail behind a turning view
   const b = ARMS.sway.update(dt, Math.hypot(S.vel.x, S.vel.y), [f.x, f.y, f.z]);
@@ -3297,14 +3550,16 @@ function frame(now) {
   updatePvs();
   updateAnims();
   WATER.time.value = now / 1000;
+  setFog(S.ents.fog.at(S.ents.time, viewForward()));
+  updateLights(dt);
   const fogKeep = waterFog();
   if (WATER.meshes.length) renderWithWater(); else renderView();
   if (S.collView) showTriggers();
-  drawKnife(dt); drawArms(dt);
+  drawKnife(dt); drawArms(dt); attackUi();
   if (S.note && S.note.length && !S.picking) showMapNote();
   if (KEYS.due && !S.picking) { KEYS.due = false; showKeys(true, now + 10000); }
   if (KEYS.till && now > KEYS.till) showKeys(false);
-  if (fogKeep) { uniforms.fogColor.value.copy(fogKeep.c); uniforms.fogDist.value = fogKeep.d; scene.background = fogKeep.bg; }
+  if (fogKeep) { fogBack(fogKeep.fog); scene.background = fogKeep.bg; }
   if (S.map && now - THUMB.t > 8000) grabThumb(now);
   frames++; fpsT += realDt; // real time: dt is capped, which would hide frame rates under 20
   if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; }
@@ -3364,9 +3619,9 @@ const CONTROLS_PC = EN ? [['W A S D', 'Move'], ['Space', 'Jump'], ['C or Ctrl', 
   : [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'], ['왼쪽 · 오른쪽 클릭', '근접 무기 휘두르기 · 카운터 스트라이크는 베기 · 찌르기'], ['1~5 · 휠', '무기 바꾸기 (팀포 2) · 3은 칼 다시 꺼내기 (카운터 스트라이크)'],
   ['F', '노클립 켜기·끄기'], ['R', '다시 시작 (팀의 첫 스폰으로)'], ['Q', '체크포인트 저장 (땅에서만)'], ['T', '최근 체크포인트로'], ['G', '한 단계 이전 체크포인트로'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['H', '키 안내 켜기·끄기'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
 const CONTROLS_TOUCH = EN ? [['Left half', 'Where you press is the joystick center: drag to move'], ['Right half', 'Drag to look around'], ['Jump / Crouch', 'Up / down in noclip'], ['Noclip · Spawn · Settings', 'Top left, next to the menu button'],
-  ['Use', 'Use the button or door you aim at'], ['☰', 'Menu'], ['Gyro', 'Turn it on in the menu to look around by tilting the phone']]
+  ['Use', 'Use the button or door you aim at'], ['Attack', 'Swing the melee weapon in hand'], ['☰', 'Menu'], ['Gyro', 'Turn it on in the menu to look around by tilting the phone']]
   : [['왼쪽 절반', '누른 자리가 조이스틱 중심: 끌어서 이동'], ['오른쪽 절반', '끌어서 둘러보기'], ['점프 / 앉기', '노클립 중에는 위로 / 아래로'], ['노클립 · 스폰 · 설정', '왼쪽 위, 메뉴 버튼 옆'],
-  ['사용', '조준점의 버튼·문 작동'], ['☰', '메뉴'], ['자이로', '메뉴에서 켜면 폰을 기울여 둘러보기']];
+  ['사용', '조준점의 버튼·문 작동'], ['공격', '손에 든 근접 무기 휘두르기'], ['☰', '메뉴'], ['자이로', '메뉴에서 켜면 폰을 기울여 둘러보기']];
 const PAUSE_ACTIONS = {
   resume: () => closePause(true),
   class: () => { closePause(false); openPicker(false); },
@@ -3554,9 +3809,9 @@ function renderRecent() {
 $('tRecent').addEventListener('click', (e) => {
   const c = e.target.closest('.rc'); if (!c) return;
   const r = readRecent().find((x) => x.key === c.dataset.key); if (!r) return;
-  if (r.src === 'community') openCommunity(r.label, r.game);
-  else if ((r.src === 'official' || r.src === 'hosted') && hostedGame(r.label) && !MAPS.folder.has(r.key)) openHosted(r.label);
-  else if (r.src === 'official') openOfficial(r.label);
+  if (r.src === 'community') askDownload(r.label, COMMUNITY + r.label, () => openCommunity(r.label, r.game));
+  else if ((r.src === 'official' || r.src === 'hosted') && hostedGame(r.label) && !MAPS.folder.has(r.key)) askDownload(r.label, r.label, () => openHosted(r.label));
+  else if (r.src === 'official') askDownload(r.label, null, () => openOfficial(r.label));
   else if (IN_ANDROID_APP) status(L(`${r.label}: 파일로 연 맵입니다. 맵 파일 열기로 다시 골라 주세요.`, `${r.label} was opened from a file. Pick it again with Open map file.`));
   else openMapByName(r.key);
 });
@@ -3755,5 +4010,26 @@ $('notesBtn').onclick = (e) => {
 };
 
 renderRecent(); pushIn(); selectTitle(0);
+
+// The Android app keeps these files up to date by itself (Updater.java): it is told here that they came up, or it goes
+// back to the ones before. Its back button asks __appBack: 1 when something was closed or opened, 0 on the bare title.
+if (IN_ANDROID_APP) {
+  window.__appBack = () => {
+    if (S.settingsOpen) { closeSettings(false, false); return 1; }
+    if (document.querySelector('.tpop.on')) { closePops(); if ($('pause').classList.contains('quick')) closePause(false); return 1; }
+    if (S.paused) { closePause(false); return 1; }
+    if (S.picking && S.pickDone) { S.pickDone(); return 1; }
+    if (inMap()) { openPause(); return 1; }
+    return 0;
+  };
+  const ask = async (p) => { const r = await fetch(p); return r.ok ? (await r.text()).split(' ') : []; };
+  setTimeout(() => ask('/app/ok').catch(() => {}), 500);
+  // new files that need a newer app than this one: say so on the title
+  setTimeout(() => ask('/app/info').then((x) => {
+    if (x[3] !== 'shell') return;
+    const a = $('appPromo'); a.classList.remove('web-only'); a.style.display = ''; a.removeAttribute('download'); a.href = 'https://kimangel1210.github.io/bspsrc/VmfViewer.apk';
+    a.querySelector('.k').textContent = L('새 앱 받기', 'Get the new app'); a.querySelector('.tl').textContent = L('이번 업데이트는 앱을 새로 설치해야 합니다', 'This update needs the app installed again');
+  }).catch(() => {}), 20000);
+}
 
 window.__viewer = { S, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, BREAKS, KEYS, RES, updatePvs };

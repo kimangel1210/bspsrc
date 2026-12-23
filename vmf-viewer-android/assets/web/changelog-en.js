@@ -1,6 +1,18 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.17.0': [
+    'Health kits and ammo boxes placed in maps are there. Walk up and they go with a sound, and are back 10 seconds later. Halloween maps show their Halloween ones',
+    'Power lines and ropes hang between their poles as in the game',
+    'Fog has the colour and distance each map sets for it, so far scenery looks closer to the game',
+    'Lamps and the sun glow, and beams of light show under spotlights',
+    'Jumping into water and swimming make sounds',
+    'An attack button under Crouch swings the melee weapon in hand',
+  ],
+  '1.16.2': [
+    'Official and community maps now ask before they download. Maps already saved open at once, and you can choose not to be asked again',
+    'Fixed the language button sometimes doing nothing',
+  ],
   '1.16.1': [
     'Evened out the sound effects: hitting walls and breaking things is quieter, footsteps are louder',
   ],

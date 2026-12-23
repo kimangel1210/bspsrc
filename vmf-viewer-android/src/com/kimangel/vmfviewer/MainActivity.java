@@ -4,8 +4,9 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.ValueCallback;
@@ -18,20 +19,32 @@ import android.webkit.WebViewClient;
 import android.widget.Toast;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 
 /**
  * Full-screen WebView that runs the VMF map viewer from the APK's assets/web folder.
  * Files are served under a private https address so ES modules and workers load normally.
  * The page's file input opens Android's document picker, so any .vmf on the phone can be opened.
  * Official maps (list, maps, textures) come straight from the Cloudflare R2 bucket (OFFICIAL_MAPS, CORS allows this
- * origin); /relay and /relay-ws reach Valve's Steam servers only when that bucket cannot be reached (see SteamRelay).
+ * origin). Newer page files come from the site by themselves (Updater): /app/ok is the page saying it came up, /app/info
+ * tells it the version and whether a new APK is needed. /relay and /relay-ws reach Valve's Steam servers only when that bucket cannot be reached (see SteamRelay).
  */
 public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String OFFICIAL_MAPS = "pub-d6aafcb9e8fb403f9cadba48f9bc9d1b.r2.dev"; // hosted.js HOSTED_DEFAULT
+    private static final String SITE = "https://kimangel1210.github.io/bspsrc/";
+    /** What this APK offers the page. Raise it with a change here that the page depends on; update.txt names the one it needs. */
+    private static final int SHELL = 1;
+    private static final long COME_UP_MS = 25000;
     private static final int PICK_FILE = 1;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private Updater updater;
+    private boolean resumed, checked;
     private WebView web;
     private ValueCallback<Uri[]> pending;
     private final SteamRelay relay = new SteamRelay();
@@ -41,6 +54,14 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                 | WindowManager.LayoutParams.FLAG_FULLSCREEN);
+
+        int code = 0;
+        try { code = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode; } catch (Exception e) { /* 0 */ }
+        updater = new Updater(new File(getFilesDir(), "web"), new Updater.Source() {
+            @Override
+            public InputStream open(String path) throws IOException { return getAssets().open("web/" + path); }
+        }, code, SHELL);
+        updater.start();
 
         web = new WebView(this);
         web.setBackgroundColor(0xff101215);
@@ -56,13 +77,15 @@ public class MainActivity extends Activity {
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
                 if (OFFICIAL_MAPS.equals(u.getHost()) && "https".equals(u.getScheme())) return null; // WebView fetches it
-                if (!HOST.equals(u.getHost())) return empty(403, "Forbidden");
+                if (!HOST.equals(u.getHost())) return "https".equals(u.getScheme()) && updater.hostAllowed(u.getHost()) ? null : empty(403, "Forbidden");
                 String path = u.getPath();
                 if (path == null || path.equals("/")) path = "/index.html";
                 if (path.equals("/relay") || path.equals("/relay-ws")) return relay.handle(u); // official maps (Steam)
+                if (path.equals("/app/ok")) { cameUp(); return text(updater.info()); }
+                if (path.equals("/app/info")) return text(updater.info());
                 if (path.contains("..")) return empty(404, "Not Found");
                 try {
-                    InputStream in = getAssets().open("web" + path);
+                    InputStream in = updater.open(path.substring(1));
                     String mime = mime(path);
                     return new WebResourceResponse(mime, mime.startsWith("text/") ? "utf-8" : null, in);
                 } catch (IOException e) {
@@ -72,7 +95,12 @@ public class MainActivity extends Activity {
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                return !HOST.equals(Uri.parse(url).getHost());
+                Uri u = Uri.parse(url);
+                if (HOST.equals(u.getHost())) return false;
+                if ("https".equals(u.getScheme()) || "mailto".equals(u.getScheme())) { // a link out: the phone's own browser or mail
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (ActivityNotFoundException e) { /* nothing for it */ }
+                }
+                return true;
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -99,6 +127,48 @@ public class MainActivity extends Activity {
         setContentView(web);
         hideBars();
         web.loadUrl("https://" + HOST + "/index.html");
+        main.postDelayed(watch, COME_UP_MS);
+    }
+
+    // new files that do not come up go, and the ones before them are loaded in their place
+    private final Runnable watch = new Runnable() {
+        @Override
+        public void run() {
+            if (updater.confirmed() || isFinishing()) return;
+            if (!resumed) { main.postDelayed(this, COME_UP_MS); return; }
+            if (updater.rollback()) {
+                web.loadUrl("https://" + HOST + "/index.html");
+                main.postDelayed(this, COME_UP_MS);
+            }
+        }
+    };
+
+    // the page runs: look for newer files once, a little later, out of its way
+    private synchronized void cameUp() {
+        updater.confirm();
+        if (checked) return;
+        checked = true;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try { Thread.sleep(4000); } catch (InterruptedException e) { return; }
+                updater.check(new Updater.Source() {
+                    @Override
+                    public InputStream open(String path) throws IOException { return fetch(path); }
+                });
+            }
+        }, "update").start();
+    }
+
+    private static InputStream fetch(String path) throws IOException {
+        // the list is asked for past every cache; the files carry a piece of their checksum in the address
+        HttpURLConnection c = (HttpURLConnection) new URL(SITE + path + (path.contains("?") ? "" : "?" + System.currentTimeMillis())).openConnection();
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(30000);
+        c.setInstanceFollowRedirects(false);
+        c.setUseCaches(false);
+        if (c.getResponseCode() != 200) { c.disconnect(); throw new IOException("HTTP " + c.getResponseCode()); }
+        return c.getInputStream();
     }
 
     @Override
@@ -117,6 +187,10 @@ public class MainActivity extends Activity {
             return;
         }
         super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    private static WebResourceResponse text(String s) {
+        return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(s.getBytes(StandardCharsets.UTF_8)));
     }
 
     private static WebResourceResponse empty(int code, String reason) {
@@ -148,15 +222,15 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    protected void onPause() { super.onPause(); web.onPause(); }
+    protected void onPause() { super.onPause(); resumed = false; web.onPause(); }
 
     @Override
-    protected void onResume() { super.onResume(); web.onResume(); }
+    protected void onResume() { super.onResume(); resumed = true; web.onResume(); }
 
     @Override
     public void onBackPressed() {
-        web.evaluateJavascript("(function(){var s=document.getElementById('start');"
-                + "if(s.style.display==='none'){document.getElementById('menuBtn').click();return 1}return 0})()",
+        // the page closes what is open or shows its menu (app.js __appBack, 1); on the title it has nothing to close
+        web.evaluateJavascript("(window.__appBack?window.__appBack():0)",
                 new ValueCallback<String>() {
                     @Override
                     public void onReceiveValue(String v) {
