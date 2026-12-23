@@ -3,6 +3,10 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.15.1', date: '2026-12-23', items: [
+    '커뮤니티 맵이 생겼습니다. surf_utopia_v3, bhop_arcane_v1, bkz_goldbhop_v2를 게임 없이 바로 열 수 있고, surf_utopia_v3는 TF2와 카운터 스트라이크 이동 중에 고를 수 있습니다',
+    'bkz_ 맵도 kz_ 맵처럼 속도 제한 없이 움직입니다',
+  ] },
   { v: '1.15.0', date: '2026-12-23', items: [
     '내 맵 파일을 열 때도 게임 없이 텍스처와 모델이 나옵니다. 맵에 필요한 TF2 · 카운터 스트라이크: 소스 파일만 받아서 저장해 두고, 게임 폴더를 연결했으면 없는 것만 받습니다. 설정의 "게임 파일"에서 끌 수 있습니다',
     'TF2 이동을 게임과 똑같이 다시 만들었습니다. 점프 높이, 스카웃 2단 점프, 공중 조작, 계단, 경사로, 앉기, 수영이 달라졌고 얼음과 유리, 자갈 바닥은 미끄럽습니다',

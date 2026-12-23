@@ -1193,7 +1193,7 @@ function runWorker(msg, transfer, name, opts = {}) {
     else if (d.type === 'warn') console.warn(d.message);
     else if (d.type === 'error') { status(L('오류: ', 'Error: ') + d.message.split('\n')[0]); progress(null); end(); }
     else if (d.type === 'done') {
-      end(true); progress(null); enterMap(d.map, name);
+      end(true); progress(null); if (opts.game) d.map.csTeams = opts.game === 'css'; enterMap(d.map, name);
       if (opts.onDone) opts.onDone(d); else if (d.used) keepMapContent(name, d.used);
     }
   };
@@ -1218,11 +1218,13 @@ async function loadBuffer(buf, name) {
 }
 // a .bsp not in the official list: its game files come from the linked folder, and what that has not from our bucket
 // (hosted.js), unless turned off. keep: remember the map and what it read from the folder (not for example maps)
-async function openBsp(buf, name, keep = true) {
+// game: walk it by this game's rules instead of its spawns' (an example map listed under both games)
+async function openBsp(buf, name, keep = true, game = null) {
   const fill = await fillFor(buf).catch((err) => { console.warn('fill', err); return null; });
   let worker = null;
   const end = () => { worker = null; $('dlCancel').style.display = 'none'; };
   worker = runWorker({ buffer: buf, ...texLimits(), vpks: gameList(), fill }, [buf], name, {
+    game,
     onNet: (d) => { if (!d.n) return; status(L(`${name}: 게임 파일 받는 중… ${d.n} / ${d.total}개`, `${name}: downloading game files… ${d.n} / ${d.total}`) + ` · ${mbStr(d.bytes)}`); },
     onDone: (d) => {
       if (keep) keepMapContent(name, d.used);
@@ -2288,7 +2290,7 @@ $('maps').addEventListener('click', (e) => {
   const b = e.target.closest('[data-map]');
   if (!b) return;
   closePops();
-  MAPS.mode === 'hosted' ? openHosted(b.dataset.map) : MAPS.mode === 'community' ? openCommunity(b.dataset.map) : IN_ANDROID_APP ? openOfficial(b.dataset.map) : openMapByName(b.dataset.map);
+  MAPS.mode === 'hosted' ? openHosted(b.dataset.map) : MAPS.mode === 'community' ? openCommunity(b.dataset.map, b.dataset.game) : IN_ANDROID_APP ? openOfficial(b.dataset.map) : openMapByName(b.dataset.map);
 });
 if (!IN_ANDROID_APP) loadMapsIndex().then(loadStoredGame);
 
@@ -2448,23 +2450,24 @@ async function loadCommunity(base, mod, canStore) {
     if (st) st.putIndex(HOSTED.community).catch(() => {});
   } catch (err) { console.warn('community', err); HOSTED.community = (st && await st.getIndex().catch(() => null)) || []; }
 }
-const communityMap = (name) => HOSTED.community.find((m) => m.name === name);
+// one file can be listed under two games
+const communityMap = (name, game) => HOSTED.community.find((m) => m.name === name && (!game || m.game === game));
 function renderCommunity() {
-  const list = HOSTED.community;
+  const list = HOSTED.community, count = new Set(list.map((m) => m.name)).size;
   $('communityItem').classList.toggle('gone', !list.length || !HOSTED.games.length);
-  $('communityLine').textContent = L(`${list.length}개 · 이용자들이 만든 유명한 맵`, `${list.length} well-known maps made by players`);
+  $('communityLine').textContent = L(`${count}개 · 이용자들이 만든 유명한 맵`, `${count} well-known maps made by players`);
   if (MAPS.mode !== 'community') return;
   const q = $('mapSearch').value.trim().toLowerCase(), games = HOSTED.mod ? HOSTED.mod.HOSTED_GAMES : [];
   const shown = list.filter((m) => !q || m.name.includes(q) || m.by.toLowerCase().includes(q));
   $('mapRecent').innerHTML = '';
   $('mapAll').innerHTML = games.map((g) => {
     const ms = shown.filter((m) => m.game === g.id);
-    return ms.length ? `<h3>${esc(g.name)}</h3>` + ms.map((m) => `<button data-map="${esc(m.name)}">${esc(m.name)}<small class="size">${esc(m.by)}</small></button>`).join('') : '';
+    return ms.length ? `<h3>${esc(g.name)}</h3>` + ms.map((m) => `<button data-map="${esc(m.name)}" data-game="${esc(m.game)}">${esc(m.name)}<small class="size">${esc(m.by)}</small></button>`).join('') : '';
   }).join('') || `<h3>${L('찾는 맵이 없습니다', 'No maps found')}</h3>`;
   $('mapNote').textContent = '';
 }
-async function openCommunity(name) {
-  const m = communityMap(name), mod = HOSTED.mod;
+async function openCommunity(name, game) {
+  const m = communityMap(name, game) || communityMap(name), mod = HOSTED.mod;
   if (!m || HOSTED.job) return;
   const ac = new AbortController(), st = HOSTED.store, save = hostedKeep(), key = COMMUNITY + name;
   HOSTED.job = { cancel: () => ac.abort() };
@@ -2478,8 +2481,8 @@ async function openCommunity(name) {
     }
     if (ac.signal.aborted) throw new Error('aborted');
     CONTENT.mapBlob = null;
-    HOSTED.opening = name;
-    await openBsp(bytes.buffer, name + '.bsp', false);
+    HOSTED.opening = m;
+    await openBsp(bytes.buffer, name + '.bsp', false, m.game);
   } catch (err) {
     $('dlCancel').style.display = 'none'; progress(null);
     status(ac.signal.aborted ? L('취소했습니다', 'Cancelled') : L(`${name}: 받지 못했습니다`, `${name}: download failed`) + ` (${err.message || err})`);
@@ -2696,7 +2699,7 @@ const airAccelAuto = () => (modeOf() ? 150 : 10);
 function applyAir() { moveEnv.airAccel = SET.airAuto ? airAccelAuto() : SET.airAccel; }
 // how this map is played, by its name: bhop_ maps hop while jump is held (PC only), and CS:S's jump limits are off on
 // surf, bhop and kz maps, as on the servers that run them
-const modeOf = () => (/^(surf|bhop|kz)_/.exec(mapBase(S.mapName || '')) || [])[1] || '';
+const modeOf = () => (/^(surf|bhop|b?kz)_/.exec(mapBase(S.mapName || '')) || [])[1] || '';
 function applyRules() { moveEnv.autoHop = S.autoHop; moveEnv.free = !!modeOf(); }
 function showAir() {
   applyAir();
@@ -3083,10 +3086,10 @@ function noteRecent(name) {
   const key = mapKey(name), base = key.replace(/\.(bsp|vmf)$/, '');
   const hosted = hostedGame(base) && !MAPS.folder.has(key);
   const official = IN_ANDROID_APP && OFFICIAL.sc && OFFICIAL.sc.maps().some((m) => m.name === base);
-  const community = HOSTED.opening === base && communityMap(base);
+  const community = HOSTED.opening && HOSTED.opening.name === base && HOSTED.opening;
   HOSTED.opening = null;
   const src = community ? 'community' : hosted ? 'hosted' : official ? 'official' : 'file';
-  const list = [{ key, label: base, src }, ...readRecent().filter((r) => r.key !== key)];
+  const list = [{ key, label: base, src, ...(community ? { game: community.game } : {}) }, ...readRecent().filter((r) => r.key !== key)];
   for (const r of list.slice(6)) localStorage.removeItem(THUMB_KEY + r.key);
   try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 6))); } catch {}
   THUMB.key = key;
@@ -3116,7 +3119,7 @@ function renderRecent() {
 $('tRecent').addEventListener('click', (e) => {
   const c = e.target.closest('.rc'); if (!c) return;
   const r = readRecent().find((x) => x.key === c.dataset.key); if (!r) return;
-  if (r.src === 'community') openCommunity(r.label);
+  if (r.src === 'community') openCommunity(r.label, r.game);
   else if ((r.src === 'official' || r.src === 'hosted') && hostedGame(r.label) && !MAPS.folder.has(r.key)) openHosted(r.label);
   else if (r.src === 'official') openOfficial(r.label);
   else if (IN_ANDROID_APP) status(L(`${r.label}: 파일로 연 맵입니다. 맵 파일 열기로 다시 골라 주세요.`, `${r.label} was opened from a file. Pick it again with Open map file.`));
