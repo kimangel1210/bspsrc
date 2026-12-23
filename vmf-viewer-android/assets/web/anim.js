@@ -13,13 +13,9 @@ export function seqDuration(anim, si) {
   return s && s.frames > 1 ? (s.frames - 1) / s.fps : 0;
 }
 
-/**
- * Skinning matrices for sequence si at time t (seconds since it started).
- * Looping sequences wrap, the others hold their last frame.
- */
-export function poseAt(anim, si, t, out) {
+/** every bone's own position + quaternion (7 floats) for sequence si at time t; looping sequences wrap, others hold their last frame */
+export function localPose(anim, si, t) {
   const nb = anim.bones.length, s = anim.seqs[si];
-  out = out || new Float32Array(nb * 12);
   const local = new Float32Array(nb * 7);
   if (s && s.data) {
     let f = 0;
@@ -42,15 +38,42 @@ export function poseAt(anim, si, t, out) {
   } else {
     for (let b = 0; b < nb; b++) { const bo = anim.bones[b], o = b * 7; local.set(bo.pos, o); local.set(bo.quat, o + 3); }
   }
-  const world = new Float32Array(nb * 12);
-  for (let b = 0; b < nb; b++) {
-    const o = b * 7, m = quatMatrix(local[o + 3], local[o + 4], local[o + 5], local[o + 6], local[o], local[o + 1], local[o + 2]);
-    const p = anim.bones[b].parent;
-    if (p >= 0 && p < b) mul34(world, p * 12, m, 0, world, b * 12); else world.set(m, b * 12);
-    mul34(world, b * 12, anim.bones[b].poseToBone, 0, out, b * 12);
+  return local;
+}
+/** a towards b by w (0..1): the engine's crossfade between two sequences */
+export function blendPose(a, b, w) {
+  const out = new Float32Array(a.length);
+  for (let o = 0; o < a.length; o += 7) {
+    for (let k = 0; k < 3; k++) out[o + k] = a[o + k] * (1 - w) + b[o + k] * w;
+    let dot = 0, l = 0;
+    for (let k = 3; k < 7; k++) dot += a[o + k] * b[o + k];
+    for (let k = 3; k < 7; k++) { out[o + k] = a[o + k] * (1 - w) + (dot < 0 ? -1 : 1) * b[o + k] * w; l += out[o + k] ** 2; }
+    l = Math.sqrt(l) || 1;
+    for (let k = 3; k < 7; k++) out[o + k] /= l;
   }
   return out;
 }
+/** local pose to one model-space 3x4 matrix per bone. given(bone) -> [matrices, offset]: where another skeleton already has it */
+export function worldPose(bones, local, given = null) {
+  const nb = bones.length, world = new Float32Array(nb * 12);
+  for (let b = 0; b < nb; b++) {
+    const g = given && given(bones[b]);
+    if (g) { for (let k = 0; k < 12; k++) world[b * 12 + k] = g[0][g[1] + k]; continue; }
+    const o = b * 7, m = quatMatrix(local[o + 3], local[o + 4], local[o + 5], local[o + 6], local[o], local[o + 1], local[o + 2]);
+    const p = bones[b].parent;
+    if (p >= 0 && p < b) mul34(world, p * 12, m, 0, world, b * 12); else world.set(m, b * 12);
+  }
+  return world;
+}
+/** model-space bones to skinning matrices */
+export function skinPose(bones, world, out) {
+  out = out || new Float32Array(bones.length * 12);
+  for (let b = 0; b < bones.length; b++) mul34(world, b * 12, bones[b].poseToBone, 0, out, b * 12);
+  return out;
+}
+
+/** Skinning matrices for sequence si at time t (seconds since it started). */
+export const poseAt = (anim, si, t, out) => skinPose(anim.bones, worldPose(anim.bones, localPose(anim, si, t)), out);
 
 /** skin one mesh: bind-pose positions/normals + weights → posed positions/normals */
 export function skinMesh(mesh, pose, outPos, outNrm) {
