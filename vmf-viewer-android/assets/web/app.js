@@ -3093,7 +3093,7 @@ const armFragment = `
       spec *= mask * tint * (hasPwarp ? 1.0 : fres);
       if (rim) {
         float m = (rimMask ? ex.a : 1.0) * f * f;
-        spec = max(spec, rimL * m) + amb(-eye) * rimBoost * clamp(m * n.z, 0.0, 1.0);
+        spec = max(spec, rimL * m) + amb(eye) * rimBoost * clamp(m * n.z, 0.0, 1.0);
       }
       c += spec;
     }
