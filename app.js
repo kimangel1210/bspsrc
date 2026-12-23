@@ -3082,7 +3082,7 @@ settingShows.push(() => { $('setKnife').checked = SET.knife !== false; });
 settingShows.push(() => { $('setFill').checked = SET.fill !== false; });
 // automatic bunny hop belongs to the open map (S.autoHop, set by its name), so it is not among the saved settings
 $('setHop').onchange = (e) => { S.autoHop = e.target.checked; applyRules(); };
-settingShows.push(() => { $('setHop').checked = S.autoHop; $('setHop').disabled = !S.map; });
+settingShows.push(() => { if ($('setHop')) { $('setHop').checked = S.autoHop; $('setHop').disabled = !S.map; } }); // the row is gone on phones
 if (!FINE_POINTER) for (const el of document.querySelectorAll('.hopOnly')) el.remove();
 $('setTitleMotion').onchange = (e) => { SET.titleMotion = e.target.checked; applyTitleMotion(); };
 settingShows.push(() => { $('setTitleMotion').checked = titleMotionOn(); });
