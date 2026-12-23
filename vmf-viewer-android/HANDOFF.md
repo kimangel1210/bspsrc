@@ -27,6 +27,12 @@
 **잠수함 배포 (2026-12-23, 1.17.0 번호 그대로, 패치 내역 없음, 사이트만)**
 - 폰에서 설정 창이 안 열리던 문제(1.15.0부터, 폰에서 지우는 `setHop` 칸을 찾다가 오류). **APK 1.16.1에도 있다. 다음 APK에 꼭 들어가야 한다.** 배포 전 `tools/phonesettings.cjs`를 돌릴 것.
 - koth_lakeside_event 초록 벽: 봇 길 안내 구역 `func_nav_prefer`를 그리고 있었다. 게임이 안 그리는 구역(func_nav_*, func_tfbot_hint, dispenser_touch_trigger, func_passtime_*, func_powerupvolume, func_respawnflag, func_flag_alert, func_achievement, CS:S 구매·구출 구역 등)을 `RENDER_SKIP_CLASS`에 넣음. func_flag_alert·func_achievement는 막는 벽이기까지 해서(cp_premuda, ctf_haarp, cp_foundry 등) `NONSOLID_CLASS`에도 넣음.
+**앱 자동 업데이트 (APK 1.17.0, versionCode 36부터, 2026-12-23 사용자 결정: 사이트를 배포하면 앱도 같이 업데이트).**
+- 앱은 켤 때마다 사이트의 `app/update.txt`(번호 n, 파일 목록과 SHA-256)를 보고, 바뀐 파일만 받아 검사한 뒤 **다음에 켤 때** 쓴다. 25초 안에 `/app/ok`가 안 오거나 두 번 켜는 동안 안 오면 이전 버전으로 되돌리고 그 번호는 다시 안 받는다. `Updater.java`(순수 Java, `test/UpdaterTest.java`), `MainActivity.java`, app.js 끝의 `IN_ANDROID_APP` 부분.
+- **사이트 배포 순서에 한 단계 추가:** `assets/web`을 pages에 복사한 뒤 `node tools/appsite.mjs assets/web <pages 폴더>`를 꼭 돌리고 같이 커밋할 것(안 하면 앱이 새 파일을 안 받는다). APK를 만들 때는 셋째 인자로 `<android>/assets/web`을 준다(그 폴더를 새로 만든다. 예전의 손으로 복사하고 index.html 고치기는 필요 없음). `tools/phonesettings.cjs`는 앱 화면도 보니 배포 전에 돌릴 것.
+- 껍데기(`MainActivity`)를 고쳐야 되는 기능이면 `MainActivity.SHELL`과 `appsite.mjs`의 `SHELL`을 같이 올린다. 옛 앱은 그 버전을 안 받고 타이틀에 "새 앱 받기"를 보인다. 새 주소에 접속해야 하면 `appsite.mjs`의 `HOSTS`에 넣으면 된다(껍데기 그대로).
+- 같이 고침: 뒤로 가기가 없어진 `menuBtn`을 찾다가 맵에서 앱이 꺼지던 문제(app.js `__appBack`), 바깥 링크는 폰 브라우저로.
+
 **전체 맵 조사 (2026-12-23, `tools/scan/`, 올려 둔 맵 264개)**: 많이 쓰이는데 아예 없는 것(맵 수): 환경음 env_soundscape 261·ambient_generic 232, 맵 안개 env_fog_controller(켜진 맵 249, 지금은 하늘색으로 만든 안개), 탄약 상자 241·구급상자 237(맵당 약 27개), 빛줄기 point_spotlight 234·빛 번짐 env_sprite 226·env_lightglow 161, 파티클 221, 전선·밧줄 move_rope 199, color_correction 86, env_sun 67. 플레이 쪽은 적다: 상태 효과 구역 52, VScript 45, 도중에 생기는 물체 31, 날려 보내는 구역 20, 돌리는 손잡이 12, 중력 구역 1. 사용자에게 다음 할 일 후보로 알렸다.
 **검색 노출**: 사용자 말로는 색인은 이미 됐다. 제목·소개글 바꾸기는 "걍 놔두자"(2026-12-23). 다시 제안하지 말 것.
 **환경**: 새 세션은 `bspsrc-steam` 환경으로 열 것(Steam·사이트 주소와 R2 토큰이 거기 있다). `Default`로 열렸으면 `switch_environment`로 옮긴다.

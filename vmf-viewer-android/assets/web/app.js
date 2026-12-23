@@ -4011,4 +4011,25 @@ $('notesBtn').onclick = (e) => {
 
 renderRecent(); pushIn(); selectTitle(0);
 
+// The Android app keeps these files up to date by itself (Updater.java): it is told here that they came up, or it goes
+// back to the ones before. Its back button asks __appBack: 1 when something was closed or opened, 0 on the bare title.
+if (IN_ANDROID_APP) {
+  window.__appBack = () => {
+    if (S.settingsOpen) { closeSettings(false, false); return 1; }
+    if (document.querySelector('.tpop.on')) { closePops(); if ($('pause').classList.contains('quick')) closePause(false); return 1; }
+    if (S.paused) { closePause(false); return 1; }
+    if (S.picking && S.pickDone) { S.pickDone(); return 1; }
+    if (inMap()) { openPause(); return 1; }
+    return 0;
+  };
+  const ask = async (p) => { const r = await fetch(p); return r.ok ? (await r.text()).split(' ') : []; };
+  setTimeout(() => ask('/app/ok').catch(() => {}), 500);
+  // new files that need a newer app than this one: say so on the title
+  setTimeout(() => ask('/app/info').then((x) => {
+    if (x[3] !== 'shell') return;
+    const a = $('appPromo'); a.classList.remove('web-only'); a.style.display = ''; a.removeAttribute('download'); a.href = 'https://kimangel1210.github.io/bspsrc/VmfViewer.apk';
+    a.querySelector('.k').textContent = L('새 앱 받기', 'Get the new app'); a.querySelector('.tl').textContent = L('이번 업데이트는 앱을 새로 설치해야 합니다', 'This update needs the app installed again');
+  }).catch(() => {}), 20000);
+}
+
 window.__viewer = { S, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, BREAKS, KEYS, RES, updatePvs };
