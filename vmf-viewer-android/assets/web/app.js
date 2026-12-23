@@ -630,7 +630,9 @@ function makeSky(map, T) {
 }
 
 // collision view: every convex piece the player collides with, coloured by kind
-const COLL_COLORS = { world: [0.29, 0.64, 1], clip: [1, 0.55, 0.19], disp: [0.25, 0.82, 0.75], prop: [0.49, 0.86, 0.29], body: [0.75, 0.45, 1] };
+const COLL_COLORS = { world: [0.29, 0.64, 1], clip: [1, 0.55, 0.19], disp: [0.25, 0.82, 0.75], prop: [0.49, 0.86, 0.29], body: [0.75, 0.45, 1],
+  teleport: [1, 0.3, 0.7], hurt: [1, 0.18, 0.18], push: [1, 0.88, 0.2], trigger: [0.88, 0.9, 0.95] };
+const triggerKind = (cls) => (/^trigger_teleport/.test(cls) ? 'teleport' : cls === 'trigger_hurt' ? 'hurt' : /push$|catapult/.test(cls) ? 'push' : 'trigger');
 function brushPolys(br, onlyFirst) {
   const polys = [];
   const size = Math.max(64, ...[0, 1, 2].map((k) => br.max[k] - br.min[k])) * 4;
@@ -668,7 +670,7 @@ function brushPolys(br, onlyFirst) {
   }
   return polys;
 }
-function collisionMesh(brushes, kindOf) {
+function collisionMesh(brushes, kindOf, trigger = false) {
   const pos = [], col = [], lines = [];
   for (const br of brushes) {
     const kind = kindOf(br), base = COLL_COLORS[kind] || COLL_COLORS.world;
@@ -684,14 +686,15 @@ function collisionMesh(brushes, kindOf) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.42, depthWrite: false,
-    side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: trigger ? 0.36 : 0.42, depthWrite: false,
+    side: trigger ? THREE.FrontSide : THREE.DoubleSide, // a trigger you stand in must not tint the whole view
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
   mesh.renderOrder = 5;
   g.add(mesh);
   if (lines.length) {
     const lg = new THREE.BufferGeometry();
     lg.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
-    const l = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0x10161c, transparent: true, opacity: 0.55 }));
+    const l = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: trigger ? new THREE.Color(...(COLL_COLORS[kindOf()])) : 0x10161c, transparent: true, opacity: trigger ? 0.9 : 0.55 }));
     l.renderOrder = 6;
     g.add(l);
   }
@@ -708,9 +711,26 @@ function setCollisionView(on) {
       const m = collisionMesh(b.brushes, () => 'body');
       S.bodyObjs[i].add(m); S.collObjs.push(m);
     });
+    // triggers have no drawn body to hang on: their own objects, which follow the entity (showTriggers)
+    S.trigObjs = [];
+    for (const e of S.ents.ents) {
+      const b = S.ents.bodies[e.body];
+      if (!b || b.kind !== 'trigger') continue;
+      const o = collisionMesh(b.brushes, () => triggerKind(e.cls), true);
+      o.matrixAutoUpdate = false; S.group.add(o); S.trigObjs.push({ o, e, b });
+    }
   }
+  showTriggers();
   for (const o of S.collObjs || []) o.visible = on;
-  if (on) toast(L('충돌 판정 보기 — 파랑: 벽·바닥 · 주황: 플레이어 클립 · 청록: 지형 · 초록: 모델 · 보라: 움직이는 것', 'Collision view — blue: walls and floors · orange: player clips · cyan: terrain · green: models · purple: moving things'), 4500);
+  if (on) toast(L('충돌 판정 보기 — 파랑: 벽·바닥 · 주황: 플레이어 클립 · 청록: 지형 · 초록: 모델 · 보라: 움직이는 것 · 트리거는 분홍: 텔레포트 · 빨강: 피해 · 노랑: 밀기 · 흰색: 그 밖', 'Collision view — blue: walls and floors · orange: player clips · cyan: terrain · green: models · purple: moving things · triggers in pink: teleport · red: hurt · yellow: push · white: other'), 7000);
+}
+
+// only what would act now: maps turn triggers on and off, and some ride on doors and trains
+function showTriggers() {
+  for (const { o, e, b } of S.trigObjs || []) {
+    o.visible = S.collView && e.alive && b.active && e.st.enabled !== false;
+    if (o.visible) { o.matrix.copy(moverMatrix(b)); o.matrixWorldNeedsUpdate = true; }
+  }
 }
 
 // props: studio models lit by the map's ambient cube at the prop
@@ -1586,7 +1606,7 @@ function enterMap(map, name) {
   if (S.sky) S.group.add(S.sky);
   // sky faces are not drawn: as in the game, the sky is only the background. What lies past them stays hidden by
   // area and PVS culling, as in the engine (a mask here hid real parts of the map behind thin sky brushes)
-  S.collObjs = null; S.collView = false;
+  S.collObjs = null; S.trigObjs = null; S.collView = false;
   // props
   const geoCache = new Map(), batched = new Set();
   map.props.forEach((p, i) => { if (canBatch(map, p)) batched.add(i); });
@@ -3013,6 +3033,7 @@ function frame(now) {
   WATER.time.value = now / 1000;
   const fogKeep = waterFog();
   if (WATER.meshes.length) renderWithWater(); else renderView();
+  if (S.collView) showTriggers();
   drawKnife(dt);
   if (KEYS.due && !S.picking) { KEYS.due = false; showKeys(true, now + 10000); }
   if (KEYS.till && now > KEYS.till) showKeys(false);
