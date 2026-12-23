@@ -1614,6 +1614,7 @@ function enterMap(map, name) {
       else for (let k = 0; k < 3; k++) S.baseVel[k] += dir[k] * speed;
       if (dir[2] > 0 && S.P.onGround) { S.P.onGround = false; S.pos.z += 1; }
     },
+    gravity: (g) => { S.P.gravity = g; },
     kill: () => { goSpawn(S.spawnIdx); toast(L('죽었어요! 스폰으로 돌아갑니다', 'You died! Back to spawn')); },
     message: (t) => toast(t, 4000),
     bodyChanged: (i, es) => {
@@ -1702,7 +1703,7 @@ function goSpawn(i) {
   const sp = list[S.spawnIdx];
   S.pos.set(sp.origin[0], sp.origin[1], sp.origin[2] + 1); S.eyeZ = null; S.P.placed = true; // a spawn in a floor gets the wide unstick once (movement.js)
   S.vel.set(0, 0, 0);
-  S.yaw = sp.yaw; S.pitch = 0; S.P = { ...newPlayer(), cls: S.P.cls }; S.P.eye = S.P.cls.eye; S.prevPos.copy(S.pos); S.acc = 0;
+  S.yaw = sp.yaw; S.pitch = 0; S.P = { ...newPlayer(), cls: S.P.cls }; S.P.eye = S.P.cls.eye; if (S.ents) S.ents.player.name = ''; S.prevPos.copy(S.pos); S.acc = 0;
   if (S.gyro) S.gyroOffset = null;
   return sp;
 }
@@ -1814,7 +1815,7 @@ function gotoCheckpoint(back) {
   if (!c) { toast(L('저장한 체크포인트가 없어요 (Q로 저장)', 'No checkpoint saved yet (Q saves one)')); return; }
   S.pos.copy(c.pos); S.prevPos.copy(c.pos); S.vel.set(0, 0, 0); S.eyeZ = null; S.acc = 0;
   S.yaw = c.yaw; S.pitch = c.pitch;
-  S.P = { ...newPlayer(), cls: S.P.cls, ducking: c.duck, duckFrac: c.duck ? 1 : 0, oldDuck: c.duck, oldJump: S.P.oldJump };
+  S.P = { ...newPlayer(), cls: S.P.cls, gravity: S.P.gravity, ducking: c.duck, duckFrac: c.duck ? 1 : 0, oldDuck: c.duck, oldJump: S.P.oldJump };
   toast(L(`체크포인트 ${S.checkpoints.length}`, `Checkpoint ${S.checkpoints.length}`));
 }
 // go to a spawn group (picking the other team's spawn switches the team too, so its doors and walls let you out)

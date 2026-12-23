@@ -1,6 +1,9 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.15.4': [
+    'On bhop maps, staying on a block or falling to the floor teleports you back as in the game. Until now you could just stand there',
+  ],
   '1.15.3': [
     'The main keys show at the right of the screen for 10 seconds when you enter a map. H shows or hides them any time, and the settings can turn the automatic list off',
     'On Counter-Strike maps, 3 draws the knife again',

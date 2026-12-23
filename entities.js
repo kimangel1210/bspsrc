@@ -60,6 +60,8 @@ export class EntitySystem {
       p.defaultSeq = si;
     }
     this.touching = new Set();
+    // what I/O sees as the player (!activator): bhop maps name them to pick who a teleport takes
+    this.player = { cls: 'player', name: '', body: -1, prop: -1, alive: true, kv: {}, outputs: [], st: {} };
     // parenting (parentname "name" or "name,attachment"): children follow their parent's movement and go with it
     this.children = new Map();
     for (const e of this.ents) {
@@ -234,18 +236,20 @@ export class EntitySystem {
 
   _targets(name, caller, activator) {
     if (name === '!self' || name === '!caller') return caller ? [caller] : [];
-    if (name === '!activator') return activator && activator.cls ? [activator] : []; // the train passing a path_track; never the player
-    if (name === '!player' || name === '!pvsplayer') return []; // the viewer's player takes no inputs
+    if (name === '!activator') return activator && activator.cls ? [activator] : []; // the player, or the train passing a path_track
+    if (name === '!player' || name === '!pvsplayer' || name === 'player') return [this.player];
     if (name.endsWith('*')) {
       const pre = name.slice(0, -1);
       return this.ents.filter((e) => e.alive && (e.name.startsWith(pre) || e.cls.startsWith(pre)));
     }
     const list = this.byName.get(name);
+    if (this.player.name && name === this.player.name) return [this.player, ...(list || []).filter((e) => e.alive)];
     if (list) return list.filter((e) => e.alive);
     return this.ents.filter((e) => e.alive && e.cls === name);
   }
 
   input(e, input, param, caller, activator) {
+    if (e === this.player) return this._playerInput(input, param);
     const st = e.st, body = e.body >= 0 ? this.bodies[e.body] : null;
     switch (input) {
       case 'kill': case 'killhierarchy': case 'break':
@@ -400,6 +404,23 @@ export class EntitySystem {
         }
         if (input === 'settext') e.kv.message = param;
         break;
+    }
+  }
+
+  /** the few things maps do to the player: a name, their gravity, a boost (Source: base velocity, which stays as speed) */
+  _playerInput(input, param) {
+    const m = input === 'addoutput' && param.trim().match(/^(\S+)\s+(.*)$/);
+    if (!m) return;
+    const key = m[1].toLowerCase(), val = m[2].trim();
+    if (key === 'targetname') {
+      // bhop blocks give the name that lets the teleport take you 0.09 s after landing and take it back 0.01 s later:
+      // both can fall in one frame, so look what is touched under each name before it goes
+      if (this._newName && this._toucher) this._touch(this._toucher);
+      this.player.name = val.toLowerCase(); this._newName = true;
+    } else if (key === 'gravity' && this.hooks.gravity) this.hooks.gravity(num(val, 1) || 1);
+    else if (key === 'basevelocity') {
+      const v = vec(val), l = Math.hypot(v[0], v[1], v[2]);
+      if (l) this.hooks.push(v.map((x) => x / l), l, true);
     }
   }
 
@@ -922,7 +943,7 @@ export class EntitySystem {
   use(origin, dir) {
     const e = this.pick(origin, dir);
     if (!e) return null;
-    this.press(e, null);
+    this.press(e, this.player);
     return e;
   }
 
@@ -931,11 +952,12 @@ export class EntitySystem {
    * Advance the world. player = { center, half, move(dx,dy,dz) -> bool, onBody(i) -> bool }
    */
   update(dt, player) {
-    this.time += dt;
+    this.time += dt; this._toucher = player;
     // event queue (allow chains with zero delay to resolve within one update)
     for (let guard = 0; guard < 8 && this.queue.length; guard++) {
       const due = this.queue.filter((q) => q.at <= this.time + 1e-6);
       if (!due.length) break;
+      due.sort((a, b) => a.at - b.at);
       this.queue = this.queue.filter((q) => q.at > this.time + 1e-6);
       for (const q of due) for (const t of this._targets(q.target, q.caller, q.activator)) this.input(t, q.input, q.param, q.caller, q.activator);
     }
@@ -1034,6 +1056,7 @@ export class EntitySystem {
   }
 
   _touch(player) {
+    this._newName = false;
     const c = player.center(), h = player.half();
     const now = new Set();
     for (const e of this.ents) {
@@ -1047,15 +1070,15 @@ export class EntitySystem {
       if (isTrigger && e.kv.filtername && !this._playerPasses(e.kv.filtername)) continue; // e.g. the cart's "filter_noplayers" hurt
       if (!this.bodyHit(b, c, isTrigger ? h : [h[0] + 2, h[1] + 2, h[2] + 2], isTrigger ? -1 : 0.03)) continue;
       now.add(e.id);
-      if (touchMover) { if (!this.touching.has(e.id)) this.press(e, null); continue; }
+      if (touchMover) { if (!this.touching.has(e.id)) this.press(e, this.player); continue; }
       const first = !this.touching.has(e.id);
-      if (first) { this.fire(e, 'onstarttouch', null); this.fire(e, 'onstarttouchall', null); }
+      if (first) { this.fire(e, 'onstarttouch', this.player); this.fire(e, 'onstarttouchall', this.player); }
       switch (e.cls) {
         case 'trigger_teleport': {
           // like Source, every tick of touching, not only the first: maps often give the destination by I/O when
           // the player steps in (OnStartTouch -> logic_case PickRandom -> AddOutput "target X"), a tick later
           const d = this.map.destinations[(e.kv.target || '').toLowerCase()];
-          if (d) { this.hooks.teleport(d.origin, d.yaw); this.fire(e, 'ontrigger', null); now.delete(e.id); }
+          if (d) { this.hooks.teleport(d.origin, d.yaw); this.fire(e, 'ontrigger', this.player); now.delete(e.id); }
           break;
         }
         case 'trigger_push': {
@@ -1072,14 +1095,14 @@ export class EntitySystem {
           now.cap = now.cap || new Set(); now.cap.add(e);
           break;
         case 'trigger_once':
-          if (first) { this.fire(e, 'ontrigger', null); e.st.enabled = false; }
+          if (first) { this.fire(e, 'ontrigger', this.player); e.st.enabled = false; }
           break;
         case 'trigger_multiple': {
-          const wait = num(e.kv.wait, 1);
+          const wait = parseFloat(e.kv.wait) || 0.2; // like the engine: "0,01" reads as 0, and 0 means 0.2
           if (first || (wait >= 0 && this.time >= (e.st.nextTrigger || 0))) {
             if (this.time >= (e.st.nextTrigger || 0)) {
-              this.fire(e, 'ontrigger', null);
-              e.st.nextTrigger = wait < 0 ? Infinity : this.time + Math.max(wait, 0.1);
+              this.fire(e, 'ontrigger', this.player);
+              e.st.nextTrigger = wait < 0 ? Infinity : this.time + wait;
             }
           }
           break;
@@ -1088,7 +1111,7 @@ export class EntitySystem {
     }
     for (const id of this.touching) if (!now.has(id)) {
       const e = this.ents[id];
-      if (this.bodies[e.body] && this.bodies[e.body].kind === 'trigger') { this.fire(e, 'onendtouch', null); this.fire(e, 'onendtouchall', null); }
+      if (this.bodies[e.body] && this.bodies[e.body].kind === 'trigger') { this.fire(e, 'onendtouch', this.player); this.fire(e, 'onendtouchall', this.player); }
     }
     this._capturers(now.cap || new Set());
     this.touching = now;
@@ -1103,7 +1126,7 @@ export class EntitySystem {
     let match;
     switch (f.cls) {
       case 'filter_activator_class': match = (f.kv.filterclass || '').toLowerCase() === 'player'; break;
-      case 'filter_activator_name': match = false; break;
+      case 'filter_activator_name': { const n = (f.kv.filtername || '').toLowerCase(), p = this.player.name; match = n === '!player' || !!p && (n.endsWith('*') ? p.startsWith(n.slice(0, -1)) : p === n); break; }
       case 'filter_activator_tfteam': case 'filter_activator_team': match = !!this.playerTeam && num(f.kv.teamnum ?? f.kv.filterteam, -1) === this.playerTeam; break;
       case 'filter_multi': {
         const subs = [];
