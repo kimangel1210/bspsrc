@@ -57,7 +57,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, autoFull: true, titleMotion: true, fill: true }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, keys: true, autoFull: true, titleMotion: true, fill: true }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -1671,6 +1671,7 @@ function enterMap(map, name) {
   toast(map.kind === 'bsp'
     ? L(`${name} · 면 ${st.faces} · 텍스처 ${st.textures}${vpkInfo} · 움직이는 엔티티 ${movers}${propInfo}`, `${name} · faces ${st.faces} · textures ${st.textures}${vpkInfo} · moving entities ${movers}${propInfo}`)
     : L(`${name} · 브러시 ${st.solids} · 면 ${st.faces} · 움직이는 엔티티 ${movers}${propInfo}`, `${name} · brushes ${st.solids} · faces ${st.faces} · moving entities ${movers}${propInfo}`), 4000);
+  showKeys(false); KEYS.due = FINE_POINTER && SET.keys !== false; // once the team and class are picked
   $('hint').style.opacity = 1;
   clearTimeout(enterMap.hintT); enterMap.hintT = setTimeout(() => { $('hint').style.opacity = 0; }, 4000);
 }
@@ -1957,6 +1958,8 @@ addEventListener('keydown', (e) => {
   if (!inMap()) return;
   if (e.code === 'KeyF') toggleMode(); if (e.code === 'KeyR' && !e.repeat) restart(); if (e.code === 'KeyE') useAction();
   if (e.code === 'KeyV' && !e.repeat) toggleColl();
+  if (e.code === 'Digit3' && !e.repeat) drawKnifeAgain();
+  if (e.code === 'KeyH' && !e.repeat && FINE_POINTER) { KEYS.due = false; showKeys(!KEYS.on); }
   if (e.code === 'KeyM' && !e.repeat) setMarkers(!SET.markers);
   if (FINE_POINTER && !e.repeat && !e.ctrlKey && !e.metaKey) {
     if (e.code === 'KeyQ') saveCheckpoint();
@@ -2760,7 +2763,10 @@ $('setAutoFull').onchange = (e) => { SET.autoFull = e.target.checked; };
 if (!(FINE_POINTER && navigator.keyboard && navigator.keyboard.lock)) for (const id of ['setAutoFullRow', 'setAutoFullNote']) $(id).remove();
 settingShows.push(() => { if ($('setAutoFull')) $('setAutoFull').checked = SET.autoFull !== false; });
 $('setFill').onchange = (e) => { SET.fill = e.target.checked; };
-$('setKnife').onchange = (e) => { SET.knife = e.target.checked; loadKnife(); };
+$('setKnife').onchange = (e) => { SET.knife = e.target.checked; loadKnife(); if (KEYS.on) showKeys(true, KEYS.till); };
+$('setKeys').onchange = (e) => { SET.keys = e.target.checked; };
+settingShows.push(() => { if ($('setKeys')) $('setKeys').checked = SET.keys !== false; });
+if (!FINE_POINTER) for (const el of document.querySelectorAll('.keysOnly')) el.remove();
 settingShows.push(() => { $('setKnife').checked = SET.knife !== false; });
 settingShows.push(() => { $('setFill').checked = SET.fill !== false; });
 // automatic bunny hop belongs to the open map (S.autoHop, set by its name), so it is not among the saved settings
@@ -2954,17 +2960,34 @@ function drawKnife(dt) {
   renderer.render(knifeScene, knifeCam);
   renderer.autoClear = true;
 }
+// 3, the game's knife slot: drawn anew, whatever it was doing
+function drawKnifeAgain() { if (KNIFE.state && knifeOn() && S.mode === 'walk' && !S.picking) KNIFE.state.deploy(KNIFE.t); }
+// the keys this viewer has beyond the usual moving ones, at the right of the screen. till: when they go (null: with H)
+var KEYS = { on: false, till: null, due: false };
+function showKeys(on, till = null) {
+  KEYS.on = on; KEYS.till = on ? till : null;
+  if (on) {
+    const cs = S.map.csTeams, rows = [...(cs && knifeOn() ? [[L('클릭', 'Click'), L('베기 · 찌르기', 'Slash · stab')], ['3', L('칼 꺼내기', 'Draw the knife')]] : []),
+      ...(cs ? [] : [[',', L('병과 변경', 'Change class')]]),
+      ['F', L('노클립', 'Noclip')], ['R', L('다시 시작', 'Restart')], ['Q', L('체크포인트 저장', 'Save a checkpoint')], ['T / G', L('최근 / 그 전 체크포인트', 'Last / earlier checkpoint')],
+      ['E', L('사용', 'Use')], ['Tab', L('맵 정보', 'Map info')], ['Esc', L('메뉴', 'Menu')], ['H', L('이 안내 켜기 · 끄기', 'Show / hide this')]];
+    $('keyHelp').innerHTML = rows.map(([k, v]) => `<b>${esc(k)}</b><span>${esc(v)}</span>`).join('');
+  }
+  $('keyHelp').classList.toggle('on', on);
+}
 function knifeSound(name) {
   KNIFE.log.push(name); if (KNIFE.log.length > 50) KNIFE.log.shift(); // for tests
   if (!audioCtx || SET.volume <= 0) return;
   const { V, files, bufs } = KNIFE.data, s = V.KNIFE_SOUNDS[name], w = s.waves[Math.floor(Math.random() * s.waves.length)];
   if (!bufs.has(w)) bufs.set(w, files.has(w) ? audioCtx.decodeAudioData(files.get(w).slice().buffer).catch((err) => { console.warn('knife', w, err); return null; }) : Promise.resolve(null));
+  const turn = KNIFE.turn = (KNIFE.turn || 0) + 1;
   bufs.get(w).then((buf) => {
-    if (!buf) return;
+    if (!buf || turn !== KNIFE.turn) return;
+    if (KNIFE.src) try { KNIFE.src.stop(); } catch {} // one weapon sound at a time, like the game's channel
     const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
     src.buffer = buf; src.playbackRate.value = (s.pitch[0] + Math.random() * (s.pitch[1] - s.pitch[0])) / 100;
     gain.gain.value = SET.volume * 0.7;
-    src.connect(gain).connect(audioCtx.destination); src.start();
+    src.connect(gain).connect(audioCtx.destination); src.start(); KNIFE.src = src;
   });
 }
 if (FINE_POINTER) {
@@ -2990,6 +3013,8 @@ function frame(now) {
   const fogKeep = waterFog();
   if (WATER.meshes.length) renderWithWater(); else renderView();
   drawKnife(dt);
+  if (KEYS.due && !S.picking) { KEYS.due = false; showKeys(true, now + 10000); }
+  if (KEYS.till && now > KEYS.till) showKeys(false);
   if (fogKeep) { uniforms.fogColor.value.copy(fogKeep.c); uniforms.fogDist.value = fogKeep.d; scene.background = fogKeep.bg; }
   if (S.map && now - THUMB.t > 8000) grabThumb(now);
   frames++; fpsT += realDt; // real time: dt is capped, which would hide frame rates under 20
@@ -3045,10 +3070,10 @@ function selectPause(i) {
   const items = pauseItems();
   items.forEach((el, k) => el.classList.toggle('sel', k === Math.max(0, Math.min(items.length - 1, i))));
 }
-const CONTROLS_PC = EN ? [['W A S D', 'Move'], ['Space', 'Jump'], ['C or Ctrl', 'Crouch'], ['Shift', 'Faster in noclip'], ['E', 'Use (the button or door you aim at)'], ['Mouse', 'Look around (click the screen to lock the mouse)'], ['Left / right click', 'Slash / stab with the knife (Counter-Strike maps)'],
-  ['F', 'Noclip on/off'], ['R', 'Restart from your team\'s first spawn'], ['Q', 'Save a checkpoint (on the ground)'], ['T', 'Back to the last checkpoint'], ['G', 'Back to the checkpoint before it'], [',', 'Change class'], ['V', 'Collision view'], ['M', 'Markers (spawn points, boxes for props with missing models)'], ['Tab', 'Map info (while held)'], ['P', 'Speedometer'], ['Esc', 'Menu'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Hold Esc', 'Leave full screen']] : [])]
-  : [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'], ['왼쪽 · 오른쪽 클릭', '칼 베기 · 찌르기 (카운터 스트라이크 맵)'],
-  ['F', '노클립 켜기·끄기'], ['R', '다시 시작 (팀의 첫 스폰으로)'], ['Q', '체크포인트 저장 (땅에서만)'], ['T', '최근 체크포인트로'], ['G', '한 단계 이전 체크포인트로'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
+const CONTROLS_PC = EN ? [['W A S D', 'Move'], ['Space', 'Jump'], ['C or Ctrl', 'Crouch'], ['Shift', 'Faster in noclip'], ['E', 'Use (the button or door you aim at)'], ['Mouse', 'Look around (click the screen to lock the mouse)'], ['Left / right click', 'Slash / stab with the knife (Counter-Strike maps)'], ['3', 'Draw the knife again (Counter-Strike maps)'],
+  ['F', 'Noclip on/off'], ['R', 'Restart from your team\'s first spawn'], ['Q', 'Save a checkpoint (on the ground)'], ['T', 'Back to the last checkpoint'], ['G', 'Back to the checkpoint before it'], [',', 'Change class'], ['V', 'Collision view'], ['M', 'Markers (spawn points, boxes for props with missing models)'], ['Tab', 'Map info (while held)'], ['P', 'Speedometer'], ['H', 'Show or hide the key list'], ['Esc', 'Menu'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Hold Esc', 'Leave full screen']] : [])]
+  : [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'], ['왼쪽 · 오른쪽 클릭', '칼 베기 · 찌르기 (카운터 스트라이크 맵)'], ['3', '칼 다시 꺼내기 (카운터 스트라이크 맵)'],
+  ['F', '노클립 켜기·끄기'], ['R', '다시 시작 (팀의 첫 스폰으로)'], ['Q', '체크포인트 저장 (땅에서만)'], ['T', '최근 체크포인트로'], ['G', '한 단계 이전 체크포인트로'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['H', '키 안내 켜기·끄기'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
 const CONTROLS_TOUCH = EN ? [['Left half', 'Where you press is the joystick center: drag to move'], ['Right half', 'Drag to look around'], ['Jump / Crouch', 'Up / down in noclip'], ['Noclip · Spawn · Settings', 'Top left, next to the menu button'],
   ['Use', 'Use the button or door you aim at'], ['☰', 'Menu'], ['Gyro', 'Turn it on in the menu to look around by tilting the phone']]
   : [['왼쪽 절반', '누른 자리가 조이스틱 중심: 끌어서 이동'], ['오른쪽 절반', '끌어서 둘러보기'], ['점프 / 앉기', '노클립 중에는 위로 / 아래로'], ['노클립 · 스폰 · 설정', '왼쪽 위, 메뉴 버튼 옆'],
@@ -3442,4 +3467,4 @@ $('notesBtn').onclick = (e) => {
 
 renderRecent(); pushIn(); selectTitle(0);
 
-window.__viewer = { S, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, RES, updatePvs };
+window.__viewer = { S, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, KEYS, RES, updatePvs };

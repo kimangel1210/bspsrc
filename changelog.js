@@ -3,6 +3,10 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.15.3', date: '2026-12-23', items: [
+    ['맵에 들어가면 화면 오른쪽에 주요 키가 10초 동안 나옵니다. H로 언제든 켜고 끌 수 있고, 설정에서 자동 표시를 끌 수 있습니다', 'pc'],
+    ['카운터 스트라이크 맵에서 3을 누르면 칼을 다시 꺼냅니다', 'pc'],
+  ] },
   { v: '1.15.2', date: '2026-12-23', items: [
     '카운터 스트라이크 맵에서 손에 든 칼이 보입니다. 꺼내기와 대기 동작이 나오고, 걸으면 손이 흔들립니다. 설정의 "손에 든 칼 표시"에서 끌 수 있습니다',
     ['왼쪽 클릭으로 베고 오른쪽 클릭으로 찌릅니다', 'pc'],

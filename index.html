@@ -226,6 +226,10 @@
   #downBtn { left: -104px; top: 34px; width: 62px; height: 62px; }
   #hint { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); color: rgba(255,255,255,.8); font-size: 13px; letter-spacing: 1px; text-shadow: 0 1px 3px #000;
     transition: opacity 1s; white-space: nowrap; }
+  #keyHelp { position: absolute; right: max(16px, env(safe-area-inset-right)); top: 50%; transform: translateY(-50%); display: grid; grid-template-columns: auto auto; gap: 7px 10px; align-items: center;
+    background: rgba(10,11,13,.5); border-right: 2px solid var(--accent); padding: 12px 14px; font-size: 13px; color: rgba(255,255,255,.88); text-shadow: 0 1px 2px #000; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .6s, visibility .6s; }
+  #keyHelp.on { opacity: 1; visibility: visible; transition: opacity .2s; }
+  #keyHelp b { justify-self: end; color: var(--accent); font: 600 12px/1 ui-monospace, Menlo, Consolas, monospace; white-space: nowrap; }
   #hint b { color: var(--accent); font-weight: 400; }
   #rotate { display: none; position: fixed; inset: 0; z-index: 50; background: #101215; color: var(--text);
     align-items: center; justify-content: center; text-align: center; padding: 30px; font-size: 18px; }
@@ -413,7 +417,7 @@
   </nav>
   <div id="tLoad"><div id="status"></div><div id="bar"><i></i></div><button id="dlCancel" style="display:none" data-en="Cancel">취소</button></div>
   <div id="tRecent"></div>
-  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel">v1.15.2</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div></div>
+  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel">v1.15.3</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div></div>
   <div id="tFoot"><div id="tCredit"></div><div id="tLegal" class="legalText"></div></div>
 
   <div class="tpop" id="mapsPop"><div class="tbox">
@@ -467,6 +471,7 @@
     <button id="useBtn" data-en="Use">사용</button>
     <button id="downBtn" data-en="Crouch">앉기</button>
   </div>
+  <div id="keyHelp"></div>
   <div id="hint" data-en="Left: move · right: drag to look around · ☰: menu">왼쪽: 이동 · 오른쪽: 끌어서 둘러보기 · ☰: 메뉴</div>
   <div id="speedo"></div>
   <div id="toast"></div>
@@ -548,6 +553,7 @@
       <p class="vg-note" data-en="When TF2 textures are missing (official maps from Steam, no game folder linked), faces and models get patterns and colors that match their material, like wood, brick or metal. They are look-alikes, not the real textures. Changes the next time a map opens.">TF2 텍스처가 없을 때(공식 맵 받기, 게임 폴더 연결 안 함) 면과 모델에 나무·벽돌·금속 같은 재질에 맞춘 무늬와 색을 그립니다. 진짜 텍스처가 아니라 비슷하게 꾸민 것입니다. 다음에 맵을 열 때 바뀝니다.</p>
       <h4 class="vg-sec" data-en="HUD">HUD</h4>
       <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setKnife"><b></b><span data-en="Show the knife in hand (Counter-Strike maps)">손에 든 칼 표시 (카운터 스트라이크 맵)</span></label></div>
+      <div class="vg-row keysOnly"><label class="vg-check"><input type="checkbox" id="setKeys"><b></b><span data-en="Show the keys when a map opens (H key any time)">맵을 열 때 키 안내 표시 (H 키로 언제든)</span></label></div>
       <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setSpeedo"><b></b><span data-en="Show speedometer (P key)">속도계 표시 (P 키)</span></label></div>
       <p class="vg-note" data-en="Shows the horizontal speed (units/s) at the bottom center.">화면 가운데 아래에 수평 속도(유닛/초)를 보여 줍니다.</p>
       <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setFps"><b></b><span data-en="Show fps">fps 표시</span></label></div>
