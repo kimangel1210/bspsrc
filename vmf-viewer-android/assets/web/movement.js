@@ -175,12 +175,26 @@ export function newPlayer() {
     inTrans: false, duckT: 1, duckFrac: 0, oldDuck: false, duckTimer: 0, airDucks: 0,
     stamina: 0, fallVel: 0, punch: 0, punchVel: 0, stepTime: 0, stepSide: 0, events: [], surf: null,
     ladder: null, // normal of the ladder being climbed (MOVETYPE_LADDER)
+    base: [0, 0, 0], pushed: false, // m_vecBaseVelocity and FL_BASEVELOCITY (trigger_push)
     gravity: 1, fric: 1, wjVel: [0, 0], // m_surfaceFriction, and the push while leaping out of water
   };
 }
 const rulesOf = (P) => (P.cls && P.cls.rules) || RULES.tf;
 /** The player's box (half sizes) as it stands now. */
 export const hullOf = (P) => (P.ducking ? rulesOf(P).hull.duck : rulesOf(P).hull.stand);
+
+/** Before each tick (CheckMovingGround): out of the pushing trigger, what it pushed with becomes the player's own speed. */
+export function baseVelocityTick(P, vel, dt = TICK) {
+  if (!P.pushed) { const k = 1 + dt * 0.5; vel.x += P.base[0] * k; vel.y += P.base[1] * k; vel.z += P.base[2] * k; P.base = [0, 0, 0]; }
+  P.pushed = false;
+}
+/** After each tick (CTriggerPush::Touch): push = EntitySystem.pushes(). */
+export function setPush(P, pos, push) {
+  if (P.water < 2) P.base[2] = 0; // StartGravity has used the upward part
+  if (!push) return;
+  if (push[2] > 0 && P.onGround) { P.onGround = false; pos.z += 1; }
+  P.base = push; P.pushed = true;
+}
 
 /**
  * One movement tick.

@@ -1056,6 +1056,25 @@ export class EntitySystem {
     }
   }
 
+  // does the trigger take the player at all (enabled, clients, filter)?
+  _takes(e, b) {
+    return e.st.enabled && b.active && (!!(sf(e) & (1 | 4096 | 64)) || sf(e) === 0)
+      && !(e.kv.filtername && !this._playerPasses(e.kv.filtername)); // e.g. the cart's "filter_noplayers" hurt
+  }
+  // the base velocity of every trigger_push the player stands in after a movement tick, or null
+  pushes(player) {
+    this._push = this._push || this.ents.filter((e) => e.cls === 'trigger_push' && e.body >= 0 && !(sf(e) & 128));
+    let v = null;
+    for (const e of this._push) {
+      const b = this.bodies[e.body];
+      if (!e.alive || b.kind !== 'trigger' || !this._takes(e, b) || !this.bodyHit(b, player.center(), player.half(), -1)) continue;
+      const d = angleDir(vec(e.kv.pushdir)), s = num(e.kv.speed, 40);
+      v = v || [0, 0, 0];
+      for (let k = 0; k < 3; k++) v[k] += d[k] * s;
+    }
+    return v;
+  }
+
   _touch(player) {
     this._newName = false;
     const c = player.center(), h = player.half();
@@ -1066,9 +1085,7 @@ export class EntitySystem {
       const isTrigger = b.kind === 'trigger';
       const touchMover = (e.cls === 'func_door' && (sf(e) & 1024)) || (e.cls === 'func_button' && (sf(e) & 256));
       if (!isTrigger && !touchMover) continue;
-      if (isTrigger && (!e.st.enabled || !b.active)) continue;
-      if (isTrigger && !(sf(e) & (1 | 4096 | 64)) && sf(e) !== 0) continue; // not triggered by clients
-      if (isTrigger && e.kv.filtername && !this._playerPasses(e.kv.filtername)) continue; // e.g. the cart's "filter_noplayers" hurt
+      if (isTrigger && !this._takes(e, b)) continue;
       if (!this.bodyHit(b, c, isTrigger ? h : [h[0] + 2, h[1] + 2, h[2] + 2], isTrigger ? -1 : 0.03)) continue;
       now.add(e.id);
       if (touchMover) { if (!this.touching.has(e.id)) this.press(e, this.player); continue; }
@@ -1083,10 +1100,8 @@ export class EntitySystem {
           break;
         }
         case 'trigger_push': {
-          const dir = angleDir(vec(e.kv.pushdir));
-          // spawnflag 128 "once": a single velocity kick, then the trigger is gone; otherwise base velocity while touching
-          if (sf(e) & 128) { if (first) { this.hooks.push(dir, num(e.kv.speed, 40), true); e.st.enabled = false; } }
-          else this.hooks.push(dir, num(e.kv.speed, 40), false);
+          // spawnflag 128 "once": a single velocity kick, then the trigger is gone; the others push every tick: pushes()
+          if (sf(e) & 128 && first) { this.hooks.push(angleDir(vec(e.kv.pushdir)), num(e.kv.speed, 40)); e.st.enabled = false; }
           break;
         }
         case 'trigger_hurt':
