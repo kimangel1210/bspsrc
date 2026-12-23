@@ -9,6 +9,7 @@ import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, clipBoxToBrush, hullO
 import { titleMusic } from './music.js';
 import { CHANGELOG } from './changelog.js';
 import { CHANGELOG_EN } from './changelog-en.js';
+import { missingFeatures } from './support.js';
 import { L, EN, LANG, applyStatic, setLang, saveLang } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
@@ -1692,6 +1693,7 @@ function enterMap(map, name) {
   toast(map.kind === 'bsp'
     ? L(`${name} · 면 ${st.faces} · 텍스처 ${st.textures}${vpkInfo} · 움직이는 엔티티 ${movers}${propInfo}`, `${name} · faces ${st.faces} · textures ${st.textures}${vpkInfo} · moving entities ${movers}${propInfo}`)
     : L(`${name} · 브러시 ${st.solids} · 면 ${st.faces} · 움직이는 엔티티 ${movers}${propInfo}`, `${name} · brushes ${st.solids} · faces ${st.faces} · moving entities ${movers}${propInfo}`), 4000);
+  $('missNote').classList.remove('on'); clearTimeout(enterMap.noteT); S.note = missingFeatures(map);
   showKeys(false); KEYS.due = FINE_POINTER && SET.keys !== false; // once the team and class are picked
   $('hint').style.opacity = 1;
   clearTimeout(enterMap.hintT); enterMap.hintT = setTimeout(() => { $('hint').style.opacity = 0; }, 4000);
@@ -1782,6 +1784,13 @@ function toast(t, ms = 1600) {
   const el = $('toast');
   el.textContent = t; el.style.opacity = 1;
   clearTimeout(toast.t); toast.t = setTimeout(() => { el.style.opacity = 0; }, ms);
+}
+// for 10 s once the team and class are picked: what this map has that does not work here yet (support.js)
+function showMapNote() {
+  const list = S.note.join(', '); S.note = null;
+  $('missNote').textContent = L(`이 맵에는 아직 지원하지 않는 기능이 있습니다: ${list}`, `This map uses features that do not work here yet: ${list}`);
+  $('missNote').classList.add('on');
+  clearTimeout(enterMap.noteT); enterMap.noteT = setTimeout(() => $('missNote').classList.remove('on'), 10000);
 }
 function updateModeUi() {
   $('upBtn').textContent = S.mode === 'walk' ? L('점프', 'Jump') : L('위로', 'Up');
@@ -3035,6 +3044,7 @@ function frame(now) {
   if (WATER.meshes.length) renderWithWater(); else renderView();
   if (S.collView) showTriggers();
   drawKnife(dt);
+  if (S.note && S.note.length && !S.picking) showMapNote();
   if (KEYS.due && !S.picking) { KEYS.due = false; showKeys(true, now + 10000); }
   if (KEYS.till && now > KEYS.till) showKeys(false);
   if (fogKeep) { uniforms.fogColor.value.copy(fogKeep.c); uniforms.fogDist.value = fogKeep.d; scene.background = fogKeep.bg; }

@@ -761,6 +761,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     return { planes, min: mn, max: mx, sideMats };
   };
   const contents = (bi) => dv.getInt32(brL.ofs + bi * 12 + 8, true);
+  out.ladders = 0; // CONTENTS_LADDER brushes (support.js)
+  for (let i = 0; i < brL.len / 12; i++) if (contents(i) & 0x20000000) out.ladders++;
   if (brL.len && nodesL.len) {
     for (let mi = 0; mi < nModels; mi++) {
       const ent = mi === 0 ? { cls: 'worldspawn', kv: {}, origin: [0, 0, 0], body: -1 } : modelEnt.get(mi);
