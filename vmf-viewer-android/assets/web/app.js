@@ -1876,6 +1876,18 @@ function holdButton(el, key) {
 }
 holdButton($('upBtn'), 'up');
 holdButton($('downBtn'), 'down');
+// attack: the left mouse button's swing. tap: a touch shorter than a frame still counts
+$('hitBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); KNIFE.btn |= 1; KNIFE.tap = true; $('hitBtn').setPointerCapture(e.pointerId); $('hitBtn').classList.add('down'); });
+for (const t of ['pointerup', 'pointercancel']) $('hitBtn').addEventListener(t, () => { KNIFE.btn &= ~1; $('hitBtn').classList.remove('down'); });
+// after the hands of a frame are drawn: the button shows while there is something to swing
+function attackUi() {
+  KNIFE.tap = false;
+  if (FINE_POINTER) return;
+  const on = S.mode === 'walk' && !S.picking && (knifeOn() ? !!KNIFE.data : armsOn() && !!ARMS.set);
+  if (on === KNIFE.button) return;
+  KNIFE.button = on; $('hitBtn').style.display = on ? 'block' : '';
+  if (!on) { KNIFE.btn = 0; $('hitBtn').classList.remove('down'); }
+}
 $('useBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); useAction(); });
 
 // ---------------------------------------------------------------- touch: joystick + look
@@ -3082,7 +3094,7 @@ function drawKnife(dt) {
   if (!KNIFE.state) { KNIFE.t = 0; KNIFE.state = new V.Knife(anim); KNIFE.sway = new V.Sway(); KNIFE.lightAt = null; }
   const f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
   const play = !S.paused && !S.settingsOpen;
-  KNIFE.state.update(KNIFE.t, play && !!(KNIFE.btn & 1), play && !!(KNIFE.btn & 2), swingHits(f)); strike(KNIFE.state);
+  KNIFE.state.update(KNIFE.t, play && !!(KNIFE.btn & 1 || KNIFE.tap), play && !!(KNIFE.btn & 2), swingHits(f)); strike(KNIFE.state);
   for (const e of KNIFE.state.events.splice(0)) knifeSound(e);
   // pose
   const st = KNIFE.state, pose = KNIFE.pose = poseAt(anim, st.seq, KNIFE.t - st.at, KNIFE.pose);
@@ -3268,7 +3280,7 @@ function drawArms(dt) {
   ARMS.t += dt;
   if (!ARMS.state) { ARMS.t = 0; ARMS.state = new A.Hands(ARMS.set, ARMS.key || (FINE_POINTER ? 1 : 3)); ARMS.sway = new V.Sway(); ARMS.lightAt = null; }
   const st = ARMS.state, f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), play = !S.paused && !S.settingsOpen;
-  st.update(ARMS.t, play && !!(KNIFE.btn & 1), play && !!(KNIFE.btn & 2), swingHits(f)); strike(st);
+  st.update(ARMS.t, play && !!(KNIFE.btn & 1 || KNIFE.tap), play && !!(KNIFE.btn & 2), swingHits(f)); strike(st);
   for (const e of st.events.splice(0)) armSound(e);
   // the bob of the game's hands; TF2's do not trail behind a turning view
   const b = ARMS.sway.update(dt, Math.hypot(S.vel.x, S.vel.y), [f.x, f.y, f.z]);
@@ -3322,7 +3334,7 @@ function frame(now) {
   const fogKeep = waterFog();
   if (WATER.meshes.length) renderWithWater(); else renderView();
   if (S.collView) showTriggers();
-  drawKnife(dt); drawArms(dt);
+  drawKnife(dt); drawArms(dt); attackUi();
   if (S.note && S.note.length && !S.picking) showMapNote();
   if (KEYS.due && !S.picking) { KEYS.due = false; showKeys(true, now + 10000); }
   if (KEYS.till && now > KEYS.till) showKeys(false);
@@ -3386,9 +3398,9 @@ const CONTROLS_PC = EN ? [['W A S D', 'Move'], ['Space', 'Jump'], ['C or Ctrl', 
   : [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'], ['왼쪽 · 오른쪽 클릭', '근접 무기 휘두르기 · 카운터 스트라이크는 베기 · 찌르기'], ['1~5 · 휠', '무기 바꾸기 (팀포 2) · 3은 칼 다시 꺼내기 (카운터 스트라이크)'],
   ['F', '노클립 켜기·끄기'], ['R', '다시 시작 (팀의 첫 스폰으로)'], ['Q', '체크포인트 저장 (땅에서만)'], ['T', '최근 체크포인트로'], ['G', '한 단계 이전 체크포인트로'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['H', '키 안내 켜기·끄기'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
 const CONTROLS_TOUCH = EN ? [['Left half', 'Where you press is the joystick center: drag to move'], ['Right half', 'Drag to look around'], ['Jump / Crouch', 'Up / down in noclip'], ['Noclip · Spawn · Settings', 'Top left, next to the menu button'],
-  ['Use', 'Use the button or door you aim at'], ['☰', 'Menu'], ['Gyro', 'Turn it on in the menu to look around by tilting the phone']]
+  ['Use', 'Use the button or door you aim at'], ['Attack', 'Swing the melee weapon in hand'], ['☰', 'Menu'], ['Gyro', 'Turn it on in the menu to look around by tilting the phone']]
   : [['왼쪽 절반', '누른 자리가 조이스틱 중심: 끌어서 이동'], ['오른쪽 절반', '끌어서 둘러보기'], ['점프 / 앉기', '노클립 중에는 위로 / 아래로'], ['노클립 · 스폰 · 설정', '왼쪽 위, 메뉴 버튼 옆'],
-  ['사용', '조준점의 버튼·문 작동'], ['☰', '메뉴'], ['자이로', '메뉴에서 켜면 폰을 기울여 둘러보기']];
+  ['사용', '조준점의 버튼·문 작동'], ['공격', '손에 든 근접 무기 휘두르기'], ['☰', '메뉴'], ['자이로', '메뉴에서 켜면 폰을 기울여 둘러보기']];
 const PAUSE_ACTIONS = {
   resume: () => closePause(true),
   class: () => { closePause(false); openPicker(false); },
