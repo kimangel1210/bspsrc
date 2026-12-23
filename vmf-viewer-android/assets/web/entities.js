@@ -64,6 +64,8 @@ export class EntitySystem {
       p.seq = { index: si >= 0 ? si : 0, t0: 0, rate: 1, done: true };
       p.defaultSeq = si;
     }
+    this.items = this.ents.filter((e) => e.prop >= 0 && this.props[e.prop].item);
+    for (const e of this.items) e.st.enabled = e.kv.startdisabled !== '1';
     this.touching = new Set();
     // what I/O sees as the player (!activator): bhop maps name them to pick who a teleport takes
     this.player = { cls: 'player', name: '', body: -1, prop: -1, alive: true, kv: {}, outputs: [], st: {} };
@@ -268,6 +270,7 @@ export class EntitySystem {
       case 'addoutput': this._addOutput(e, param); return;
       case 'clearparent': this._unparent(e); return;
     }
+    if (e.prop >= 0 && this.props[e.prop].item) { if (/^(enable|disable|toggle)$/.test(input)) this._itemEnable(e, input === 'toggle' ? !st.enabled : input === 'enable'); return; }
     if (e.cls === 'env_fog_controller') { this.fog.input(e, input, param, this.time); return; }
     if (e.cls === 'trigger_capture_area') {
       if (input === 'setcontrolpoint') { e.kv.area_cap_point = param; return; }
@@ -1000,6 +1003,35 @@ export class EntitySystem {
     }
   }
 
+  // ------------------------------------------------------------ health kits and ammo boxes (tf_powerup.cpp)
+  // The viewer has no health or ammo, so a box is always taken; it is back 10 s later. player: null while flying
+  _items(player) {
+    for (const e of this.items) {
+      const st = e.st;
+      if (!e.alive) continue;
+      if (st.back !== undefined && this.time >= st.back && (e.kv.automaterialize !== '0' || st.woken)) { // AutoMaterialize 0: an Enable has to call it back
+        st.back = undefined; st.woken = false;
+        if (st.enabled) { this._setProp(e.prop, true); if (this.hooks.item) this.hooks.item('back', this.props[e.prop]); }
+      }
+      if (!player || !st.enabled || st.back !== undefined) continue;
+      const team = num(e.kv.teamnum, 0);
+      if (team && team !== this.playerTeam) continue;
+      const p = this.props[e.prop], m = this.map.models && this.map.models[p.modelIndex], lo = (m && m.hullMin) || [-12, -12, 0], hi = (m && m.hullMax) || [12, 12, 20], c = player.center(), h = player.half();
+      // the model's box, 24 wider all round and higher (ITEM_PICKUP_BOX_BLOAT), as it stands in the map
+      if ([0, 1, 2].some((k) => c[k] + h[k] < p.origin[k] + lo[k] - (k < 2 ? 24 : 0) || c[k] - h[k] > p.origin[k] + hi[k] + 24)) continue;
+      st.back = this.time + 10;
+      this._setProp(e.prop, false);
+      if (this.hooks.item) this.hooks.item('take', p);
+      this.fire(e, 'onplayertouch', this.player);
+    }
+  }
+  _itemEnable(e, on) {
+    const st = e.st;
+    st.enabled = on;
+    if (on && st.back !== undefined) { if (e.kv.automaterialize === '0') { st.woken = true; st.back = this.time; } return; }
+    if (st.back === undefined) this._setProp(e.prop, on);
+  }
+
   _setBody(b, on) {
     b.active = on; b.visible = on;
     this.hooks.bodyChanged(this.bodies.indexOf(b), this);
@@ -1122,6 +1154,7 @@ export class EntitySystem {
       if (st.pos === st.target) this._arrived(e);
     }
     this._glass(player);
+    this._items(player);
     // triggers and touch-activated movers
     if (player) this._touch(player);
     else this._capturers(new Set());

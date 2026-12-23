@@ -32,7 +32,8 @@ export async function fetchIndex(base, signal) {
 }
 
 /** the files a map reads, as [path, size, origW, origH, pack?, offset?] */
-export const mapFiles = (ix, name) => (ix.maps[name] ? ix.maps[name].f.map((i) => ix.files[i]) : []);
+// ix.items: the health kits and ammo boxes, which any map may have
+export const mapFiles = (ix, name) => (ix.maps[name] ? [...new Set(ix.maps[name].f.concat(ix.items || []))].map((i) => ix.files[i]) : []);
 export const stepFiles = (ix) => (ix.steps || []).map((i) => ix.files[i]);
 
 const fileUrl = (base, path) => base + 'c/' + path.split('/').map(encodeURIComponent).join('/');

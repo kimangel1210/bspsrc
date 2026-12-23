@@ -812,6 +812,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   // ---- models from the pakfile
   const modelCache = new Map(), phyOf = new Map(), noPhy = new Set(); // model index → convex hulls of its .phy (collision only, stays in the worker)
   // read the files of the next few models while one is parsed (content read over the network arrives in parallel)
+  // an item's own model is taken only when all of it is there, like the game does
+  for (const p of out.props) if (p.item && p.model !== p.fallback) { const b = modelBase(p.model); if (!get(b + '.mdl') || !get(b + '.vvd') || !get(b + '.dx90.vtx')) p.model = p.fallback; }
   const modelNames = [...new Set(out.props.map((p) => p.model))];
   await warmModels(modelNames);
   const ahead = new Map();

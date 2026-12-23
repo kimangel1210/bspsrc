@@ -878,14 +878,16 @@ function makeProp(map, p, T, geoCache) {
   }
   const skinRow = model.skins[Math.min(p.skin || 0, model.skins.length - 1)] || [];
   model.meshes.forEach((me, i) => {
-    let geo = model.anim ? null : geoCache.get(me);
-    if (model.anim) {
+    let geo = model.anim && !p.item ? null : geoCache.get(me); // boxes of a kind turn together: one copy for all
+    if (geo && model.anim) (obj.userData.skin = obj.userData.skin || []).push({ me, geo });
+    else if (model.anim) {
       // animated: this prop's own copy of the vertices, posed by updateAnims()
       geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(me.positions.slice(), 3));
       geo.setAttribute('normal', new THREE.BufferAttribute(me.normals.slice(), 3));
       geo.setAttribute('uv', new THREE.BufferAttribute(me.uvs, 2));
       geo.setIndex(new THREE.BufferAttribute(me.index, 1));
+      if (p.item) geoCache.set(me, geo);
       (obj.userData.skin = obj.userData.skin || []).push({ me, geo });
     } else if (!geo) {
       geo = new THREE.BufferGeometry();
@@ -1690,6 +1692,7 @@ function enterMap(map, name) {
     },
     gravity: (g) => { S.P.gravity = g; },
     sound: (name) => breakSound(name),
+    item: (what, p) => itemSound(what, p),
     panes: (i, g) => cutPanes(S.bodyObjs[i], g),
     kill: () => { goSpawn(S.spawnIdx); toast(L('죽었어요! 스폰으로 돌아갑니다', 'You died! Back to spawn')); },
     message: (t) => toast(t, 4000),
@@ -2777,6 +2780,23 @@ function stepBuffer(st, p) {
   }
   return st.bufs.get(p);
 }
+// a health kit or ammo box taken (heard at full level) or back in its place (a quarter of it, fading with the distance)
+const ITEM_SOUNDS = { healthkit: 'sound/items/smallmedkit1.wav', ammopack: 'sound/items/gunpickup2.wav', back: 'sound/items/spawn_item.wav' };
+function itemSound(what, p) {
+  (S.itemLog || (S.itemLog = [])).push(`${what} ${p.item}`); // for tests
+  if (!audioCtx || SET.volume <= 0) return;
+  const st = stepState(), file = ITEM_SOUNDS[what === 'back' ? 'back' : p.item];
+  if (!st.fs) return;
+  // SNDLVL_75dB: full up to 202 units, then half for every doubling
+  const d = Math.hypot(p.origin[0] - S.pos.x, p.origin[1] - S.pos.y, p.origin[2] - S.pos.z), level = what === 'back' ? 0.25 * Math.min(1, 202 / Math.max(1, d)) : 1;
+  if (level * SET.volume < 0.004) return;
+  Promise.resolve(stepBuffer(st, file)).then((buf) => {
+    if (!buf) return;
+    const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
+    src.buffer = buf; gain.gain.value = level * SET.volume;
+    src.connect(gain).connect(audioCtx.destination); src.start();
+  });
+}
 // decode ahead the sounds of every floor material in this map (and water), so the first step is not silent
 function prepareSteps() {
   const st = steps;
@@ -2791,6 +2811,7 @@ function prepareSteps() {
     if (e) for (const w of e.waves) stepBuffer(st, w);
   }
   for (const side of [0, 1]) for (const w of st.table.last(side).waves) stepBuffer(st, w);
+  if (S.map.props.some((p) => p.item)) for (const f of Object.values(ITEM_SOUNDS)) stepBuffer(st, f);
 }
 // browsers start audio only after a user gesture: the first key or click in the map unlocks it
 function unlockAudio() {
@@ -3001,6 +3022,8 @@ function updateAnims() {
     const pose = poseAt(a, p.seq.index, t, o.userData.pose);
     o.userData.pose = pose;
     for (const { me, geo } of o.userData.skin) {
+      if (geo.userData.posed === key) continue; // shared with another box, done
+      geo.userData.posed = key;
       const pos = geo.attributes.position, nrm = geo.attributes.normal;
       if (me.weights) skinMesh(me, pose, pos.array, nrm.array);
       pos.needsUpdate = true; nrm.needsUpdate = true;
