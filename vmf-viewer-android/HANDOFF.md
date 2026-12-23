@@ -629,6 +629,8 @@
 - 맵까지 모아 1.15.0 한 번에 배포. APK는 사용자가 말할 때만.
 - **2026-12-23 사용자 지시로 맵 없이 v1.15.0 먼저 배포.** 커뮤니티 맵은 R2 `community/`에 올리기만 하면 메뉴가 저절로 나온다(사이트 배포 불필요, 올린 뒤 패치 내역에는 다음 버전 때 적기). 공기 가속 자동은 `surf_`·`bhop_`·`kz_` 모두 150.
 - **구현 상태**: 위 기능 전부 구현·시험 끝. `css/more/`(14,737개, 664MB) R2 업로드. **남은 것: 사용자가 줄 맵 → `community/` 업로드 → 버전·changelog → 배포.** 맵이 없으면 커뮤니티 맵 메뉴는 숨는다.
+- **예시맵 3개 받음(2026-12-23), R2 업로드·배포 전. 배포 조건 때문에 사용자 결정 대기.** surf_utopia_v3(Panzerhandschuh, TF2용 파일. TF2·CS:S 양쪽에), bhop_arcane_v1(Panzerhandschuh, CS:S), bkz_goldbhop_v2(원작 Sprite, 옮긴 사람 불명, CS:S). GameBanana: 앞의 둘은 CC BY-NC-ND 4.0(출처 표시·비영리·수정 금지면 공유 가능)인데 체크리스트에는 "다른 사이트 재배포는 문의". goldbhop은 1.6 원본 페이지만 있고 라이선스 없음, 재배포 문의.
+- 같은 맵을 두 게임에 넣으려면 index.json에 `game`만 다르게 두 번 적는다. 걷는 규칙은 `game`을 따르고 게임 파일은 맵의 스폰으로 정한다(`openBsp`의 game). `bkz_`도 `kz_`로 친다. 이 코드는 다음 배포(1.15.1) 때 나간다. 시험: `tools/css/commtest.cjs`. arcane의 바닥 무기 모델 6종은 묶음에서 일부러 뺀 것이라 안 보인다.
 - 커뮤니티 맵 올리는 법: R2에 `community/maps/<이름>.bsp.gz`, 그다음 `community/index.json` = `{"maps":[{"game":"css"|"tf","name","by","b":원본 바이트,"z":gz 바이트}]}`. 게임 파일 묶음은 따로 안 만든다. 파일로 연 맵처럼 `openBsp`가 필요한 것만 받는다. 미리 `tools/css/filemap.cjs`로 빠진 파일 0인지 확인.
 - 받는 방식: `fillFor`(목록 고르기) → worker `fill` → `hostedFs(lazy)` + `layeredFs`(폴더 먼저, 다른 게임 폴더면 나중) → `bsp.js` `warmMaterials`/`warmModels`가 이름을 모아 한꺼번에 요청. 게임 판별은 T/CT 스폰(`gameOfBsp`).
 - 첫 스폰(`firstSpawn`): `team_control_point_round` 우선순위가 가장 높은 라운드의 `round_redspawn`/`round_bluespawn`이 스폰의 팀 값보다 먼저다(pl_goldrush는 팀 없음, plr_hightower는 팀이 반대로 적힘).
