@@ -1,6 +1,10 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.15.1': [
+    'New: community maps. surf_utopia_v3, bhop_arcane_v1 and bkz_goldbhop_v2 open right away without the game, and surf_utopia_v3 can be played with TF2 or Counter-Strike movement',
+    'bkz_ maps have no speed limit, like kz_ maps',
+  ],
   '1.15.0': [
     'Your own map files show textures and models without the game too. Only the TF2 and Counter-Strike: Source files a map needs are downloaded and kept; with a game folder linked, only what it lacks. Can be turned off under "Game files" in the settings',
     'TF2 movement rebuilt to match the game: jump height, the Scout\'s double jump, air control, stairs, ramps, crouching and swimming have changed, and ice, glass and gravel are slippery',
