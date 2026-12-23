@@ -1,7 +1,7 @@
 // Source engine BSP (v19-v21) loader: faces with lightmaps and embedded textures,
 // displacements, collision brushes and entities. Pure JavaScript, runs in a worker or Node.
 import { parseKeyValues, makeEntity, registerPointEntity, propFromEntity, fadeRange, bodyKind, isSolidEntity, RENDER_SKIP_CLASS } from './vmf.js';
-import { parseModel } from './mdl.js';
+import { parseModel, modelMaterials } from './mdl.js';
 import { parsePhy } from './phy.js';
 import { lzmaDecode, isValveLzma, decodeValveLzma } from './lzma.js';
 
@@ -142,6 +142,44 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const extTex = opts.maxExtTex || maxTex;
   const get = (name) => pak.get(name) || (ext ? ext.get(name) : undefined);
   const pakText = async (name) => { const e = get(name); return e ? new TextDecoder('latin1').decode(await e.read()) : null; };
+  // Game files over the network (a map opened from a file): ask for whole batches ahead, since the code below reads them
+  // one after another. Only a head start: what is missed here is fetched when it is read. The textures are not waited for.
+  const texKeys = ['$basetexture', '$basetexture2', '$detail'], waterKeys = ['$normalmap', '$bumpmap'];
+  const warmed = new Set();
+  async function warmMaterials(names) {
+    if (!ext || !ext.prefetch) return;
+    let cur = names.map((n) => norm(n).replace(/\.vmt$/, ''));
+    for (let depth = 0; depth < 5 && cur.length; depth++) {
+      cur = [...new Set(cur)].filter((n) => !warmed.has(n));
+      for (const n of cur) warmed.add(n);
+      await ext.prefetch(cur.filter((n) => !pak.has(`materials/${n}.vmt`)).map((n) => `materials/${n}.vmt`));
+      const next = [], tex = [];
+      await Promise.all(cur.map(async (n) => {
+        const txt = await pakText(`materials/${n}.vmt`).catch(() => null);
+        if (!txt) return;
+        let root = null; try { root = parseKeyValues(txt).children[0]; } catch { return; }
+        if (!root) return;
+        for (const kv of [root.kv, ...root.children.map((c) => c.kv)]) {
+          if (kv.include) next.push(norm(kv.include).replace(/\.vmt$/, ''));
+          if (kv.$bottommaterial) next.push(norm(kv.$bottommaterial).replace(/\.vmt$/, ''));
+          for (const k of root.name === 'water' ? texKeys.concat(waterKeys) : texKeys) if (kv[k]) tex.push(`materials/${norm(kv[k])}.vtf`);
+        }
+      }));
+      ext.prefetch(tex.filter((p) => !pak.has(p)));
+      cur = next;
+    }
+  }
+  const modelBase = (name) => name.replace(/^(\.\/)+/, '').replace(/\.mdl$/, ''); // some CS:S maps name models ./models/...
+  async function warmModels(names) {
+    if (!ext || !ext.prefetch) return;
+    const bases = names.map(modelBase);
+    await ext.prefetch(bases.flatMap((b) => ['.mdl', '.vvd', '.dx90.vtx', '.vtx', '.phy'].map((x) => b + x)).filter((p) => !pak.has(p)));
+    const mats = [];
+    await Promise.all(bases.map(async (b) => {
+      try { const e = get(b + '.mdl'); if (e) mats.push(...modelMaterials(await e.read())); } catch { /* told when it is loaded */ }
+    }));
+    await warmMaterials(mats);
+  }
   const matCache = new Map();
   async function resolveMaterial(name, depth = 0) {
     if (depth > 5) return null;
@@ -359,6 +397,15 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       }
     }
     for (const w of out.water) delete w.sideMats;
+  }
+
+  {
+    const names = [];
+    for (let i = 0; i < tdL.len / 32; i++) names.push(texdata(i).name);
+    for (const e of out.entities) if (e.cls === 'infodecal' && e.kv.texture) names.push(e.kv.texture);
+    const ws = out.entities.find((e) => e.cls === 'worldspawn');
+    if (ws && ws.kv.skyname) for (const sfx of ['rt', 'bk', 'lf', 'ft', 'up', 'dn']) names.push(`skybox/${ws.kv.skyname}${sfx}`);
+    await warmMaterials(names);
   }
 
   // ---- collect visible faces
@@ -790,9 +837,10 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const modelCache = new Map(), phyOf = new Map(), noPhy = new Set(); // model index → convex hulls of its .phy (collision only, stays in the worker)
   // read the files of the next few models while one is parsed (content read over the network arrives in parallel)
   const modelNames = [...new Set(out.props.map((p) => p.model))];
+  await warmModels(modelNames);
   const ahead = new Map();
   const modelFiles = (name) => {
-    const base = name.replace(/^(\.\/)+/, '').replace(/\.mdl$/, ''); // some CS:S maps name models ./models/...
+    const base = modelBase(name);
     const es = [get(base + '.mdl'), get(base + '.vvd'), get(base + '.dx90.vtx') || get(base + '.vtx') || get(base + '.dx80.vtx'), get(base + '.phy')];
     if (!es[0] || !es[1] || !es[2]) return Promise.resolve(null);
     return Promise.all(es.map((e) => (e ? e.read().catch(() => null) : null)));

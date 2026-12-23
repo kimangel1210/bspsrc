@@ -1,6 +1,14 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.15.0': [
+    'Your own map files show textures and models without the game too. Only the TF2 and Counter-Strike: Source files a map needs are downloaded and kept; with a game folder linked, only what it lacks. Can be turned off under "Game files" in the settings',
+    'TF2 movement rebuilt to match the game: jump height, the Scout\'s double jump, air control, stairs, ramps, crouching and swimming have changed, and ice, glass and gravel are slippery',
+    'Counter-Strike movement follows the engine too: you can jump while crouched, and jumping again at once goes less high. No speed limit or jump fatigue on surf_, bhop_ and kz_ maps',
+    '"Auto" air acceleration is now 150 on bhop_ and kz_ maps as well',
+    'R restarts at your team\'s first spawn; Q saves a checkpoint, T goes back to the last one and G to the one before',
+    'Auto bunny hop: hold jump to hop on every landing. On for bhop_ maps, and in the settings for any other map',
+  ],
   '1.14.0': [
     '18 official Counter-Strike: Source maps can be opened (de_dust2, cs_office, de_inferno and more). No game needed: pick one from "Official maps" on the title and it downloads with textures and models',
     'Counter-Strike maps let you pick a Terrorist or Counter-Terrorist spawn, and walking speed, jumps and footsteps follow Counter-Strike',

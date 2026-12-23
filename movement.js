@@ -7,12 +7,15 @@ export const HULL = { stand: [24, 24, 41], duck: [24, 24, 31] };
 export const DUCK_EYE = 45;
 // what differs between games. TF2: CTFGameMovement. CS:S: the base CGameMovement with CS:S's own cvars and box
 // (32 x 32 x 72, ducked 54; sv_accelerate 5, sv_stopspeed 75, jump 57 units high, ducked walk 0.34 x speed;
-// no TF2 back-pedal limit, air-duck limit or 1.2 x bunny-hop cap)
+// no TF2 back-pedal limit or air-duck limit; a jump cuts the speed to 1.1 x the top speed (sv_enablebunnyhopping 0)
+// and leaves the player tired: stamina, which lowers the next jump and slows walking until it recovers.
+// env.free lifts both, as surf, bhop and kz servers do)
 export const RULES = {
-  tf: { hull: HULL, duckEye: DUCK_EYE, accel: 10, stopSpeed: 100, jump: 289, bunnyCap: 1.2, backClamp: true, airDucks: 2,
-    duckSpeed: 1 / 3, nonJump: 250, duckTime: 0.2, unduckTime: 0.2 },
+  tf: { tf: true, hull: HULL, duckEye: DUCK_EYE, accel: 10, stopSpeed: 100, jump: 289, airJump: 268.3281573, bunnyCap: 1.2, backClamp: true, airDucks: 2,
+    duckSpeed: 1 / 3, nonJump: 250, duckTime: 0.2, unduckTime: 0.2, waterJumpUp: 300, waterJumpReach: 30, floors: { gravel: 0.4 } },
   cs: { hull: { stand: [16, 16, 36], duck: [16, 16, 27] }, duckEye: 46, accel: 5, stopSpeed: 75, jump: Math.sqrt(2 * 800 * 57),
-    bunnyCap: 0, backClamp: false, airDucks: Infinity, duckSpeed: 0.34, nonJump: 140, duckTime: 0.4, unduckTime: 0.2 },
+    bunnyCap: 1.1, stamina: { max: 100, jump: 25, recover: 19 }, backClamp: false, airDucks: Infinity, duckSpeed: 0.34, nonJump: 140, duckTime: 0.4, unduckTime: 0.2,
+    waterJumpUp: 256, waterJumpReach: 24, floors: {} },
 };
 // CS:S maps: one player, knife out (250; guns are 210-250)
 export const CS_CLASSES = [{ id: 'cs', name: '칼', speed: 250, eye: 64, rules: RULES.cs }];
@@ -38,7 +41,13 @@ const DUCK_RETRY = 0.3;
 // landing (Source CheckFalling): only falls of 350+ jolt the view (roll = fall speed x 0.013) and make a landing sound
 const FALL_PUNCH = 350, MAX_SAFE_FALL = 580, PUNCH_DAMPING = 9, PUNCH_SPRING = 65;
 const spline = (x) => x * x * (3 - 2 * x); // SimpleSpline
-const WATER_SPEED_SCALE = 0.8, WATER_SINK = 60, SWIM_UP = 100, WATERJUMP_UP = 256;
+const WATER_SPEED_SCALE = 0.8, WATER_SINK = 60, SWIM_UP = 100, WATERJUMP_HEIGHT = 8;
+// the floor materials more slippery than the usual 0.8 (friction in the games' surfaceproperties;
+// both games' snow is not one of them; gravel is in TF2 only)
+const FLOORS = { ice: 0.1, slipperymetal: 0.1, slipperyslime: 0.1, metal_bouncy: 0, glass: 0.5, combine_glass: 0.5,
+  mud: 0.6, glassbottle: 0.4, pottery: 0.4, popcan: 0.3, paintcan: 0.3, roller: 0.7, slidingrubbertire: 0.2,
+  slidingrubbertire_front: 0.2, slidingrubbertire_rear: 0.2, brakingrubbertire: 0.6 };
+const RISING_FRICTION = 0.25; // m_surfaceFriction while rising through the air: a quarter of the air control
 
 // ---------------------------------------------------------------- swept box against convex brushes
 // trace = { fraction, normal, startSolid, allSolid }
@@ -161,7 +170,8 @@ export function newPlayer() {
     onGround: false, ducking: false, oldJump: false, airDashed: false, water: 0, waterJump: 0, eye: 68, cls: CLASSES[1],
     // ducking: hull ducked (FL_DUCKING), in a transition (m_bDucking), seconds since the transition began, eye fraction
     inTrans: false, duckT: 1, duckFrac: 0, oldDuck: false, duckTimer: 0, airDucks: 0,
-    fallVel: 0, punch: 0, punchVel: 0, stepTime: 0, stepSide: 0, events: [], surf: null,
+    stamina: 0, fallVel: 0, punch: 0, punchVel: 0, stepTime: 0, stepSide: 0, events: [], surf: null,
+    fric: 1, wjVel: [0, 0], // m_surfaceFriction, and the push while leaping out of water
   };
 }
 const rulesOf = (P) => (P.cls && P.cls.rules) || RULES.tf;
@@ -173,7 +183,8 @@ export const hullOf = (P) => (P.ducking ? rulesOf(P).hull.duck : rulesOf(P).hull
  * P    player state (see newPlayer), pos {x,y,z} and vel {x,y,z} are THREE.Vector3-like
  * inp  { fwd: -1..1, side: -1..1 (right +), jump: bool, duck: bool, yaw, pitch (deg, + looks down) }
  * env  { trace(fromFeet, toFeet, half) -> {fraction, normal, startSolid, allSolid}, inWater(p) -> bool, baseVel: [x,y,z],
- *        airAccel (sv_airaccelerate, default 10) }
+ *        airAccel (sv_airaccelerate, default 10), autoHop (holding jump jumps again on every landing),
+ *        free (CS:S: no speed cut and no stamina) }
  * Returns the height change to smooth for the eye (stairs).
  */
 export function playerTick(P, pos, vel, inp, env, dt = TICK) {
@@ -191,8 +202,11 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   const R = rulesOf(P), HULL = R.hull, STOP_SPEED = R.stopSpeed, ACCEL = R.accel, JUMP_SPEED = R.jump;
   const DUCK_TIME = R.duckTime, UNDUCK_TIME = R.unduckTime, AIR_DUCKS = R.airDucks, NON_JUMP_VELOCITY = R.nonJump;
   const DUCK_LIFT = HULL.stand[2] * 2 - HULL.duck[2] * 2; // TF2 20, CS:S 18: ducking in the air pulls the feet up
-  const jumpPressed = inp.jump && !P.oldJump;
+  const jumpPressed = inp.jump && (!P.oldJump || (env.autoHop && P.onGround)); // on the ground only: a scout's air jump stays a press
+  const tired = R.stamina && !env.free ? R.stamina : null;
   P.oldJump = inp.jump;
+  const TF = !!R.tf;
+  let crop = 1; // ducked on the ground when the tick began: slower (HandleDuckingSpeedCrop, before the duck itself)
 
   // ---- stuck inside something: just placed at a spawn, a wide search (the viewer's own); otherwise the engine's
   // CheckStuck (a train pushed us into a wall): one small nudge from its table every 0.05 s, and no move while stuck
@@ -203,48 +217,207 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   P.duckT = Math.min(1, P.duckT + dt);
   P.duckTimer = Math.max(0, P.duckTimer - dt);
   P.stepTime = Math.max(0, P.stepTime - dt);
+  P.stamina = tired ? Math.max(0, P.stamina - tired.recover * dt) : 0;
   decayPunch();
+  if (v[2] > 250) P.onGround = false;
   if (!P.onGround) P.fallVel = -v[2];
   // ---- ducking (TF2: the eye glides 0.2 s on the ground and the hull changes when it ends; in the air at once)
   duck();
   // ---- water
   categorizeWater();
 
-  if (P.waterJump > 0) {
-    // jumping out of water: keep the launch, just fall
-    P.waterJump -= dt;
-    v[2] -= GRAVITY * dt;
-    if (v[2] < 0 || P.waterJump <= 0) P.waterJump = 0;
-    tryPlayerMove();
-  } else if (P.water >= 2) {
-    if (inp.jump) { P.onGround = false; v[2] = SWIM_UP; }
-    checkWaterJump();
-    waterMove();
-    categorizePosition();
-  } else {
-    // gravity in two halves around the move, like the engine (exact for constant gravity)
-    v[2] -= GRAVITY * 0.5 * dt;
-    v[2] += bv[2] * dt;
-    if (jumpPressed) checkJump();
-    if (P.onGround) { v[2] = 0; friction(); }
-    clampVelocity();
-    if (P.onGround) walkMove(); else airMove();
-    categorizePosition();
-    clampVelocity();
-    v[2] -= GRAVITY * 0.5 * dt;
-    if (P.onGround) v[2] = 0;
-  }
-  checkFalling();
-  if (P.onGround) { P.airDashed = false; P.airDucks = 0; }
+  fullWalkMove();
   stepSound();
 
-  P.eye = P.cls.eye + (R.duckEye - P.cls.eye) * P.duckFrac;
+  P.eye = eyeNow();
 
   pos.x = o[0]; pos.y = o[1]; pos.z = o[2];
   vel.x = v[0]; vel.y = v[1]; vel.z = v[2];
   // smooth the view over stairs and step-downs while staying on the ground
   return wasGround && P.onGround ? o[2] - z0 : 0;
 
+  // ------------------------------------------------------------ the engine's walk, in its own order (TF: CTFGameMovement, else CGameMovement)
+  function eyeNow() { return P.cls.eye + (R.duckEye - P.cls.eye) * P.duckFrac; }
+  // FullWalkMove
+  function fullWalkMove() {
+    if (P.water < 2) { v[2] += bv[2] * dt - GRAVITY * 0.5 * dt; clampVelocity(); }
+    if (P.waterJump > 0) {
+      // leaping out of water: straight at the ledge until out of the water
+      P.waterJump -= dt;
+      if (P.waterJump <= 0 || !P.water) P.waterJump = 0;
+      v[0] = P.wjVel[0]; v[1] = P.wjVel[1];
+      tryPlayerMove();
+      categorizeWater();
+      return;
+    }
+    if (P.water >= 2) {
+      if (P.water === 2) checkWaterJump();
+      if (v[2] < 0) P.waterJump = 0;
+      if (inp.jump && !P.waterJump) { P.onGround = false; v[2] = SWIM_UP; }
+      waterMove();
+      categorizePosition();
+      return;
+    }
+    if (jumpPressed) checkJump();
+    clampVelocity();
+    if (P.onGround) { v[2] = 0; friction(); walkMove(); } else airMove();
+    categorizePosition();
+    if (P.water < 2 && !P.waterJump) { v[2] -= GRAVITY * 0.5 * dt; clampVelocity(); }
+    if (P.onGround) v[2] = 0;
+    checkFalling();
+  }
+  // CheckJumpButton and AirDash
+  function checkJump() {
+    // TF2: not while crouched, but for a scout in the air (a duck still in its 0.2 s transition is not crouched yet:
+    // a crouch jump, duck + jump together). CS:S jumps crouched too, only not while standing up
+    if (P.ducking && (P.inTrans || (TF && (P.onGround || !P.cls.doubleJump)))) return;
+    if (!P.onGround) {
+      // scout's air jump: a fresh jump in the direction held, a little weaker, with no gravity taken off it
+      if (!P.cls.doubleJump || P.airDashed) return;
+      P.airDashed = true; P.airDucks = 0;
+      const { w } = wish(false);
+      v = [w[0], w[1], R.airJump];
+      return;
+    }
+    const spd = Math.hypot(v[0], v[1], v[2]), cap = R.bunnyCap * maxSpeed;
+    if ((TF || !env.free) && spd > cap) for (let k = 0; k < 3; k++) v[k] *= cap / spd;
+    P.onGround = false;
+    // on top of the half tick of gravity already taken (while ducking it is set instead); then the other half:
+    // TF2 50 units standing, 52.2 for a crouch jump; CS:S 54.7 standing, not the 57 its formula is named after
+    v[2] = (P.inTrans || P.ducking ? 0 : v[2]) + JUMP_SPEED * (P.surf === 'slipperyslime' ? 0.7 : 1);
+    if (tired) { v[2] *= 1 - P.stamina / tired.max; P.stamina = tired.jump; }
+    v[2] -= GRAVITY * 0.5 * dt;
+    stepEvent('jump', 1);
+  }
+  // CategorizePosition: what we stand on (TF2: stepping down up to 18 units with it while walking)
+  function categorizePosition() {
+    P.fric = 1;
+    categorizeWater();
+    if (v[2] > NON_JUMP_VELOCITY) { P.onGround = false; return; }
+    const walking = TF && P.onGround && P.water < 3, down = walking ? 2 + STEP : 2;
+    let t = trace(o, [o[0], o[1], o[2] - down]);
+    const stands = (q) => q.fraction < 1 && !q.allSolid && q.normal[2] >= WALKABLE;
+    if (stands(t)) {
+      if (walking && !t.startSolid && t.fraction > 0 && Math.abs(o[2] - t.end[2]) > 0.5 * DIST_EPS) o = t.end;
+    } else {
+      // too steep, or nothing: does any quarter of the box stand on something?
+      const h = hullOf(P), q = [h[0] / 2, h[1] / 2, h[2]];
+      t = null;
+      for (const [x, y] of [[-1, -1], [1, 1], [-1, 1], [1, -1]]) {
+        const a = [o[0] + x * q[0], o[1] + y * q[1], o[2]];
+        const c = env.trace(a, [a[0], a[1], a[2] - down], q);
+        if (stands(c)) { t = c; break; }
+      }
+      if (!t) { P.onGround = false; if (v[2] > 0) P.fric = RISING_FRICTION; return; }
+    }
+    P.onGround = true;
+    P.surf = surfaceOf(t);
+    P.fric = Math.min(1, (R.floors[P.surf] ?? FLOORS[P.surf] ?? 0.8) * 1.25);
+    P.waterJump = 0; P.airDashed = false; P.airDucks = 0;
+    v[2] = 0;
+  }
+  // StepMove. TF2: over the step first; along the floor only if that ends on something steep or gets nowhere.
+  // CS:S: both, and the one that went further
+  function stepMove() {
+    const o0 = o.slice(), v0 = v.slice();
+    let low = null;
+    const along = () => { o = o0.slice(); v = v0.slice(); tryPlayerMove(); };
+    if (!TF) { along(); low = [o, v]; o = o0.slice(); v = v0.slice(); }
+    let t = trace(o, [o[0], o[1], o[2] + STEP + DIST_EPS]);
+    if (!t.startSolid && !t.allSolid) o = t.end;
+    tryPlayerMove();
+    t = trace(o, [o[0], o[1], o[2] - STEP - DIST_EPS]);
+    if (!t.startSolid && !t.allSolid) o = t.end;
+    const steep = t.fraction < 1 && t.normal[2] < WALKABLE;
+    if (TF) { if (steep || (o[0] === o0[0] && o[1] === o0[1] && o[2] === o0[2])) along(); return; }
+    const far = (p) => (p[0] - o0[0]) ** 2 + (p[1] - o0[1]) ** 2;
+    if (steep || t.fraction === 1 || far(low[0]) > far(o)) [o, v] = low; else v[2] = low[1][2];
+  }
+  // ClipVelocity with sv_wallbug 0 (the public code since 2025): never pulled into the surface, and pushed a hair off it
+  function clipVelocity(a, n) {
+    const back = Math.max(0, -(a[0] * n[0] + a[1] * n[1] + a[2] * n[2])) + DIST_EPS;
+    return [a[0] + n[0] * back, a[1] + n[1] * back, a[2] + n[2] * back];
+  }
+  // TryPlayerMove with sv_wallbug 0
+  function tryPlayerMove() {
+    const primal = v.slice(), len = Math.max(1, Math.hypot(...v)), air = !P.onGround;
+    let orig = v.slice(), left = dt, all = 0, planes = [];
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    for (let bump = 0; bump < 4; bump++) {
+      const speed = Math.hypot(v[0], v[1], v[2]);
+      if (!speed) break;
+      const end = [0, 1, 2].map((k) => o[k] + v[k] * left + (planes.length === 1 ? planes[0][k] * DIST_EPS : 0));
+      const t = trace(o, end);
+      let f = t.fraction;
+      // touching already: gather the surfaces without moving
+      if (all === 0 && f < 1 && speed * left >= DIST_EPS && f * speed * left < DIST_EPS) f = 0;
+      all += f;
+      if (t.allSolid) { v = [0, 0, 0]; return; }
+      if (f * len > DIST_EPS) {
+        if (f === 1 && env.trace(t.end, t.end, hullOf(P)).startSolid) { v = [0, 0, 0]; break; }
+        o = t.end; orig = v.slice(); planes = [];
+      }
+      if (f === 1) break;
+      left -= left * f;
+      if (planes.length >= 5) { v = [0, 0, 0]; break; }
+      if (air && v[2] < 0 && t.normal[2] >= WALKABLE && Math.hypot(v[0], v[1]) < 1) { v = [0, 0, 0]; break; }
+      planes.push(t.normal);
+      if (planes.length === 1 && air) { v = clipVelocity(orig, planes[0]); orig = v.slice(); continue; }
+      let i;
+      for (i = 0; i < planes.length; i++) {
+        v = clipVelocity(orig, planes[i]);
+        if (planes.every((n, j) => j === i || dot(v, n) >= 0)) break;
+      }
+      if (i === planes.length) {
+        if (planes.length !== 2) { v = [0, 0, 0]; break; }
+        const d = cross(planes[0], planes[1]), l = Math.hypot(...d) || 1, s = dot(d, v) / (l * l);
+        v = d.map((x) => x * s);
+      }
+      if (dot(v, primal) <= 0) { v = [0, 0, 0]; break; }
+    }
+    if (all === 0 && planes.length) v = [0, 0, 0];
+    // slammed into a wall
+    const lost = Math.hypot(primal[0], primal[1]) - Math.hypot(v[0], v[1]);
+    if (lost > MAX_SAFE_FALL) roughLanding(lost > MAX_SAFE_FALL * 2 ? 1 : 0.85);
+  }
+  // CheckWaterJump: a wall at the waist, free above the eyes, and somewhere to stand on behind it
+  function checkWaterJump() {
+    if (P.waterJump || v[2] < -180) return;
+    const dir = TF ? wish(false).dir : fwd; // CS:S: where the player looks, keys or not
+    const cs = Math.hypot(v[0], v[1]);
+    // backing away from it. CS:S has no exception for the jump key, so the 0.03 that clipVelocity leaves off a wall one
+    // leans on must not count, or nobody would ever get out (the viewer's own allowance)
+    if (cs > (TF ? 0 : 1) && v[0] * dir[0] + v[1] * dir[1] < 0 && !(TF && inp.jump)) return;
+    const ahead = (p) => [p[0] + dir[0] * R.waterJumpReach, p[1] + dir[1] * R.waterJumpReach, p[2]];
+    const mid = [o[0], o[1], o[2] + hullOf(P)[2]];
+    let t = trace(mid, ahead(mid));
+    if (t.fraction === 1) return;
+    const push = [-50 * t.normal[0], -50 * t.normal[1]];
+    const high = [o[0], o[1], o[2] + eyeNow() + WATERJUMP_HEIGHT], over = ahead(high);
+    P.wjVel = push;
+    if (trace(high, over).fraction < 1) return;
+    t = trace(over, [over[0], over[1], over[2] - 1024]);
+    if (t.fraction < 1 && t.normal[2] >= WALKABLE) { v[2] = R.waterJumpUp; P.waterJump = 2; }
+  }
+  // WaterMove
+  function waterMove() {
+    const { w, f: w1 } = wish(true);
+    if (inp.jump) { if (!TF || P.water === 3) w[2] += maxSpeed; } else if (!inp.fwd && !inp.side) w[2] -= WATER_SINK;
+    else if (!TF) w[2] += Math.max(0, Math.min(maxSpeed, -2 * Math.sin(pitch) * w1)); // CS:S: looking up swims up faster
+    const full = Math.hypot(w[0], w[1], w[2]), ws = Math.min(full, maxSpeed) * WATER_SPEED_SCALE;
+    const speed = Math.hypot(v[0], v[1], v[2]);
+    let ns = 0;
+    if (speed) { ns = speed - dt * speed * FRICTION * P.fric; if (ns < 0.1) ns = 0; for (let k = 0; k < 3; k++) v[k] *= ns / speed; }
+    if (ws >= 0.1 && ws > ns) { const a = Math.min(ws - ns, ACCEL * ws * dt * P.fric); for (let k = 0; k < 3; k++) v[k] += a * w[k] / full; }
+    for (let k = 0; k < 3; k++) v[k] += bv[k];
+    const dest = [o[0] + v[0] * dt, o[1] + v[1] * dt, o[2] + v[2] * dt];
+    if (trace(o, dest).fraction === 1) {
+      // pressed down from a step above: walks up stairs under water
+      const t = trace([dest[0], dest[1], dest[2] + STEP + 1], dest);
+      if (!t.startSolid && !t.allSolid) o = t.end; else tryPlayerMove();
+    } else if (P.onGround) stepMove(); else tryPlayerMove();
+    for (let k = 0; k < 3; k++) v[k] -= bv[k];
+  }
   // ------------------------------------------------------------ pieces
   // CGameMovement::CheckStuck (server side, as the game decides): returns true while still stuck
   function checkStuck() {
@@ -275,16 +448,17 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     } else w = [fwd[0] * f + right[0] * s, fwd[1] * f + right[1] * s, 0];
     let speed = Math.hypot(w[0], w[1], w[2]);
     let cap = maxSpeed;
-    if (P.ducking && P.onGround) cap = maxSpeed * R.duckSpeed;
+    w = w.map((x) => x * crop); speed *= crop; cap *= crop;
+    const f1 = f * crop * (speed > cap ? cap / speed : 1); // forward part, as CheckParameters leaves it
     const dir = speed > 0 ? [w[0] / speed, w[1] / speed, w[2] / speed] : [0, 0, 0];
     if (speed > cap) { w = w.map((x) => x * cap / speed); speed = cap; }
-    return { w, dir, speed };
+    return { w, dir, speed, f: f1 };
   }
   function accelerate(dir, wishSpeed, accel) {
     const cur = v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2];
     const add = wishSpeed - cur;
     if (add <= 0) return;
-    const a = Math.min(add, accel * dt * wishSpeed);
+    const a = Math.min(add, accel * dt * wishSpeed * P.fric);
     for (let k = 0; k < 3; k++) v[k] += a * dir[k];
   }
   function airAccelerate(dir, wishSpeed, accel) {
@@ -292,14 +466,14 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     const cur = v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2];
     const add = capped - cur;
     if (add <= 0) return;
-    const a = Math.min(add, accel * wishSpeed * dt);
+    const a = Math.min(add, accel * wishSpeed * dt * P.fric);
     for (let k = 0; k < 3; k++) v[k] += a * dir[k];
   }
   function friction() {
     const speed = Math.hypot(v[0], v[1], v[2]);
     if (speed < 0.1) return;
     const control = speed < STOP_SPEED ? STOP_SPEED : speed;
-    const ns = Math.max(0, speed - control * FRICTION * dt);
+    const ns = Math.max(0, speed - control * FRICTION * P.fric * dt);
     for (let k = 0; k < 3; k++) v[k] *= ns / speed;
   }
   function capSpeed() {
@@ -307,74 +481,6 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     if (sp > maxSpeed) { v[0] *= maxSpeed / sp; v[1] *= maxSpeed / sp; }
   }
   function clampVelocity() { for (let k = 0; k < 3; k++) v[k] = Math.max(-MAX_VELOCITY, Math.min(MAX_VELOCITY, v[k])); }
-  function clipVelocity(inv, n) {
-    const back = inv[0] * n[0] + inv[1] * n[1] + inv[2] * n[2];
-    const out = [inv[0] - n[0] * back, inv[1] - n[1] * back, inv[2] - n[2] * back];
-    const adjust = out[0] * n[0] + out[1] * n[1] + out[2] * n[2];
-    if (adjust < 0) for (let k = 0; k < 3; k++) out[k] -= n[k] * adjust;
-    return out;
-  }
-  // slide along everything hit, up to 4 bumps
-  function tryPlayerMove() {
-    const primal = v.slice();
-    let orig = v.slice(), timeLeft = dt, allFraction = 0;
-    const planes = [];
-    for (let bump = 0; bump < 4; bump++) {
-      if (!v[0] && !v[1] && !v[2]) break;
-      const end = [o[0] + v[0] * timeLeft, o[1] + v[1] * timeLeft, o[2] + v[2] * timeLeft];
-      const t = trace(o, end);
-      allFraction += t.fraction;
-      if (t.allSolid) { v = [0, 0, 0]; return 4; }
-      if (t.fraction > 0) { o = t.end; orig = v.slice(); planes.length = 0; }
-      if (t.fraction === 1) break;
-      timeLeft -= timeLeft * t.fraction;
-      if (planes.length >= 5) { v = [0, 0, 0]; break; }
-      // the same plane again (rounding left us touching it): nudge off it rather than call it a crease, which
-      // would stop us dead (the engine's own "ramp bug")
-      if (planes.some((q) => q[0] * t.normal[0] + q[1] * t.normal[1] + q[2] * t.normal[2] > 0.99)) {
-        for (let k = 0; k < 3; k++) v[k] += t.normal[k] * 0.01;
-        continue;
-      }
-      planes.push(t.normal);
-      if (planes.length === 1 && !P.onGround) {
-        v = clipVelocity(orig, planes[0]); orig = v.slice();
-      } else {
-        let i;
-        for (i = 0; i < planes.length; i++) {
-          v = clipVelocity(orig, planes[i]);
-          let j;
-          for (j = 0; j < planes.length; j++) if (j !== i && v[0] * planes[j][0] + v[1] * planes[j][1] + v[2] * planes[j][2] < 0) break;
-          if (j === planes.length) break;
-        }
-        if (i === planes.length) {
-          if (planes.length !== 2) { v = [0, 0, 0]; break; }
-          const a = planes[0], b = planes[1];
-          let d = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-          const l = Math.hypot(...d) || 1; d = d.map((x) => x / l);
-          const s = d[0] * v[0] + d[1] * v[1] + d[2] * v[2];
-          v = d.map((x) => x * s);
-        }
-        if (v[0] * primal[0] + v[1] * primal[1] + v[2] * primal[2] <= 0) { v = [0, 0, 0]; break; }
-      }
-    }
-    if (allFraction === 0) v = [0, 0, 0];
-  }
-  // try the move flat, and again stepped up 18 units; keep whichever went further
-  function stepMove() {
-    const startO = o.slice(), startV = v.slice();
-    tryPlayerMove();
-    const downO = o, downV = v;
-    o = startO.slice(); v = startV.slice();
-    let t = trace(o, [o[0], o[1], o[2] + STEP + DIST_EPS]);
-    if (!t.startSolid && !t.allSolid) o = t.end;
-    tryPlayerMove();
-    t = trace(o, [o[0], o[1], o[2] - STEP - DIST_EPS]);
-    if (!t.startSolid && !t.allSolid) o = t.end;
-    if (t.fraction < 1 && t.normal[2] < WALKABLE) { o = downO; v = downV; return; }
-    const dd = (downO[0] - startO[0]) ** 2 + (downO[1] - startO[1]) ** 2;
-    const ud = (o[0] - startO[0]) ** 2 + (o[1] - startO[1]) ** 2;
-    if (dd > ud) { o = downO; v = downV; } else v[2] = downV[2];
-  }
   function stayOnGround() {
     let t = trace(o, [o[0], o[1], o[2] + 2]);
     const start = t.end;
@@ -383,16 +489,17 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   }
   function walkMove() {
     const { dir, speed } = wish(false);
+    if (P.stamina > 0) { const k = Math.pow(1 - P.stamina / tired.max, dt * 70); v[0] *= k; v[1] *= k; } // CS:S, per 1/70 s
     v[2] = 0;
     // TF2: a wish speed too low to beat friction gets just enough acceleration to creep forward
     let accel = ACCEL;
-    if (speed > 0 && speed < 100 * FRICTION / ACCEL) {
+    if (TF && speed > 0 && speed < 100 * FRICTION * P.fric / ACCEL) {
       const control = Math.max(STOP_SPEED, Math.hypot(v[0], v[1]));
-      accel = control * FRICTION / speed + 1;
+      accel = control * FRICTION * P.fric / speed + 1;
     }
     accelerate(dir, speed, accel);
     v[2] = 0;
-    capSpeed();
+    if (TF) capSpeed(); // CS:S only lets friction slow a player who lands fast
     // TF2: moving backwards is limited to 90% of max speed (not below 100, so slow classes keep theirs)
     if (R.backClamp && Math.hypot(v[0], v[1]) > BACK_SPEED_MIN) {
       const back = v[0] * fwd[0] + v[1] * fwd[1];
@@ -404,12 +511,12 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
       }
     }
     v[0] += bv[0]; v[1] += bv[1];
-    if (Math.hypot(v[0], v[1]) < 1) { v[0] -= bv[0]; v[1] -= bv[1]; if (Math.hypot(v[0], v[1]) < 1) v = [0, 0, 0]; return; }
+    if (Math.hypot(v[0], v[1]) < 1) { v = TF ? [0, 0, 0] : [-bv[0], -bv[1], 0]; return; }
     const dest = [o[0] + v[0] * dt, o[1] + v[1] * dt, o[2]];
     const t = trace(o, dest);
     if (t.fraction === 1) o = t.end; else stepMove();
     v[0] -= bv[0]; v[1] -= bv[1];
-    stayOnGround();
+    if (!TF) stayOnGround(); // TF2 does it in CategorizePosition
   }
   function airMove() {
     const { dir, speed } = wish(false);
@@ -418,42 +525,18 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     tryPlayerMove();
     v[0] -= bv[0]; v[1] -= bv[1];
   }
-  function categorizePosition() {
-    if (P.water >= 2 || v[2] > NON_JUMP_VELOCITY) { P.onGround = false; return; }
-    const t = trace(o, [o[0], o[1], o[2] - 2]);
-    P.onGround = t.fraction < 1 && !t.allSolid && t.normal[2] >= WALKABLE;
-    if (P.onGround) P.surf = surfaceOf(t);
-    if (P.onGround && t.fraction > 0) o = t.end;
-  }
-  function checkJump() {
-    if (P.water >= 2) return;
-    if (!P.onGround) {
-      // scout's air jump: a fresh jump in the direction held
-      if (P.cls.doubleJump && !P.airDashed) {
-        P.airDashed = true; P.airDucks = 0;
-        const { w } = wish(false);
-        v[0] = w[0]; v[1] = w[1]; v[2] = JUMP_SPEED;
-      }
-      return;
-    }
-    if (P.ducking) return; // TF2: no jumping while crouched (or standing up from it) on the ground; a duck still in its
-                           // 0.2 s transition does not count, which is how a crouch jump (duck + jump together) works
-    const spd = Math.hypot(v[0], v[1], v[2]), capSpd = R.bunnyCap * maxSpeed;
-    if (R.bunnyCap && spd > capSpd) for (let k = 0; k < 3; k++) v[k] *= capSpd / spd;
-    P.onGround = false;
-    v[2] = JUMP_SPEED;
-    stepEvent('jump', 1);
-  }
   // TF2 CTFGameMovement::Duck: DuckOverrides, then OnDuck / OnUnDuck
   function duck() {
     const ground = P.onGround;
     let want = inp.duck;
-    if ((P.water >= 1 && !ground) || P.water >= 3) want = false;   // no ducking in water
-    if (P.duckTimer > 0 && ground) want = false;                    // a short wait after standing up
-    if (P.ducking && P.inTrans) want = false;                        // no re-duck while standing up
+    // TF2's DuckOverrides
+    if (TF && ((P.water >= 1 && !ground) || P.water >= 3)) want = false; // no ducking in water
+    if (TF && P.duckTimer > 0 && ground) want = false;                    // a short wait after standing up
+    if (TF && P.ducking && P.inTrans) want = false;                        // no re-duck while standing up
     if (!ground && P.airDucks >= AIR_DUCKS) want = false;            // two air ducks per jump
     const pressed = want && !P.oldDuck, released = !want && P.oldDuck;
     P.oldDuck = want;
+    if (P.ducking && ground) crop = R.duckSpeed;
     if (!want && !P.inTrans && !P.ducking) return;
     if (want) {
       if (pressed && !P.ducking) { P.duckT = 0; P.inTrans = true; }
@@ -481,7 +564,10 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     P.inTrans = false; P.duckFrac = 1;
     if (P.ducking) return;
     P.ducking = true;
-    if (!P.onGround) o = trace(o, [o[0], o[1], o[2] + DUCK_LIFT]).end; // in the air the legs come up, the head stays
+    if (!P.onGround) o = [o[0], o[1], o[2] + DUCK_LIFT]; // in the air the legs come up, the head stays
+    // FixPlayerCrouchStuck: in something now? up to 36 units higher, one at a time
+    for (let i = 0; i <= 36; i++) { const q = [o[0], o[1], o[2] + i]; if (!env.trace(q, q, HULL.duck).startSolid) { o = q; break; } }
+    categorizePosition();
   }
   // like Source, this runs even when the hull never finished ducking (let go half way): in the air it then needs 20
   // units of room below and drops the feet by 20 all the same. That quirk is the crouch tap (ctap): duck, let go,
@@ -495,6 +581,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   function finishUnduck() {
     if (!P.onGround) o = [o[0], o[1], o[2] - DUCK_LIFT];
     P.ducking = false; P.inTrans = false; P.duckT = 0; P.duckFrac = 0;
+    categorizePosition();
   }
   // Source CheckFalling + PlayerRoughLandingEffects (TF2: scouts only for falls that would hurt)
   function checkFalling() {
@@ -502,14 +589,15 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     if (P.fallVel >= FALL_PUNCH) {
       let vol = 0.5;
       if (P.water === 0) { if (P.fallVel > MAX_SAFE_FALL) vol = 1; else if (P.fallVel > MAX_SAFE_FALL / 2) vol = 0.85; }
-      if (P.cls.doubleJump && vol < 1) vol = 0;
-      if (vol > 0) {
-        P.punch = P.fallVel * 0.013;
-        P.stepTime = 0.4;
-        stepEvent('land', vol);
-      }
+      roughLanding(vol);
     }
     P.fallVel = 0;
+  }
+  function roughLanding(vol) {
+    if (P.cls.doubleJump && vol < 1) return;
+    P.punch = P.fallVel * 0.013;
+    P.stepTime = 0.4;
+    stepEvent('land', vol);
   }
   // the view punch springs back (Source DecayPunchAngle, roll only)
   function decayPunch() {
@@ -548,42 +636,13 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     const h = hullOf(P)[2] * 2;
     if (!env.inWater([o[0], o[1], o[2] + 1])) return;
     P.water = 1;
+    if (TF) { // the eyes first, then a waist 12 above the middle
+      if (env.inWater([o[0], o[1], o[2] + eyeNow()])) P.water = 3;
+      else if (env.inWater([o[0], o[1], o[2] + h * 0.5 + 12])) P.water = 2;
+      return;
+    }
     if (!env.inWater([o[0], o[1], o[2] + h * 0.5])) return;
     P.water = 2;
     if (env.inWater([o[0], o[1], o[2] + P.eye])) P.water = 3;
-  }
-  function checkWaterJump() {
-    if (P.water !== 2 || inp.fwd <= 0) return;
-    const flat = fwd;
-    const mid = [o[0], o[1], o[2] + hullOf(P)[2]];
-    let t = env.trace(mid, [mid[0] + flat[0] * 24, mid[1] + flat[1] * 24, mid[2]], HULL.duck.map((x, k) => (k < 2 ? x : 1)));
-    if (t.fraction === 1 || Math.abs(t.normal[2]) > 0.1) return;
-    const high = [o[0], o[1], o[2] + P.eye + 8];
-    t = env.trace(high, [high[0] + flat[0] * 24, high[1] + flat[1] * 24, high[2]], HULL.duck.map((x, k) => (k < 2 ? x : 1)));
-    if (t.fraction < 1) return;
-    v[0] = flat[0] * 50; v[1] = flat[1] * 50; v[2] = WATERJUMP_UP;
-    P.waterJump = 2;
-  }
-  function waterMove() {
-    const { w } = wish(true);
-    if (!inp.fwd && !inp.side && !inp.jump) w[2] -= WATER_SINK;
-    else if (inp.jump) w[2] += maxSpeed;
-    let ws = Math.hypot(w[0], w[1], w[2]);
-    const dir = ws > 0 ? w.map((x) => x / ws) : [0, 0, 0];
-    if (ws > maxSpeed) ws = maxSpeed;
-    ws *= WATER_SPEED_SCALE;
-    // water friction
-    const speed = Math.hypot(v[0], v[1], v[2]);
-    let ns = 0;
-    if (speed) { ns = Math.max(0, speed - dt * speed * FRICTION); for (let k = 0; k < 3; k++) v[k] *= ns / speed; }
-    if (ws >= 0.1) {
-      const add = ws - ns;
-      if (add > 0) { const a = Math.min(add, ACCEL * ws * dt); for (let k = 0; k < 3; k++) v[k] += a * dir[k]; }
-    }
-    v[0] += bv[0]; v[1] += bv[1]; v[2] += bv[2];
-    const dest = [o[0] + v[0] * dt, o[1] + v[1] * dt, o[2] + v[2] * dt];
-    const t = trace(o, dest);
-    if (t.fraction === 1) o = t.end; else tryPlayerMove();
-    v[0] -= bv[0]; v[1] -= bv[1]; v[2] -= bv[2];
   }
 }

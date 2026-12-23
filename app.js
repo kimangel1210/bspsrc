@@ -57,7 +57,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, autoFull: true, titleMotion: true }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, autoFull: true, titleMotion: true, fill: true }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -1211,15 +1211,48 @@ function loadText(text, name) {
 async function loadBuffer(buf, name) {
   const u8 = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
   if (u8[0] === 0x56 && u8[1] === 0x42 && u8[2] === 0x53 && u8[3] === 0x50) { // VBSP
-    runWorker({ buffer: buf, ...texLimits(), vpks: gameList() }, [buf], name);
+    await openBsp(buf, name);
     return;
   }
   loadText(await bytesToText(buf, name), name);
 }
+// a .bsp not in the official list: its game files come from the linked folder, and what that has not from our bucket
+// (hosted.js), unless turned off. keep: remember the map and what it read from the folder (not for example maps)
+async function openBsp(buf, name, keep = true) {
+  const fill = await fillFor(buf).catch((err) => { console.warn('fill', err); return null; });
+  let worker = null;
+  const end = () => { worker = null; $('dlCancel').style.display = 'none'; };
+  worker = runWorker({ buffer: buf, ...texLimits(), vpks: gameList(), fill }, [buf], name, {
+    onNet: (d) => { if (!d.n) return; status(L(`${name}: 게임 파일 받는 중… ${d.n} / ${d.total}개`, `${name}: downloading game files… ${d.n} / ${d.total}`) + ` · ${mbStr(d.bytes)}`); },
+    onDone: (d) => {
+      if (keep) keepMapContent(name, d.used);
+      const own = fill && HOSTED.games.find((g) => g.ns === fill.ns);
+      if (fill && fill.save && own && own.store) touchHosted([...(keep ? [] : ['m:' + COMMUNITY + mapBase(name)]), ...d.filled.map((p) => own.store.fileKey(p))], HOSTED.mod.HOSTED_KEEP_MAX);
+    },
+    onEnd: end,
+  });
+  if (fill) { $('dlCancel').style.display = ''; $('dlCancel').onclick = () => { if (worker) worker.terminate(); end(); progress(null); status(L('취소했습니다', 'Cancelled')); }; }
+}
+// where a map file's missing game files come from, or null (turned off, or no list to be had)
+async function fillFor(buf) {
+  if (SET.fill === false) return null;
+  await Promise.race([HOSTED.ready, new Promise((r) => setTimeout(r, 5000))]); // the lists are still on their way
+  const mod = HOSTED.mod, g = mod && HOSTED.games.find((x) => x.id === mod.gameOfBsp(buf));
+  if (!g) return null;
+  if (g.more && !g.moreIx) {
+    const st = g.store ? mod.hostedStore(g.ns + g.more) : null;
+    try { g.moreIx = await mod.fetchIndex(g.base + g.more); if (st) st.putIndex(g.moreIx).catch(() => {}); }
+    catch (err) { console.warn('hosted more', err); g.moreIx = st ? await st.getIndex().catch(() => null) : null; }
+  }
+  return { base: g.base, ns: g.ns, ...mod.allFiles(g.ix, g.moreIx, g.more), save: !!(g.store && hostedKeep()), folderLast: otherGame(g.id) };
+}
+// the linked folder is another game's than this map's (kept content can be of either)
+const otherGame = (id) => !!GAME.game && !GAME.stored && (GAME.game === 'cstrike') !== (id === 'css');
 
-// PC browser with no game folder linked: say first that textures and footsteps will be missing (1.12.3)
+// PC browser with no game folder linked and nothing to fill in for it: say first that textures and footsteps will be
+// missing (1.12.3)
 $('openBtn').onclick = () => {
-  if (!IN_ANDROID_APP && !MOBILE_WEB && !gameList().length && !GAME.stored) {
+  if (!IN_ANDROID_APP && !MOBILE_WEB && !gameList().length && !GAME.stored && (SET.fill === false || HOSTED.offline || !HOSTED.games.length)) {
     $('ngHosted').style.display = $('hostedItem').classList.contains('gone') ? 'none' : '';
     openPop('noGamePop'); $('ngGo').focus(); return; }
   $('file').click();
@@ -1393,7 +1426,7 @@ async function updateStoreUi() {
     $('keepOn').checked = hostedKeep();
     const u = HOSTED.store ? await HOSTED.store.usage().catch(() => null) : null;
     const st = OFFICIAL.sc ? OFFICIAL.sc.usage() : { bytes: 0 };
-    let t = L(`저장된 공식 맵 ${u ? u.maps.length : 0}개`, `${u ? u.maps.length : 0} official maps kept`) + ` · ${gb(u ? u.bytes : 0)} / ${gb(HOSTED.mod ? HOSTED.mod.HOSTED_KEEP_MAX : 3 * 1024 ** 3)}`;
+    let t = L(`받아서 저장한 맵 ${u ? u.maps.length : 0}개`, `${u ? u.maps.length : 0} downloaded maps kept`) + ` · ${gb(u ? u.bytes : 0)} / ${gb(HOSTED.mod ? HOSTED.mod.HOSTED_KEEP_MAX : 3 * 1024 ** 3)}`;
     if (st.bytes) t += L(` · 예전 Steam 공식 맵 ${gb(st.bytes)}`, ` · older Steam official maps ${gb(st.bytes)}`);
     $('storeUse').textContent = t;
     return;
@@ -1401,7 +1434,7 @@ async function updateStoreUi() {
   $('storeOn').checked = storeOn() || hostedKeep();
   let t = L('사용 중: ', 'In use: ') + `${gb(storedBytes())} / ${gb(STORE_MAX)}`;
   const u = HOSTED.store ? await HOSTED.store.usage().catch(() => null) : null;
-  if (u && u.bytes) t += L(` · 공식 맵 ${u.maps.length}개 `, ` · ${u.maps.length} official maps `) + `${gb(u.bytes)} / ${gb(HOSTED.mod.HOSTED_KEEP_MAX)}`;
+  if (u && u.bytes) t += L(` · 받은 맵 ${u.maps.length}개 `, ` · ${u.maps.length} downloaded maps `) + `${gb(u.bytes)} / ${gb(HOSTED.mod.HOSTED_KEEP_MAX)}`;
   $('storeUse').textContent = t;
 }
 // official maps downloaded from the bucket are kept (hosted.js hostedStore, IndexedDB), on unless turned off: in the
@@ -1525,6 +1558,8 @@ function enterMap(map, name) {
   S.map = map;
   S.mapName = name;
   applyAir();
+  S.autoHop = FINE_POINTER && modeOf() === 'bhop'; S.checkpoints = [];
+  applyRules();
   setTimeout(prepareSteps, 0); // the floor materials of this map: decode their footsteps ahead
   S.world = new CollisionWorld(map.brushes);
   S.waterWorld = map.water && map.water.length ? new CollisionWorld(map.water) : null;
@@ -1702,8 +1737,7 @@ function openPicker(onOpen) {
     S.P.cls = c; S.team = team; S.ents.playerTeam = team;
     localStorage.setItem(PICK_KEY, JSON.stringify({ team: team || last.team, cls }));
     if ((onOpen || teamChanged) && S.map.spawns.length) {
-      const i = S.map.spawns.findIndex((sp) => !team || sp.team === teamOf(team));
-      goSpawn(i >= 0 ? i : 0);
+      goSpawn(firstSpawn(team));
     }
     S.P.eye = S.P.ducking ? S.P.eye : c.eye;
     toast(`${teamOf(team) ? teamLabel(teamOf(team)) + ' ' : ''}${c.name} (${L('속도', 'speed')} ${c.speed})`);
@@ -1745,11 +1779,39 @@ function toggleMode() {
   updateModeUi();
   toast(S.mode === 'walk' ? L('노클립 끔 (충돌·중력·트리거)', 'Noclip off (collision, gravity, triggers)') : L('노클립 켬 (벽 통과, 트리거 무시)', 'Noclip on (through walls, triggers ignored)'));
 }
-function nextSpawn() {
+// the spawn a team starts the map at: in use from the start (not StartDisabled) and, on maps of several rounds, the
+// first round's (the round a spawn is RED's or BLU's in counts over its own team: pl_goldrush, plr_hightower);
+// else the team's first, else the map's first
+function firstSpawn(team) {
+  const sp = S.map.spawns, t = teamOf(team), mine = (p) => !t || p.team === t;
+  const rounds = S.map.entities.filter((e) => e.cls === 'team_control_point_round' && e.kv.startdisabled !== '1')
+    .sort((a, b) => (Number(b.kv.cpr_priority) || 0) - (Number(a.kv.cpr_priority) || 0));
+  const round = rounds.length ? (rounds[0].kv.targetname || '').toLowerCase() : '';
+  const find = (f) => sp.findIndex(f), inRound = (p) => (t ? p.rounds[t] : p.rounds.RED || p.rounds.BLU);
+  const i = [find((p) => !p.off && round && inRound(p) === round), find((p) => mine(p) && !p.off && !inRound(p)), find((p) => mine(p) && !p.off), find(mine)].find((k) => k >= 0);
+  return i === undefined ? 0 : i;
+}
+// back to the start of the map: only the player, whatever its doors and moving parts are doing
+function restart() {
   if (!S.map) return;
   if (!S.map.spawns.length) { toast(L('이 맵에는 스폰 지점이 없어요', 'This map has no spawn points')); return; }
-  const gs = S.spawnGroups, cur = gs.indexOf(spawnGroupOf(S.spawnIdx));
-  useSpawnGroup(gs[(cur + 1) % gs.length]);
+  goSpawn(firstSpawn(S.team)); S.checkpoints = [];
+  toast(L('다시 시작', 'Restarted')); updatePauseUi();
+}
+// checkpoints (PC): saved standing on the ground, so a hard jump cannot be skipped in mid-air; gone with the map
+function saveCheckpoint() {
+  if (S.mode !== 'walk' || !S.P.onGround) { toast(L('땅에 서 있을 때만 저장할 수 있어요', 'Checkpoints can only be saved on the ground')); return; }
+  S.checkpoints.push({ pos: S.pos.clone(), yaw: S.yaw, pitch: S.pitch, duck: S.P.ducking });
+  toast(L(`체크포인트 ${S.checkpoints.length} 저장`, `Checkpoint ${S.checkpoints.length} saved`));
+}
+function gotoCheckpoint(back) {
+  if (back && S.checkpoints.length > 1) S.checkpoints.pop();
+  const c = S.checkpoints[S.checkpoints.length - 1];
+  if (!c) { toast(L('저장한 체크포인트가 없어요 (Q로 저장)', 'No checkpoint saved yet (Q saves one)')); return; }
+  S.pos.copy(c.pos); S.prevPos.copy(c.pos); S.vel.set(0, 0, 0); S.eyeZ = null; S.acc = 0;
+  S.yaw = c.yaw; S.pitch = c.pitch;
+  S.P = { ...newPlayer(), cls: S.P.cls, ducking: c.duck, duckFrac: c.duck ? 1 : 0, oldDuck: c.duck, oldJump: S.P.oldJump };
+  toast(L(`체크포인트 ${S.checkpoints.length}`, `Checkpoint ${S.checkpoints.length}`));
 }
 // go to a spawn group (picking the other team's spawn switches the team too, so its doors and walls let you out)
 function useSpawnGroup(g) {
@@ -1889,9 +1951,14 @@ addEventListener('keydown', (e) => {
     if (e.code === 'Tab') showScore(true);
   }
   if (!inMap()) return;
-  if (e.code === 'KeyF') toggleMode(); if (e.code === 'KeyR') nextSpawn(); if (e.code === 'KeyE') useAction();
+  if (e.code === 'KeyF') toggleMode(); if (e.code === 'KeyR' && !e.repeat) restart(); if (e.code === 'KeyE') useAction();
   if (e.code === 'KeyV' && !e.repeat) toggleColl();
   if (e.code === 'KeyM' && !e.repeat) setMarkers(!SET.markers);
+  if (FINE_POINTER && !e.repeat && !e.ctrlKey && !e.metaKey) {
+    if (e.code === 'KeyQ') saveCheckpoint();
+    if (e.code === 'KeyT') gotoCheckpoint(false);
+    if (e.code === 'KeyG') gotoCheckpoint(true);
+  }
 });
 addEventListener('keyup', (e) => { S.keys.delete(e.code); if (e.code === 'Tab') showScore(false); });
 addEventListener('blur', () => { S.keys.clear(); showScore(false); });
@@ -2193,6 +2260,7 @@ async function openMapByName(n) {
 }
 function renderMapList() {
   if (MAPS.mode === 'hosted') return renderHosted();
+  if (MAPS.mode === 'community') return renderCommunity();
   if (IN_ANDROID_APP) return renderOfficial();
   const ix = MAPS.index;
   const cached = Object.keys(ix.cache).length;
@@ -2220,7 +2288,7 @@ $('maps').addEventListener('click', (e) => {
   const b = e.target.closest('[data-map]');
   if (!b) return;
   closePops();
-  MAPS.mode === 'hosted' ? openHosted(b.dataset.map) : IN_ANDROID_APP ? openOfficial(b.dataset.map) : openMapByName(b.dataset.map);
+  MAPS.mode === 'hosted' ? openHosted(b.dataset.map) : MAPS.mode === 'community' ? openCommunity(b.dataset.map) : IN_ANDROID_APP ? openOfficial(b.dataset.map) : openMapByName(b.dataset.map);
 });
 if (!IN_ANDROID_APP) loadMapsIndex().then(loadStoredGame);
 
@@ -2330,7 +2398,9 @@ if (IN_ANDROID_APP) {
 // with no TF2 (an iPhone, a PC without the game) opens official maps with their textures. Listed under 공식 맵;
 // a linked game folder is not needed and not used for these.
 // HOSTED.games: one bundle per game that could be listed, { id, name, ns, base, ix, store } (hosted.js HOSTED_GAMES).
-const HOSTED = { games: [], err: '', job: null, mod: null, store: null, kept: new Set() };
+const HOSTED = { games: [], err: '', job: null, mod: null, store: null, kept: new Set(), ready: null, community: [] };
+var COMMUNITY = 'community/'; // where the example maps are in the bucket, and their prefix in the store
+const mapBase = (name) => mapKey(name).replace(/\.(bsp|vmf)$/, '');
 const hostedGame = (map) => HOSTED.games.find((g) => g.ix.maps[map]); // the bundle a map is in
 async function initHosted() {
   const mod = HOSTED.mod = await import('./hosted.js');
@@ -2342,6 +2412,7 @@ async function initHosted() {
   // kept maps (app and browsers): the lists are kept too, so they open with no internet
   const canStore = typeof indexedDB !== 'undefined';
   if (canStore) { HOSTED.store = mod.hostedStore(); refreshKept(); }
+  const community = loadCommunity(base, mod, canStore);
   const got = await Promise.all(mod.HOSTED_GAMES.map(async (def) => {
     const g = { ...def, base: base + def.dir, ix: null, store: canStore ? mod.hostedStore(def.ns) : null };
     try {
@@ -2354,6 +2425,7 @@ async function initHosted() {
     return g;
   }));
   HOSTED.games = got.filter((g) => g.ix);
+  await community;
   HOSTED.offline = HOSTED.games.length > 0 && HOSTED.games.every((g) => g.offline);
   HOSTED.err = HOSTED.games.length ? '' : got[0].err;
   if (IN_ANDROID_APP) {
@@ -2362,7 +2434,56 @@ async function initHosted() {
     if (HOSTED.games.length) { $('hostedItem').classList.remove('web-only'); $('officialItem').classList.add('gone'); }
     else { $('hostedItem').classList.add('gone'); initOfficial(); }
   }
-  renderHosted(); renderRecent();
+  renderHosted(); renderCommunity(); renderRecent();
+}
+// example community maps: community/index.json {maps: [{game, name, by, b, z}]}, each at community/maps/<name>.bsp.gz.
+// They open like a map file: their game files come from the bucket as needed (openBsp)
+async function loadCommunity(base, mod, canStore) {
+  const st = canStore ? mod.hostedStore(COMMUNITY) : null;
+  HOSTED.communityBase = base + COMMUNITY;
+  try {
+    const r = await fetch(HOSTED.communityBase + 'index.json');
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    HOSTED.community = (await r.json()).maps || [];
+    if (st) st.putIndex(HOSTED.community).catch(() => {});
+  } catch (err) { console.warn('community', err); HOSTED.community = (st && await st.getIndex().catch(() => null)) || []; }
+}
+const communityMap = (name) => HOSTED.community.find((m) => m.name === name);
+function renderCommunity() {
+  const list = HOSTED.community;
+  $('communityItem').classList.toggle('gone', !list.length || !HOSTED.games.length);
+  $('communityLine').textContent = L(`${list.length}개 · 이용자들이 만든 유명한 맵`, `${list.length} well-known maps made by players`);
+  if (MAPS.mode !== 'community') return;
+  const q = $('mapSearch').value.trim().toLowerCase(), games = HOSTED.mod ? HOSTED.mod.HOSTED_GAMES : [];
+  const shown = list.filter((m) => !q || m.name.includes(q) || m.by.toLowerCase().includes(q));
+  $('mapRecent').innerHTML = '';
+  $('mapAll').innerHTML = games.map((g) => {
+    const ms = shown.filter((m) => m.game === g.id);
+    return ms.length ? `<h3>${esc(g.name)}</h3>` + ms.map((m) => `<button data-map="${esc(m.name)}">${esc(m.name)}<small class="size">${esc(m.by)}</small></button>`).join('') : '';
+  }).join('') || `<h3>${L('찾는 맵이 없습니다', 'No maps found')}</h3>`;
+  $('mapNote').textContent = '';
+}
+async function openCommunity(name) {
+  const m = communityMap(name), mod = HOSTED.mod;
+  if (!m || HOSTED.job) return;
+  const ac = new AbortController(), st = HOSTED.store, save = hostedKeep(), key = COMMUNITY + name;
+  HOSTED.job = { cancel: () => ac.abort() };
+  $('dlCancel').style.display = ''; $('dlCancel').onclick = () => ac.abort();
+  try {
+    let bytes = st ? await st.getMap(key, m.z).catch(() => null) : null;
+    if (!bytes) {
+      progress(0);
+      bytes = await mod.fetchMap(HOSTED.communityBase, name, m.z, (d, t) => { progress(d / t); status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal);
+      if (st && save) st.putMap(key, m.z, bytes).catch((err) => console.warn('community keep map', err)); // copied now
+    }
+    if (ac.signal.aborted) throw new Error('aborted');
+    CONTENT.mapBlob = null;
+    HOSTED.opening = name;
+    await openBsp(bytes.buffer, name + '.bsp', false);
+  } catch (err) {
+    $('dlCancel').style.display = 'none'; progress(null);
+    status(ac.signal.aborted ? L('취소했습니다', 'Cancelled') : L(`${name}: 받지 못했습니다`, `${name}: download failed`) + ` (${err.message || err})`);
+  } finally { HOSTED.job = null; }
 }
 const hostedNames = () => HOSTED.games.flatMap((g) => Object.keys(g.ix.maps));
 async function refreshKept() {
@@ -2437,7 +2558,7 @@ async function openHosted(name) {
     status(L(`${name}: 받지 못했습니다`, `${name}: download failed`) + ` (${err.message || err})${navigator.onLine ? '' : L(' · 인터넷 연결이 필요합니다', ' · needs an internet connection')}`);
   }
 }
-initHosted();
+HOSTED.ready = initHosted().catch((err) => console.warn('hosted', err));
 
 // ---------------------------------------------------------------- footsteps: the floor material's own sounds (footsteps.js)
 // read from the linked TF2 content (VPKs or loose files); without it the viewer stays silent
@@ -2458,7 +2579,8 @@ async function contentFs() {
 // opening every texture VPK as well is slower and one more thing that can fail
 async function stepFs() {
   const list = GAME.sound.concat(gameList().filter((f) => (f.path ? /^(sound|scripts)\//.test(f.path) : /_misc_|^cstrike_pak_/i.test(f.name))));
-  return list.length ? openVpks(list) : hostedStepFs();
+  const g = stepGame();
+  return list.length && !(g && SET.fill !== false && otherGame(g.id)) ? openVpks(list) : hostedStepFs();
 }
 // no TF2 content linked: the footstep scripts and sounds from the official map bucket (index.steps), read when a step
 // needs them; the app keeps them with its maps, so they play offline too
@@ -2567,11 +2689,15 @@ function updateSpeedo() {
 }
 setSpeedo(SET.speedo);
 // Changes preview at once; 적용 saves, 확인 saves and closes, 취소 / X / Esc put back what was saved.
-let setSaved = { ...SET };
+let setSaved = { ...SET }, hopSaved = false;
 function applySettingEffects() { applyMusic(); setFov(); setSpeedo(SET.speedo, false); applyQuality(); showQuality(); for (const f of settingShows) f(); showAir(); }
-// sv_airaccelerate: surf servers run 150, TF2 itself 10
-const airAccelAuto = () => (/(^|[\\/])surf_/i.test(S.mapName || '') ? 150 : 10);
+// sv_airaccelerate: surf, bhop and kz servers run about 150, the games themselves 10
+const airAccelAuto = () => (modeOf() ? 150 : 10);
 function applyAir() { moveEnv.airAccel = SET.airAuto ? airAccelAuto() : SET.airAccel; }
+// how this map is played, by its name: bhop_ maps hop while jump is held (PC only), and CS:S's jump limits are off on
+// surf, bhop and kz maps, as on the servers that run them
+const modeOf = () => (/^(surf|bhop|kz)_/.exec(mapBase(S.mapName || '')) || [])[1] || '';
+function applyRules() { moveEnv.autoHop = S.autoHop; moveEnv.free = !!modeOf(); }
 function showAir() {
   applyAir();
   for (const b of document.querySelectorAll('#setAirMode [data-a]')) b.classList.toggle('on', (b.dataset.a === 'auto') === SET.airAuto);
@@ -2628,11 +2754,17 @@ $('setPos').onchange = (e) => { SET.showPos = e.target.checked; };
 $('setAutoFull').onchange = (e) => { SET.autoFull = e.target.checked; };
 if (!(FINE_POINTER && navigator.keyboard && navigator.keyboard.lock)) for (const id of ['setAutoFullRow', 'setAutoFullNote']) $(id).remove();
 settingShows.push(() => { if ($('setAutoFull')) $('setAutoFull').checked = SET.autoFull !== false; });
+$('setFill').onchange = (e) => { SET.fill = e.target.checked; };
+settingShows.push(() => { $('setFill').checked = SET.fill !== false; });
+// automatic bunny hop belongs to the open map (S.autoHop, set by its name), so it is not among the saved settings
+$('setHop').onchange = (e) => { S.autoHop = e.target.checked; applyRules(); };
+settingShows.push(() => { $('setHop').checked = S.autoHop; $('setHop').disabled = !S.map; });
+if (!FINE_POINTER) for (const el of document.querySelectorAll('.hopOnly')) el.remove();
 $('setTitleMotion').onchange = (e) => { SET.titleMotion = e.target.checked; applyTitleMotion(); };
 settingShows.push(() => { $('setTitleMotion').checked = titleMotionOn(); });
 settingShows.push(() => { $('setPattern').checked = SET.patterns !== false; $('setFps').checked = SET.showFps; $('setPos').checked = SET.showPos; });
-$('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); applySettingEffects(); applyTitleMotion(); };
-$('setApply').onclick = () => { saveSettings(); setSaved = { ...SET }; };
+$('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); S.autoHop = FINE_POINTER && modeOf() === 'bhop'; applyRules(); applySettingEffects(); applyTitleMotion(); };
+$('setApply').onclick = () => { saveSettings(); setSaved = { ...SET }; hopSaved = S.autoHop; };
 $('setOk').onclick = () => closeSettings(true, true);
 $('setCancel').onclick = () => closeSettings(true, false);
 $('setX').onclick = () => closeSettings(true, true);
@@ -2648,7 +2780,7 @@ function openSettings() {
   if (S.settingsOpen) return;
   if (document.pointerLockElement) document.exitPointerLock();
   S.keys.clear(); S.settingsOpen = true;
-  setSaved = { ...SET };
+  setSaved = { ...SET }; hopSaved = S.autoHop;
   applySettingEffects();
   $('rawNote').style.display = FINE_POINTER && rawMouse === false ? '' : 'none';
   $('tabMouse').style.display = FINE_POINTER ? '' : 'none';
@@ -2669,7 +2801,7 @@ function openSettings() {
 function closeSettings(relock = false, keep = true) {
   if (!S.settingsOpen) return;
   S.settingsOpen = false;
-  if (!keep) Object.assign(SET, setSaved);
+  if (!keep) { Object.assign(SET, setSaved); S.autoHop = hopSaved; applyRules(); }
   saveSettings();
   applySettingEffects();
   $('settings').style.display = 'none';
@@ -2790,9 +2922,9 @@ function selectPause(i) {
   items.forEach((el, k) => el.classList.toggle('sel', k === Math.max(0, Math.min(items.length - 1, i))));
 }
 const CONTROLS_PC = EN ? [['W A S D', 'Move'], ['Space', 'Jump'], ['C or Ctrl', 'Crouch'], ['Shift', 'Faster in noclip'], ['E', 'Use (the button or door you aim at)'], ['Mouse', 'Look around (click the screen to lock the mouse)'],
-  ['F', 'Noclip on/off'], ['R', 'Next spawn area'], [',', 'Change class'], ['V', 'Collision view'], ['M', 'Markers (spawn points, boxes for props with missing models)'], ['Tab', 'Map info (while held)'], ['P', 'Speedometer'], ['Esc', 'Menu'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Hold Esc', 'Leave full screen']] : [])]
+  ['F', 'Noclip on/off'], ['R', 'Restart from your team\'s first spawn'], ['Q', 'Save a checkpoint (on the ground)'], ['T', 'Back to the last checkpoint'], ['G', 'Back to the checkpoint before it'], [',', 'Change class'], ['V', 'Collision view'], ['M', 'Markers (spawn points, boxes for props with missing models)'], ['Tab', 'Map info (while held)'], ['P', 'Speedometer'], ['Esc', 'Menu'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Hold Esc', 'Leave full screen']] : [])]
   : [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'],
-  ['F', '노클립 켜기·끄기'], ['R', '다음 스폰 구역'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
+  ['F', '노클립 켜기·끄기'], ['R', '다시 시작 (팀의 첫 스폰으로)'], ['Q', '체크포인트 저장 (땅에서만)'], ['T', '최근 체크포인트로'], ['G', '한 단계 이전 체크포인트로'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
 const CONTROLS_TOUCH = EN ? [['Left half', 'Where you press is the joystick center: drag to move'], ['Right half', 'Drag to look around'], ['Jump / Crouch', 'Up / down in noclip'], ['Noclip · Spawn · Settings', 'Top left, next to the menu button'],
   ['Use', 'Use the button or door you aim at'], ['☰', 'Menu'], ['Gyro', 'Turn it on in the menu to look around by tilting the phone']]
   : [['왼쪽 절반', '누른 자리가 조이스틱 중심: 끌어서 이동'], ['오른쪽 절반', '끌어서 둘러보기'], ['점프 / 앉기', '노클립 중에는 위로 / 아래로'], ['노클립 · 스폰 · 설정', '왼쪽 위, 메뉴 버튼 옆'],
@@ -2951,7 +3083,9 @@ function noteRecent(name) {
   const key = mapKey(name), base = key.replace(/\.(bsp|vmf)$/, '');
   const hosted = hostedGame(base) && !MAPS.folder.has(key);
   const official = IN_ANDROID_APP && OFFICIAL.sc && OFFICIAL.sc.maps().some((m) => m.name === base);
-  const src = hosted ? 'hosted' : official ? 'official' : 'file';
+  const community = HOSTED.opening === base && communityMap(base);
+  HOSTED.opening = null;
+  const src = community ? 'community' : hosted ? 'hosted' : official ? 'official' : 'file';
   const list = [{ key, label: base, src }, ...readRecent().filter((r) => r.key !== key)];
   for (const r of list.slice(6)) localStorage.removeItem(THUMB_KEY + r.key);
   try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 6))); } catch {}
@@ -2972,7 +3106,7 @@ function grabThumb(now) {
 function renderRecent() {
   if (!TITLE) return; // called from the map list before this section ran
   const list = readRecent();
-  const avail = (r) => r.src === 'official' ? !!(OFFICIAL.sc || hostedGame(r.label)) : r.src === 'hosted' ? !!hostedGame(r.label) || MAPS.folder.has(r.key) : IN_ANDROID_APP ? false : MAPS.folder.has(r.key) || !!MAPS.index.cache[r.key];
+  const avail = (r) => r.src === 'community' ? !!communityMap(r.label) : r.src === 'official' ? !!(OFFICIAL.sc || hostedGame(r.label)) : r.src === 'hosted' ? !!hostedGame(r.label) || MAPS.folder.has(r.key) : IN_ANDROID_APP ? false : MAPS.folder.has(r.key) || !!MAPS.index.cache[r.key];
   $('tRecent').innerHTML = list.length ? '<span class="rl">Recent</span>' + list.map((r) => {
     const th = localStorage.getItem(THUMB_KEY + r.key);
     return `<div class="rc${avail(r) ? '' : ' off'}" data-key="${esc(r.key)}" title="${avail(r) ? '' : esc(IN_ANDROID_APP ? L('파일로 연 맵은 맵 파일 열기로 다시 고르세요', 'Maps opened from a file: pick it again with Open map file') : L('게임 폴더를 다시 연결하면 열 수 있습니다', 'Link the game folder again to open it'))}">` +
@@ -2982,7 +3116,8 @@ function renderRecent() {
 $('tRecent').addEventListener('click', (e) => {
   const c = e.target.closest('.rc'); if (!c) return;
   const r = readRecent().find((x) => x.key === c.dataset.key); if (!r) return;
-  if ((r.src === 'official' || r.src === 'hosted') && hostedGame(r.label) && !MAPS.folder.has(r.key)) openHosted(r.label);
+  if (r.src === 'community') openCommunity(r.label);
+  else if ((r.src === 'official' || r.src === 'hosted') && hostedGame(r.label) && !MAPS.folder.has(r.key)) openHosted(r.label);
   else if (r.src === 'official') openOfficial(r.label);
   else if (IN_ANDROID_APP) status(L(`${r.label}: 파일로 연 맵입니다. 맵 파일 열기로 다시 골라 주세요.`, `${r.label} was opened from a file. Pick it again with Open map file.`));
   else openMapByName(r.key);
@@ -3077,6 +3212,7 @@ const ACTIONS = {
   official: () => { MAPS.mode = 'folder'; $('mapsTitle').textContent = L('공식 맵', 'Official maps'); renderOfficial(); openPop('mapsPop'); },
   maps: () => { MAPS.mode = 'folder'; $('mapsTitle').textContent = L('맵 목록', 'Map list'); renderMapList(); openPop('mapsPop'); if (FINE_POINTER) $('mapSearch').focus(); },
   hosted: () => { MAPS.mode = 'hosted'; $('mapsTitle').textContent = L('공식 맵', 'Official maps'); renderHosted(); openPop('mapsPop'); if (FINE_POINTER) $('mapSearch').focus(); },
+  community: () => { MAPS.mode = 'community'; $('mapsTitle').textContent = L('커뮤니티 맵', 'Community maps'); $('mapSearch').value = ''; renderCommunity(); openPop('mapsPop'); if (FINE_POINTER) $('mapSearch').focus(); },
   folder: () => openPop('folderPop'),
   settings: () => openSettings(),
 };
