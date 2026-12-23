@@ -17,10 +17,14 @@
 - **전선.** `rope.js` `mapRopes`(SDK의 줄 계산을 5초 돌려 멈춘 모양), app.js `ropeMeshes`(영역마다 메시 하나, 눈을 향한 띠, 가늘면 흐리게). 텍스처가 하나도 없어 단색(`ROPE_LOOKS`). 전구 줄은 전구 폭(16~32)이라 가늘게 그리고 전구는 없음. 264개 맵에 움직이는 물체에 달린 전선은 없어서 따라 움직이기는 안 넣음. 바람·Break 입력 없음. dustbowl로 확인.
 - **구급상자·탄약 상자.** vmf.js `itemProp`(프롭으로 들어감, `p.item`), entities.js `_items`(모델 상자 + 24유닛에 닿으면 항상 먹고 10초 뒤 다시, 팀·StartDisabled·AutoMaterialize·Enable/Disable, 노클립 중엔 안 먹음), app.js `itemSound`. 원작에 있는 "벽 너머로는 못 먹음" 확인은 안 넣음. 같은 모델끼리 지오메트리를 나눠 써서 한 번만 자세를 계산한다.
   - 파일: R2 `packs/items-1.bin`(683KB) + index.json.gz의 `items`(모든 TF2 맵이 같이 받는 목록), 소리는 `steps`에 붙임. 만드는 도구 `tools/tf/itempack.mjs`(모델은 `tfserver.mjs`, 소리는 사용자가 준 tf2_items.zip). 이전 목록은 R2 `index.before-items.json.gz`. **목록을 새로 만들면(export) `items`와 소리도 다시 넣어야 한다.**
-  - 텍스처가 없어 기본 모양으로 나오는 것: 할로윈 대형 구급상자(13개), 중세 고기(10개), 수정 구슬(4개). `tools/tf/itemsounds.html`의 새 판이 이 텍스처 4개도 뽑는다(사용자는 옛 판으로 소리만 줌).
+  - 할로윈 대형 구급상자·중세 고기·수정 구슬은 나중에 items-2.bin으로 채움.
 
-**배포 안 한 것 (`claude/web`에만 있음, 버전은 아직 1.17.0)**: 물 소리(movement.js `waterSounds`, app.js `playWater`, `tools/swimtest.mjs`). 헤엄 소리(wade1~4, 이미 R2에 있음)는 점프로 떠오를 때 1초마다. TF2는 물에 들어갈 때 풍덩 소리(200 넘게 떨어지거나 발밑 물이 20 이상 깊을 때)만 나고 나올 때는 없다. CS:S는 들어가고 나올 때 헤엄 소리. 풍덩 파일 `sound/ambient_mp3/water/water_splash1~3.mp3`(tf2_sound_misc_004)이 R2에 없어 지금은 헤엄 소리로 대신한다. 실제 물에서 걸어 들어가 듣는 확인은 안 함.
-**진행 중: 빛줄기와 빛 번짐** (2026-12-23 합의: point_spotlight·env_sprite·env_lightglow·env_sun 모두. 앱 화질 "낮음"에서는 안 보이게. 끄는 설정은 없음. 벽에 가리면 사라지고 맵이 켜고 끄면 따라감. 먼지는 파티클 때. 다 되면 물 소리와 묶어 **1.17.0 번호 그대로** 덮어 배포). 맵 수: point_spotlight 234, env_sprite 226, env_lightglow 161, env_sun 67. 텍스처(light_glow01~03, glow01~04, 스포트라이트 빛줄기)가 R2에 하나도 없어 사용자가 뽑아 줘야 한다. 그때 풍덩 소리 3개와 상자 텍스처 4개도 같이 뽑을 것.
+**1.17.0에 덮어 배포 (2026-12-23, 사이트만): 빛줄기·빛 번짐, 물 소리.** 패치 내역 1.17.0에 두 줄 추가.
+- **빛.** `lights.js`(규칙, `tools/lightstest.mjs`: point_spotlight·env_sprite·env_lightglow·env_sun, 켜고 끄기, 부모 따라가기), app.js `setupLights`·`updateLights`·`lightRay`(가림은 벽·문·큰 프롭에 대한 광선, 유리·철망은 통과, 0.1초마다, 0.125초에 걸쳐 나타나고 사라짐). 원작 Sprite 셰이더는 화면 색에 그대로 더하고(기본 nosrgb), light_glow02_add류만 선형. 앱 화질 "낮음"에서는 안 그린다. 데스크톱에서 프레임당 0.5~2ms. 그림 같은 스프라이트(rendermode 0·1·2·4, 이벤트 맵 몇 개)와 HDR 배율, 먼지·연기는 안 넣음.
+- **물 소리.** movement.js `waterSounds`, app.js `playWater`, `tools/swimtest.mjs`. TF2: 200 넘게 떨어지거나 발밑 물이 20 이상 깊으면 풍덩, 점프로 떠오를 때 1초마다 헤엄 소리, 나올 때는 없음. CS:S: 들어가고 나올 때 헤엄 소리.
+- **파일.** R2 `packs/items-2.bin`(빛 그림, 풍덩 mp3, 할로윈 대형 구급상자·고기·수정 구슬)과 `css/packs/lights-1.bin`(빛 그림), 두 목록의 `items`·`steps`. 이전 목록은 `index.before-lights.json.gz`(css/에도). 사용자가 `tools/tf/lightfiles.html`로 뽑아 줌(tf2_lights.zip). 만드는 도구는 `itempack.mjs`.
+- **없는 그림: `sprites/glow`**(CS:S 맵에서 319개, TF2 설치본에 없음)와 yelflare2. 지금은 직접 그린 둥근 빛으로 대신한다. CS:S 폴더에 있을 가능성이 크다(확인 안 함).
+- koth_lakeside_event 바깥 벽 하나가 밝은 초록 판으로 보인다(이번 변경 전부터, 원인 안 봄).
 **전체 맵 조사 (2026-12-23, `tools/scan/`, 올려 둔 맵 264개)**: 많이 쓰이는데 아예 없는 것(맵 수): 환경음 env_soundscape 261·ambient_generic 232, 맵 안개 env_fog_controller(켜진 맵 249, 지금은 하늘색으로 만든 안개), 탄약 상자 241·구급상자 237(맵당 약 27개), 빛줄기 point_spotlight 234·빛 번짐 env_sprite 226·env_lightglow 161, 파티클 221, 전선·밧줄 move_rope 199, color_correction 86, env_sun 67. 플레이 쪽은 적다: 상태 효과 구역 52, VScript 45, 도중에 생기는 물체 31, 날려 보내는 구역 20, 돌리는 손잡이 12, 중력 구역 1. 사용자에게 다음 할 일 후보로 알렸다.
 **검색 노출**: 사용자 말로는 색인은 이미 됐다. 제목·소개글 바꾸기는 "걍 놔두자"(2026-12-23). 다시 제안하지 말 것.
 **환경**: 새 세션은 `bspsrc-steam` 환경으로 열 것(Steam·사이트 주소와 R2 토큰이 거기 있다). `Default`로 열렸으면 `switch_environment`로 옮긴다.

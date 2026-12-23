@@ -5,6 +5,8 @@ export const CHANGELOG_EN = {
     'Health kits and ammo boxes placed in maps are there. Walk up and they go with a sound, and are back 10 seconds later. Halloween maps show their Halloween ones',
     'Power lines and ropes hang between their poles as in the game',
     'Fog has the colour and distance each map sets for it, so far scenery looks closer to the game',
+    'Lamps and the sun glow, and beams of light show under spotlights',
+    'Jumping into water and swimming make sounds',
     'An attack button under Crouch swings the melee weapon in hand',
   ],
   '1.16.2': [

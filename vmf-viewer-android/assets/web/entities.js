@@ -22,6 +22,7 @@ import { clipBoxToBrush } from './movement.js';
 import { findSeq, seqDuration } from './anim.js';
 import { L } from './i18n.js';
 import { MapFog } from './fog.js';
+import { MapLights } from './lights.js';
 const IDENT = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 const ARENA_PREROUND = 10; // seconds, TF2 tf_arena_preround_time
 const mul3 = (a, b) => [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]));
@@ -41,6 +42,7 @@ export class EntitySystem {
     this.queue = [];
     this.ents = map.entities.map((e) => ({ ...e, alive: true, outputs: e.outputs.map((o) => ({ ...o })), st: {} }));
     this.fog = new MapFog(this.ents, !!map.officialTf);
+    this.lights = new MapLights(this.ents);
     this.byName = new Map();
     for (const e of this.ents) if (e.name) { if (!this.byName.has(e.name)) this.byName.set(e.name, []); this.byName.get(e.name).push(e); }
     this.bodies = map.bodies.map((b) => ({
@@ -271,6 +273,7 @@ export class EntitySystem {
       case 'clearparent': this._unparent(e); return;
     }
     if (e.prop >= 0 && this.props[e.prop].item) { if (/^(enable|disable|toggle)$/.test(input)) this._itemEnable(e, input === 'toggle' ? !st.enabled : input === 'enable'); return; }
+    if (this.lights.of.has(e)) { this.lights.input(e, input, param); return; }
     if (e.cls === 'env_fog_controller') { this.fog.input(e, input, param, this.time); return; }
     if (e.cls === 'trigger_capture_area') {
       if (input === 'setcontrolpoint') { e.kv.area_cap_point = param; return; }
@@ -887,6 +890,13 @@ export class EntitySystem {
     const b = e.body >= 0 ? this.bodies[e.body] : null;
     if (b) return { rot: b.rot, pivot: b.pivot, offset: b.offset };
     return e.frame || null;
+  }
+  /** a point of the map as placed, where e's parent has taken it (the same array when nothing moved) */
+  carried(e, p) {
+    const f = e.frame;
+    if (!f) return p;
+    const d = [0, 1, 2].map((k) => p[k] - f.pivot[k]), R = f.rot;
+    return [0, 1, 2].map((k) => R[k * 3] * d[0] + R[k * 3 + 1] * d[1] + R[k * 3 + 2] * d[2] + f.pivot[k] + f.offset[k]);
   }
   /** e's own movement composed with its parent's, then the same for everything attached to e */
   _place(e) {
