@@ -3,7 +3,14 @@
 // the *_dir.vpk tree is read whole, archive files are sliced per entry.
 import { L } from './i18n.js';
 
-export const VPK_NAME = /^((?:tf2|hl2)_(?:textures|misc|sound_misc))_(dir|\d{3})\.vpk$/i;
+// the game's own VPKs (TF2's three, CS:S's one pak) and the hl2 ones every Source 2013 game mounts after them
+export const VPK_NAME = /^((?:tf2|hl2)_(?:textures|misc|sound_misc)|cstrike_pak)_(dir|\d{3})\.vpk$/i;
+/** Which game a set of VPK names belongs to ('tf' | 'cstrike' | null when only hl2 ones are there). */
+export function vpkGame(names) {
+  if (names.some((n) => /^cstrike_pak_/i.test(n))) return 'cstrike';
+  if (names.some((n) => /^tf2_/i.test(n))) return 'tf';
+  return null;
+}
 
 /** Parse a *_dir.vpk tree. Returns Map(path -> {crc, archive, offset, length, preload}) */
 export function parseVpkDir(buf) {
@@ -41,6 +48,8 @@ const LOOSE_EXT = /\.(mdl|vvd|vtx|phy|vmt|vtf)$/;
 const LOOSE_SOUND = /^sound\/player\/footsteps\/[^/]+\.wav$/; // the only sounds the viewer plays so far
 export function loosePath(relPath) {
   const parts = relPath.toLowerCase().replace(/\\/g, '/').split('/');
+  // CS:S keeps the base floor materials (footsteps) here, not in a VPK
+  if (/(^|\/)hl2\/scripts\/surfaceproperties\.txt$/.test(parts.join('/'))) return { path: 'scripts/surfaceproperties.txt', prio: 'tf' };
   const i = parts.findIndex((p) => p === 'models' || p === 'materials' || p === 'sound');
   if (i < 0) return null;
   const rest = parts.slice(i).join('/');
@@ -50,8 +59,8 @@ export function loosePath(relPath) {
 }
 
 /**
- * A read-only file system over several VPK sets and loose files, searched like TF2's gameinfo:
- * tf/custom, tf2 VPKs, loose files in tf, hl2 VPKs, tf/download.
+ * A read-only file system over several VPK sets and loose files, searched like the game's gameinfo:
+ * custom, the game's VPKs (tf2_* or cstrike_pak), loose files in the game folder, hl2 VPKs, download.
  * @param {{name: string, file: Blob, path?: string, prio?: string}[]} list  picked files; unrelated ones are ignored
  */
 export async function openVpks(list) {
@@ -68,12 +77,12 @@ export async function openVpks(list) {
   const tfIndex = new Map(), hl2Index = new Map();
   const loaded = [];
   // within a group later sets win (textures over misc is irrelevant: paths differ)
-  for (const key of ['hl2_misc', 'hl2_textures', 'hl2_sound_misc', 'tf2_misc', 'tf2_textures', 'tf2_sound_misc']) {
+  for (const key of ['hl2_misc', 'hl2_textures', 'hl2_sound_misc', 'tf2_misc', 'tf2_textures', 'tf2_sound_misc', 'cstrike_pak']) {
     const s = sets.get(key);
     if (!s || !s.dir) continue;
     const dirBlob = s.dir;
     const tree = parseVpkDir(await dirBlob.arrayBuffer());
-    const index = key.startsWith('tf2') ? tfIndex : hl2Index;
+    const index = key.startsWith('hl2') ? hl2Index : tfIndex; // tfIndex: the game's own VPKs, whichever game
     for (const [path, e] of tree) index.set(path, { e, s, dirBlob });
     loaded.push(key);
   }

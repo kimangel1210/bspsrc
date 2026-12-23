@@ -4,9 +4,14 @@ import { openVpks } from './vpk.js';
 import { appNet, idbStore, workerVpks } from './steamfs.js';
 
 self.onmessage = async (e) => {
+  if (e.data.touch) { // mark an opened official map's files as the newest and trim the oldest (app.js touchHosted)
+    try { const { hostedStore } = await import('./hosted.js'); await hostedStore().touch(e.data.touch, e.data.max); self.postMessage({ type: 'touched' }); }
+    catch (err) { self.postMessage({ type: 'warn', message: 'hosted trim: ' + err.message }); }
+    return;
+  }
   const progress = (p) => self.postMessage({ type: 'progress', p });
   try {
-    const bufs = [], used = new Set(), touched = new Set(); // touched: Steam chunks the map read
+    const bufs = [], used = new Set(), touched = new Set(), filled = new Set(); // touched: Steam chunks the map read; filled: files from our bucket
     let map;
     if (e.data.buffer) {
       let fs = null;
@@ -20,7 +25,7 @@ self.onmessage = async (e) => {
         // official map from our bucket: its game files come from there, fetched ahead of the loader
         const { hostedFs, hostedStore } = await import('./hosted.js');
         const h = e.data.hosted, total = h.files.length;
-        const store = h.have.length || h.save ? hostedStore() : null;
+        const store = h.have.length || h.save ? hostedStore(h.ns) : null;
         fs = hostedFs(h.base, h.files, h.packs, (n, bytes) => self.postMessage({ type: 'net', n, bytes, total: total - h.have.length }), 6, store, h.have, h.save);
       } else if (e.data.vpks && e.data.vpks.length) {
         try { fs = await openVpks(e.data.vpks); } catch (err) { fs = null; self.postMessage({ type: 'warn', message: 'VPK: ' + err.message }); }
@@ -33,6 +38,20 @@ self.onmessage = async (e) => {
           if (!hit) return hit;
           return { size: hit.size, read() { used.add(path); return hit.read(); } };
         };
+      }
+      if (e.data.fill) {
+        // a map opened from a file: what the linked folder has not (all of it, with none linked) comes from our bucket.
+        // A folder of another game is searched last: the same path can be a different file there
+        const { hostedFs, hostedStore, layeredFs } = await import('./hosted.js');
+        const f = e.data.fill, store = f.save ? hostedStore(f.ns) : null;
+        const have = store ? await store.have(f.files).catch(() => []) : [];
+        const net = hostedFs(f.base, f.files, f.packs, (n, bytes, total) => self.postMessage({ type: 'net', n, bytes, total }), 6, store, have, f.save, true);
+        const get = net.get;
+        net.get = (path) => {
+          const hit = get(path);
+          return hit && { ...hit, read() { filled.add(path); return hit.read(); } };
+        };
+        fs = !fs ? net : f.folderLast ? layeredFs(net, fs, net) : layeredFs(fs, net, net);
       }
       map = await loadBsp(e.data.buffer, progress, { maxTex: e.data.maxTex, maxExtTex: e.data.maxExtTex, fs });
       if (fs) map.stats.vpk = fs.sets;
@@ -47,13 +66,14 @@ self.onmessage = async (e) => {
       for (const p of map.props) if (p.vlight) for (const c of p.vlight) bufs.push(c.buffer);
       bufs.push(map.lightmap.data.buffer);
       if (map.skyFaces) bufs.push(map.skyFaces.buffer);
+      if (map.eyeLight) for (const k of ['index', 'box', 'samples']) bufs.push(map.eyeLight[k].buffer);
       for (const w of map.waterTex) for (const d of w.kind === 'cube' ? w.faces : [w.data]) bufs.push(d.buffer);
     } else {
       map = buildMap(e.data.text, progress);
       const sets = [map, ...map.bodies.filter((b) => b.render).map((b) => b.render)];
       for (const r of sets) for (const k of ['opaque', 'translucent']) for (const a of ['positions', 'normals', 'colors', 'uvs']) bufs.push(r[k][a].buffer);
     }
-    self.postMessage({ type: 'done', map, used: e.data.steam || e.data.hosted ? [] : [...used], steamChunks: [...touched] }, bufs);
+    self.postMessage({ type: 'done', map, used: e.data.steam || e.data.hosted ? [] : [...used], steamChunks: [...touched], filled: [...filled] }, bufs);
   } catch (err) {
     const where = String(err && err.stack || '').split('\n').find((l) => /\.js:\d/.test(l)) || '';
     self.postMessage({ type: 'error', message: String(err && err.message || err) + (where ? ' (' + where.replace(/^.*\//, '').replace(/^\s*at\s*/, '') + ')' : '') });

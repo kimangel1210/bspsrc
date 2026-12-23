@@ -182,6 +182,10 @@
   #quick { position: absolute; left: calc(max(16px, env(safe-area-inset-left)) + 52px); top: max(12px, env(safe-area-inset-top)); z-index: 2; display: flex; gap: 6px; pointer-events: auto; }
   #quick button { height: 36px; padding: 0 12px; border-radius: 8px; background: rgba(10,11,13,.45); border: 1px solid rgba(255,255,255,.14); color: rgba(255,255,255,.85); font-size: 13px; }
   #quick button.on { color: var(--accent); border-color: rgba(232,162,58,.6); background: rgba(232,162,58,.14); }
+  #missNote { position: absolute; left: 50%; top: calc(max(18px, env(safe-area-inset-top)) + 62px); transform: translateX(-50%); width: max-content; max-width: min(560px, 62vw); background: rgba(10,11,13,.72); border-left: 2px solid #ff8a4a;
+    padding: 8px 14px; font-size: 13px; line-height: 1.5; color: rgba(255,255,255,.92); pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .6s, visibility .6s; }
+  #missNote.on { opacity: 1; visibility: visible; transition: opacity .2s; }
+  body:not(.fine) #missNote { top: calc(max(12px, env(safe-area-inset-top)) + 92px); font-size: 12px; }
   body:not(.fine) #toast { top: calc(max(12px, env(safe-area-inset-top)) + 46px); }
   #pause.quick { background: rgba(8,9,11,.35); }
   #pause.quick .plogo, #pause.quick #pMenu { visibility: hidden; }
@@ -205,6 +209,10 @@
   #downBtn { left: -104px; top: 34px; width: 62px; height: 62px; }
   #hint { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); color: rgba(255,255,255,.8); font-size: 13px; letter-spacing: 1px; text-shadow: 0 1px 3px #000;
     transition: opacity 1s; white-space: nowrap; }
+  #keyHelp { position: absolute; right: max(16px, env(safe-area-inset-right)); top: 50%; transform: translateY(-50%); display: grid; grid-template-columns: auto auto; gap: 7px 10px; align-items: center;
+    background: rgba(10,11,13,.5); border-right: 2px solid var(--accent); padding: 12px 14px; font-size: 13px; color: rgba(255,255,255,.88); text-shadow: 0 1px 2px #000; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .6s, visibility .6s; }
+  #keyHelp.on { opacity: 1; visibility: visible; transition: opacity .2s; }
+  #keyHelp b { justify-self: end; color: var(--accent); font: 600 12px/1 ui-monospace, Menlo, Consolas, monospace; white-space: nowrap; }
   #hint b { color: var(--accent); font-weight: 400; }
   #rotate { display: none; position: fixed; inset: 0; z-index: 50; background: #101215; color: var(--text);
     align-items: center; justify-content: center; text-align: center; padding: 30px; font-size: 18px; }
@@ -226,6 +234,7 @@
   #picker .teams .red.on { border-color: #c8483b; color: #ff7b6d; background: linear-gradient(180deg, rgba(184,56,42,.35), rgba(184,56,42,.08)); }
   #picker .teams .blu.on { border-color: #4f7fca; color: #86b2ff; background: linear-gradient(180deg, rgba(70,110,180,.35), rgba(70,110,180,.08)); }
   #picker .classes { display: grid; grid-template-columns: repeat(9, 84px); gap: 6px; }
+  #picker .classes.one { grid-template-columns: 84px; justify-content: center; } /* CS:S: a single player */
   #picker .classes button { height: 84px; border-radius: 0; padding: 0 0 9px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; border: 1px solid rgba(255,255,255,.14);
     background: rgba(10,11,13,.5); font-size: 13px; color: rgba(233,236,239,.85); backdrop-filter: none; }
   #picker .classes button small { display: block; font-size: 10px; letter-spacing: 0; white-space: nowrap; color: rgba(233,236,239,.4); margin-top: 3px; line-height: 12px; }
@@ -383,14 +392,15 @@
     <div class="ti app-only" data-act="official" id="officialItem"><span class="k" data-en="Get official maps">공식 맵 받기</span><span class="tl" id="officialLine"></span></div>
     <div class="ti" data-act="open" id="openBtn"><span class="k" data-en="Open map file">맵 파일 열기</span><span class="tl">BSP · VMF</span></div>
     <div class="ti web-only gone" data-act="hosted" id="hostedItem"><span class="k" data-en="Official maps">공식 맵</span><span class="tl" id="hostedLine"></span></div>
+    <div class="ti gone" data-act="community" id="communityItem"><span class="k" data-en="Community maps">커뮤니티 맵</span><span class="tl" id="communityLine"></span></div>
     <div class="ti web-only" data-act="maps" id="mapsItem"><span class="k" data-en="Map list">맵 목록</span><span class="tl" id="mapsLine"></span></div>
-    <div class="ti web-only" data-act="folder" id="folderItem"><span class="k" id="folderLabel" data-en="Link TF2 folder">TF2 폴더 연결</span><span class="tl" id="gameLine" data-en="Loads instantly at full quality, no downloads">다운로드 없이 즉시 원본 화질로 로딩합니다</span></div>
+    <div class="ti web-only" data-act="folder" id="folderItem"><span class="k" id="folderLabel" data-en="Link game folder">게임 폴더 연결</span><span class="tl" id="gameLine" data-en="Loads instantly at full quality, no downloads">다운로드 없이 즉시 원본 화질로 로딩합니다</span></div>
     <a class="ti web-only" id="appPromo" style="display:none" href="./VmfViewer.apk" download="VmfViewer.apk"><span class="k" data-en="Get the Android app">Android 앱 받기</span><span class="tl" data-en="Full screen, no address bar">설치해서 앱으로 쓰기 (주소창 없이 전체 화면)</span></a>
     <div class="ti" data-act="settings"><span class="k" data-en="Settings">설정</span></div>
   </nav>
   <div id="tLoad"><div id="status"></div><div id="bar"><i></i></div><button id="dlCancel" style="display:none" data-en="Cancel">취소</button></div>
   <div id="tRecent"></div>
-  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel" data-en="App v1.13.3">앱 v1.13.3</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div></div>
+  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel" data-en="App v1.16.1">앱 v1.16.1</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div></div>
   <div id="tFoot"><div id="tCredit"></div><div id="tLegal" class="legalText"></div></div>
 
   <div class="tpop" id="mapsPop"><div class="tbox">
@@ -410,9 +420,9 @@
   </div></div>
 
   <div class="tpop" id="folderPop"><div class="tbox">
-    <div class="thead"><span data-en="Link TF2 folder">TF2 폴더 연결</span><button class="tx" data-close aria-label="닫기" data-en-aria="Close">✕</button></div>
-    <p class="pick-tip" id="pickTip" data-en="⚠ Pick <b>the &quot;Team Fortress 2&quot; folder itself</b>. <b>Do not pick just the tf folder inside it</b>: the textures and most footsteps in the hl2 folder next to it would be missing.">⚠ <b>"Team Fortress 2" 폴더 자체</b>를 골라 주세요. 그 안의 <b>tf 폴더만 고르면 안 됩니다</b>: 옆의 hl2 폴더에 있는 텍스처와 대부분의 발소리가 빠집니다.</p>
-    <p class="tp" data-en="Link the folder TF2 is installed in and the textures, models and footsteps of maps are read from it. The files never leave this device.">TF2를 설치한 폴더를 연결하면 공식 맵의 텍스처·모델·발소리를 그 폴더에서 읽습니다. 파일은 이 기기 밖으로 나가지 않습니다.</p>
+    <div class="thead"><span data-en="Link game folder">게임 폴더 연결</span><button class="tx" data-close aria-label="닫기" data-en-aria="Close">✕</button></div>
+    <p class="pick-tip" id="pickTip" data-en="⚠ Pick <b>the game's install folder itself</b> (&quot;Team Fortress 2&quot;, &quot;Counter-Strike Source&quot;). <b>Do not pick just the tf or cstrike folder inside it</b>: the textures and most footsteps in the hl2 folder next to it would be missing.">⚠ <b>게임 설치 폴더 자체</b>("Team Fortress 2", "Counter-Strike Source")를 골라 주세요. 그 안의 <b>tf·cstrike 폴더만 고르면 안 됩니다</b>: 옆의 hl2 폴더에 있는 텍스처와 대부분의 발소리가 빠집니다.</p>
+    <p class="tp" data-en="Link the folder the game (TF2 or Counter-Strike: Source) is installed in and the textures, models and footsteps of maps are read from it. The files never leave this device.">게임(TF2, 카운터 스트라이크: 소스)을 설치한 폴더를 연결하면 맵의 텍스처·모델·발소리를 그 폴더에서 읽습니다. 파일은 이 기기 밖으로 나가지 않습니다.</p>
     <div class="trow path" id="gamePathRow" style="display:none"><span data-en="Default install path:">기본 설치 위치:</span> <code id="gamePath"></code> <button id="copyPath" data-en="Copy path">경로 복사</button></div>
     <div class="trow"><button class="primary" id="gameBtn" data-en="Pick folder">폴더 고르기</button></div>
     <p id="gameStatus" data-en="Not linked yet.">아직 연결하지 않았습니다.</p>
@@ -421,8 +431,8 @@
 
   <div class="tpop" id="noGamePop"><div class="tbox">
     <div class="thead"><span data-en="Open map file">맵 파일 열기</span><button class="tx" data-close aria-label="닫기" data-en-aria="Close">✕</button></div>
-    <p class="nogame-msg" data-en="⚠ No TF2 folder is linked. Textures, footsteps and more may not load properly.<br>Link your TF2 folder, or if it is an official map, open it from <b>Official maps</b> in the menu.">⚠ TF2 폴더 연결이 감지되지 않았습니다. 텍스처와 발소리 등이 제대로 로딩되지 않을 수 있습니다.<br>TF2 폴더를 연결하거나, 공식 맵이라면 메뉴의 <b>공식 맵</b> 버튼을 통해 열어 주세요.</p>
-    <div class="trow"><button class="primary" id="ngFolder" data-en="Link TF2 folder">TF2 폴더 연결</button><button id="ngHosted" data-en="Official maps">공식 맵</button></div>
+    <p class="nogame-msg" data-en="⚠ No game folder is linked. Textures, footsteps and more may not load properly.<br>Link your game folder, or if it is an official map, open it from <b>Official maps</b> in the menu.">⚠ 게임 폴더 연결이 감지되지 않았습니다. 텍스처와 발소리 등이 제대로 로딩되지 않을 수 있습니다.<br>게임 폴더를 연결하거나, 공식 맵이라면 메뉴의 <b>공식 맵</b> 버튼을 통해 열어 주세요.</p>
+    <div class="trow"><button class="primary" id="ngFolder" data-en="Link game folder">게임 폴더 연결</button><button id="ngHosted" data-en="Official maps">공식 맵</button></div>
     <div class="trow nogame-end"><button id="ngGo" data-en="Ignore and continue">무시하고 계속하기</button><button id="ngCancel" data-en="Cancel">취소</button></div>
   </div></div>
 
@@ -444,9 +454,11 @@
     <button id="useBtn" data-en="Use">사용</button>
     <button id="downBtn" data-en="Crouch">앉기</button>
   </div>
+  <div id="keyHelp"></div>
   <div id="hint" data-en="Left: move · right: drag to look around · ☰: menu">왼쪽: 이동 · 오른쪽: 끌어서 둘러보기 · ☰: 메뉴</div>
   <div id="speedo"></div>
   <div id="toast"></div>
+  <div id="missNote"></div>
   <div id="score"></div>
   <div id="pause">
     <div class="plogo"><div class="w clogo" aria-label="Spawnpoint"><span class="p">]</span>spawnpoint<span class="c"></span></div><div class="m cmd" id="pMap"></div></div>
@@ -524,6 +536,11 @@
       <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setPattern"><b></b><span data-en="Patterns where textures are missing">텍스처 없는 곳에 무늬</span></label></div>
       <p class="vg-note" data-en="When TF2 textures are missing (official maps from Steam, no game folder linked), faces and models get patterns and colors that match their material, like wood, brick or metal. They are look-alikes, not the real textures. Changes the next time a map opens.">TF2 텍스처가 없을 때(공식 맵 받기, 게임 폴더 연결 안 함) 면과 모델에 나무·벽돌·금속 같은 재질에 맞춘 무늬와 색을 그립니다. 진짜 텍스처가 아니라 비슷하게 꾸민 것입니다. 다음에 맵을 열 때 바뀝니다.</p>
       <h4 class="vg-sec" data-en="HUD">HUD</h4>
+      <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setKnife"><b></b><span data-en="Show the weapon in hand">손에 든 무기 표시</span></label></div>
+      <div class="vg-row"><label for="set_vmFovN" data-en="Weapon size (viewmodel_fov)">무기 크기 (viewmodel_fov)</label>
+        <div class="vg-slide"><input type="range" id="set_vmFovR"><i class="ticks"></i></div><input type="number" id="set_vmFovN"></div>
+      <p class="vg-note" data-en="Same scale as TF2's viewmodel_fov (54–70). A higher number makes the weapon smaller. TF2 maps only.">TF2의 viewmodel_fov와 같은 기준입니다 (54~70). 숫자가 클수록 무기가 작게 보입니다. 팀포 2 맵에만 적용됩니다.</p>
+      <div class="vg-row keysOnly"><label class="vg-check"><input type="checkbox" id="setKeys"><b></b><span data-en="Show the keys when a map opens (H key any time)">맵을 열 때 키 안내 표시 (H 키로 언제든)</span></label></div>
       <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setSpeedo"><b></b><span data-en="Show speedometer (P key)">속도계 표시 (P 키)</span></label></div>
       <p class="vg-note" data-en="Shows the horizontal speed (units/s) at the bottom center.">화면 가운데 아래에 수평 속도(유닛/초)를 보여 줍니다.</p>
       <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setFps"><b></b><span data-en="Show fps">fps 표시</span></label></div>
@@ -544,7 +561,7 @@
     </div>
     <div class="vg-page" data-page="store">
       <div class="vg-row web-only"><label class="vg-check"><input type="checkbox" id="storeOn"><b></b><span data-en="Keep opened maps and their content in this browser">연 맵과 그 맵에 쓰인 콘텐츠를 이 브라우저에 저장</span></label></div>
-      <p class="vg-note web-only" data-en="Next time, saved maps open with their textures even without linking the TF2 folder. Uses up to 4GB and removes the least recently opened first. The TF2 folder is not copied whole. Maps from &quot;Official maps&quot; are kept too (up to 3GB), so they open at once without downloading again, even offline.">다음 접속 때 TF2 폴더를 연결하지 않아도 저장된 맵이 텍스처까지 그대로 열립니다. 최대 4GB까지 쓰고, 넘으면 오래 안 연 것부터 지웁니다. TF2 폴더 전체를 복사하지는 않습니다. "공식 맵"에서 받은 맵도 저장해서(최대 3GB) 다시 받지 않고 바로 열리고, 인터넷이 없어도 열립니다.</p>
+      <p class="vg-note web-only" data-en="Next time, saved maps open with their textures even without linking the game folder. Uses up to 4GB and removes the least recently opened first. The game folder is not copied whole. Maps from &quot;Official maps&quot; are kept too (up to 3GB), so they open at once without downloading again, even offline.">다음 접속 때 게임 폴더를 연결하지 않아도 저장된 맵이 텍스처까지 그대로 열립니다. 최대 4GB까지 쓰고, 넘으면 오래 안 연 것부터 지웁니다. 게임 폴더 전체를 복사하지는 않습니다. "공식 맵"에서 받은 맵도 저장해서(최대 3GB) 다시 받지 않고 바로 열리고, 인터넷이 없어도 열립니다.</p>
       <div class="vg-row app-only"><label class="vg-check"><input type="checkbox" id="keepOn"><b></b><span data-en="Keep downloaded official maps in the app">받은 공식 맵을 앱에 저장</span></label></div>
       <p class="vg-note app-only" data-en="Official maps open at once the next time, without downloading again, even offline. Uses up to 3GB and removes the least recently opened maps first.">한 번 받은 공식 맵은 다음에 다시 받지 않고 바로 열립니다. 인터넷이 없어도 열립니다. 최대 3GB까지 쓰고, 넘으면 오래 안 연 맵부터 지웁니다.</p>
       <p class="vg-note" id="storeUse"></p>
@@ -558,10 +575,15 @@
       <div class="vg-row"><label for="set_airAccelN" data-en="Value (sv_airaccelerate)">값 (sv_airaccelerate)</label>
         <div class="vg-slide"><input type="range" id="set_airAccelR"><i class="ticks"></i></div><input type="number" id="set_airAccelN"></div>
       <p class="vg-note" id="airNote" data-en="How much speed you gain turning in the air. Auto uses 10 by default, and 150 for maps starting with surf_.">공중에서 좌우로 방향을 틀 때 속도가 붙는 정도입니다. 자동이면 맵 이름이 surf_로 시작할 때 서프 서버처럼 150, 아니면 TF2 기본값 10을 씁니다.</p>
+      <div class="vg-row hopOnly"><label class="vg-check"><input type="checkbox" id="setHop"><b></b><span data-en="Auto bunny hop (this map)">자동 버니합 (이 맵에서만)</span></label></div>
+      <p class="vg-note hopOnly" data-en="Hold jump to jump again on every landing. On by itself for maps starting with bhop_, off for all others; a change here lasts until you leave the map.">점프를 누르고 있으면 착지할 때마다 다시 뜁니다. 맵 이름이 bhop_로 시작하면 켜지고, 다른 맵에서는 꺼집니다. 여기서 바꾸면 맵을 나갈 때까지만 유지됩니다.</p>
+      <h4 class="vg-sec" data-en="Game files">게임 파일</h4>
+      <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setFill"><b></b><span data-en="Download missing game files for map files">파일로 연 맵에 없는 게임 파일 받기</span></label></div>
+      <p class="vg-note" data-en="Textures, models and footsteps that a map needs and your linked game folder does not have come from our server. Uses data; changes the next time a map opens.">맵에 필요한데 연결한 게임 폴더에 없는 텍스처·모델·발소리를 서버에서 받습니다. 데이터를 쓰며, 다음에 맵을 열 때부터 바뀝니다.</p>
       <div id="contentSec">
       <h4 class="vg-sec" data-en="Content">콘텐츠</h4>
       <div><button id="addDirBtn" data-en="Add content folder…">콘텐츠 폴더 추가…</button></div>
-      <p class="vg-note" id="addDirNote" data-en="Links more content outside the TF2 folder: server content packs or custom model and texture folders (ones with models or materials folders inside). Models shipped apart from the map file, like cars or weapons, then stop showing as &quot;missing model&quot;. The custom and download folders inside TF2 are read with the TF2 folder already.">TF2 폴더 밖에 있는 서버 콘텐츠 팩이나 커스텀 모델·텍스처 폴더(안에 models·materials 폴더가 있는 폴더)를 더 연결합니다. 맵 파일 밖에 따로 배포되는 차·무기 같은 모델이 "모델 없음"으로 나오지 않게 됩니다. TF2 폴더의 custom·download 폴더는 TF2 폴더 연결만으로 함께 읽습니다.</p>
+      <p class="vg-note" id="addDirNote" data-en="Links more content outside the game folder: server content packs or custom model and texture folders (ones with models or materials folders inside). Models shipped apart from the map file, like cars or weapons, then stop showing as &quot;missing model&quot;. The custom and download folders inside TF2 are read with the game folder already.">게임 폴더 밖에 있는 서버 콘텐츠 팩이나 커스텀 모델·텍스처 폴더(안에 models·materials 폴더가 있는 폴더)를 더 연결합니다. 맵 파일 밖에 따로 배포되는 차·무기 같은 모델이 "모델 없음"으로 나오지 않게 됩니다. 게임 폴더의 custom·download 폴더는 게임 폴더 연결만으로 함께 읽습니다.</p>
       <p class="vg-note" id="addDirStatus"></p>
       </div>
       <h4 class="vg-sec" data-en="About">정보</h4>
@@ -570,7 +592,7 @@
       <p class="vg-note" id="langNote" style="display:none" data-en="Changes the next time Spawnpoint opens. To change it now, pick it on the title screen.">다음에 Spawnpoint를 열 때 바뀝니다. 지금 바꾸려면 타이틀 화면에서 고르세요.</p>
       <p class="vg-note legalText"></p>
       <p class="vg-note web-only" data-en="<a href=&quot;./about-en.html&quot; style=&quot;color: inherit&quot;>About page</a>: what it does, where it runs, how to use it"><a href="./about.html" style="color: inherit">소개 페이지</a>: 할 수 있는 것, 지원 환경, 사용법</p>
-      <p class="vg-note" data-en="Only the game files needed to view official maps are hosted, with textures scaled down. They come down at once if the rights holder asks.">공식 맵의 게임 파일은 맵을 보는 데 필요한 것만, 텍스처는 줄여서 올려 두었습니다. 권리자가 요청하면 바로 내립니다.</p>
+      <p class="vg-note" data-en="Only the game files needed to view maps are hosted, with textures scaled down. Community maps belong to their authors. Anything comes down at once if its rights holder asks.">게임 파일은 맵을 보는 데 쓰이는 것만, 텍스처는 줄여서 올려 두었습니다. 커뮤니티 맵의 권리는 각 제작자에게 있습니다. 권리자가 요청하면 바로 내립니다.</p>
     </div>
     <div class="vg-foot">
       <button id="setReset" data-en="Defaults">기본값</button><span class="grow"></span>

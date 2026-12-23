@@ -25,6 +25,9 @@ const IDENT = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 const ARENA_PREROUND = 10; // seconds, TF2 tf_arena_preround_time
 const mul3 = (a, b) => [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]));
 
+// by the "material" key: glass, wood, metal, flesh, cinder block, ceiling tile, computer, unbreakable glass, rocks, web, none
+const BREAK_SOUND = ['glass', 'crate', 'metal', 'flesh', 'concrete', 'ceiling', 'computer', '', 'concrete', 'flesh', ''].map((x) => x && 'breakable.' + x);
+const HIT_SOUND = ['matglass', 'matwood', 'matmetal', '', 'matconcrete', '', 'computer', 'matglass', 'matconcrete', '', ''].map((x) => x && 'breakable.' + x);
 export class EntitySystem {
   /**
    * @param map    loader output (entities, bodies, props, destinations)
@@ -60,6 +63,8 @@ export class EntitySystem {
       p.defaultSeq = si;
     }
     this.touching = new Set();
+    // what I/O sees as the player (!activator): bhop maps name them to pick who a teleport takes
+    this.player = { cls: 'player', name: '', body: -1, prop: -1, alive: true, kv: {}, outputs: [], st: {} };
     // parenting (parentname "name" or "name,attachment"): children follow their parent's movement and go with it
     this.children = new Map();
     for (const e of this.ents) {
@@ -234,18 +239,20 @@ export class EntitySystem {
 
   _targets(name, caller, activator) {
     if (name === '!self' || name === '!caller') return caller ? [caller] : [];
-    if (name === '!activator') return activator && activator.cls ? [activator] : []; // the train passing a path_track; never the player
-    if (name === '!player' || name === '!pvsplayer') return []; // the viewer's player takes no inputs
+    if (name === '!activator') return activator && activator.cls ? [activator] : []; // the player, or the train passing a path_track
+    if (name === '!player' || name === '!pvsplayer' || name === 'player') return [this.player];
     if (name.endsWith('*')) {
       const pre = name.slice(0, -1);
       return this.ents.filter((e) => e.alive && (e.name.startsWith(pre) || e.cls.startsWith(pre)));
     }
     const list = this.byName.get(name);
+    if (this.player.name && name === this.player.name) return [this.player, ...(list || []).filter((e) => e.alive)];
     if (list) return list.filter((e) => e.alive);
     return this.ents.filter((e) => e.alive && e.cls === name);
   }
 
   input(e, input, param, caller, activator) {
+    if (e === this.player) return this._playerInput(input, param);
     const st = e.st, body = e.body >= 0 ? this.bodies[e.body] : null;
     switch (input) {
       case 'kill': case 'killhierarchy': case 'break':
@@ -400,6 +407,24 @@ export class EntitySystem {
         }
         if (input === 'settext') e.kv.message = param;
         break;
+    }
+  }
+
+  /** the few things maps do to the player: a name, their gravity, a boost (Source: base velocity, which stays as speed) */
+  _playerInput(input, param) {
+    if (input === 'sethealth') { if (num(param, 1) <= 0) this.hooks.kill('sethealth'); return; }
+    const m = input === 'addoutput' && param.trim().match(/^(\S+)\s+(.*)$/);
+    if (!m) return;
+    const key = m[1].toLowerCase(), val = m[2].trim();
+    if (key === 'targetname') {
+      // bhop blocks give the name that lets the teleport take you 0.09 s after landing and take it back 0.01 s later:
+      // both can fall in one frame, so look what is touched under each name before it goes
+      if (this._newName && this._toucher) this._touch(this._toucher);
+      this.player.name = val.toLowerCase(); this._newName = true;
+    } else if (key === 'gravity' && this.hooks.gravity) this.hooks.gravity(num(val, 1) || 1);
+    else if (key === 'basevelocity') {
+      const v = vec(val), l = Math.hypot(v[0], v[1], v[2]);
+      if (l) this.hooks.push(v.map((x) => x / l), l, true);
     }
   }
 
@@ -764,6 +789,83 @@ export class EntitySystem {
     }
   }
 
+  /**
+   * A melee hit on a brush entity (CBreakable, CBreakableSurface and CBaseButton of the public SDK).
+   * body: its index; type: 'club' (TF2's melee weapons) or 'bullet' (CS:S's knife); at: where; Returns whether it took it.
+   */
+  hurt(body, damage, type, at) {
+    const e = this.ents.find((x) => x.alive && x.body === body), st = e && e.st;
+    if (!e) return false;
+    if (e.cls === 'func_button') {
+      this.fire(e, 'ondamaged', this.player);
+      if ((sf(e) & 512 || num(e.kv.health, 0)) && !st.locked) this.press(e, this.player);
+      return true;
+    }
+    if (e.cls === 'func_breakable_surf') { this._hitPane(e, at); return true; }
+    if (!/^func_(breakable|physbox)$/.test(e.cls)) return false;
+    const max = num(e.kv.health, 0);
+    if (!(max > 0) || sf(e) & 1 || damage < num(e.kv.minhealthdmg, 0)) return false;
+    if (e.kv.damagefilter && !this._playerPasses(e.kv.damagefilter, 0, true)) return true;
+    if (st.health === undefined) st.health = max;
+    st.health = Math.trunc(st.health - damage * (type === 'bullet' ? 0.5 : 1.5)); // func_breakdmg_bullet, _club
+    this.fire(e, 'onhealthchanged', this.player, Math.max(0, st.health / max));
+    const mat = Math.min(10, Math.max(0, num(e.kv.material, 0)));
+    if (st.health <= 0) { this.input(e, 'break', '', null, this.player); this._sound(BREAK_SOUND[mat]); } else this._sound(HIT_SOUND[mat]);
+    return true;
+  }
+  _sound(name) { if (name && this.hooks.sound) this.hooks.sound(name); }
+
+  // ---- glass that breaks in panes of about 12 units (func_breakable_surf)
+  _crack(e) {
+    const st = e.st, v = (k) => vec(e.kv[k]), sub = (a, b) => a.map((x, i) => x - b[i]), len = (a) => Math.hypot(...a);
+    const ll = v('lowerleft'); let w = sub(v('lowerright'), ll), h = sub(v('upperleft'), ll), o = ll;
+    if (Math.abs(w[2]) > Math.abs(h[2])) [w, h] = [h, w]; // h: the direction that goes up
+    if (h[2] < 0) { o = o.map((x, i) => x + h[i]); h = h.map((x) => -x); }
+    const W = len(w) || 1, H = len(h) || 1, nw = Math.max(1, Math.min(16, Math.floor(W / 12))), nh = Math.max(1, Math.min(16, Math.floor(H / 12)));
+    st.glass = { o, w: w.map((x) => x / W), h: h.map((x) => x / H), pw: W / nw, ph: H / nh, nw, nh, s: new Float32Array(nw * nh).fill(1), weak: 0.2 * num(e.kv.fragility, 100) / 100 };
+    this.bodies[e.body].solid = false; // one walks through, breaking what is left
+    this.fire(e, 'onbreak', this.player);
+  }
+  _paneAt(g, p) { const d = p.map((x, i) => x - g.o[i]), dot = (a) => a[0] * d[0] + a[1] * d[1] + a[2] * d[2]; return [dot(g.w) / g.pw, dot(g.h) / g.ph]; }
+  _shatter(e, x, y) {
+    const g = e.st.glass;
+    if (x < 0 || y < 0 || x >= g.nw || y >= g.nh || g.s[y * g.nw + x] === -1) return;
+    g.s[y * g.nw + x] = -1; g.dirty = g.think = true;
+  }
+  _hitPane(e, at) {
+    if (!e.st.glass) this._crack(e);
+    const g = e.st.glass, [fx, fy] = this._paneAt(g, at), x = Math.trunc(fx), y = Math.trunc(fy), rx = fx - x, ry = fy - y, coin = () => Math.random() < 0.5;
+    this._shatter(e, x, y);
+    if (e.kv.surfacetype !== '1') { // glass, not tile: the panes next to it when it was hit near an edge, now and then those above
+      if (rx > 0.8) this._shatter(e, x + 1, y); else if (rx < 0.2) this._shatter(e, x - 1, y);
+      if (ry > 0.8) this._shatter(e, x, y + 1); else if (ry < 0.2) this._shatter(e, x, y - 1);
+      if (coin()) { this._shatter(e, x, y + 1); if (coin()) this._shatter(e, x, y + 2); }
+    }
+  }
+  // each engine tick: panes the rest no longer holds up fall, and the player breaks those they touch
+  _glass(player) {
+    this._panes = this._panes || this.ents.filter((e) => e.cls === 'func_breakable_surf' && e.body >= 0);
+    for (const e of this._panes) {
+      const g = e.st.glass; if (!g || !e.alive) continue;
+      if (player && this.bodyHit(this.bodies[e.body], player.center(), player.half())) {
+        const c = player.center(), h = player.half(), a = this._paneAt(g, c.map((x, k) => x - h[k])), b = this._paneAt(g, c.map((x, k) => x + h[k]));
+        const [x0, x1] = [Math.floor(Math.max(0, Math.min(a[0], b[0]))), Math.ceil(Math.min(g.nw, Math.max(a[0], b[0])))], [y0, y1] = [Math.floor(Math.max(0, Math.min(a[1], b[1]))), Math.ceil(Math.min(g.nh, Math.max(a[1], b[1])))];
+        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) this._shatter(e, x, y);
+      }
+      if (g.think && e.kv.surfacetype !== '1') {
+        g.think = false;
+        const S = (x, y) => Math.max(0, g.s[y * g.nw + x]), at = g.s.slice(), R = g.nw - 1, T = g.nh - 1;
+        for (let y = 0; y < g.nh; y++) for (let x = 0; x < g.nw; x++) if (g.s[y * g.nw + x] !== -1) {
+          at[y * g.nw + x] = (0.01 + (y === T ? 1 : S(x, y + 1)) + 1.25 * (y ? S(x, y - 1) : 1) + (x ? S(x - 1, y) : 1) + (x === R ? 1 : S(x + 1, y)) + (y && x ? S(x - 1, y - 1) : 1)
+            + (y && x < R ? S(x + 1, y - 1) : 1) + 0.25 * (y === T || x === R ? 1 : S(x + 1, y + 1)) + 0.25 * (y === T || !x ? 1 : S(x - 1, y + 1))) / 6.75;
+        }
+        g.s = at;
+        for (let y = 0; y < g.nh; y++) for (let x = 0; x < g.nw; x++) if (g.s[y * g.nw + x] !== -1 && g.s[y * g.nw + x] < g.weak) this._shatter(e, x, y);
+      }
+      if (g.dirty) { g.dirty = false; this._sound('breakable.matglass'); if (this.hooks.panes) this.hooks.panes(e.body, g); }
+    }
+  }
+
   _applyMover(e) {
     const st = e.st, b = this.bodies[e.body];
     if (!b) return;
@@ -885,6 +987,7 @@ export class EntitySystem {
         Math.abs(r[2]) * h[0] + Math.abs(r[5]) * h[1] + Math.abs(r[8]) * h[2]];
       const before = tr.normal;
       for (const br of b.brushes) clipBoxToBrush(br, ls, le, lh, tr);
+      if (tr.normal !== before) tr.body = i;
       if (tr.normal !== before && r !== IDENT) {
         const n = tr.normal;
         tr.normal = [r[0] * n[0] + r[1] * n[1] + r[2] * n[2], r[3] * n[0] + r[4] * n[1] + r[5] * n[2], r[6] * n[0] + r[7] * n[1] + r[8] * n[2]];
@@ -922,7 +1025,7 @@ export class EntitySystem {
   use(origin, dir) {
     const e = this.pick(origin, dir);
     if (!e) return null;
-    this.press(e, null);
+    this.press(e, this.player);
     return e;
   }
 
@@ -931,11 +1034,12 @@ export class EntitySystem {
    * Advance the world. player = { center, half, move(dx,dy,dz) -> bool, onBody(i) -> bool }
    */
   update(dt, player) {
-    this.time += dt;
+    this.time += dt; this._toucher = player;
     // event queue (allow chains with zero delay to resolve within one update)
     for (let guard = 0; guard < 8 && this.queue.length; guard++) {
       const due = this.queue.filter((q) => q.at <= this.time + 1e-6);
       if (!due.length) break;
+      due.sort((a, b) => a.at - b.at);
       this.queue = this.queue.filter((q) => q.at > this.time + 1e-6);
       for (const q of due) for (const t of this._targets(q.target, q.caller, q.activator)) this.input(t, q.input, q.param, q.caller, q.activator);
     }
@@ -1013,6 +1117,7 @@ export class EntitySystem {
       }
       if (st.pos === st.target) this._arrived(e);
     }
+    this._glass(player);
     // triggers and touch-activated movers
     if (player) this._touch(player);
     else this._capturers(new Set());
@@ -1033,7 +1138,27 @@ export class EntitySystem {
     }
   }
 
+  // does the trigger take the player at all (enabled, clients, filter)?
+  _takes(e, b) {
+    return e.st.enabled && b.active && (!!(sf(e) & (1 | 4096 | 64)) || sf(e) === 0)
+      && !(e.kv.filtername && !this._playerPasses(e.kv.filtername)); // e.g. the cart's "filter_noplayers" hurt
+  }
+  // the base velocity of every trigger_push the player stands in after a movement tick, or null
+  pushes(player) {
+    this._push = this._push || this.ents.filter((e) => e.cls === 'trigger_push' && e.body >= 0 && !(sf(e) & 128));
+    let v = null;
+    for (const e of this._push) {
+      const b = this.bodies[e.body];
+      if (!e.alive || b.kind !== 'trigger' || !this._takes(e, b) || !this.bodyHit(b, player.center(), player.half(), -1)) continue;
+      const d = angleDir(vec(e.kv.pushdir)), s = num(e.kv.speed, 40);
+      v = v || [0, 0, 0];
+      for (let k = 0; k < 3; k++) v[k] += d[k] * s;
+    }
+    return v;
+  }
+
   _touch(player) {
+    this._newName = false;
     const c = player.center(), h = player.half();
     const now = new Set();
     for (const e of this.ents) {
@@ -1042,27 +1167,23 @@ export class EntitySystem {
       const isTrigger = b.kind === 'trigger';
       const touchMover = (e.cls === 'func_door' && (sf(e) & 1024)) || (e.cls === 'func_button' && (sf(e) & 256));
       if (!isTrigger && !touchMover) continue;
-      if (isTrigger && (!e.st.enabled || !b.active)) continue;
-      if (isTrigger && !(sf(e) & (1 | 4096 | 64)) && sf(e) !== 0) continue; // not triggered by clients
-      if (isTrigger && e.kv.filtername && !this._playerPasses(e.kv.filtername)) continue; // e.g. the cart's "filter_noplayers" hurt
+      if (isTrigger && !this._takes(e, b)) continue;
       if (!this.bodyHit(b, c, isTrigger ? h : [h[0] + 2, h[1] + 2, h[2] + 2], isTrigger ? -1 : 0.03)) continue;
       now.add(e.id);
-      if (touchMover) { if (!this.touching.has(e.id)) this.press(e, null); continue; }
+      if (touchMover) { if (!this.touching.has(e.id)) this.press(e, this.player); continue; }
       const first = !this.touching.has(e.id);
-      if (first) { this.fire(e, 'onstarttouch', null); this.fire(e, 'onstarttouchall', null); }
+      if (first) { this.fire(e, 'onstarttouch', this.player); this.fire(e, 'onstarttouchall', this.player); }
       switch (e.cls) {
         case 'trigger_teleport': {
           // like Source, every tick of touching, not only the first: maps often give the destination by I/O when
           // the player steps in (OnStartTouch -> logic_case PickRandom -> AddOutput "target X"), a tick later
           const d = this.map.destinations[(e.kv.target || '').toLowerCase()];
-          if (d) { this.hooks.teleport(d.origin, d.yaw); this.fire(e, 'ontrigger', null); now.delete(e.id); }
+          if (d) { this.hooks.teleport(d.origin, d.yaw); this.fire(e, 'ontrigger', this.player); now.delete(e.id); }
           break;
         }
         case 'trigger_push': {
-          const dir = angleDir(vec(e.kv.pushdir));
-          // spawnflag 128 "once": a single velocity kick, then the trigger is gone; otherwise base velocity while touching
-          if (sf(e) & 128) { if (first) { this.hooks.push(dir, num(e.kv.speed, 40), true); e.st.enabled = false; } }
-          else this.hooks.push(dir, num(e.kv.speed, 40), false);
+          // spawnflag 128 "once": a single velocity kick, then the trigger is gone; the others push every tick: pushes()
+          if (sf(e) & 128 && first) { this.hooks.push(angleDir(vec(e.kv.pushdir)), num(e.kv.speed, 40)); e.st.enabled = false; }
           break;
         }
         case 'trigger_hurt':
@@ -1072,14 +1193,14 @@ export class EntitySystem {
           now.cap = now.cap || new Set(); now.cap.add(e);
           break;
         case 'trigger_once':
-          if (first) { this.fire(e, 'ontrigger', null); e.st.enabled = false; }
+          if (first) { this.fire(e, 'ontrigger', this.player); e.st.enabled = false; }
           break;
         case 'trigger_multiple': {
-          const wait = num(e.kv.wait, 1);
+          const wait = parseFloat(e.kv.wait) || 0.2; // like the engine: "0,01" reads as 0, and 0 means 0.2
           if (first || (wait >= 0 && this.time >= (e.st.nextTrigger || 0))) {
             if (this.time >= (e.st.nextTrigger || 0)) {
-              this.fire(e, 'ontrigger', null);
-              e.st.nextTrigger = wait < 0 ? Infinity : this.time + Math.max(wait, 0.1);
+              this.fire(e, 'ontrigger', this.player);
+              e.st.nextTrigger = wait < 0 ? Infinity : this.time + wait;
             }
           }
           break;
@@ -1088,7 +1209,7 @@ export class EntitySystem {
     }
     for (const id of this.touching) if (!now.has(id)) {
       const e = this.ents[id];
-      if (this.bodies[e.body] && this.bodies[e.body].kind === 'trigger') { this.fire(e, 'onendtouch', null); this.fire(e, 'onendtouchall', null); }
+      if (this.bodies[e.body] && this.bodies[e.body].kind === 'trigger') { this.fire(e, 'onendtouch', this.player); this.fire(e, 'onendtouchall', this.player); }
     }
     this._capturers(now.cap || new Set());
     this.touching = now;
@@ -1096,21 +1217,23 @@ export class EntitySystem {
   /** the player counts as one capper in any cart's capture area, whatever their team: alone in the viewer, a RED
    *  player could otherwise never see the cart move. Other capture areas (control points) keep the team rule. */
   /** does the player pass the named filter entity? (class "player", no name, their team; unknown filters pass) */
-  _playerPasses(name, depth = 0) {
+  _playerPasses(name, depth = 0, damage = false) {
     const f = (this.byName.get(String(name).toLowerCase()) || [])[0];
     if (!f || depth > 8) return true;
     const neg = f.kv.negated === '1' || /out|disallow/i.test(f.kv.negated || '');
     let match;
     switch (f.cls) {
       case 'filter_activator_class': match = (f.kv.filterclass || '').toLowerCase() === 'player'; break;
-      case 'filter_activator_name': match = false; break;
+      case 'filter_activator_name': { const n = (f.kv.filtername || '').toLowerCase(), p = this.player.name; match = n === '!player' || !!p && (n.endsWith('*') ? p.startsWith(n.slice(0, -1)) : p === n); break; }
       case 'filter_activator_tfteam': case 'filter_activator_team': match = !!this.playerTeam && num(f.kv.teamnum ?? f.kv.filterteam, -1) === this.playerTeam; break;
       case 'filter_multi': {
         const subs = [];
-        for (let i = 1; i <= 10; i++) { const n = f.kv['filter' + String(i).padStart(2, '0')]; if (n) subs.push(this._playerPasses(n, depth + 1)); }
+        for (let i = 1; i <= 10; i++) { const n = f.kv['filter' + String(i).padStart(2, '0')]; if (n) subs.push(this._playerPasses(n, depth + 1, damage)); }
         match = f.kv.filtertype === '1' ? subs.some(Boolean) : subs.every(Boolean);
         break;
       }
+      case 'filter_damage_type': if (damage) { match = false; break; } // one exact type: a melee hit carries several
+        return true;
       default: return true;
     }
     return neg ? !match : match;

@@ -1,20 +1,22 @@
 import * as THREE from 'three';
 import { CollisionWorld } from './vmf.js';
 import { EntitySystem } from './entities.js';
-import { loosePath, openVpks } from './vpk.js';
+import { loosePath, openVpks, VPK_NAME, vpkGame } from './vpk.js';
 import { poseAt, skinMesh, seqDuration } from './anim.js';
 import { pointArea, pointLeaf, pvsRow } from './bsp.js';
 import { loadStepTable } from './footsteps.js';
-import { TICK, CLASSES, newPlayer, playerTick, clipBoxToBrush } from './movement.js';
+import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, baseVelocityTick, setPush, clipBoxToBrush, hullOf } from './movement.js';
 import { titleMusic } from './music.js';
 import { CHANGELOG } from './changelog.js';
 import { CHANGELOG_EN } from './changelog-en.js';
+import { missingFeatures } from './support.js';
 import { L, EN, LANG, applyStatic, setLang, saveLang } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
 applyStatic();
 // class names as the English game has them
 if (EN) for (const c of CLASSES) c.name = c.id === 'heavy' ? 'Heavy' : c.id[0].toUpperCase() + c.id.slice(1);
+if (EN) CS_CLASSES[0].name = 'Knife';
 $('langBtn').lang = EN ? 'ko' : 'en';
 $('langBtn').onclick = () => setLang(EN ? 'ko' : 'en');
 // settings → 정보: on the title the page reloads in the new language; in a map it is kept for next time
@@ -32,8 +34,8 @@ for (const b of document.querySelectorAll('#setLang [data-l]')) {
 {
   const mail = ['wiwwow1210', 'gmail.com'].join('@');
   for (const el of document.querySelectorAll('.legalText')) {
-    el.textContent = L('비공식 팬 프로젝트이며 Valve와 관련이 없습니다. Team Fortress 2와 게임 콘텐츠의 권리는 Valve에 있습니다. 삭제 요청: ',
-      'Unofficial fan project, not affiliated with Valve. Team Fortress 2 and its game content belong to Valve. Takedown requests: ');
+    el.textContent = L('비공식 팬 프로젝트이며 Valve와 관련이 없습니다. Team Fortress 2, Counter-Strike: Source와 그 게임 콘텐츠의 권리는 Valve에 있습니다. 삭제 요청: ',
+      'Unofficial fan project, not affiliated with Valve. Team Fortress 2, Counter-Strike: Source and their game content belong to Valve. Takedown requests: ');
     const a = document.createElement('a');
     a.href = 'mailto:' + mail; a.textContent = mail;
     el.appendChild(a);
@@ -56,7 +58,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, autoFull: true, titleMotion: true }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 54, keys: true, autoFull: true, titleMotion: true, fill: true }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -629,7 +631,9 @@ function makeSky(map, T) {
 }
 
 // collision view: every convex piece the player collides with, coloured by kind
-const COLL_COLORS = { world: [0.29, 0.64, 1], clip: [1, 0.55, 0.19], disp: [0.25, 0.82, 0.75], prop: [0.49, 0.86, 0.29], body: [0.75, 0.45, 1] };
+const COLL_COLORS = { world: [0.29, 0.64, 1], clip: [1, 0.55, 0.19], disp: [0.25, 0.82, 0.75], prop: [0.49, 0.86, 0.29], body: [0.75, 0.45, 1],
+  teleport: [1, 0.3, 0.7], hurt: [1, 0.18, 0.18], push: [1, 0.88, 0.2], trigger: [0.88, 0.9, 0.95] };
+const triggerKind = (cls) => (/^trigger_teleport/.test(cls) ? 'teleport' : cls === 'trigger_hurt' ? 'hurt' : /push$|catapult/.test(cls) ? 'push' : 'trigger');
 function brushPolys(br, onlyFirst) {
   const polys = [];
   const size = Math.max(64, ...[0, 1, 2].map((k) => br.max[k] - br.min[k])) * 4;
@@ -667,7 +671,7 @@ function brushPolys(br, onlyFirst) {
   }
   return polys;
 }
-function collisionMesh(brushes, kindOf) {
+function collisionMesh(brushes, kindOf, trigger = false) {
   const pos = [], col = [], lines = [];
   for (const br of brushes) {
     const kind = kindOf(br), base = COLL_COLORS[kind] || COLL_COLORS.world;
@@ -683,14 +687,15 @@ function collisionMesh(brushes, kindOf) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.42, depthWrite: false,
-    side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: trigger ? 0.36 : 0.42, depthWrite: false,
+    side: trigger ? THREE.FrontSide : THREE.DoubleSide, // a trigger you stand in must not tint the whole view
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
   mesh.renderOrder = 5;
   g.add(mesh);
   if (lines.length) {
     const lg = new THREE.BufferGeometry();
     lg.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
-    const l = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0x10161c, transparent: true, opacity: 0.55 }));
+    const l = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: trigger ? new THREE.Color(...(COLL_COLORS[kindOf()])) : 0x10161c, transparent: true, opacity: trigger ? 0.9 : 0.55 }));
     l.renderOrder = 6;
     g.add(l);
   }
@@ -707,9 +712,26 @@ function setCollisionView(on) {
       const m = collisionMesh(b.brushes, () => 'body');
       S.bodyObjs[i].add(m); S.collObjs.push(m);
     });
+    // triggers have no drawn body to hang on: their own objects, which follow the entity (showTriggers)
+    S.trigObjs = [];
+    for (const e of S.ents.ents) {
+      const b = S.ents.bodies[e.body];
+      if (!b || b.kind !== 'trigger') continue;
+      const o = collisionMesh(b.brushes, () => triggerKind(e.cls), true);
+      o.matrixAutoUpdate = false; S.group.add(o); S.trigObjs.push({ o, e, b });
+    }
   }
+  showTriggers();
   for (const o of S.collObjs || []) o.visible = on;
-  if (on) toast(L('충돌 판정 보기 — 파랑: 벽·바닥 · 주황: 플레이어 클립 · 청록: 지형 · 초록: 모델 · 보라: 움직이는 것', 'Collision view — blue: walls and floors · orange: player clips · cyan: terrain · green: models · purple: moving things'), 4500);
+  if (on) toast(L('충돌 판정 보기 — 파랑: 벽·바닥 · 주황: 플레이어 클립 · 청록: 지형 · 초록: 모델 · 보라: 움직이는 것 · 트리거는 분홍: 텔레포트 · 빨강: 피해 · 노랑: 밀기 · 흰색: 그 밖', 'Collision view — blue: walls and floors · orange: player clips · cyan: terrain · green: models · purple: moving things · triggers in pink: teleport · red: hurt · yellow: push · white: other'), 7000);
+}
+
+// only what would act now: maps turn triggers on and off, and some ride on doors and trains
+function showTriggers() {
+  for (const { o, e, b } of S.trigObjs || []) {
+    o.visible = S.collView && e.alive && b.active && e.st.enabled !== false;
+    if (o.visible) { o.matrix.copy(moverMatrix(b)); o.matrixWorldNeedsUpdate = true; }
+  }
 }
 
 // props: studio models lit by the map's ambient cube at the prop
@@ -1162,7 +1184,7 @@ const S = {
   pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0,
   mode: 'walk', ducking: false, onGround: false, eyeZ: null, eyeOfs: 0, gyro: false, spawnIdx: 0,
   move: { x: 0, y: 0 }, keys: new Set(), up: false, down: false, tpCooldown: 0,
-  P: newPlayer(), prevPos: new THREE.Vector3(), acc: 0, baseVel: [0, 0, 0], team: 0, picking: false,
+  P: newPlayer(), prevPos: new THREE.Vector3(), acc: 0, team: 0, picking: false,
 };
 
 // ---------------------------------------------------------------- loading
@@ -1192,7 +1214,7 @@ function runWorker(msg, transfer, name, opts = {}) {
     else if (d.type === 'warn') console.warn(d.message);
     else if (d.type === 'error') { status(L('오류: ', 'Error: ') + d.message.split('\n')[0]); progress(null); end(); }
     else if (d.type === 'done') {
-      end(true); progress(null); enterMap(d.map, name);
+      end(true); progress(null); if (opts.game) d.map.csTeams = opts.game === 'css'; enterMap(d.map, name);
       if (opts.onDone) opts.onDone(d); else if (d.used) keepMapContent(name, d.used);
     }
   };
@@ -1210,15 +1232,50 @@ function loadText(text, name) {
 async function loadBuffer(buf, name) {
   const u8 = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
   if (u8[0] === 0x56 && u8[1] === 0x42 && u8[2] === 0x53 && u8[3] === 0x50) { // VBSP
-    runWorker({ buffer: buf, ...texLimits(), vpks: gameList() }, [buf], name);
+    await openBsp(buf, name);
     return;
   }
   loadText(await bytesToText(buf, name), name);
 }
+// a .bsp not in the official list: its game files come from the linked folder, and what that has not from our bucket
+// (hosted.js), unless turned off. keep: remember the map and what it read from the folder (not for example maps)
+// game: walk it by this game's rules instead of its spawns' (an example map listed under both games)
+async function openBsp(buf, name, keep = true, game = null) {
+  const fill = await fillFor(buf).catch((err) => { console.warn('fill', err); return null; });
+  let worker = null;
+  const end = () => { worker = null; $('dlCancel').style.display = 'none'; };
+  worker = runWorker({ buffer: buf, ...texLimits(), vpks: gameList(), fill }, [buf], name, {
+    game,
+    onNet: (d) => { if (!d.n) return; status(L(`${name}: 게임 파일 받는 중… ${d.n} / ${d.total}개`, `${name}: downloading game files… ${d.n} / ${d.total}`) + ` · ${mbStr(d.bytes)}`); },
+    onDone: (d) => {
+      if (keep) keepMapContent(name, d.used);
+      const own = fill && HOSTED.games.find((g) => g.ns === fill.ns);
+      if (fill && fill.save && own && own.store) touchHosted([...(keep ? [] : ['m:' + COMMUNITY + mapBase(name)]), ...d.filled.map((p) => own.store.fileKey(p))], HOSTED.mod.HOSTED_KEEP_MAX);
+    },
+    onEnd: end,
+  });
+  if (fill) { $('dlCancel').style.display = ''; $('dlCancel').onclick = () => { if (worker) worker.terminate(); end(); progress(null); status(L('취소했습니다', 'Cancelled')); }; }
+}
+// where a map file's missing game files come from, or null (turned off, or no list to be had)
+async function fillFor(buf) {
+  if (SET.fill === false) return null;
+  await Promise.race([HOSTED.ready, new Promise((r) => setTimeout(r, 5000))]); // the lists are still on their way
+  const mod = HOSTED.mod, g = mod && HOSTED.games.find((x) => x.id === mod.gameOfBsp(buf));
+  if (!g) return null;
+  if (g.more && !g.moreIx) {
+    const st = g.store ? mod.hostedStore(g.ns + g.more) : null;
+    try { g.moreIx = await mod.fetchIndex(g.base + g.more); if (st) st.putIndex(g.moreIx).catch(() => {}); }
+    catch (err) { console.warn('hosted more', err); g.moreIx = st ? await st.getIndex().catch(() => null) : null; }
+  }
+  return { base: g.base, ns: g.ns, ...mod.allFiles(g.ix, g.moreIx, g.more), save: !!(g.store && hostedKeep()), folderLast: otherGame(g.id) };
+}
+// the linked folder is another game's than this map's (kept content can be of either)
+const otherGame = (id) => !!GAME.game && !GAME.stored && (GAME.game === 'cstrike') !== (id === 'css');
 
-// PC browser with no TF2 folder linked: say first that textures and footsteps will be missing (1.12.3)
+// PC browser with no game folder linked and nothing to fill in for it: say first that textures and footsteps will be
+// missing (1.12.3)
 $('openBtn').onclick = () => {
-  if (!IN_ANDROID_APP && !MOBILE_WEB && !gameList().length && !GAME.stored) {
+  if (!IN_ANDROID_APP && !MOBILE_WEB && !gameList().length && !GAME.stored && (SET.fill === false || HOSTED.offline || !HOSTED.games.length)) {
     $('ngHosted').style.display = $('hostedItem').classList.contains('gone') ? 'none' : '';
     openPop('noGamePop'); $('ngGo').focus(); return; }
   $('file').click();
@@ -1243,8 +1300,11 @@ async function openMapFile(blob, name, fromCache = false) {
 // ---------------------------------------------------------------- game content (VPK) the user links
 // Nothing is uploaded: the browser hands us only the files/folder the user picks, and we read them locally.
 // sound VPKs are kept apart (GAME.sound): the map loader does not need them, and they are not copied when remembering
-const GAME = { files: [], extra: [], sound: [], stored: false };
-const VPK_RE = /^(?:tf2|hl2)_(?:textures|misc|sound_misc)_(?:dir|\d{3})\.vpk$/i;
+const GAME = { files: [], extra: [], sound: [], stored: false, game: null }; // game: 'tf' | 'cstrike', from the VPK names
+const VPK_RE = VPK_NAME;
+// the games whose folder can be linked: their install folder name, and what only their own VPKs hold
+const GAMES = { tf: { name: 'Team Fortress 2', dir: 'tf', need: /^tf2_textures_dir/i, needName: 'tf2_textures' },
+  cstrike: { name: 'Counter-Strike: Source', dir: 'cstrike', need: /^cstrike_pak_dir/i, needName: 'cstrike_pak' } };
 const SOUND_VPK = /_sound_misc_/i;
 // picked files → VPKs plus loose models/materials (tf/custom, tf/download, loose tf, or an added content folder)
 function gameEntries(files, forcePrio) {
@@ -1268,23 +1328,25 @@ function setGame(entries, label, extra) {
   CONTENT.fs = null; CONTENT.gen++;
   if (!all.length) {
     el.className = '';
-    el.textContent = `${label ? label + ': ' : ''}` + L('TF2 VPK 파일을 찾지 못했습니다. "Team Fortress 2" 폴더를 골라 주세요.', 'No TF2 VPK files found. Pick the "Team Fortress 2" folder.');
+    el.textContent = `${label ? label + ': ' : ''}` + L('게임 VPK 파일을 찾지 못했습니다. "Team Fortress 2"나 "Counter-Strike Source" 폴더를 골라 주세요.', 'No game VPK files found. Pick the "Team Fortress 2" or "Counter-Strike Source" folder.');
     gameLine(L('VPK를 찾지 못했습니다', 'No VPK files found'), 'warn');
     return;
   }
+  GAME.game = vpkGame(vpks.map((f) => f.name)) || GAME.game;
+  const G = GAMES[GAME.game || 'tf'];
   const missing = [];
-  if (vpks.length && !has(/^tf2_textures_dir/i)) missing.push('tf2_textures');
+  if (vpks.length && !has(G.need)) missing.push(G.needName);
   if (vpks.length && !has(/^hl2_textures_dir/i)) missing.push(L('hl2 텍스처', 'hl2 textures'));
   // tf picked instead of its parent: hl2 is next to it, not inside
   const noHl2 = vpks.length && !has(/^hl2_/i) && !GAME.stored;
   el.className = noHl2 ? 'warn' : 'ok';
   el.textContent = `${label ? label + ' · ' : ''}` + L(`VPK ${vpks.length}개` + (loose ? ` · 낱개 파일 ${loose}개` : '') + ' 연결됨', `${vpks.length} VPKs` + (loose ? ` · ${loose} loose files` : '') + ' linked') +
     (missing.length ? L(` (없음: ${missing.join(', ')})`, ` (missing: ${missing.join(', ')})`) : '') +
-    (noHl2 ? L(' — hl2 폴더가 빠졌습니다. tf 폴더 말고 그 위의 "Team Fortress 2" 폴더를 다시 연결해 주세요.', ' — the hl2 folder is missing. Link the "Team Fortress 2" folder above tf, not tf itself.') : '');
+    (noHl2 ? L(` — hl2 폴더가 빠졌습니다. ${G.dir} 폴더 말고 그 위의 "${G.name}" 폴더를 다시 연결해 주세요.`, ` — the hl2 folder is missing. Link the "${G.name}" folder above ${G.dir}, not ${G.dir} itself.`) : '');
   $('gameBtn').textContent = L('다른 폴더 고르기', 'Pick another folder');
-  gameLine(noHl2 ? L('hl2 폴더가 빠졌습니다 · 다시 연결해 주세요', 'The hl2 folder is missing · link again') : `✓ ${label && !extra ? label : 'Team Fortress 2'} ${L('연결됨', 'linked')}`, noHl2 ? 'warn' : 'ok');
+  gameLine(noHl2 ? L('hl2 폴더가 빠졌습니다 · 다시 연결해 주세요', 'The hl2 folder is missing · link again') : `✓ ${label && !extra ? label : G.name} ${L('연결됨', 'linked')}`, noHl2 ? 'warn' : 'ok');
 }
-// the short line under 'TF2 폴더 연결' on the title (the full text is in the folder window)
+// the short line under '게임 폴더 연결' on the title (the full text is in the folder window)
 function gameLine(t, cls = '') { const l = $('gameLine'); l.textContent = t; l.className = 'tl ' + cls; }
 const gameList = () => GAME.files.concat(GAME.extra);
 
@@ -1387,7 +1449,7 @@ async function updateStoreUi() {
     $('keepOn').checked = hostedKeep();
     const u = HOSTED.store ? await HOSTED.store.usage().catch(() => null) : null;
     const st = OFFICIAL.sc ? OFFICIAL.sc.usage() : { bytes: 0 };
-    let t = L(`저장된 공식 맵 ${u ? u.maps.length : 0}개`, `${u ? u.maps.length : 0} official maps kept`) + ` · ${gb(u ? u.bytes : 0)} / ${gb(HOSTED.mod ? HOSTED.mod.HOSTED_KEEP_MAX : 3 * 1024 ** 3)}`;
+    let t = L(`받아서 저장한 맵 ${u ? u.maps.length : 0}개`, `${u ? u.maps.length : 0} downloaded maps kept`) + ` · ${gb(u ? u.bytes : 0)} / ${gb(HOSTED.mod ? HOSTED.mod.HOSTED_KEEP_MAX : 3 * 1024 ** 3)}`;
     if (st.bytes) t += L(` · 예전 Steam 공식 맵 ${gb(st.bytes)}`, ` · older Steam official maps ${gb(st.bytes)}`);
     $('storeUse').textContent = t;
     return;
@@ -1395,7 +1457,7 @@ async function updateStoreUi() {
   $('storeOn').checked = storeOn() || hostedKeep();
   let t = L('사용 중: ', 'In use: ') + `${gb(storedBytes())} / ${gb(STORE_MAX)}`;
   const u = HOSTED.store ? await HOSTED.store.usage().catch(() => null) : null;
-  if (u && u.bytes) t += L(` · 공식 맵 ${u.maps.length}개 `, ` · ${u.maps.length} official maps `) + `${gb(u.bytes)} / ${gb(HOSTED.mod.HOSTED_KEEP_MAX)}`;
+  if (u && u.bytes) t += L(` · 받은 맵 ${u.maps.length}개 `, ` · ${u.maps.length} downloaded maps `) + `${gb(u.bytes)} / ${gb(HOSTED.mod.HOSTED_KEEP_MAX)}`;
   $('storeUse').textContent = t;
 }
 // official maps downloaded from the bucket are kept (hosted.js hostedStore, IndexedDB), on unless turned off: in the
@@ -1411,12 +1473,12 @@ $('storeClear').onclick = async () => {
   try {
     if (IN_ANDROID_APP) {
       if (OFFICIAL.sc) await OFFICIAL.sc.clear();
-      if (HOSTED.store) { const ix = await HOSTED.store.getIndex().catch(() => null); await HOSTED.store.clear(); if (ix) await HOSTED.store.putIndex(ix); HOSTED.kept = new Set(); }
+      if (HOSTED.store) { await HOSTED.store.clear(); HOSTED.kept = new Set(); }
       await updateStoreUi(); if (OFFICIAL.sc) renderOfficial(); renderHosted();
     }
     else {
       if (OPFS_OK) await clearStore();
-      if (HOSTED.store) { const ix = await HOSTED.store.getIndex().catch(() => null); await HOSTED.store.clear(); if (ix) await HOSTED.store.putIndex(ix); HOSTED.kept = new Set(); renderHosted(); }
+      if (HOSTED.store) { await HOSTED.store.clear(); HOSTED.kept = new Set(); renderHosted(); }
       await updateStoreUi();
     }
     $('storeUse').textContent += L(' · 지웠습니다', ' · cleared');
@@ -1450,7 +1512,7 @@ async function loadStoredGame() {
   if (gameList().length) return;
   setGame(entries, L('저장된 콘텐츠', 'Saved content'));
   GAME.stored = true;
-  $('gameStatus').textContent = L(`저장된 콘텐츠 ${entries.length}개 (${gb(storedBytes())}) 사용 중 · 처음 여는 맵은 TF2 폴더를 연결해야 텍스처가 나옵니다`, `Using ${entries.length} saved files (${gb(storedBytes())}) · maps opened for the first time need the TF2 folder for textures`);
+  $('gameStatus').textContent = L(`저장된 콘텐츠 ${entries.length}개 (${gb(storedBytes())}) 사용 중 · 처음 여는 맵은 게임 폴더를 연결해야 텍스처가 나옵니다`, `Using ${entries.length} saved files (${gb(storedBytes())}) · maps opened for the first time need the game folder for textures`);
   gameLine(L(`저장된 콘텐츠 ${gb(storedBytes())} 사용 중`, `Using saved content (${gb(storedBytes())})`), '');
 }
 // Browsers cannot open a picker at an arbitrary path (and Chrome's folder-access API refuses
@@ -1481,7 +1543,7 @@ $('gameBtn').onclick = () => {
 };
 // phones and tablets have no TF2 install: the user picks the VPK files themselves (iOS);
 // the Android app does not ask for game files at all
-if (IS_IOS) $('gameBtn').textContent = L('TF2 VPK 파일 연결', 'Link TF2 VPK files');
+if (IS_IOS) $('gameBtn').textContent = L('게임 VPK 파일 연결', 'Link game VPK files');
 $('vpkDir').onchange = () => {
   const files = [...$('vpkDir').files];
   const top = files.length ? files[0].webkitRelativePath.split('/')[0] : '';
@@ -1519,6 +1581,9 @@ function enterMap(map, name) {
   S.map = map;
   S.mapName = name;
   applyAir();
+  S.autoHop = FINE_POINTER && modeOf() === 'bhop'; S.checkpoints = [];
+  applyRules();
+  KNIFE.state = null; ARMS.state = null; ARMS.key = 0; loadKnife();
   setTimeout(prepareSteps, 0); // the floor materials of this map: decode their footsteps ahead
   S.world = new CollisionWorld(map.brushes);
   S.waterWorld = map.water && map.water.length ? new CollisionWorld(map.water) : null;
@@ -1536,13 +1601,13 @@ function enterMap(map, name) {
     S.group.add(g);
     return g;
   });
-  // sky (TF2 folder or the map's own files), otherwise the plain colour
+  // sky (game folder or the map's own files), otherwise the plain colour
   uniforms.fogColor.value.set(SKY.r, SKY.g, SKY.b);
   S.sky = map.sky && T ? makeSky(map, T) : null;
   if (S.sky) S.group.add(S.sky);
   // sky faces are not drawn: as in the game, the sky is only the background. What lies past them stays hidden by
   // area and PVS culling, as in the engine (a mask here hid real parts of the map behind thin sky brushes)
-  S.collObjs = null; S.collView = false;
+  S.collObjs = null; S.trigObjs = null; S.collView = false;
   // props
   const geoCache = new Map(), batched = new Set();
   map.props.forEach((p, i) => { if (canBatch(map, p)) batched.add(i); });
@@ -1558,16 +1623,20 @@ function enterMap(map, name) {
   setupSky3d(map);
   S.pvsMeshes = []; S.pvsCluster = -2; S.pvsRow = null; S.pvsObjs = null;
   S.group.traverse((o) => { if (o.userData.pvs && !o.userData.sky3d) S.pvsMeshes.push(o); }); // the sky room is drawn whole
-  S.P = { ...newPlayer(), cls: S.P.cls }; S.acc = 0; S.baseVel = [0, 0, 0];
+  // a CS:S map (T/CT spawns) walks by CS:S rules, any other by TF2's
+  const classes = classList();
+  S.P = { ...newPlayer(), cls: classes.includes(S.P.cls) ? S.P.cls : classes === CS_CLASSES ? CS_CLASSES[0] : CLASSES[1] }; S.acc = 0;
   S.ents = new EntitySystem(map, {
-    teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.prevPos.copy(S.pos); S.vel.set(0, 0, 0); S.eyeZ = null; S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
-    // trigger_push: base velocity while touching (like the engine), or one kick for "once" pushes
-    push: (dir, speed, once) => {
+    teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.prevPos.copy(S.pos); S.vel.set(0, 0, 0); S.P.base = [0, 0, 0]; S.P.pushed = false; S.eyeZ = null; S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
+    // a trigger_push that kicks once; the others push in step()
+    push: (dir, speed) => {
       if (S.mode !== 'walk') return;
-      if (once) { S.vel.x += dir[0] * speed; S.vel.y += dir[1] * speed; S.vel.z += dir[2] * speed; }
-      else for (let k = 0; k < 3; k++) S.baseVel[k] += dir[k] * speed;
-      if (dir[2] > 0 && S.P.onGround) { S.P.onGround = false; S.pos.z += 1; }
+      S.vel.x += dir[0] * speed; S.vel.y += dir[1] * speed; S.vel.z += dir[2] * speed;
+      if (dir[2] > 0) S.P.onGround = false;
     },
+    gravity: (g) => { S.P.gravity = g; },
+    sound: (name) => breakSound(name),
+    panes: (i, g) => cutPanes(S.bodyObjs[i], g),
     kill: () => { goSpawn(S.spawnIdx); toast(L('죽었어요! 스폰으로 돌아갑니다', 'You died! Back to spawn')); },
     message: (t) => toast(t, 4000),
     bodyChanged: (i, es) => {
@@ -1585,6 +1654,7 @@ function enterMap(map, name) {
   });
   S.ents.bodies.forEach((_, i) => S.ents.hooks.bodyChanged(i, S.ents));
   S.ents.start();
+  findPortalWindows();
   for (const sp of map.spawns) {
     const mk = spawnMarker(sp.team);
     mk.position.set(...sp.origin);
@@ -1625,6 +1695,8 @@ function enterMap(map, name) {
   toast(map.kind === 'bsp'
     ? L(`${name} · 면 ${st.faces} · 텍스처 ${st.textures}${vpkInfo} · 움직이는 엔티티 ${movers}${propInfo}`, `${name} · faces ${st.faces} · textures ${st.textures}${vpkInfo} · moving entities ${movers}${propInfo}`)
     : L(`${name} · 브러시 ${st.solids} · 면 ${st.faces} · 움직이는 엔티티 ${movers}${propInfo}`, `${name} · brushes ${st.solids} · faces ${st.faces} · moving entities ${movers}${propInfo}`), 4000);
+  $('missNote').classList.remove('on'); clearTimeout(enterMap.noteT); S.note = missingFeatures(map);
+  showKeys(false); KEYS.due = FINE_POINTER && SET.keys !== false; // once the team and class are picked
   $('hint').style.opacity = 1;
   clearTimeout(enterMap.hintT); enterMap.hintT = setTimeout(() => { $('hint').style.opacity = 0; }, 4000);
 }
@@ -1644,7 +1716,7 @@ function spawnGroups(map) {
   sp.forEach((_, i) => { const r = find(i); if (!byRoot.has(r)) byRoot.set(r, []); byRoot.get(r).push(i); });
   const groups = [...byRoot.values()].sort((x, y) => x[0] - y[0]).map((idx) => ({ team: sp[idx[0]].team, idx }));
   const nth = {};
-  for (const g of groups) { nth[g.team] = (nth[g.team] || 0) + 1; g.label = `${g.team || L('공용', 'Neutral')} ${L('스폰', 'spawn')} ${nth[g.team]}`; }
+  for (const g of groups) { nth[g.team] = (nth[g.team] || 0) + 1; g.label = `${g.team || L('공용', 'Neutral')} ${L('스폰', 'spawn')} ${nth[g.team]}`; g.shown = `${g.team ? teamLabel(g.team) : L('공용', 'Neutral')} ${L('스폰', 'spawn')} ${nth[g.team]}`; }
   return groups;
 }
 const spawnGroupOf = (i) => (S.spawnGroups || []).find((g) => g.idx.includes(i));
@@ -1655,7 +1727,7 @@ function goSpawn(i) {
   const sp = list[S.spawnIdx];
   S.pos.set(sp.origin[0], sp.origin[1], sp.origin[2] + 1); S.eyeZ = null; S.P.placed = true; // a spawn in a floor gets the wide unstick once (movement.js)
   S.vel.set(0, 0, 0);
-  S.yaw = sp.yaw; S.pitch = 0; S.P = { ...newPlayer(), cls: S.P.cls }; S.P.eye = S.P.cls.eye; S.prevPos.copy(S.pos); S.acc = 0;
+  S.yaw = sp.yaw; S.pitch = 0; S.P = { ...newPlayer(), cls: S.P.cls }; S.P.eye = S.P.cls.eye; if (S.ents) S.ents.player.name = ''; S.prevPos.copy(S.pos); S.acc = 0;
   if (S.gyro) S.gyroOffset = null;
   return sp;
 }
@@ -1665,17 +1737,23 @@ function goSpawn(i) {
 const PICK_KEY = 'tfviewer.pick';
 const savedPick = () => { try { return JSON.parse(localStorage.getItem(PICK_KEY)) || {}; } catch { return {}; } };
 const teamOf = (n) => (n === 2 ? 'RED' : n === 3 ? 'BLU' : '');
+const classList = () => (S.map && S.map.csTeams ? CS_CLASSES : CLASSES);
+// what a team is called on screen: RED/BLU, or T/CT on a CS:S map (the same team slots inside)
+const teamLabel = (t) => (S.map && S.map.csTeams ? { RED: 'T', BLU: 'CT' }[t] || t : t);
 function openPicker(onOpen) {
   const el = $('picker'), last = savedPick();
   const hasTeams = S.map.spawns.some((sp) => sp.team);
   let team = hasTeams ? (S.team || last.team || 2) : 0;
-  let cls = (CLASSES.find((c) => c.id === (onOpen ? last.cls : S.P.cls.id)) || CLASSES[1]).id;
+  const classes = classList();
+  let cls = (classes.find((c) => c.id === (onOpen ? last.cls : S.P.cls.id)) || classes[Math.min(1, classes.length - 1)]).id;
   el.querySelector('.teams').style.display = hasTeams ? '' : 'none';
+  for (const b of el.querySelectorAll('[data-team]')) b.textContent = teamLabel(teamOf(Number(b.dataset.team)));
   $('pickMap').textContent = (S.mapName || '').replace(/\.(bsp|vmf)$/i, '');
   $('pickFoot').innerHTML = FINE_POINTER ? L('<b>1–9</b> 병과 · <b>Enter</b> 시작 · 맵 안에서는 메뉴 → 병과 변경', '<b>1–9</b> class · <b>Enter</b> start · in the map: menu → Change class')
     : L('병과를 누르면 시작 · 맵 안에서는 ☰ → 병과 변경', 'Tap a class to start · in the map: ☰ → Change class');
   const box = el.querySelector('.classes');
-  box.innerHTML = CLASSES.map((c, i) => `<button data-cls="${c.id}"><span class="n">${i + 1}</span>${c.name}<small>${L('속도', 'speed')} ${c.speed}${c.doubleJump ? L(' · 2단', '<br>double jump') : ''}</small></button>`).join('');
+  box.classList.toggle('one', classes.length === 1);
+  box.innerHTML = classes.map((c, i) => `<button data-cls="${c.id}"><span class="n">${i + 1}</span>${c.name}<small>${L('속도', 'speed')} ${c.speed}${c.doubleJump ? L(' · 2단', '<br>double jump') : ''}</small></button>`).join('');
   const mark = () => {
     for (const b of el.querySelectorAll('[data-team]')) b.classList.toggle('on', Number(b.dataset.team) === team);
     for (const b of box.querySelectorAll('[data-cls]')) b.classList.toggle('on', b.dataset.cls === cls);
@@ -1683,21 +1761,22 @@ function openPicker(onOpen) {
   const done = () => {
     el.style.display = 'none'; S.picking = false; S.pickDone = null;
     autoFullscreen();
-    const c = CLASSES.find((x) => x.id === cls);
+    const c = classes.find((x) => x.id === cls);
     const teamChanged = team !== S.team;
-    S.P.cls = c; S.team = team; S.ents.playerTeam = team;
+    if (c !== S.P.cls) { ARMS.state = null; ARMS.key = 0; }
+    S.P.cls = c; S.team = team; S.ents.playerTeam = team; loadArms();
     localStorage.setItem(PICK_KEY, JSON.stringify({ team: team || last.team, cls }));
     if ((onOpen || teamChanged) && S.map.spawns.length) {
-      const i = S.map.spawns.findIndex((sp) => !team || sp.team === teamOf(team));
-      goSpawn(i >= 0 ? i : 0);
+      goSpawn(firstSpawn(team));
     }
     S.P.eye = S.P.ducking ? S.P.eye : c.eye;
-    toast(`${teamOf(team) ? teamOf(team) + ' ' : ''}${c.name} (${L('속도', 'speed')} ${c.speed})`);
+    toast(`${teamOf(team) ? teamLabel(teamOf(team)) + ' ' : ''}${c.name} (${L('속도', 'speed')} ${c.speed})`);
   };
   for (const b of el.querySelectorAll('[data-team]')) b.onclick = () => { team = Number(b.dataset.team); mark(); };
   for (const b of box.querySelectorAll('[data-cls]')) b.onclick = () => { cls = b.dataset.cls; mark(); done(); };
   S.pickDone = done;
-  S.pickNum = (n) => { const c = CLASSES[n - 1]; if (c) { cls = c.id; mark(); done(); } };
+  if (onOpen) loadArms(cls); // the last class picked is likely picked again: its weapons come meanwhile
+  S.pickNum = (n) => { const c = classes[n - 1]; if (c) { cls = c.id; mark(); done(); } };
   mark();
   if (document.pointerLockElement) document.exitPointerLock();
   S.keys.clear(); S.picking = true;
@@ -1709,6 +1788,13 @@ function toast(t, ms = 1600) {
   const el = $('toast');
   el.textContent = t; el.style.opacity = 1;
   clearTimeout(toast.t); toast.t = setTimeout(() => { el.style.opacity = 0; }, ms);
+}
+// for 10 s once the team and class are picked: what this map has that does not work here yet (support.js)
+function showMapNote() {
+  const list = S.note.join(', '); S.note = null;
+  $('missNote').textContent = L(`이 맵에는 아직 지원하지 않는 기능이 있습니다: ${list}`, `This map uses features that do not work here yet: ${list}`);
+  $('missNote').classList.add('on');
+  clearTimeout(enterMap.noteT); enterMap.noteT = setTimeout(() => $('missNote').classList.remove('on'), 10000);
 }
 function updateModeUi() {
   $('upBtn').textContent = S.mode === 'walk' ? L('점프', 'Jump') : L('위로', 'Up');
@@ -1726,23 +1812,51 @@ function setMarkers(on) {
 function toggleMode() {
   if (!S.map) return;
   S.mode = S.mode === 'walk' ? 'fly' : 'walk';
-  S.vel.set(0, 0, 0); S.eyeZ = null;
+  S.vel.set(0, 0, 0); S.eyeZ = null; S.P.ladder = null; S.P.base = [0, 0, 0]; S.P.pushed = false;
   if (S.mode === 'walk' && !free(S.pos.x, S.pos.y, S.pos.z)) { S.mode = 'fly'; updateModeUi(); toast(L('벽 안에서는 노클립을 끌 수 없어요', 'Cannot turn noclip off inside a wall')); return; }
   updateModeUi();
   toast(S.mode === 'walk' ? L('노클립 끔 (충돌·중력·트리거)', 'Noclip off (collision, gravity, triggers)') : L('노클립 켬 (벽 통과, 트리거 무시)', 'Noclip on (through walls, triggers ignored)'));
 }
-function nextSpawn() {
+// the spawn a team starts the map at: in use from the start (not StartDisabled) and, on maps of several rounds, the
+// first round's (the round a spawn is RED's or BLU's in counts over its own team: pl_goldrush, plr_hightower);
+// else the team's first, else the map's first
+function firstSpawn(team) {
+  const sp = S.map.spawns, t = teamOf(team), mine = (p) => !t || p.team === t;
+  const rounds = S.map.entities.filter((e) => e.cls === 'team_control_point_round' && e.kv.startdisabled !== '1')
+    .sort((a, b) => (Number(b.kv.cpr_priority) || 0) - (Number(a.kv.cpr_priority) || 0));
+  const round = rounds.length ? (rounds[0].kv.targetname || '').toLowerCase() : '';
+  const find = (f) => sp.findIndex(f), inRound = (p) => (t ? p.rounds[t] : p.rounds.RED || p.rounds.BLU);
+  const i = [find((p) => !p.off && round && inRound(p) === round), find((p) => mine(p) && !p.off && !inRound(p)), find((p) => mine(p) && !p.off), find(mine)].find((k) => k >= 0);
+  return i === undefined ? 0 : i;
+}
+// back to the start of the map: only the player, whatever its doors and moving parts are doing
+function restart() {
   if (!S.map) return;
   if (!S.map.spawns.length) { toast(L('이 맵에는 스폰 지점이 없어요', 'This map has no spawn points')); return; }
-  const gs = S.spawnGroups, cur = gs.indexOf(spawnGroupOf(S.spawnIdx));
-  useSpawnGroup(gs[(cur + 1) % gs.length]);
+  goSpawn(firstSpawn(S.team)); S.checkpoints = [];
+  toast(L('다시 시작', 'Restarted')); updatePauseUi();
+}
+// checkpoints (PC): saved standing on the ground, so a hard jump cannot be skipped in mid-air; gone with the map
+function saveCheckpoint() {
+  if (S.mode !== 'walk' || !S.P.onGround) { toast(L('땅에 서 있을 때만 저장할 수 있어요', 'Checkpoints can only be saved on the ground')); return; }
+  S.checkpoints.push({ pos: S.pos.clone(), yaw: S.yaw, pitch: S.pitch, duck: S.P.ducking });
+  toast(L(`체크포인트 ${S.checkpoints.length} 저장`, `Checkpoint ${S.checkpoints.length} saved`));
+}
+function gotoCheckpoint(back) {
+  if (back && S.checkpoints.length > 1) S.checkpoints.pop();
+  const c = S.checkpoints[S.checkpoints.length - 1];
+  if (!c) { toast(L('저장한 체크포인트가 없어요 (Q로 저장)', 'No checkpoint saved yet (Q saves one)')); return; }
+  S.pos.copy(c.pos); S.prevPos.copy(c.pos); S.vel.set(0, 0, 0); S.eyeZ = null; S.acc = 0;
+  S.yaw = c.yaw; S.pitch = c.pitch;
+  S.P = { ...newPlayer(), cls: S.P.cls, gravity: S.P.gravity, ducking: c.duck, duckFrac: c.duck ? 1 : 0, oldDuck: c.duck, oldJump: S.P.oldJump };
+  toast(L(`체크포인트 ${S.checkpoints.length}`, `Checkpoint ${S.checkpoints.length}`));
 }
 // go to a spawn group (picking the other team's spawn switches the team too, so its doors and walls let you out)
 function useSpawnGroup(g) {
   goSpawn(g.idx[0]);
   const t = g.team === 'RED' ? 2 : g.team === 'BLU' ? 3 : 0;
   if (t && t !== S.team) { S.team = t; S.ents.playerTeam = t; }
-  toast(`${g.label}${g.idx.length > 1 ? L(` (${g.idx.length}곳)`, ` (${g.idx.length} spots)`) : ''}`);
+  toast(`${g.shown}${g.idx.length > 1 ? L(` (${g.idx.length}곳)`, ` (${g.idx.length} spots)`) : ''}`);
   updatePauseUi();
 }
 async function toggleGyro() {
@@ -1838,6 +1952,7 @@ document.addEventListener('onpointerrawupdate' in window ? 'pointerrawupdate' : 
 });
 document.addEventListener('pointerlockchange', () => {
   if (locked()) { $('hint').style.opacity = 0; return; }
+  KNIFE.btn = 0;
   // the browser takes the first Esc to release the mouse: treat that as "open the menu", like TF2's Esc
   // (not right after resuming: a lock the browser drops at once must not reopen the menu)
   if (inMap() && !S.picking && !S.settingsOpen && !S.paused && !S.scorePinned && document.hasFocus() &&
@@ -1875,12 +1990,20 @@ addEventListener('keydown', (e) => {
     if (e.code === 'Tab') showScore(true);
   }
   if (!inMap()) return;
-  if (e.code === 'KeyF') toggleMode(); if (e.code === 'KeyR') nextSpawn(); if (e.code === 'KeyE') useAction();
+  if (e.code === 'KeyF') toggleMode(); if (e.code === 'KeyR' && !e.repeat) restart(); if (e.code === 'KeyE') useAction();
   if (e.code === 'KeyV' && !e.repeat) toggleColl();
+  if (e.code === 'Digit3' && !e.repeat) drawKnifeAgain();
+  if (/^Digit[1-5]$/.test(e.code) && !e.repeat) pickWeapon(Number(e.code.slice(-1)));
+  if (e.code === 'KeyH' && !e.repeat && FINE_POINTER) { KEYS.due = false; showKeys(!KEYS.on); }
   if (e.code === 'KeyM' && !e.repeat) setMarkers(!SET.markers);
+  if (FINE_POINTER && !e.repeat && !e.ctrlKey && !e.metaKey) {
+    if (e.code === 'KeyQ') saveCheckpoint();
+    if (e.code === 'KeyT') gotoCheckpoint(false);
+    if (e.code === 'KeyG') gotoCheckpoint(true);
+  }
 });
 addEventListener('keyup', (e) => { S.keys.delete(e.code); if (e.code === 'Tab') showScore(false); });
-addEventListener('blur', () => { S.keys.clear(); showScore(false); });
+addEventListener('blur', () => { S.keys.clear(); KNIFE.btn = 0; showScore(false); });
 // a clicked HUD button gives focus back, so keys keep driving the player
 document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('#hud button'); if (b) b.blur(); });
 
@@ -1908,7 +2031,7 @@ function missingHtml(full) {
   const total = MISSING_KINDS.reduce((n, [k]) => n + ms[k].length, 0);
   if (!full) return `<div class="foot">${total ? L(`빠진 콘텐츠 ${total}개 · `, `${total} missing · `) : ''}${RELEASE} · ${L('고정해서 보려면 메뉴 → 맵 정보', 'to keep it open: menu → Map info')}</div>`;
   if (!total) return `<div class="miss"><b>${L('빠진 콘텐츠 없음', 'Nothing missing')}</b></div><div class="foot">${CLOSE}</div>`;
-  const vpkNote = S.map.stats.vpk ? '' : L(' (TF2 폴더를 연결하지 않아서 게임 기본 콘텐츠도 빠진 것으로 나옵니다)', " (no TF2 folder is linked, so the game's own content shows as missing too)");
+  const vpkNote = S.map.stats.vpk ? '' : L(' (게임 폴더를 연결하지 않아서 게임 기본 콘텐츠도 빠진 것으로 나옵니다)', " (no game folder is linked, so the game's own content shows as missing too)");
   return `<div class="miss"><b>${L(`빠진 콘텐츠 ${total}개`, `${total} missing`)}</b>${vpkNote} <button data-copy="all">${L('전체 복사', 'Copy all')}</button>` +
     MISSING_KINDS.filter(([k]) => ms[k].length).map(([k, label]) =>
       `<details><summary>${label} ${ms[k].length} <button data-copy="${k}">${L('복사', 'Copy')}</button></summary><pre>${ms[k].map(esc).join('\n')}</pre></details>`).join('') +
@@ -1924,7 +2047,7 @@ function renderScore() {
   const ents = es ? es.ents : m.entities;
   const count = (f) => ents.filter(f).length;
   const cls = (c) => count((e) => e.cls === c);
-  const teamName = { 2: L('레드', 'RED'), 3: L('블루', 'BLU') };
+  const teamName = { RED: teamLabel('RED'), BLU: teamLabel('BLU') };
   const spawns = {};
   for (const sp of m.spawns) { const t = sp.team || L('공용', 'Neutral'); spawns[t] = (spawns[t] || 0) + 1; }
   let timer = '';
@@ -1948,7 +2071,7 @@ function renderScore() {
     row(L('프롭', 'Props'), `${m.props.length}${st.missingModels ? L(` (모델 없음 ${st.missingModels})`, ` (${st.missingModels} missing models)`) : ''}`),
     m.kind === 'bsp' ? row(L('오버레이 · 데칼', 'Overlays · decals'), `${st.overlays || 0} · ${st.decals || 0}`) : '',
     st.nodrawFaces ? row(`<span style="color:#ffd84a">${L('NODRAW 노출 면', 'Exposed NODRAW faces')}</span>`, `<b style="color:#ffd84a">${st.nodrawFaces}</b> ${L('(노란색으로 표시)', '(shown in yellow)')}`) : '',
-    m.kind === 'bsp' ? row(L('하늘', 'Sky'), m.sky ? esc(m.sky.name) : L('없음 (TF2 폴더 연결 필요)', 'none (needs the TF2 folder)')) : '',
+    m.kind === 'bsp' ? row(L('하늘', 'Sky'), m.sky ? esc(m.sky.name) : L('없음 (게임 폴더 연결 필요)', 'none (needs the game folder)')) : '',
   ];
   const top = $('scoreTop');
   if (top) top.innerHTML = `<table>${rows.join('')}</table>`;
@@ -1974,7 +2097,7 @@ function yawOfQuat(q) {
 }
 
 // ---------------------------------------------------------------- movement / physics
-const hull = () => (S.P.ducking ? HULL.duck : HULL.stand);
+const hull = () => hullOf(S.P);
 const hullCenter = (p = S.pos) => [p.x, p.y, p.z + hull()[2]];
 const free = (x, y, z, skip = -1) => {
   const c = [x, y, z + hull()[2]], h = hull();
@@ -1998,11 +2121,11 @@ const player = {
 };
 // sweep the player box (feet origins a -> b) through the world and the blocking bodies
 const moveEnv = {
-  trace(a, b, h, skip = null) {
+  trace(a, b, h, skip = null, noClip = false) {
     const s = [a[0], a[1], a[2] + h[2]], e = [b[0], b[1], b[2] + h[2]];
     const tr = { fraction: 1, normal: [0, 0, 1], startSolid: false, allSolid: false };
     const mn = [0, 1, 2].map((k) => Math.min(s[k], e[k]) - h[k] - 1), mx = [0, 1, 2].map((k) => Math.max(s[k], e[k]) + h[k] + 1);
-    S.world.query(mn, mx, (br) => { if (!tr.allSolid) clipBoxToBrush(br, s, e, h, tr); });
+    S.world.query(mn, mx, (br) => { if (!tr.allSolid && !(noClip && br.k === 'clip')) clipBoxToBrush(br, s, e, h, tr); });
     if (!tr.allSolid) S.ents.traceBodies(s, e, h, tr, skip);
     return tr;
   },
@@ -2047,7 +2170,6 @@ function step(dt) {
   const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
 
-  S.baseVel = [0, 0, 0];
   S.ents.update(dt, S.mode === 'walk' ? player : null);
   if (S.mode === 'fly') {
     const speed = 900 * (S.keys.has('ShiftLeft') ? 2.5 : 1);
@@ -2063,17 +2185,18 @@ function step(dt) {
   const fl = Math.hypot(fwd.x, fwd.y);
   const inp = { fwd: Math.max(-1, Math.min(1, my)), side: Math.max(-1, Math.min(1, mx)), jump: up, duck: down,
     yaw: fl > 1e-4 ? Math.atan2(fwd.y, fwd.x) / DEG : S.yaw, pitch: -Math.asin(Math.max(-1, Math.min(1, fwd.z))) / DEG };
-  moveEnv.baseVel = S.baseVel;
   S.acc += dt;
   let ticks = 0;
   while (S.acc >= TICK && ticks < 10) {
     S.prevPos.copy(S.pos);
+    baseVelocityTick(S.P, S.vel);
+    moveEnv.baseVel = S.P.base;
     playerTick(S.P, S.pos, S.vel, inp, moveEnv);
+    setPush(S.P, S.pos, S.ents.pushes(player));
     S.acc -= TICK; ticks++;
   }
   if (ticks === 10) S.acc = 0;
-  const riding = S.baseVel && (S.baseVel[0] || S.baseVel[1] || S.baseVel[2]);
-  S.baseVel = [0, 0, 0];
+  const riding = S.P.pushed;
   S.onGround = S.P.onGround; S.ducking = S.P.ducking;
 
   // fell out of the map
@@ -2115,8 +2238,32 @@ function updateAreas() {
   for (const o of S.areaObjs) { o.userData.areaOff = !!reach && !reach.has(o.userData.area); cullLayer(o); }
 }
 
+// func_areaportalwindow: the brush it names (often a black sheet over a doorway) is solid far away and fades out as one
+// comes near; the public SDK's C_FuncAreaPortalWindow::GetDistanceBlend
+function findPortalWindows() {
+  S.portalWindows = [];
+  for (const e of S.ents.ents) {
+    if (e.cls !== 'func_areaportalwindow') continue;
+    const n = (v, d) => (Number.isFinite(parseFloat(v)) ? parseFloat(v) : d), name = (e.kv.target || '').toLowerCase();
+    const t = S.ents.ents.find((x) => x.body >= 0 && x.name && x.name === name), o = t && S.bodyObjs[t.body];
+    if (!o) continue;
+    const meshes = [];
+    o.traverse((m) => { if (m.isMesh && m.material.uniforms && m.material.uniforms.alpha) { const x = m.material; m.material = new THREE.ShaderMaterial({ vertexShader: x.vertexShader, fragmentShader: x.fragmentShader, side: x.side, uniforms: { ...x.uniforms, alpha: { value: 1 } } }); m.renderOrder = 1; meshes.push(m); } });
+    S.portalWindows.push({ o, meshes, b: S.ents.bodies[t.body], start: n(e.kv.fadestartdist, 128), end: n(e.kv.fadedist, 512), least: n(e.kv.translucencylimit, 0) });
+  }
+}
+function updatePortalWindows() {
+  const p = camera.position, c = [p.x, p.y, p.z];
+  for (const w of S.portalWindows || []) {
+    const d = Math.hypot(...c.map((x, k) => Math.max(w.b.wmin[k] - x, 0, x - w.b.wmax[k])));
+    const f = w.end > w.start ? Math.max(0, Math.min(1, (d - w.start) / (w.end - w.start))) : d >= w.end ? 1 : 0, a = w.least + (1 - w.least) * f;
+    w.o.visible = a > 0.004;
+    for (const m of w.meshes) { m.material.uniforms.alpha.value = a; if (m.material.transparent !== a < 1) { m.material.transparent = a < 1; m.material.depthWrite = a >= 1; } }
+  }
+}
+
 // ---------------------------------------------------------------- map list and recent maps
-// The linked TF2 folder hands us every file in it, maps included: list tf/maps and tf/download/maps on the title
+// The linked game folder hands us every file in it, maps included: list tf/maps and tf/download/maps on the title
 // screen. With storing on, maps that were opened are copied into the browser (sharing STORE_MAX with their content),
 // and the list of names is kept, so after a reload they open without linking the folder again.
 const RECENT_MAX = 5;
@@ -2139,7 +2286,7 @@ async function loadMapsIndex() {
 function setFolderMaps(files) {
   const found = new Map();
   for (const f of files) {
-    const m = /(?:^|\/)tf\/(download\/)?maps\/([^/]+\.bsp)$/i.exec(f.webkitRelativePath || '');
+    const m = /(?:^|\/)(?:tf|cstrike)\/(download\/)?maps\/([^/]+\.bsp)$/i.exec(f.webkitRelativePath || '');
     if (!m) continue;
     const key = m[2].toLowerCase(), dl = !!m[1];
     if (!found.has(key) || (found.get(key).dl && !dl)) found.set(key, { file: f, dl }); // tf/maps wins, like the game
@@ -2175,10 +2322,11 @@ async function openMapByName(n) {
     try { const f = await (await (await mapsDir()).getFileHandle('m_' + n)).getFile(); return openMapFile(f, n, true); }
     catch { delete MAPS.index.cache[n]; saveMapsIndex(); }
   }
-  status(`${n.replace(/\.bsp$/, '')}: ` + L('이 맵은 브라우저에 저장돼 있지 않습니다. TF2 폴더를 다시 연결하면 열 수 있습니다.', 'this map is not saved in the browser. Link the TF2 folder again to open it.'));
+  status(`${n.replace(/\.bsp$/, '')}: ` + L('이 맵은 브라우저에 저장돼 있지 않습니다. 게임 폴더를 다시 연결하면 열 수 있습니다.', 'this map is not saved in the browser. Link the game folder again to open it.'));
 }
 function renderMapList() {
   if (MAPS.mode === 'hosted') return renderHosted();
+  if (MAPS.mode === 'community') return renderCommunity();
   if (IN_ANDROID_APP) return renderOfficial();
   const ix = MAPS.index;
   const cached = Object.keys(ix.cache).length;
@@ -2187,26 +2335,26 @@ function renderMapList() {
   renderRecent();
   if (!ix.list.length && !ix.recent.length) {
     $('mapRecent').innerHTML = ''; $('mapAll').innerHTML = '';
-    $('mapNote').textContent = L('TF2 폴더를 연결하면 그 안의 맵(tf/maps, tf/download/maps)이 여기에 나옵니다.', 'Link the TF2 folder and its maps (tf/maps, tf/download/maps) show up here.');
+    $('mapNote').textContent = L('게임 폴더를 연결하면 그 안의 맵(tf/maps, cstrike/maps, download/maps)이 여기에 나옵니다.', 'Link the game folder and its maps (tf/maps, cstrike/maps, download/maps) show up here.');
     return;
   }
   const avail = (n) => MAPS.folder.has(n) || !!ix.cache[n];
   const q = $('mapSearch').value.trim().toLowerCase();
-  const item = (n, d) => `<button data-map="${esc(n)}" class="${avail(n) ? '' : 'off'}" title="${avail(n) ? '' : L('TF2 폴더를 다시 연결하면 열 수 있습니다', 'Link the TF2 folder again to open it')}">` +
+  const item = (n, d) => `<button data-map="${esc(n)}" class="${avail(n) ? '' : 'off'}" title="${avail(n) ? '' : L('게임 폴더를 다시 연결하면 열 수 있습니다', 'Link the game folder again to open it')}">` +
     `${esc(n.replace(/\.bsp$/, ''))}${d ? `<small>${L('다운로드', 'download')}</small>` : ''}${!MAPS.folder.has(n) && ix.cache[n] ? `<small>${L('저장됨', 'saved')}</small>` : ''}</button>`;
   const dl = new Map(ix.list.map((m) => [m.n, m.d]));
   const recent = ix.recent.filter((n) => !q || n.includes(q));
   const all = ix.list.map((m) => m.n).filter((n) => !q || n.includes(q)).sort();
   $('mapRecent').innerHTML = recent.length ? `<h3>${L('최근 맵', 'Recent')}</h3>` + recent.map((n) => item(n, dl.get(n))).join('') : '';
   $('mapAll').innerHTML = ix.list.length ? `<h3>${L(`맵 ${all.length}${q ? ` / ${ix.list.length}` : ''}개`, `${all.length}${q ? ` / ${ix.list.length}` : ''} maps`)}</h3>` + all.map((n) => item(n, dl.get(n))).join('') : '';
-  $('mapNote').textContent = ix.list.length && !MAPS.folder.size ? L('TF2 폴더를 다시 연결하면 모든 맵을 열 수 있습니다. 흐린 맵은 브라우저에 저장돼 있지 않은 맵입니다.', 'Link the TF2 folder again to open every map. Dimmed maps are not saved in the browser.') : '';
+  $('mapNote').textContent = ix.list.length && !MAPS.folder.size ? L('게임 폴더를 다시 연결하면 모든 맵을 열 수 있습니다. 흐린 맵은 브라우저에 저장돼 있지 않은 맵입니다.', 'Link the game folder again to open every map. Dimmed maps are not saved in the browser.') : '';
 }
 $('mapSearch').oninput = renderMapList;
 $('maps').addEventListener('click', (e) => {
   const b = e.target.closest('[data-map]');
   if (!b) return;
   closePops();
-  MAPS.mode === 'hosted' ? openHosted(b.dataset.map) : IN_ANDROID_APP ? openOfficial(b.dataset.map) : openMapByName(b.dataset.map);
+  MAPS.mode === 'hosted' ? openHosted(b.dataset.map) : MAPS.mode === 'community' ? openCommunity(b.dataset.map, b.dataset.game) : IN_ANDROID_APP ? openOfficial(b.dataset.map) : openMapByName(b.dataset.map);
 });
 if (!IN_ANDROID_APP) loadMapsIndex().then(loadStoredGame);
 
@@ -2314,33 +2462,97 @@ if (IN_ANDROID_APP) {
 // ---------------------------------------------------------------- official maps from our bucket (web)
 // Maps and exactly the game files they read, put on Cloudflare R2 from a TF2 install (export.html), so a browser
 // with no TF2 (an iPhone, a PC without the game) opens official maps with their textures. Listed under 공식 맵;
-// a linked TF2 folder is not needed and not used for these.
-const HOSTED = { base: '', ix: null, err: '', job: null, mod: null, store: null, kept: new Set() };
+// a linked game folder is not needed and not used for these.
+// HOSTED.games: one bundle per game that could be listed, { id, name, ns, base, ix, store } (hosted.js HOSTED_GAMES).
+const HOSTED = { games: [], err: '', job: null, mod: null, store: null, kept: new Set(), ready: null, community: [] };
+var COMMUNITY = 'community/'; // where the example maps are in the bucket, and their prefix in the store
+const mapBase = (name) => mapKey(name).replace(/\.(bsp|vmf)$/, '');
+const hostedGame = (map) => HOSTED.games.find((g) => g.ix.maps[map]); // the bundle a map is in
 async function initHosted() {
   const mod = HOSTED.mod = await import('./hosted.js');
   let base = new URLSearchParams(location.search).get('hosted') || mod.HOSTED_DEFAULT;
   if (!base) { if (IN_ANDROID_APP) initOfficial(); return; }
-  HOSTED.base = base.endsWith('/') ? base : base + '/';
+  if (!base.endsWith('/')) base += '/';
   $('hostedItem').classList.remove('gone');
   $('hostedLine').textContent = L('목록 받는 중…', 'Getting the list…');
-  // kept maps (app and browsers): the list is kept too, so they open with no internet
-  if (typeof indexedDB !== 'undefined') { HOSTED.store = mod.hostedStore(); refreshKept(); }
-  try {
-    HOSTED.ix = await mod.fetchIndex(HOSTED.base); HOSTED.err = '';
-    if (HOSTED.store) HOSTED.store.putIndex(HOSTED.ix).catch((err) => console.warn('hosted index keep', err));
-  } catch (err) {
-    HOSTED.err = err.message || String(err); console.warn('hosted index', err);
-    if (HOSTED.store) { HOSTED.ix = await HOSTED.store.getIndex().catch(() => null); if (HOSTED.ix) HOSTED.offline = true; }
-  }
+  // kept maps (app and browsers): the lists are kept too, so they open with no internet
+  const canStore = typeof indexedDB !== 'undefined';
+  if (canStore) { HOSTED.store = mod.hostedStore(); refreshKept(); }
+  const community = loadCommunity(base, mod, canStore);
+  const got = await Promise.all(mod.HOSTED_GAMES.map(async (def) => {
+    const g = { ...def, base: base + def.dir, ix: null, store: canStore ? mod.hostedStore(def.ns) : null };
+    try {
+      g.ix = await mod.fetchIndex(g.base);
+      if (g.store) g.store.putIndex(g.ix).catch((err) => console.warn('hosted index keep', err));
+    } catch (err) {
+      g.err = err.message || String(err); console.warn('hosted index', def.id, err);
+      if (g.store) { g.ix = await g.store.getIndex().catch(() => null); g.offline = !!g.ix; }
+    }
+    return g;
+  }));
+  HOSTED.games = got.filter((g) => g.ix);
+  await community;
+  HOSTED.offline = HOSTED.games.length > 0 && HOSTED.games.every((g) => g.offline);
+  HOSTED.err = HOSTED.games.length ? '' : got[0].err;
   if (IN_ANDROID_APP) {
     // the app: official maps from the bucket, with textures, in place of Steam's (none); Steam only when the bucket
     // cannot be reached
-    if (HOSTED.ix) { $('hostedItem').classList.remove('web-only'); $('officialItem').classList.add('gone'); }
+    if (HOSTED.games.length) { $('hostedItem').classList.remove('web-only'); $('officialItem').classList.add('gone'); }
     else { $('hostedItem').classList.add('gone'); initOfficial(); }
   }
-  renderHosted(); renderRecent();
+  renderHosted(); renderCommunity(); renderRecent();
 }
-const hostedNames = () => (HOSTED.ix ? Object.keys(HOSTED.ix.maps).sort() : []);
+// example community maps: community/index.json {maps: [{game, name, by, b, z}]}, each at community/maps/<name>.bsp.gz.
+// They open like a map file: their game files come from the bucket as needed (openBsp)
+async function loadCommunity(base, mod, canStore) {
+  const st = canStore ? mod.hostedStore(COMMUNITY) : null;
+  HOSTED.communityBase = base + COMMUNITY;
+  try {
+    const r = await fetch(HOSTED.communityBase + 'index.json');
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    HOSTED.community = (await r.json()).maps || [];
+    if (st) st.putIndex(HOSTED.community).catch(() => {});
+  } catch (err) { console.warn('community', err); HOSTED.community = (st && await st.getIndex().catch(() => null)) || []; }
+}
+// one file can be listed under two games
+const communityMap = (name, game) => HOSTED.community.find((m) => m.name === name && (!game || m.game === game));
+function renderCommunity() {
+  const list = HOSTED.community, count = new Set(list.map((m) => m.name)).size;
+  $('communityItem').classList.toggle('gone', !list.length || !HOSTED.games.length);
+  $('communityLine').textContent = L(`${count}개 · 이용자들이 만든 유명한 맵`, `${count} well-known maps made by players`);
+  if (MAPS.mode !== 'community') return;
+  const q = $('mapSearch').value.trim().toLowerCase(), games = HOSTED.mod ? HOSTED.mod.HOSTED_GAMES : [];
+  const shown = list.filter((m) => !q || m.name.includes(q) || m.by.toLowerCase().includes(q));
+  $('mapRecent').innerHTML = '';
+  $('mapAll').innerHTML = games.map((g) => {
+    const ms = shown.filter((m) => m.game === g.id);
+    return ms.length ? `<h3>${esc(g.name)}</h3>` + ms.map((m) => `<button data-map="${esc(m.name)}" data-game="${esc(m.game)}">${esc(m.name)}<small class="size">${esc(m.by)}</small></button>`).join('') : '';
+  }).join('') || `<h3>${L('찾는 맵이 없습니다', 'No maps found')}</h3>`;
+  $('mapNote').textContent = '';
+}
+async function openCommunity(name, game) {
+  const m = communityMap(name, game) || communityMap(name), mod = HOSTED.mod;
+  if (!m || HOSTED.job) return;
+  const ac = new AbortController(), st = HOSTED.store, save = hostedKeep(), key = COMMUNITY + name;
+  HOSTED.job = { cancel: () => ac.abort() };
+  $('dlCancel').style.display = ''; $('dlCancel').onclick = () => ac.abort();
+  try {
+    let bytes = st ? await st.getMap(key, m.z).catch(() => null) : null;
+    if (!bytes) {
+      progress(0);
+      bytes = await mod.fetchMap(HOSTED.communityBase, name, m.z, (d, t) => { progress(d / t); status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal);
+      if (st && save) st.putMap(key, m.z, bytes).catch((err) => console.warn('community keep map', err)); // copied now
+    }
+    if (ac.signal.aborted) throw new Error('aborted');
+    CONTENT.mapBlob = null;
+    HOSTED.opening = m;
+    await openBsp(bytes.buffer, name + '.bsp', false, m.game);
+  } catch (err) {
+    $('dlCancel').style.display = 'none'; progress(null);
+    status(ac.signal.aborted ? L('취소했습니다', 'Cancelled') : L(`${name}: 받지 못했습니다`, `${name}: download failed`) + ` (${err.message || err})`);
+  } finally { HOSTED.job = null; }
+}
+const hostedNames = () => HOSTED.games.flatMap((g) => Object.keys(g.ix.maps));
 async function refreshKept() {
   if (!HOSTED.store) return;
   try { HOSTED.kept = new Set((await HOSTED.store.usage()).maps); } catch (err) { console.warn('hosted kept', err); }
@@ -2349,20 +2561,35 @@ async function refreshKept() {
 function renderHosted() {
   const names = hostedNames();
   $('hostedLine').textContent = HOSTED.offline ? L(`인터넷 없음 · 저장된 맵 ${HOSTED.kept.size}개만 열 수 있습니다`, `No internet · only the ${HOSTED.kept.size} saved maps can open`)
-    : names.length ? L(`${names.length}개 · TF2 없이 텍스처까지`, `${names.length} maps · with textures, no TF2 needed`)
+    : names.length ? L(`${names.length}개 · 게임 없이 텍스처까지`, `${names.length} maps · with textures, no game needed`)
     : HOSTED.err ? L('목록을 받지 못했습니다', 'Could not get the list') : L('목록 받는 중…', 'Getting the list…');
   $('hostedLine').className = 'tl' + (HOSTED.err && !names.length ? ' warn' : '');
   if (MAPS.mode !== 'hosted') return;
   const q = $('mapSearch').value.trim().toLowerCase();
-  const shown = names.filter((n) => !q || n.includes(q));
   $('mapRecent').innerHTML = '';
+  // a heading for each game, its maps under it
+  const section = (g) => {
+    const all = Object.keys(g.ix.maps).sort(), shown = all.filter((n) => !q || n.includes(q));
+    if (q && !shown.length) return '';
+    return `<h3>${esc(g.name)} · ${L(`공식 맵 ${shown.length}${q ? ` / ${all.length}` : ''}개`, `${shown.length}${q ? ` / ${all.length}` : ''} official maps`)}</h3>` +
+      shown.map((n) => `<button data-map="${esc(n)}">${esc(n)}<small class="size">${HOSTED.kept.has(n) ? L('저장됨', 'saved') : mbStr(g.ix.maps[n].z)}</small></button>`).join('');
+  };
   $('mapAll').innerHTML = names.length
-    ? `<h3>${L(`공식 맵 ${shown.length}${q ? ` / ${names.length}` : ''}개`, `${shown.length}${q ? ` / ${names.length}` : ''} official maps`)}</h3>` + shown.map((n) => `<button data-map="${esc(n)}">${esc(n)}<small class="size">${HOSTED.kept.has(n) ? L('저장됨', 'saved') : mbStr(HOSTED.ix.maps[n].z)}</small></button>`).join('')
+    ? HOSTED.games.map(section).join('') || `<h3>${L('찾는 맵이 없습니다', 'No maps found')}</h3>`
     : `<h3>${HOSTED.err ? L('공식 맵 목록을 받지 못했습니다: ', 'Could not get the official map list: ') + esc(HOSTED.err) : L('공식 맵 목록을 받는 중…', 'Getting the official map list…')}</h3>`;
-  $('mapNote').textContent = L('TF2를 설치하지 않아도 텍스처·모델까지 받아서 엽니다. 텍스처는 512px로 줄인 것입니다.', 'Opens with textures and models, no TF2 install needed. Textures are scaled down to 512px.');
+  $('mapNote').textContent = L('게임을 설치하지 않아도 텍스처·모델까지 받아서 엽니다. 텍스처는 512px로 줄인 것입니다.', 'Opens with textures and models, no game install needed. Textures are scaled down to 512px.');
+}
+// in a worker: over a thousand small writes, which on the page wait for its drawing and hold up everything else that
+// reads the store (footsteps, the next map) for minutes on a slow device
+function touchHosted(touch, max) {
+  const w = new Worker('./worker.js', { type: 'module' });
+  const end = (warn) => { w.terminate(); if (warn) console.warn(warn); refreshKept(); };
+  w.onmessage = (e) => end(e.data.message);
+  w.onerror = (e) => end('hosted trim: ' + e.message);
+  w.postMessage({ touch, max });
 }
 async function openHosted(name) {
-  const ix = HOSTED.ix, m = ix && ix.maps[name], mod = HOSTED.mod;
+  const g = hostedGame(name), ix = g && g.ix, m = ix && ix.maps[name], mod = HOSTED.mod;
   if (!m || HOSTED.job) return;
   const ac = new AbortController();
   let worker = null;
@@ -2371,24 +2598,24 @@ async function openHosted(name) {
   $('dlCancel').style.display = '';
   $('dlCancel').onclick = () => job.cancel();
   try {
-    const st = HOSTED.store, save = hostedKeep();
+    const st = g.store, save = hostedKeep();
     // ask once that the browser not clear kept maps when space runs low (it may decline; harmless)
     if (save && !IN_ANDROID_APP && !HOSTED.persistAsked && navigator.storage && navigator.storage.persist) { HOSTED.persistAsked = true; navigator.storage.persist().catch(() => false); }
     let bytes = st ? await st.getMap(name, m.z).catch(() => null) : null;
     if (!bytes) {
       status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` 0 / ${mbStr(m.z)}`); progress(0);
-      bytes = await mod.fetchMap(HOSTED.base, name, m.z, (d, t) => { progress(d / t); status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal);
+      bytes = await mod.fetchMap(g.base, name, m.z, (d, t) => { progress(d / t); status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal);
       if (ac.signal.aborted) return;
       if (st && save) st.putMap(name, m.z, bytes).catch((err) => console.warn('hosted keep map', err)); // copied now
     }
     const files = mod.mapFiles(ix, name);
     const have = st ? await st.have(files).catch(() => []) : [];
     const haveSet = new Set(have), total = files.reduce((a, f) => a + (haveSet.has(f[0]) ? 0 : f[1]), 0);
-    worker = runWorker({ buffer: bytes.buffer, hosted: { base: HOSTED.base, files, packs: ix.packs || [], have, save: !!(st && save) }, ...texLimits(), vpks: [] }, [bytes.buffer], name + '.bsp', {
+    worker = runWorker({ buffer: bytes.buffer, hosted: { base: g.base, ns: g.ns, files, packs: ix.packs || [], have, save: !!(st && save) }, ...texLimits(), vpks: [] }, [bytes.buffer], name + '.bsp', {
       onNet: (d) => status(L(`${name}: 텍스처·모델 받는 중… ${d.n} / ${d.total}개`, `${name}: downloading textures and models… ${d.n} / ${d.total}`) + ` · ${mbStr(d.bytes)} / ${mbStr(total)}`),
       onDone: () => {
         if (!st || !save) return;
-        st.touch(['m:' + name, ...files.concat(mod.stepFiles(ix)).map((f) => 'f:' + f[0])], mod.HOSTED_KEEP_MAX).catch((err) => console.warn('hosted trim', err)).then(refreshKept);
+        touchHosted(['m:' + name, ...files.concat(mod.stepFiles(ix)).map((f) => st.fileKey(f[0]))], mod.HOSTED_KEEP_MAX);
       },
       onEnd: () => { worker = null; done(); },
     });
@@ -2398,7 +2625,7 @@ async function openHosted(name) {
     status(L(`${name}: 받지 못했습니다`, `${name}: download failed`) + ` (${err.message || err})${navigator.onLine ? '' : L(' · 인터넷 연결이 필요합니다', ' · needs an internet connection')}`);
   }
 }
-initHosted();
+HOSTED.ready = initHosted().catch((err) => console.warn('hosted', err));
 
 // ---------------------------------------------------------------- footsteps: the floor material's own sounds (footsteps.js)
 // read from the linked TF2 content (VPKs or loose files); without it the viewer stays silent
@@ -2418,22 +2645,30 @@ async function contentFs() {
 // footsteps read only what they need (sound and misc VPKs, loose sounds and scripts), like before v1.10:
 // opening every texture VPK as well is slower and one more thing that can fail
 async function stepFs() {
-  const list = GAME.sound.concat(gameList().filter((f) => (f.path ? /^(sound|scripts)\//.test(f.path) : /_misc_/i.test(f.name))));
-  return list.length ? openVpks(list) : hostedStepFs();
+  const list = GAME.sound.concat(gameList().filter((f) => (f.path ? /^(sound|scripts)\//.test(f.path) : /_misc_|^cstrike_pak_/i.test(f.name))));
+  const g = stepGame();
+  return list.length && !(g && SET.fill !== false && otherGame(g.id)) ? openVpks(list) : hostedStepFs();
 }
 // no TF2 content linked: the footstep scripts and sounds from the official map bucket (index.steps), read when a step
 // needs them; the app keeps them with its maps, so they play offline too
+const stepGame = () => { // the bundle of the open map's game (by its spawns, so maps opened from a file too)
+  const has = HOSTED.games.filter((g) => g.ix.steps && g.ix.steps.length);
+  return has.find((g) => g.id === (S.map && S.map.csTeams ? 'css' : 'tf')) || has[0] || null;
+};
 async function hostedStepFs() {
-  const ix = HOSTED.ix, mod = HOSTED.mod;
-  if (!ix || !mod || !ix.steps || !ix.steps.length) return null;
-  const files = mod.stepFiles(ix), st = HOSTED.store;
+  const g = stepGame(), mod = HOSTED.mod;
+  if (!g) return null;
+  const ix = g.ix, files = mod.stepFiles(ix), st = g.store;
   const have = st ? await st.have(files).catch(() => []) : [];
-  return mod.hostedFs(HOSTED.base, files, ix.packs || [], null, 0, st, have, !!(st && hostedKeep()));
+  return mod.hostedFs(g.base, files, ix.packs || [], null, 0, st, have, !!(st && hostedKeep()));
 }
 // the footstep table and decoded sounds, built once per linked content (tried again on the next step if it failed)
 function stepState() {
+  if (!S.map) return { table: null, fs: null, bufs: new Map() }; // which game's sounds: known once a map is open
+  const game = stepGame();
+  if (steps && steps.game !== game) steps = null; // a map of another game was opened, even while the last one's load
   if (steps) return steps;
-  const st = steps = { table: null, fs: null, bufs: new Map() };
+  const st = steps = { table: null, fs: null, bufs: new Map(), game };
   (async () => {
     const fs = await stepFs();
     if (steps !== st) return;
@@ -2499,7 +2734,7 @@ function playStep(ev) {
   const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
   src.buffer = buf;
   src.playbackRate.value = (e.pitch[0] + Math.random() * (e.pitch[1] - e.pitch[0])) / 100;
-  gain.gain.value = ev.vol * SET.volume;
+  gain.gain.value = Math.min(1, ev.vol * 2) * SET.volume; // twice the game's level, beside the weapon sounds
   src.connect(gain).connect(audioCtx.destination);
   src.start();
   (S.stepLog || (S.stepLog = [])).push({ surf: ev.surf, type: ev.type, wave: w.split('/').pop() }); // for tests
@@ -2521,11 +2756,15 @@ function updateSpeedo() {
 }
 setSpeedo(SET.speedo);
 // Changes preview at once; 적용 saves, 확인 saves and closes, 취소 / X / Esc put back what was saved.
-let setSaved = { ...SET };
+let setSaved = { ...SET }, hopSaved = false;
 function applySettingEffects() { applyMusic(); setFov(); setSpeedo(SET.speedo, false); applyQuality(); showQuality(); for (const f of settingShows) f(); showAir(); }
-// sv_airaccelerate: surf servers run 150, TF2 itself 10
-const airAccelAuto = () => (/(^|[\\/])surf_/i.test(S.mapName || '') ? 150 : 10);
+// sv_airaccelerate: surf, bhop and kz servers run about 150, the games themselves 10
+const airAccelAuto = () => (modeOf() ? 150 : 10);
 function applyAir() { moveEnv.airAccel = SET.airAuto ? airAccelAuto() : SET.airAccel; }
+// how this map is played, by its name: bhop_ maps hop while jump is held (PC only), and CS:S's jump limits are off on
+// surf, bhop and kz maps, as on the servers that run them
+const modeOf = () => (/^(surf|bhop|b?kz)_/.exec(mapBase(S.mapName || '')) || [])[1] || '';
+function applyRules() { moveEnv.autoHop = S.autoHop; moveEnv.free = !!modeOf(); }
 function showAir() {
   applyAir();
   for (const b of document.querySelectorAll('#setAirMode [data-a]')) b.classList.toggle('on', (b.dataset.a === 'auto') === SET.airAuto);
@@ -2569,6 +2808,7 @@ const settingShows = [
   settingRow('sens', 0.1, 10, 0.01),
   settingRow('touch', 0.2, 3, 0.05),
   settingRow('fov', 20, 90, 1, setFov),
+  settingRow('vmFov', 54, 70, 1),
   settingRow('volume', 0, 1, 0.05),
   settingRow('music', 0, 1, 0.05, () => applyMusic()),
 ];
@@ -2582,11 +2822,22 @@ $('setPos').onchange = (e) => { SET.showPos = e.target.checked; };
 $('setAutoFull').onchange = (e) => { SET.autoFull = e.target.checked; };
 if (!(FINE_POINTER && navigator.keyboard && navigator.keyboard.lock)) for (const id of ['setAutoFullRow', 'setAutoFullNote']) $(id).remove();
 settingShows.push(() => { if ($('setAutoFull')) $('setAutoFull').checked = SET.autoFull !== false; });
+$('setFill').onchange = (e) => { SET.fill = e.target.checked; };
+$('setKnife').onchange = (e) => { SET.knife = e.target.checked; loadKnife(); loadArms(); if (KEYS.on) showKeys(true, KEYS.till); };
+$('setKeys').onchange = (e) => { SET.keys = e.target.checked; };
+settingShows.push(() => { if ($('setKeys')) $('setKeys').checked = SET.keys !== false; });
+if (!FINE_POINTER) for (const el of document.querySelectorAll('.keysOnly')) el.remove();
+settingShows.push(() => { $('setKnife').checked = SET.knife !== false; });
+settingShows.push(() => { $('setFill').checked = SET.fill !== false; });
+// automatic bunny hop belongs to the open map (S.autoHop, set by its name), so it is not among the saved settings
+$('setHop').onchange = (e) => { S.autoHop = e.target.checked; applyRules(); };
+settingShows.push(() => { $('setHop').checked = S.autoHop; $('setHop').disabled = !S.map; });
+if (!FINE_POINTER) for (const el of document.querySelectorAll('.hopOnly')) el.remove();
 $('setTitleMotion').onchange = (e) => { SET.titleMotion = e.target.checked; applyTitleMotion(); };
 settingShows.push(() => { $('setTitleMotion').checked = titleMotionOn(); });
 settingShows.push(() => { $('setPattern').checked = SET.patterns !== false; $('setFps').checked = SET.showFps; $('setPos').checked = SET.showPos; });
-$('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); applySettingEffects(); applyTitleMotion(); };
-$('setApply').onclick = () => { saveSettings(); setSaved = { ...SET }; };
+$('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); S.autoHop = FINE_POINTER && modeOf() === 'bhop'; applyRules(); applySettingEffects(); applyTitleMotion(); };
+$('setApply').onclick = () => { saveSettings(); setSaved = { ...SET }; hopSaved = S.autoHop; };
 $('setOk').onclick = () => closeSettings(true, true);
 $('setCancel').onclick = () => closeSettings(true, false);
 $('setX').onclick = () => closeSettings(true, true);
@@ -2602,7 +2853,7 @@ function openSettings() {
   if (S.settingsOpen) return;
   if (document.pointerLockElement) document.exitPointerLock();
   S.keys.clear(); S.settingsOpen = true;
-  setSaved = { ...SET };
+  setSaved = { ...SET }; hopSaved = S.autoHop;
   applySettingEffects();
   $('rawNote').style.display = FINE_POINTER && rawMouse === false ? '' : 'none';
   $('tabMouse').style.display = FINE_POINTER ? '' : 'none';
@@ -2623,7 +2874,7 @@ function openSettings() {
 function closeSettings(relock = false, keep = true) {
   if (!S.settingsOpen) return;
   S.settingsOpen = false;
-  if (!keep) Object.assign(SET, setSaved);
+  if (!keep) { Object.assign(SET, setSaved); S.autoHop = hopSaved; applyRules(); }
   saveSettings();
   applySettingEffects();
   $('settings').style.display = 'none';
@@ -2671,6 +2922,365 @@ function updateAnims() {
   }
 }
 
+// ---------------------------------------------------------------- the knife in hand (CS:S maps, viewmodel.js)
+// Drawn over the finished picture with its own field of view, placed at the camera and lit by the light there.
+// The mouse swings it only while the mouse is locked (PC); phones just see it.
+var KNIFE = { data: null, job: null, obj: null, state: null, sway: null, btn: 0, t: 0, light: null, lightAt: null, log: [] };
+const knifeOn = () => SET.knife !== false && !!S.map && !!S.map.csTeams;
+// a bundle from the bucket (gzipped there), kept in the browser's store for offline if maps are
+async function fetchKept(g, file) {
+  const st = g.store, key = '#' + file; let gz = null;
+  try { const r = await fetch(g.base + file); if (!r.ok) throw new Error(`HTTP ${r.status}`); gz = new Uint8Array(await r.arrayBuffer()); if (st && hostedKeep()) st.putKept(key, gz).catch(() => {}); }
+  catch (err) { gz = st ? await st.getKept(key).catch(() => null) : null; if (!gz) throw err; }
+  return HOSTED.mod.gunzipBytes(gz);
+}
+async function loadKnife() {
+  if (!knifeOn() || KNIFE.data || KNIFE.job) return;
+  KNIFE.job = (async () => {
+    const V = await import('./viewmodel.js');
+    let files = null;
+    await HOSTED.ready;
+    if (SET.fill !== false && HOSTED.mod) {
+      const g = HOSTED.games.find((x) => x.id === 'css');
+      if (g) try {
+        files = V.readBundle(await fetchKept(g, V.KNIFE_FILE));
+      } catch (err) { console.warn('knife', err); }
+    }
+    if (!files && GAME.game === 'cstrike' && gameList().length) {
+      const fs = await openVpks(gameList()); files = new Map();
+      for (const p of V.KNIFE_PATHS) { const e = fs.get(p); if (e) files.set(p, await e.read()); }
+      if (!files.has(V.KNIFE_PATHS[0])) files = null;
+    }
+    if (files) KNIFE.data = { V, ...V.buildKnife(files), bufs: new Map() };
+  })().catch((err) => console.warn('knife', err)).finally(() => { KNIFE.job = null; });
+}
+const knifeScene = new THREE.Scene(), knifeCam = new THREE.PerspectiveCamera(50, 1, 0.5, 200);
+function knifeObject() {
+  const K = KNIFE.data;
+  const texs = K.textures.map((t) => {
+    const tex = new THREE.DataTexture(t.data, t.w, t.h, THREE.RGBAFormat);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true; tex.needsUpdate = true;
+    return tex;
+  });
+  const obj = makeProp({ models: [K.model] }, { modelIndex: 0, origin: [0, 0, 0], angles: [0, 0, 0], light: new Array(18).fill(0.4), dlights: new Array(24).fill(0) }, { texs }, new Map());
+  obj.traverse((o) => { o.frustumCulled = false; });
+  knifeScene.add(obj);
+  return obj;
+}
+const lightTrace = (a, b) => { // how far light gets from a to b through the world's brushes
+  const tr = { fraction: 1, normal: [0, 0, 1], startSolid: false, allSolid: false };
+  S.world.query([0, 1, 2].map((k) => Math.min(a[k], b[k])), [0, 1, 2].map((k) => Math.max(a[k], b[k])), (br) => { if (br.k !== 'clip') clipBoxToBrush(br, a, b, [0, 0, 0], tr); });
+  return tr.fraction;
+};
+// H: KNIFE or ARMS; u: the uniforms its materials share
+function handLight(H, V, u, dt) {
+  const p = camera.position;
+  if (!H.lightAt || (H.t - H.lightT > 0.1 && p.distanceToSquared(H.lightAt) > 64)) {
+    const first = !H.lightAt;
+    H.lightAt = p.clone(); H.lightT = H.t;
+    const vis = S.map.vis ? S.map.vis.tree : S.map.areas, l = S.map.kind === 'bsp' && V.eyeLight(S.map, vis, [p.x, p.y, p.z], lightTrace);
+    if (l || first) H.light = l || { cube: DEFAULT_CUBE.flat(), dl: [] };
+    if (first) H.snap = true;
+  }
+  // it fades over about a tenth of a second instead of jumping
+  const L = H.light, a = H.snap ? 1 : 1 - Math.exp(-dt * 12); H.snap = false;
+  u.cube.value.forEach((v, f) => v.lerp(new THREE.Vector3(L.cube[f * 3], L.cube[f * 3 + 1], L.cube[f * 3 + 2]), a));
+  for (let k = 0; k < 4; k++) {
+    const d = L.dl[k];
+    if (d) u.dlDir.value[k].fromArray(d.dir);
+    u.dlCol.value[k].lerp(d ? new THREE.Vector3(...d.col) : new THREE.Vector3(), a);
+  }
+}
+// does a swing from the eye along f meet something solid within reach? (MASK_SOLID: player clips do not count)
+const swingHits = (f) => (reach, box) => {
+  const h = box || [0, 0, 0], p = camera.position, low = [p.x, p.y, p.z - h[2]]; // moveEnv traces from the feet
+  const d = [f.x, f.y, f.z], tr = moveEnv.trace(low, low.map((x, i) => x + d[i] * reach), h, null, true);
+  return tr.fraction < 1 ? { body: tr.body, at: [p.x, p.y, p.z].map((x, i) => x + d[i] * reach * tr.fraction) } : null;
+};
+// what a swing met takes its damage: glass, crates and walls made to break do, buttons made to be hit are pressed
+function strike(hands) {
+  const s = hands.struck; hands.struck = null;
+  if (s && s.hit.body !== undefined) S.ents.hurt(s.hit.body, s.damage, s.type, s.hit.at);
+}
+// glass broken pane by pane (entities.js _crack): the window's own triangles, cut to the panes still there
+function cutPanes(obj, g) {
+  if (!obj) return;
+  obj.traverse((m) => {
+    if (!m.isMesh) return;
+    const whole = m.userData.whole = m.userData.whole || m.geometry, names = Object.keys(whole.attributes), at = names.map((n) => whole.attributes[n]), P = whole.attributes.position;
+    const ix = whole.index ? whole.index.array : Array.from({ length: P.count }, (_, i) => i), out = names.map(() => []), pi = names.indexOf('position');
+    const corner = (i) => at.map((a) => Array.from({ length: a.itemSize }, (_, k) => a.array[i * a.itemSize + k]));
+    const along = (v, d, size) => (d[0] * (v[pi][0] - g.o[0]) + d[1] * (v[pi][1] - g.o[1]) + d[2] * (v[pi][2] - g.o[2])) / size;
+    const clip = (poly, f) => poly.flatMap((a, i) => { // keeps f >= 0
+      const b = poly[(i + 1) % poly.length], x = f(a), y = f(b), r = x >= 0 ? [a] : [];
+      if ((x >= 0) !== (y >= 0)) { const t = x / (x - y); r.push(a.map((c, n) => c.map((q, k) => q + (b[n][k] - q) * t))); }
+      return r;
+    });
+    for (let t = 0; t + 2 < ix.length; t += 3) {
+      const tri = [corner(ix[t]), corner(ix[t + 1]), corner(ix[t + 2])];
+      for (let y = 0; y < g.nh; y++) for (let x = 0; x < g.nw; x++) {
+        if (g.s[y * g.nw + x] === -1) continue;
+        // the outermost panes keep what lies past the glass's stated corners
+        let p = tri;
+        if (x) p = clip(p, (v) => along(v, g.w, g.pw) - x); if (x < g.nw - 1) p = clip(p, (v) => x + 1 - along(v, g.w, g.pw));
+        if (y) p = clip(p, (v) => along(v, g.h, g.ph) - y); if (y < g.nh - 1) p = clip(p, (v) => y + 1 - along(v, g.h, g.ph));
+        for (let k = 1; k + 1 < p.length; k++) for (const v of [p[0], p[k], p[k + 1]]) v.forEach((c, n) => out[n].push(...c));
+      }
+    }
+    if (m.geometry !== whole) m.geometry.dispose();
+    const geo = new THREE.BufferGeometry();
+    names.forEach((n, i) => geo.setAttribute(n, new THREE.BufferAttribute(new at[i].array.constructor(out[i]), at[i].itemSize, at[i].normalized)));
+    geo.computeBoundingSphere(); m.geometry = geo; m.visible = out[pi].length > 0;
+  });
+}
+// the sounds of things breaking (game_sounds_physics.txt), one small bundle for both games
+var BREAKS = { job: null, bufs: new Map(), log: [] };
+const loadBreaks = () => BREAKS.job = BREAKS.job || (async () => {
+  const [A, V] = await Promise.all([import('./weapons.js'), import('./viewmodel.js')]); await HOSTED.ready;
+  const g = HOSTED.mod && HOSTED.games.find((x) => x.id === 'tf');
+  return { A, files: g ? V.readBundle(await fetchKept(g, A.BREAK_FILE)) : new Map() };
+})().catch((err) => { console.warn('break sounds', err); BREAKS.job = null; return null; });
+async function breakSound(name) {
+  BREAKS.log.push(name); if (BREAKS.log.length > 50) BREAKS.log.shift(); // for tests
+  if (!audioCtx || SET.volume <= 0) return;
+  const b = await loadBreaks(), l = b && b.A.BREAKS[name]; if (!l) return;
+  const w = l[Math.floor(Math.random() * l.length)], u8 = b.files.get(w), bufs = BREAKS.bufs;
+  if (!bufs.has(w)) bufs.set(w, u8 ? audioCtx.decodeAudioData(u8.slice().buffer).catch(() => null) : Promise.resolve(null));
+  const buf = await bufs.get(w); if (!buf) return;
+  const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
+  src.buffer = buf; src.playbackRate.value = Math.random() < 1 / 3 ? 1 : 0.95 + Math.random() * 0.34; gain.gain.value = SET.volume * (0.3 + Math.random() * 0.1); // the game's 0.75 to 1, brought down with the wall hits
+  src.connect(gain).connect(audioCtx.destination); src.start();
+}
+function drawKnife(dt) {
+  if (!KNIFE.data || !knifeOn() || S.mode !== 'walk' || S.picking) { if (KNIFE.state && S.mode !== 'walk') KNIFE.state = null; return; }
+  const V = KNIFE.data.V, anim = KNIFE.data.model.anim;
+  if (!KNIFE.obj) KNIFE.obj = knifeObject();
+  KNIFE.t += dt;
+  if (!KNIFE.state) { KNIFE.t = 0; KNIFE.state = new V.Knife(anim); KNIFE.sway = new V.Sway(); KNIFE.lightAt = null; }
+  const f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  const play = !S.paused && !S.settingsOpen;
+  KNIFE.state.update(KNIFE.t, play && !!(KNIFE.btn & 1), play && !!(KNIFE.btn & 2), swingHits(f)); strike(KNIFE.state);
+  for (const e of KNIFE.state.events.splice(0)) knifeSound(e);
+  // pose
+  const st = KNIFE.state, pose = KNIFE.pose = poseAt(anim, st.seq, KNIFE.t - st.at, KNIFE.pose);
+  for (const { me, geo } of KNIFE.obj.userData.skin) {
+    skinMesh(me, pose, geo.attributes.position.array, geo.attributes.normal.array);
+    geo.attributes.position.needsUpdate = geo.attributes.normal.needsUpdate = true;
+  }
+  // place: the camera's axes, then the bob's own turn and shift
+  const b = KNIFE.sway.update(dt, Math.hypot(S.vel.x, S.vel.y), [f.x, f.y, f.z]);
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), upv = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+  const m = new THREE.Matrix4().makeBasis(f, right.clone().negate(), upv).multiply(angleMatrix4([-b.v * 0.4, -b.l * 0.3, b.v * 0.5]));
+  const at = camera.position.clone().addScaledVector(f, b.v * 0.1).addScaledVector(right, b.l * 0.8).add(new THREE.Vector3(...b.drag)); at.z += b.v * 0.1;
+  KNIFE.obj.matrix.copy(m).setPosition(at); KNIFE.obj.matrixWorldNeedsUpdate = true;
+  handLight(KNIFE, V, KNIFE.obj.children[0].material.uniforms, dt);
+  renderHands(knifeScene, V.KNIFE_FOV);
+}
+// over the finished picture, with its own field of view (fov: horizontal on a 4:3 screen)
+function renderHands(scene, fov) {
+  knifeCam.fov = 2 * Math.atan(Math.tan(fov * DEG / 2) * 3 / 4) / DEG; knifeCam.aspect = camera.aspect; knifeCam.updateProjectionMatrix();
+  knifeCam.position.copy(camera.position); knifeCam.quaternion.copy(camera.quaternion);
+  renderer.autoClear = false;
+  renderer.clearDepth();
+  renderer.render(scene, knifeCam);
+  renderer.autoClear = true;
+}
+// 3, the game's knife slot: drawn anew, whatever it was doing
+function drawKnifeAgain() { if (KNIFE.state && knifeOn() && S.mode === 'walk' && !S.picking) KNIFE.state.deploy(KNIFE.t); }
+// the keys this viewer has beyond the usual moving ones, at the right of the screen. till: when they go (null: with H)
+var KEYS = { on: false, till: null, due: false };
+function showKeys(on, till = null) {
+  KEYS.on = on; KEYS.till = on ? till : null;
+  if (on) {
+    const cs = S.map.csTeams, rows = [...(cs && knifeOn() ? [[L('클릭', 'Click'), L('베기 · 찌르기', 'Slash · stab')], ['3', L('칼 꺼내기', 'Draw the knife')]] : []),
+      ...(cs || !armsOn() ? [] : [[L('클릭', 'Click'), L('근접 무기 휘두르기', 'Swing the melee weapon')], [`1–${Math.max(3, ...(ARMS.set ? ARMS.set.slots.map((x) => x.key) : []))} · ${L('휠', 'wheel')}`, L('무기 바꾸기', 'Switch weapons')]]),
+      ...(cs ? [] : [[',', L('병과 변경', 'Change class')]]),
+      ['F', L('노클립', 'Noclip')], ['R', L('다시 시작', 'Restart')], ['Q', L('체크포인트 저장', 'Save a checkpoint')], ['T / G', L('최근 / 그 전 체크포인트', 'Last / earlier checkpoint')],
+      ['E', L('사용', 'Use')], ['Tab', L('맵 정보', 'Map info')], ['Esc', L('메뉴', 'Menu')], ['H', L('이 안내 켜기 · 끄기', 'Show / hide this')]];
+    $('keyHelp').innerHTML = rows.map(([k, v]) => `<b>${esc(k)}</b><span>${esc(v)}</span>`).join('');
+  }
+  $('keyHelp').classList.toggle('on', on);
+}
+function knifeSound(name) {
+  KNIFE.log.push(name); if (KNIFE.log.length > 50) KNIFE.log.shift(); // for tests
+  if (!audioCtx || SET.volume <= 0) return;
+  const { V, files, bufs } = KNIFE.data, s = V.KNIFE_SOUNDS[name], w = s.waves[Math.floor(Math.random() * s.waves.length)];
+  if (!bufs.has(w)) bufs.set(w, files.has(w) ? audioCtx.decodeAudioData(files.get(w).slice().buffer).catch((err) => { console.warn('knife', w, err); return null; }) : Promise.resolve(null));
+  const turn = KNIFE.turn = (KNIFE.turn || 0) + 1;
+  bufs.get(w).then((buf) => {
+    if (!buf || turn !== KNIFE.turn) return;
+    if (KNIFE.src) try { KNIFE.src.stop(); } catch {} // one weapon sound at a time, like the game's channel
+    const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
+    src.buffer = buf; src.playbackRate.value = (s.pitch[0] + Math.random() * (s.pitch[1] - s.pitch[0])) / 100;
+    gain.gain.value = SET.volume * (name === 'wall' ? 0.3 : 0.7); // a wall hit as loud as a running step
+    src.connect(gain).connect(audioCtx.destination); src.start(); KNIFE.src = src;
+  });
+}
+if (FINE_POINTER) {
+  addEventListener('wheel', (e) => { if (locked() && e.deltaY && armsReady()) ARMS.state.step(e.deltaY > 0 ? 1 : -1, ARMS.t); }, { passive: true });
+  addEventListener('mousedown', (e) => { if (locked() && (e.button === 0 || e.button === 2)) KNIFE.btn |= e.button ? 2 : 1; });
+  addEventListener('mouseup', (e) => { KNIFE.btn &= e.button === 2 ? ~2 : e.button === 0 ? ~1 : ~0; });
+}
+
+// ---------------------------------------------------------------- TF2's weapons in hand (weapons.js)
+// Lit like the game's phong materials (public SDK, skin_ps20b): half-Lambert through the material's light warp, highlights
+// and rim light. No cube-map reflections.
+var ARMS = { set: null, job: null, state: null, sway: null, t: 0, key: 0, objs: new Map(), bufs: new Map(), log: [], u: null };
+const armsOn = () => SET.knife !== false && !!S.map && !S.map.csTeams && !!S.P.cls.id;
+const armsReady = () => !!ARMS.state && armsOn() && S.mode === 'walk' && !S.picking && !S.paused && !S.settingsOpen;
+const armsScene = new THREE.Scene();
+const armVertex = `
+  varying vec3 vN; varying vec2 vUv; varying vec3 vP;
+  void main() { vN = normalize(mat3(modelMatrix) * normal); vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+const armFragment = `
+  uniform sampler2D map, bumpMap, expMap, warpMap, pwarpMap; uniform bool hasMap, hasBump, hasExp, hasWarp, hasPwarp;
+  uniform vec3 cube[6]; uniform vec3 dlDir[4]; uniform vec3 dlCol[4];
+  uniform bool phong, halfLambert, maskInBase, invertMask, albedoTint, rim, rimMask, translucent, additive, alphaTest;
+  uniform float exponent, exponentFactor, boost, rimExponent, rimBoost; uniform vec3 fresnel;
+  varying vec3 vN; varying vec2 vUv; varying vec3 vP;
+  vec3 amb(vec3 n) { vec3 q = n * n; return q.x * (n.x > 0.0 ? cube[0] : cube[1]) + q.y * (n.y > 0.0 ? cube[2] : cube[3]) + q.z * (n.z > 0.0 ? cube[4] : cube[5]); }
+  void main() {
+    vec4 t = hasMap ? texture2D(map, vUv) : vec4(0.45, 0.45, 0.45, 1.0);
+    if (alphaTest && t.a < 0.5) discard;
+    vec3 albedo = pow(t.rgb, vec3(2.2)), n = normalize(vN), eye = normalize(cameraPosition - vP);
+    float mask = maskInBase ? t.a : 1.0;
+    if (hasBump) {
+      vec4 b = texture2D(bumpMap, vUv); vec3 d = b.xyz * 2.0 - 1.0; if (!maskInBase) mask = b.a;
+      vec3 px = dFdx(vP), py = dFdy(vP); vec2 ux = dFdx(vUv), uy = dFdy(vUv);
+      vec3 c1 = cross(py, n), c2 = cross(n, px), T = c1 * ux.x + c2 * uy.x, B = c1 * ux.y + c2 * uy.y;
+      float k = max(dot(T, T), dot(B, B)); if (k > 0.0) n = normalize((T * d.x + B * d.y) / sqrt(k) + n * d.z);
+    }
+    if (invertMask) mask = 1.0 - mask;
+    vec4 ex = hasExp ? texture2D(expMap, vUv) : vec4(1.0);
+    float power = exponent >= 0.0 ? exponent : 1.0 + (exponentFactor > 0.0 ? exponentFactor : 149.0) * ex.r;
+    float nv = clamp(dot(n, eye), 0.0, 1.0), f = (1.0 - nv) * (1.0 - nv);
+    float fres = f > 0.5 ? mix(fresnel.y, fresnel.z, 2.0 * f - 1.0) : mix(fresnel.x, fresnel.y, 2.0 * f);
+    vec3 r = reflect(-eye, n), light = amb(n), spec = vec3(0.0), rimL = vec3(0.0);
+    for (int i = 0; i < 4; i++) {
+      if (dot(dlCol[i], vec3(1.0)) <= 0.0) continue;
+      float nl = dot(n, dlDir[i]), h = halfLambert ? clamp(nl * 0.5 + 0.5, 0.0, 1.0) : clamp(nl, 0.0, 1.0);
+      vec3 w = hasWarp ? 2.0 * pow(texture2D(warpMap, vec2(h, 0.5)).rgb, vec3(2.2)) : vec3(halfLambert ? h * h : h);
+      light += dlCol[i] * w;
+      if (phong) {
+        float lr = clamp(dot(r, dlDir[i]), 0.0, 1.0), face = clamp(nl, 0.0, 1.0);
+        vec3 s = vec3(pow(lr, power));
+        if (hasPwarp) s *= pow(texture2D(pwarpMap, vec2(s.x, fres)).rgb, vec3(2.2));
+        spec += s * face * dlCol[i]; rimL += pow(lr, rimExponent) * face * dlCol[i];
+      }
+    }
+    vec3 c = albedo * light;
+    if (phong) {
+      vec3 tint = albedoTint ? mix(vec3(boost), boost * albedo, ex.g) : vec3(boost);
+      spec *= mask * tint * (hasPwarp ? 1.0 : fres);
+      if (rim) {
+        float m = (rimMask ? ex.a : 1.0) * f * f;
+        spec = max(spec, rimL * m) + amb(eye) * rimBoost * clamp(m * n.z, 0.0, 1.0);
+      }
+      c += spec;
+    }
+    c *= 1.6; c = pow(c / (1.0 + c * 0.25), vec3(1.0 / 2.2));
+    gl_FragColor = vec4(c, translucent ? t.a : 1.0);
+  }`;
+function loadArms(cls = S.P.cls.id) {
+  if (!armsOn() || (ARMS.set && ARMS.set.cls === cls) || (ARMS.job && ARMS.job.cls === cls)) return;
+  const job = ARMS.job = { cls }; // another class picked meanwhile: this one is dropped
+  (async () => {
+    const [A, V] = await Promise.all([import('./weapons.js'), import('./viewmodel.js')]);
+    if (!A.HANDS[cls]) return;
+    await HOSTED.ready;
+    const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === 'tf');
+    let vpk = null;
+    const files = await Promise.all((FINE_POINTER ? ['melee', 'guns'] : ['melee']).map(async (part) => {
+      if (g) try { return [part, V.readBundle(await fetchKept(g, A.bundleFile(cls, part)))]; } catch (err) { console.warn('weapons', err); }
+      if (GAME.game !== 'tf' || !gameList().length) return null;
+      const fs = await (vpk = vpk || openVpks(gameList()));
+      return [part, await A.collect(cls, part, async (p) => { const e = fs.get(p); return e ? e.read() : null; })];
+    }));
+    if (ARMS.job !== job || files.some((x) => !x)) return;
+    let set = null;
+    for (const [part, f] of files) set = A.build(cls, part, f, set);
+    clearArms(); Object.assign(ARMS, { set, A, V });
+    if (KEYS.on) showKeys(true, KEYS.till);
+  })().catch((err) => console.warn('weapons', err)).finally(() => { if (ARMS.job === job) ARMS.job = null; });
+}
+function clearArms() {
+  for (const o of ARMS.objs.values()) for (const m of o.children) { m.geometry.dispose(); m.material.dispose(); }
+  for (const t of ARMS.texs || []) t && t.dispose();
+  armsScene.clear(); ARMS.objs.clear(); ARMS.texs = []; ARMS.bufs.clear(); ARMS.set = ARMS.state = null;
+}
+function armTexture(i, clamp) {
+  if (!(i >= 0)) return null;
+  if (!ARMS.texs[i]) {
+    const t = ARMS.set.textures[i], tex = ARMS.texs[i] = new THREE.DataTexture(t.data, t.w, t.h, THREE.RGBAFormat);
+    tex.wrapS = tex.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping; tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = clamp ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter; tex.generateMipmaps = !clamp; tex.anisotropy = 4; tex.needsUpdate = true;
+  }
+  return ARMS.texs[i];
+}
+// a model in the player's team colours, made the first time it is needed
+function armObject(model) {
+  const row = model.skins.length > 1 && teamOf(S.team) === 'BLU' && model.skins[1].some((i) => model.materials[i] && /blu/.test(model.materials[i].name)) ? 1 : 0, key = model.name + row;
+  let o = ARMS.objs.get(key); if (o) return o;
+  o = new THREE.Group(); o.matrixAutoUpdate = false; o.userData.skin = [];
+  const u = ARMS.u = ARMS.u || { cube: { value: DEFAULT_CUBE.map((c) => new THREE.Vector3(...c)) }, dlDir: { value: [0, 1, 2, 3].map(() => new THREE.Vector3(0, 0, 1)) }, dlCol: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) } };
+  for (const me of model.meshes) {
+    const m = model.materials[(model.skins[row] || [])[me.texture] ?? me.texture] || { tex: -1 }, geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(me.positions.slice(), 3)); geo.setAttribute('normal', new THREE.BufferAttribute(me.normals.slice(), 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(me.uvs, 2)); geo.setIndex(new THREE.BufferAttribute(me.index, 1));
+    const T = { map: armTexture(m.tex), bumpMap: armTexture(m.bump), expMap: armTexture(m.exponentTex), warpMap: armTexture(m.warp, true), pwarpMap: armTexture(m.phongWarp, true) };
+    const v = { ...T, hasMap: !!T.map, hasBump: !!T.bumpMap, hasExp: !!T.expMap, hasWarp: !!T.warpMap, hasPwarp: !!T.pwarpMap, phong: !!m.phong, halfLambert: !!m.halflambert, maskInBase: !!m.maskInBase, invertMask: !!m.invertMask,
+      albedoTint: !!m.albedoTint, rim: !!m.rim, rimMask: !!m.rimMask, translucent: !!m.translucent, additive: !!m.additive, alphaTest: !!m.alphatest, exponent: m.exponent ?? 5, exponentFactor: m.exponentFactor || 0, boost: m.boost ?? 1,
+      rimExponent: m.rimExponent ?? 4, rimBoost: m.rimBoost ?? 1, fresnel: new THREE.Vector3(...(m.fresnel || [0, 0.5, 1])) };
+    const clear = !!(m.translucent || m.additive), mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: armVertex, fragmentShader: armFragment, side: m.nocull ? THREE.DoubleSide : THREE.FrontSide,
+      transparent: clear, depthWrite: !clear, blending: m.additive ? THREE.AdditiveBlending : THREE.NormalBlending, uniforms: { ...Object.fromEntries(Object.entries(v).map(([k, x]) => [k, { value: x }])), ...u } }));
+    mesh.frustumCulled = false; o.add(mesh); o.userData.skin.push({ me, geo });
+  }
+  armsScene.add(o); ARMS.objs.set(key, o);
+  return o;
+}
+function pickWeapon(key) { if (armsReady() && ARMS.set.slots.some((x) => x.key === key)) ARMS.state.draw(key, ARMS.t); }
+function drawArms(dt) {
+  if (!ARMS.set || !armsOn() || S.mode !== 'walk' || S.picking || ARMS.set.cls !== S.P.cls.id) { if (ARMS.state && S.mode !== 'walk') { ARMS.key = ARMS.state.key; ARMS.state = null; } return; }
+  const { A, V } = ARMS;
+  ARMS.t += dt;
+  if (!ARMS.state) { ARMS.t = 0; ARMS.state = new A.Hands(ARMS.set, ARMS.key || (FINE_POINTER ? 1 : 3)); ARMS.sway = new V.Sway(); ARMS.lightAt = null; }
+  const st = ARMS.state, f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), play = !S.paused && !S.settingsOpen;
+  st.update(ARMS.t, play && !!(KNIFE.btn & 1), play && !!(KNIFE.btn & 2), swingHits(f)); strike(st);
+  for (const e of st.events.splice(0)) armSound(e);
+  // the bob of the game's hands; TF2's do not trail behind a turning view
+  const b = ARMS.sway.update(dt, Math.hypot(S.vel.x, S.vel.y), [f.x, f.y, f.z]);
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), upv = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+  const m = new THREE.Matrix4().makeBasis(f, right.clone().negate(), upv).multiply(angleMatrix4([-b.v * 0.4, -b.l * 0.3, b.v * 0.5]));
+  const at = camera.position.clone().addScaledVector(f, b.v * 0.4).addScaledVector(right, b.l * 0.2); at.z += b.v * 0.1;
+  m.setPosition(at);
+  const pose = st.pose(), show = [[ARMS.set.arms, pose.arms], [st.weapon.model, pose.weapon]].filter(([x, p]) => x && p).map(([x, p]) => [armObject(x), p]);
+  for (const o of armsScene.children) o.visible = false;
+  for (const [o, p] of show) {
+    for (const { me, geo } of o.userData.skin) {
+      skinMesh(me, p, geo.attributes.position.array, geo.attributes.normal.array);
+      geo.attributes.position.needsUpdate = geo.attributes.normal.needsUpdate = true;
+    }
+    o.visible = true; o.matrix.copy(m); o.matrixWorldNeedsUpdate = true;
+  }
+  handLight(ARMS, V, ARMS.u, dt);
+  renderHands(armsScene, SET.vmFov);
+}
+function armSound(name) {
+  ARMS.log.push(name); if (ARMS.log.length > 50) ARMS.log.shift(); // for tests
+  const s = ARMS.A.SOUNDS[name]; if (!s || !audioCtx || SET.volume <= 0) return;
+  const w = s.waves[Math.floor(Math.random() * s.waves.length)], u8 = ARMS.set.files.get(w), bufs = ARMS.bufs;
+  if (!bufs.has(w)) bufs.set(w, u8 ? audioCtx.decodeAudioData(u8.slice().buffer).catch((err) => { console.warn('weapon sound', w, err); return null; }) : Promise.resolve(null));
+  const turn = s.channel ? ARMS.turn = (ARMS.turn || 0) + 1 : 0;
+  bufs.get(w).then((buf) => {
+    if (!buf || (s.channel && turn !== ARMS.turn)) return;
+    if (s.channel && ARMS.src) try { ARMS.src.stop(); } catch {}
+    const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), p = s.pitch || [100, 100];
+    src.buffer = buf; src.playbackRate.value = (p[0] + Math.random() * (p[1] - p[0])) / 100; gain.gain.value = SET.volume * s.vol;
+    src.connect(gain).connect(audioCtx.destination); src.start(); if (s.channel) ARMS.src = src;
+  });
+}
+
 // ---------------------------------------------------------------- loop
 let last = performance.now(), fpsT = 0, frames = 0, fps = 0;
 function frame(now) {
@@ -2683,11 +3293,17 @@ function frame(now) {
   for (const o of S.group.children) if (o.userData.spawn) o.visible = SET.markers && o.position.distanceToSquared(S.pos) > 140 * 140;
   if (S.sky) S.sky.position.copy(camera.position);
   updateAreas();
+  updatePortalWindows();
   updatePvs();
   updateAnims();
   WATER.time.value = now / 1000;
   const fogKeep = waterFog();
   if (WATER.meshes.length) renderWithWater(); else renderView();
+  if (S.collView) showTriggers();
+  drawKnife(dt); drawArms(dt);
+  if (S.note && S.note.length && !S.picking) showMapNote();
+  if (KEYS.due && !S.picking) { KEYS.due = false; showKeys(true, now + 10000); }
+  if (KEYS.till && now > KEYS.till) showKeys(false);
   if (fogKeep) { uniforms.fogColor.value.copy(fogKeep.c); uniforms.fogDist.value = fogKeep.d; scene.background = fogKeep.bg; }
   if (S.map && now - THUMB.t > 8000) grabThumb(now);
   frames++; fpsT += realDt; // real time: dt is capped, which would hide frame rates under 20
@@ -2706,7 +3322,7 @@ function updatePauseUi() {
   $('pClass').textContent = `${team ? team + ' · ' : ''}${S.P.cls.name}${FINE_POINTER ? ' · ,' : ''}`;
   const n = S.map.spawns.length;
   const g = spawnGroupOf(S.spawnIdx);
-  $('pSpawn').textContent = n ? `${L('지금', 'Now')}: ${g ? g.label : L('스폰', 'spawn')}${FINE_POINTER ? L(' · R: 다음', ' · R: next') : ''}` : L('스폰 지점 없음', 'No spawn points');
+  $('pSpawn').textContent = n ? `${L('지금', 'Now')}: ${g ? g.shown : L('스폰', 'spawn')}${FINE_POINTER ? L(' · R: 다음', ' · R: next') : ''}` : L('스폰 지점 없음', 'No spawn points');
   const ONOFF = (on) => (on ? L('켬', 'on') : L('끔', 'off'));
   $('pMode').textContent = ONOFF(S.mode !== 'walk');
   $('pModeTl').textContent = `${L('벽 통과, 중력 없이 날기', 'Fly through walls, no gravity')}${FINE_POINTER ? ' · F' : ''}`;
@@ -2743,10 +3359,10 @@ function selectPause(i) {
   const items = pauseItems();
   items.forEach((el, k) => el.classList.toggle('sel', k === Math.max(0, Math.min(items.length - 1, i))));
 }
-const CONTROLS_PC = EN ? [['W A S D', 'Move'], ['Space', 'Jump'], ['C or Ctrl', 'Crouch'], ['Shift', 'Faster in noclip'], ['E', 'Use (the button or door you aim at)'], ['Mouse', 'Look around (click the screen to lock the mouse)'],
-  ['F', 'Noclip on/off'], ['R', 'Next spawn area'], [',', 'Change class'], ['V', 'Collision view'], ['M', 'Markers (spawn points, boxes for props with missing models)'], ['Tab', 'Map info (while held)'], ['P', 'Speedometer'], ['Esc', 'Menu'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Hold Esc', 'Leave full screen']] : [])]
-  : [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'],
-  ['F', '노클립 켜기·끄기'], ['R', '다음 스폰 구역'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
+const CONTROLS_PC = EN ? [['W A S D', 'Move'], ['Space', 'Jump'], ['C or Ctrl', 'Crouch'], ['Shift', 'Faster in noclip'], ['E', 'Use (the button or door you aim at)'], ['Mouse', 'Look around (click the screen to lock the mouse)'], ['Left / right click', 'Swing the melee weapon · Counter-Strike: slash / stab'], ['1–5, wheel', 'Switch weapons (TF2) · 3 draws the knife again (Counter-Strike)'],
+  ['F', 'Noclip on/off'], ['R', 'Restart from your team\'s first spawn'], ['Q', 'Save a checkpoint (on the ground)'], ['T', 'Back to the last checkpoint'], ['G', 'Back to the checkpoint before it'], [',', 'Change class'], ['V', 'Collision view'], ['M', 'Markers (spawn points, boxes for props with missing models)'], ['Tab', 'Map info (while held)'], ['P', 'Speedometer'], ['H', 'Show or hide the key list'], ['Esc', 'Menu'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Hold Esc', 'Leave full screen']] : [])]
+  : [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'], ['왼쪽 · 오른쪽 클릭', '근접 무기 휘두르기 · 카운터 스트라이크는 베기 · 찌르기'], ['1~5 · 휠', '무기 바꾸기 (팀포 2) · 3은 칼 다시 꺼내기 (카운터 스트라이크)'],
+  ['F', '노클립 켜기·끄기'], ['R', '다시 시작 (팀의 첫 스폰으로)'], ['Q', '체크포인트 저장 (땅에서만)'], ['T', '최근 체크포인트로'], ['G', '한 단계 이전 체크포인트로'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['H', '키 안내 켜기·끄기'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
 const CONTROLS_TOUCH = EN ? [['Left half', 'Where you press is the joystick center: drag to move'], ['Right half', 'Drag to look around'], ['Jump / Crouch', 'Up / down in noclip'], ['Noclip · Spawn · Settings', 'Top left, next to the menu button'],
   ['Use', 'Use the button or door you aim at'], ['☰', 'Menu'], ['Gyro', 'Turn it on in the menu to look around by tilting the phone']]
   : [['왼쪽 절반', '누른 자리가 조이스틱 중심: 끌어서 이동'], ['오른쪽 절반', '끌어서 둘러보기'], ['점프 / 앉기', '노클립 중에는 위로 / 아래로'], ['노클립 · 스폰 · 설정', '왼쪽 위, 메뉴 버튼 옆'],
@@ -2760,7 +3376,7 @@ const PAUSE_ACTIONS = {
     const cur = spawnGroupOf(S.spawnIdx);
     const teams = [...new Set(gs.map((g) => g.team))];
     let pick = cur;
-    $('spawnList').innerHTML = teams.map((t) => `<div class="sgroup"><h4 class="${t === 'RED' ? 'red' : t === 'BLU' ? 'blu' : ''}">${t || L('공용', 'Neutral')}</h4><div class="opts">` +
+    $('spawnList').innerHTML = teams.map((t) => `<div class="sgroup"><h4 class="${t === 'RED' ? 'red' : t === 'BLU' ? 'blu' : ''}">${t ? teamLabel(t) : L('공용', 'Neutral')}</h4><div class="opts">` +
       gs.filter((g) => g.team === t).map((g) => `<button data-sg="${gs.indexOf(g)}" class="${g === cur ? 'on' : ''}">${esc(g.label.replace(/^(RED|BLU|공용|Neutral) /, ''))}<small>${L(`${g.idx.length}곳`, `${g.idx.length} spots`)}</small></button>`).join('') + '</div></div>').join('');
     const go = () => { if (pick) { useSpawnGroup(pick); closePause(true); } };
     // like the old options dialogs: click selects, 이동 (or a double click) applies
@@ -2903,10 +3519,12 @@ const RECENT_KEY = 'spawnpoint.recent', THUMB_KEY = 'spawnpoint.thumb:';
 const readRecent = () => { try { return (JSON.parse(localStorage.getItem(RECENT_KEY)) || []).filter((r) => r.src !== 'demo'); } catch { return []; } };
 function noteRecent(name) {
   const key = mapKey(name), base = key.replace(/\.(bsp|vmf)$/, '');
-  const hosted = HOSTED.ix && HOSTED.ix.maps[base] && !MAPS.folder.has(key);
+  const hosted = hostedGame(base) && !MAPS.folder.has(key);
   const official = IN_ANDROID_APP && OFFICIAL.sc && OFFICIAL.sc.maps().some((m) => m.name === base);
-  const src = hosted ? 'hosted' : official ? 'official' : 'file';
-  const list = [{ key, label: base, src }, ...readRecent().filter((r) => r.key !== key)];
+  const community = HOSTED.opening && HOSTED.opening.name === base && HOSTED.opening;
+  HOSTED.opening = null;
+  const src = community ? 'community' : hosted ? 'hosted' : official ? 'official' : 'file';
+  const list = [{ key, label: base, src, ...(community ? { game: community.game } : {}) }, ...readRecent().filter((r) => r.key !== key)];
   for (const r of list.slice(6)) localStorage.removeItem(THUMB_KEY + r.key);
   try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 6))); } catch {}
   THUMB.key = key;
@@ -2926,17 +3544,18 @@ function grabThumb(now) {
 function renderRecent() {
   if (!TITLE) return; // called from the map list before this section ran
   const list = readRecent();
-  const avail = (r) => r.src === 'official' ? !!(OFFICIAL.sc || (HOSTED.ix && HOSTED.ix.maps[r.label])) : r.src === 'hosted' ? !!(HOSTED.ix && HOSTED.ix.maps[r.label]) || MAPS.folder.has(r.key) : IN_ANDROID_APP ? false : MAPS.folder.has(r.key) || !!MAPS.index.cache[r.key];
+  const avail = (r) => r.src === 'community' ? !!communityMap(r.label) : r.src === 'official' ? !!(OFFICIAL.sc || hostedGame(r.label)) : r.src === 'hosted' ? !!hostedGame(r.label) || MAPS.folder.has(r.key) : IN_ANDROID_APP ? false : MAPS.folder.has(r.key) || !!MAPS.index.cache[r.key];
   $('tRecent').innerHTML = list.length ? '<span class="rl">Recent</span>' + list.map((r) => {
     const th = localStorage.getItem(THUMB_KEY + r.key);
-    return `<div class="rc${avail(r) ? '' : ' off'}" data-key="${esc(r.key)}" title="${avail(r) ? '' : esc(IN_ANDROID_APP ? L('파일로 연 맵은 맵 파일 열기로 다시 고르세요', 'Maps opened from a file: pick it again with Open map file') : L('TF2 폴더를 다시 연결하면 열 수 있습니다', 'Link the TF2 folder again to open it'))}">` +
+    return `<div class="rc${avail(r) ? '' : ' off'}" data-key="${esc(r.key)}" title="${avail(r) ? '' : esc(IN_ANDROID_APP ? L('파일로 연 맵은 맵 파일 열기로 다시 고르세요', 'Maps opened from a file: pick it again with Open map file') : L('게임 폴더를 다시 연결하면 열 수 있습니다', 'Link the game folder again to open it'))}">` +
       `<div class="th"${th ? ` style="background-image:url(${th})"` : ''}></div><div class="nm">${esc(r.label)}</div></div>`;
   }).join('') : '';
 }
 $('tRecent').addEventListener('click', (e) => {
   const c = e.target.closest('.rc'); if (!c) return;
   const r = readRecent().find((x) => x.key === c.dataset.key); if (!r) return;
-  if ((r.src === 'official' || r.src === 'hosted') && HOSTED.ix && HOSTED.ix.maps[r.label] && !MAPS.folder.has(r.key)) openHosted(r.label);
+  if (r.src === 'community') openCommunity(r.label, r.game);
+  else if ((r.src === 'official' || r.src === 'hosted') && hostedGame(r.label) && !MAPS.folder.has(r.key)) openHosted(r.label);
   else if (r.src === 'official') openOfficial(r.label);
   else if (IN_ANDROID_APP) status(L(`${r.label}: 파일로 연 맵입니다. 맵 파일 열기로 다시 골라 주세요.`, `${r.label} was opened from a file. Pick it again with Open map file.`));
   else openMapByName(r.key);
@@ -3022,7 +3641,7 @@ function showTitle() {
   applyMusic();
 }
 
-// popups (map list, TF2 folder)
+// popups (map list, game folder)
 function openPop(id) { closePops(); $(id).classList.add('on'); }
 function closePops() { for (const p of document.querySelectorAll('.tpop.on')) p.classList.remove('on'); }
 for (const p of document.querySelectorAll('.tpop')) p.addEventListener('click', (e) => { if (e.target === p || e.target.closest('[data-close]')) { closePops(); if ($('pause').classList.contains('quick')) closePause(false); } });
@@ -3031,11 +3650,12 @@ const ACTIONS = {
   official: () => { MAPS.mode = 'folder'; $('mapsTitle').textContent = L('공식 맵', 'Official maps'); renderOfficial(); openPop('mapsPop'); },
   maps: () => { MAPS.mode = 'folder'; $('mapsTitle').textContent = L('맵 목록', 'Map list'); renderMapList(); openPop('mapsPop'); if (FINE_POINTER) $('mapSearch').focus(); },
   hosted: () => { MAPS.mode = 'hosted'; $('mapsTitle').textContent = L('공식 맵', 'Official maps'); renderHosted(); openPop('mapsPop'); if (FINE_POINTER) $('mapSearch').focus(); },
+  community: () => { MAPS.mode = 'community'; $('mapsTitle').textContent = L('커뮤니티 맵', 'Community maps'); $('mapSearch').value = ''; renderCommunity(); openPop('mapsPop'); if (FINE_POINTER) $('mapSearch').focus(); },
   folder: () => openPop('folderPop'),
   settings: () => openSettings(),
 };
 for (const el of document.querySelectorAll('#tMenu [data-act]')) if (ACTIONS[el.dataset.act]) el.addEventListener('click', ACTIONS[el.dataset.act]);
-if (IS_IOS) $('folderLabel').textContent = L('TF2 VPK 파일 연결', 'Link TF2 VPK files');
+if (IS_IOS) $('folderLabel').textContent = L('게임 VPK 파일 연결', 'Link game VPK files');
 if (MOBILE_WEB) $('folderItem').classList.add('gone');
 
 // keyboard: up/down through the menu, down again into the recent cards, left/right along them, Enter
@@ -3136,4 +3756,4 @@ $('notesBtn').onclick = (e) => {
 
 renderRecent(); pushIn(); selectTitle(0);
 
-window.__viewer = { S, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, RES, updatePvs };
+window.__viewer = { S, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, BREAKS, KEYS, RES, updatePvs };

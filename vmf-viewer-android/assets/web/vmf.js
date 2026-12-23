@@ -148,7 +148,7 @@ export function materialStyle(mat) {
 
 // ---------------------------------------------------------------- entities (shared with bsp.js)
 const RENDER_SKIP_CLASS = /^(trigger_|func_areaportal|func_occluder|func_viscluster|func_respawnroom$|func_regenerate|func_nobuild|func_clip_vphysics|func_capturezone|func_flagdetectionzone|func_upgradestation|func_bomb_target|func_ladder|func_nogrenades|func_forcefield|func_croc|func_suggested_build|func_dustmotes|func_smokevolume|func_precipitation|env_)/;
-const NONSOLID_CLASS = /^(trigger_|dispenser_touch_trigger$|func_croc$|func_passtime_|func_powerupvolume$|func_nav_|func_tfbot_hint$|func_proprespawnzone$|func_respawnflag$|func_illusionary|func_areaportal|func_occluder|func_viscluster|func_respawnroom$|func_regenerate|func_nobuild|func_capturezone|func_flagdetectionzone|func_upgradestation|func_ladder|func_nogrenades|func_dustmotes|func_smokevolume|func_precipitation|func_respawnroomvisualizer|func_suggested_build|env_|func_bomb_target)/;
+const NONSOLID_CLASS = /^(trigger_|dispenser_touch_trigger$|func_croc$|func_passtime_|func_powerupvolume$|func_nav_|func_tfbot_hint$|func_proprespawnzone$|func_respawnflag$|func_illusionary|func_areaportal|func_occluder|func_viscluster|func_respawnroom$|func_regenerate|func_nobuild|func_capturezone|func_flagdetectionzone|func_upgradestation|func_ladder|func_nogrenades|func_dustmotes|func_smokevolume|func_precipitation|func_respawnroomvisualizer|func_suggested_build|env_|func_bomb_target|func_buyzone|func_hostage_rescue|func_escapezone|func_vip_safetyzone|func_footstep_control|func_dustcloud)/;
 // brush entities that move, toggle or detect the player get their own body
 const MOVER_CLASS = /^(func_door|func_door_rotating|func_button|func_rot_button|func_movelinear|func_rotating|func_water_analog|func_tracktrain)$/;
 const TOGGLE_CLASS = /^(func_brush|func_wall_toggle|func_illusionary|func_breakable|func_wall|func_physbox|func_reflective_glass|func_lod)$/;
@@ -161,6 +161,7 @@ export function bodyKind(cls, kv) {
   if (cls === 'func_respawnroomvisualizer') return 'teamwall'; // solid only for the other team
   if (MOVER_CLASS.test(cls)) return 'mover';
   if (kv.parentname && !NONSOLID_ONLY.test(cls)) return 'toggle'; // follows its parent (a train's walls, a door's handle)
+  if (cls === 'func_breakable_surf' || (cls === 'func_breakable' && Number(kv.health) > 0 && !(Number(kv.spawnflags) & 1))) return 'toggle'; // a hit breaks it
   if (TOGGLE_CLASS.test(cls) && (kv.targetname || kv.startdisabled === '1' || (cls === 'func_wall_toggle' && (Number(kv.spawnflags) & 1)))) return 'toggle';
   return null;
 }
@@ -337,7 +338,11 @@ export function buildMap(text, onProgress) {
 export function registerPointEntity(out, e) {
   const cls = e.cls, kv = e.kv;
   if (/^info_player_(teamspawn|start|deathmatch|terrorist|counterterrorist)$/.test(cls)) {
-    out.spawns.push({ origin: e.origin, yaw: e.angles[1] || 0, team: kv.teamnum === '2' ? 'RED' : kv.teamnum === '3' ? 'BLU' : '', name: kv.targetname || '' });
+    // CS:S spawns have no teamnum: the class says the team, and its number is the same slot (2 T, 3 CT) as RED and BLU
+    const tn = cls === 'info_player_terrorist' ? '2' : cls === 'info_player_counterterrorist' ? '3' : kv.teamnum;
+    if (tn && cls.endsWith('terrorist')) out.csTeams = true;
+    out.spawns.push({ origin: e.origin, yaw: e.angles[1] || 0, team: tn === '2' ? 'RED' : tn === '3' ? 'BLU' : '', name: kv.targetname || '',
+      off: kv.startdisabled === '1', rounds: { RED: (kv.round_redspawn || '').toLowerCase(), BLU: (kv.round_bluespawn || '').toLowerCase() } }); // the round each team spawns here in
   } else if ((cls === 'info_teleport_destination' || cls === 'info_target' || cls === 'info_landmark') && kv.targetname) {
     out.destinations[kv.targetname.toLowerCase()] = { origin: e.origin, yaw: e.angles[1] || 0 };
   } else if (cls === 'light_environment' && !out.sun) {

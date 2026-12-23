@@ -1,6 +1,57 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.16.1': [
+    'Evened out the sound effects: hitting walls and breaking things is quieter, footsteps are louder',
+  ],
+  '1.16.0': [
+    "On Team Fortress 2 maps you hold your class's default weapons. Guns are only held; melee weapons can be swung. The settings can hide them or change their size",
+    'Number keys or the mouse wheel switch weapons, and a click swings the melee weapon',
+    'Only the melee weapon is shown',
+    'Hitting windows and breakable walls with a melee weapon breaks them, as in the game. Large panes break bit by bit from where they are hit',
+    'Fixed open doorways that looked blocked by black, such as the one in BLU\'s first spawn on Badwater',
+  ],
+  '1.15.7': [
+    'On Counter-Strike maps, climbing a ladder while crouched is slow and silent, as in the game',
+    'Speed from pads that push you now stays with you when you leave them, as in the game, so bhop and surf gaps that need the boost can be crossed',
+  ],
+  '1.15.6': [
+    'You can climb ladders on Counter-Strike maps. Face a ladder and walk forward to go up, back to go down, and jump to let go',
+    'When a map uses features that do not work here yet, a note at the top of the screen says so for 10 seconds as you enter',
+    'Pits that should kill you on some maps now do, as in the game',
+  ],
+  '1.15.5': [
+    'Fixed floors and walls next to terrain that you could pass straight through. The floors, walls and invisible walls missing on many maps now block you as in the game',
+  ],
+  '1.15.4': [
+    'On bhop maps, staying on a block or falling to the floor teleports you back as in the game. Until now you could just stand there',
+  ],
+  '1.15.3': [
+    'The main keys show at the right of the screen for 10 seconds when you enter a map. H shows or hides them any time, and the settings can turn the automatic list off',
+    'On Counter-Strike maps, 3 draws the knife again',
+  ],
+  '1.15.2': [
+    'Counter-Strike maps show the knife in your hand: it is drawn, idles, and sways as you walk. Can be turned off with "Show the knife in hand" in the settings',
+    'Left click slashes, right click stabs',
+  ],
+  '1.15.1': [
+    'New: community maps. surf_utopia_v3, bhop_arcane_v1 and bkz_goldbhop_v2 open right away without the game, and surf_utopia_v3 can be played with TF2 or Counter-Strike movement',
+    'bkz_ maps have no speed limit, like kz_ maps',
+  ],
+  '1.15.0': [
+    'Your own map files show textures and models without the game too. Only the TF2 and Counter-Strike: Source files a map needs are downloaded and kept; with a game folder linked, only what it lacks. Can be turned off under "Game files" in the settings',
+    'TF2 movement rebuilt to match the game: jump height, the Scout\'s double jump, air control, stairs, ramps, crouching and swimming have changed, and ice, glass and gravel are slippery',
+    'Counter-Strike movement follows the engine too: you can jump while crouched, and jumping again at once goes less high. No speed limit or jump fatigue on surf_, bhop_ and kz_ maps',
+    '"Auto" air acceleration is now 150 on bhop_ and kz_ maps as well',
+    'R restarts at your team\'s first spawn; Q saves a checkpoint, T goes back to the last one and G to the one before',
+    'Auto bunny hop: hold jump to hop on every landing. On for bhop_ maps, and in the settings for any other map',
+  ],
+  '1.14.0': [
+    '18 official Counter-Strike: Source maps can be opened (de_dust2, cs_office, de_inferno and more). No game needed: pick one from "Official maps" on the title and it downloads with textures and models',
+    'Counter-Strike maps let you pick a Terrorist or Counter-Terrorist spawn, and walking speed, jumps and footsteps follow Counter-Strike',
+    '"Link TF2 folder" is now "Link game folder": link the "Counter-Strike Source" folder and its maps open too',
+    'Fixed footsteps starting very late with many official maps saved or on a slow device',
+  ],
   '1.13.3': [
     'Doors and props in shade no longer show as if in sunlight: invisible light blockers and detail walls now cast their shadow on them too (the garage door on pl_badwater, among others)',
   ],
