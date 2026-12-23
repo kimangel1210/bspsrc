@@ -183,7 +183,16 @@ export function makeEntity(id, kv, pairs, extraOutputs = []) {
   return { id, cls, name: (kv.targetname || '').toLowerCase(), kv, outputs,
     origin: nums(kv.origin || '0 0 0'), angles: nums(kv.angles || '0 0 0'), body: -1, prop: -1 };
 }
+// health kits and ammo boxes (구급상자, 탄약 상자): the model by the size, or the one the map names when it is there
+const ITEM = /^item_(healthkit|ammopack)_(small|medium|full)$/;
+function itemProp(e, m) {
+  const std = `models/items/${m[1] === 'healthkit' ? 'medkit' : 'ammopack'}_${m[2] === 'full' ? 'large' : m[2]}.mdl`, own = (e.kv.powerup_model || '').toLowerCase().replace(/\\/g, '/');
+  return { model: own || std, fallback: std, item: m[1], origin: e.origin, angles: e.angles, skin: 0, solid: 0, ent: e.id, hidden: e.kv.startdisabled === '1',
+    color: [255, 255, 255], anim: 'idle', hold: false, fade: null };
+}
 export function propFromEntity(e) {
+  const item = ITEM.exec(e.cls);
+  if (item) return itemProp(e, item);
   const model = (e.kv.model || '').toLowerCase().replace(/\\/g, '/');
   if (!/^prop_/.test(e.cls) || !model.endsWith('.mdl')) return null;
   if (e.kv.rendermode === '10') return null;

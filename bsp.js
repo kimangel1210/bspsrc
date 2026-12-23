@@ -715,10 +715,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   // 3D skybox: the room around sky_camera, drawn scaled up behind the map (as seen from the camera's place in it)
   const sc = out.entities.find((e) => e.cls === 'sky_camera');
   if (sc && out.areas) {
-    const area = pointArea(out.areas, sc.origin), kv = sc.kv;
-    const fc = (kv.fogcolor || '').split(/\s+/).map(Number);
-    if (area > 0) out.skyCamera = { origin: sc.origin, scale: Number(kv.scale) || 16, area,
-      fog: kv.fogenable === '1' && fc.length >= 3 ? { color: fc.slice(0, 3).map((v) => v / 255), start: Number(kv.fogstart) || 0, end: Number(kv.fogend) || 0 } : null };
+    const area = pointArea(out.areas, sc.origin);
+    if (area > 0) out.skyCamera = { origin: sc.origin, scale: Number(sc.kv.scale) || 16, area };
   }
   out.bounds = { min: bmin, max: bmax };
   onProgress(0.92);
@@ -814,6 +812,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   // ---- models from the pakfile
   const modelCache = new Map(), phyOf = new Map(), noPhy = new Set(); // model index → convex hulls of its .phy (collision only, stays in the worker)
   // read the files of the next few models while one is parsed (content read over the network arrives in parallel)
+  // an item's own model is taken only when all of it is there, like the game does
+  for (const p of out.props) if (p.item && p.model !== p.fallback) { const b = modelBase(p.model); if (!get(b + '.mdl') || !get(b + '.vvd') || !get(b + '.dx90.vtx')) p.model = p.fallback; }
   const modelNames = [...new Set(out.props.map((p) => p.model))];
   await warmModels(modelNames);
   const ahead = new Map();
