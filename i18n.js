@@ -15,7 +15,11 @@ export function saveLang(lang) { try { localStorage.setItem(KEY, lang); } catch 
 export function setLang(lang) {
   saveLang(lang);
   const u = new URL(location.href); u.searchParams.delete('lang');
-  location.replace(u.href);
+  u.hash = ''; // with a # in the address, going to the same address only scrolls and the page is not loaded again
+  let kept = null;
+  try { kept = localStorage.getItem(KEY); } catch {}
+  if (kept !== lang) u.searchParams.set('lang', lang); // storage blocked: the address carries the choice
+  if (u.href === location.href) location.reload(); else location.replace(u.href);
 }
 export function applyStatic(root = document) {
   document.documentElement.lang = LANG;

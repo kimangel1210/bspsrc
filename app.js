@@ -58,7 +58,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 54, keys: true, autoFull: true, titleMotion: true, fill: true }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 54, keys: true, autoFull: true, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -2354,7 +2354,11 @@ $('maps').addEventListener('click', (e) => {
   const b = e.target.closest('[data-map]');
   if (!b) return;
   closePops();
-  MAPS.mode === 'hosted' ? openHosted(b.dataset.map) : MAPS.mode === 'community' ? openCommunity(b.dataset.map, b.dataset.game) : IN_ANDROID_APP ? openOfficial(b.dataset.map) : openMapByName(b.dataset.map);
+  const { map, game } = b.dataset;
+  if (MAPS.mode === 'hosted') askDownload(map, map, () => openHosted(map), true);
+  else if (MAPS.mode === 'community') askDownload(map, COMMUNITY + map, () => openCommunity(map, game), true);
+  else if (IN_ANDROID_APP) askDownload(map, null, () => openOfficial(map), true);
+  else openMapByName(map);
 });
 if (!IN_ANDROID_APP) loadMapsIndex().then(loadStoredGame);
 
@@ -2529,6 +2533,24 @@ function renderCommunity() {
     return ms.length ? `<h3>${esc(g.name)}</h3>` + ms.map((m) => `<button data-map="${esc(m.name)}" data-game="${esc(m.game)}">${esc(m.name)}<small class="size">${esc(m.by)}</small></button>`).join('') : '';
   }).join('') || `<h3>${L('찾는 맵이 없습니다', 'No maps found')}</h3>`;
   $('mapNote').textContent = '';
+}
+// Before a map comes down from the network: ask first (a tap on a name used to start it at once, which surprised
+// people). Not for a map already kept on this device, nor after "don't show this again". key: the map's name in the
+// store (null: an app map from Steam); fromList: cancel goes back to the map list
+async function askDownload(name, key, go, fromList = false) {
+  if (HOSTED.job) return; // one is coming down already
+  if (SET.askDl === false) return go();
+  const kept = key === null ? !!OFFICIAL.sc && OFFICIAL.sc.maps().some((m) => m.name === name && m.have)
+    : !!HOSTED.store && await HOSTED.store.usage().then((u) => u.maps.includes(key), () => false);
+  if (kept) return go();
+  $('dlName').textContent = name;
+  $('dlSkip').checked = false;
+  $('dlGo').onclick = () => {
+    if ($('dlSkip').checked) { SET.askDl = false; saveSettings(); }
+    closePops(); go();
+  };
+  $('dlNo').onclick = () => (fromList ? openPop('mapsPop') : closePops());
+  openPop('dlPop'); $('dlGo').focus();
 }
 async function openCommunity(name, game) {
   const m = communityMap(name, game) || communityMap(name), mod = HOSTED.mod;
@@ -3554,9 +3576,9 @@ function renderRecent() {
 $('tRecent').addEventListener('click', (e) => {
   const c = e.target.closest('.rc'); if (!c) return;
   const r = readRecent().find((x) => x.key === c.dataset.key); if (!r) return;
-  if (r.src === 'community') openCommunity(r.label, r.game);
-  else if ((r.src === 'official' || r.src === 'hosted') && hostedGame(r.label) && !MAPS.folder.has(r.key)) openHosted(r.label);
-  else if (r.src === 'official') openOfficial(r.label);
+  if (r.src === 'community') askDownload(r.label, COMMUNITY + r.label, () => openCommunity(r.label, r.game));
+  else if ((r.src === 'official' || r.src === 'hosted') && hostedGame(r.label) && !MAPS.folder.has(r.key)) askDownload(r.label, r.label, () => openHosted(r.label));
+  else if (r.src === 'official') askDownload(r.label, null, () => openOfficial(r.label));
   else if (IN_ANDROID_APP) status(L(`${r.label}: 파일로 연 맵입니다. 맵 파일 열기로 다시 골라 주세요.`, `${r.label} was opened from a file. Pick it again with Open map file.`));
   else openMapByName(r.key);
 });
