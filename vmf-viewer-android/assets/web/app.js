@@ -1654,6 +1654,7 @@ function enterMap(map, name) {
   });
   S.ents.bodies.forEach((_, i) => S.ents.hooks.bodyChanged(i, S.ents));
   S.ents.start();
+  findPortalWindows();
   for (const sp of map.spawns) {
     const mk = spawnMarker(sp.team);
     mk.position.set(...sp.origin);
@@ -2235,6 +2236,30 @@ function updateAreas() {
   skyRoomCheck(a);
   if (!S.areaObjs) { S.areaObjs = []; S.group.traverse((o) => { if (o.userData.area) S.areaObjs.push(o); }); }
   for (const o of S.areaObjs) { o.userData.areaOff = !!reach && !reach.has(o.userData.area); cullLayer(o); }
+}
+
+// func_areaportalwindow: the brush it names (often a black sheet over a doorway) is solid far away and fades out as one
+// comes near; the public SDK's C_FuncAreaPortalWindow::GetDistanceBlend
+function findPortalWindows() {
+  S.portalWindows = [];
+  for (const e of S.ents.ents) {
+    if (e.cls !== 'func_areaportalwindow') continue;
+    const n = (v, d) => (Number.isFinite(parseFloat(v)) ? parseFloat(v) : d), name = (e.kv.target || '').toLowerCase();
+    const t = S.ents.ents.find((x) => x.body >= 0 && x.name && x.name === name), o = t && S.bodyObjs[t.body];
+    if (!o) continue;
+    const meshes = [];
+    o.traverse((m) => { if (m.isMesh && m.material.uniforms && m.material.uniforms.alpha) { const x = m.material; m.material = new THREE.ShaderMaterial({ vertexShader: x.vertexShader, fragmentShader: x.fragmentShader, side: x.side, uniforms: { ...x.uniforms, alpha: { value: 1 } } }); m.renderOrder = 1; meshes.push(m); } });
+    S.portalWindows.push({ o, meshes, b: S.ents.bodies[t.body], start: n(e.kv.fadestartdist, 128), end: n(e.kv.fadedist, 512), least: n(e.kv.translucencylimit, 0) });
+  }
+}
+function updatePortalWindows() {
+  const p = camera.position, c = [p.x, p.y, p.z];
+  for (const w of S.portalWindows || []) {
+    const d = Math.hypot(...c.map((x, k) => Math.max(w.b.wmin[k] - x, 0, x - w.b.wmax[k])));
+    const f = w.end > w.start ? Math.max(0, Math.min(1, (d - w.start) / (w.end - w.start))) : d >= w.end ? 1 : 0, a = w.least + (1 - w.least) * f;
+    w.o.visible = a > 0.004;
+    for (const m of w.meshes) { m.material.uniforms.alpha.value = a; if (m.material.transparent !== a < 1) { m.material.transparent = a < 1; m.material.depthWrite = a >= 1; } }
+  }
 }
 
 // ---------------------------------------------------------------- map list and recent maps
@@ -3268,6 +3293,7 @@ function frame(now) {
   for (const o of S.group.children) if (o.userData.spawn) o.visible = SET.markers && o.position.distanceToSquared(S.pos) > 140 * 140;
   if (S.sky) S.sky.position.copy(camera.position);
   updateAreas();
+  updatePortalWindows();
   updatePvs();
   updateAnims();
   WATER.time.value = now / 1000;
