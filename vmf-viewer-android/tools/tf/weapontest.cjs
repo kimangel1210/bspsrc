@@ -14,7 +14,7 @@ const [map, out, classes, team = 'red', dev] = process.argv.slice(2), ROOT = pat
   p.on('pageerror', (e) => err.push(e.message)); p.on('console', (m) => /error|warning/.test(m.type()) && !/GPU|GL Driver|AudioContext|Service Worker/.test(m.text()) && err.push(m.text().slice(0, 400)));
   await p.goto('https://kimangel1210.github.io/bspsrc/');
   await p.waitForFunction(() => /\d+개/.test(document.getElementById('hostedLine').textContent), null, { timeout: 30000 });
-  await p.click('#hostedItem'); await p.click(`#mapAll [data-map="${map}"]`);
+  await p.click('#hostedItem'); await p.click(`#mapAll [data-map="${map}"]`); await p.locator('#dlGo').click({ timeout: 2000 }).catch(() => {});
   await p.waitForFunction('window.__viewer && __viewer.S.map && __viewer.S.pickDone', null, { timeout: 60000 });
   for (const cls of classes.split(',')) {
     if (!await p.evaluate(() => __viewer.S.picking)) { await p.keyboard.press('Comma'); await p.waitForTimeout(100); }

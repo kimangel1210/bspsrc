@@ -20,7 +20,7 @@ const srv = https.createServer({ key: fs.readFileSync(T + '/key.pem'), cert: fs.
   const res = await pg.evaluate(() => ({ app: location.host, line: document.getElementById('hostedLine').textContent, menu: [...document.querySelectorAll('#tMenu .ti')].filter((e) => e.offsetParent).map((e) => e.querySelector('.k').textContent) }));
   await pg.click('#hostedItem');
   const t0 = Date.now();
-  await pg.click(`#mapAll [data-map="${map}"]`);
+  await pg.click(`#mapAll [data-map="${map}"]`); await pg.locator('#dlGo').click({ timeout: 2000 }).catch(() => {});
   await pg.waitForFunction('window.__viewer && window.__viewer.S.map', null, { timeout: 600000 });
   res.seconds = ((Date.now() - t0) / 1000).toFixed(1);
   await pg.waitForTimeout(500);

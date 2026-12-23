@@ -28,7 +28,7 @@ const srv = http.createServer((q, r) => {
   await pg.click('#hostedItem');
   res.list = await pg.$$eval('#mapAll [data-map]', (bs) => bs.map((x) => x.dataset.map));
   const t0 = Date.now();
-  await pg.click(`#mapAll [data-map="${map}"]`);
+  await pg.click(`#mapAll [data-map="${map}"]`); await pg.locator('#dlGo').click({ timeout: 2000 }).catch(() => {});
   await pg.waitForFunction('window.__viewer && window.__viewer.S.map', null, { timeout: 300000 });
   res.seconds = ((Date.now() - t0) / 1000).toFixed(1);
   await pg.waitForTimeout(500);

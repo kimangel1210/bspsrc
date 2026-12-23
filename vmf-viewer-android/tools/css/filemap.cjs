@@ -56,7 +56,7 @@ const srv = http.createServer((q, r) => {
     await ready(); res.menu = await pg.textContent('#communityItem');
     await pg.click('#communityItem'); await pg.waitForTimeout(300); if (out) await pg.screenshot({ path: out.replace('.png', '_list.png') });
     res.list = await pg.$$eval('#mapAll h3, #mapAll [data-map]', (h) => h.map((x) => x.textContent));
-    res.community = await enter(() => pg.click(`#mapAll [data-map="${comm}"]`));
+    res.community = await enter(async () => { await pg.click(`#mapAll [data-map="${comm}"]`); await pg.locator('#dlGo').click({ timeout: 2000 }).catch(() => {}); });
     if (out) await pg.screenshot({ path: out.replace('.png', '_comm.png') });
     const up = await (async () => { let n = 0, was = false; await pg.keyboard.down('Space'); for (let i = 0; i < 40; i++) { await pg.waitForTimeout(80); const a = await at(); const u = a.up > 50; if (u && !was) n++; was = u; } await pg.keyboard.up('Space'); return n; })();
     res.heldJumps = up; await pg.waitForTimeout(2000);

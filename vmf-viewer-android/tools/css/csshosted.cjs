@@ -48,7 +48,7 @@ const srv = http.createServer((q, r) => {
     await pg.fill('#mapSearch', map); r.found = await pg.$$eval('#mapAll h3, #mapAll [data-map]', (h) => h.map((x) => x.textContent)); await pg.fill('#mapSearch', '');
     if (out && !cut) { await pg.$eval(`#mapAll [data-map="${map}"]`, (x) => x.scrollIntoView({ block: 'center' })); await pg.screenshot({ path: out.replace('.png', '_list.png') }); }
     const t = Date.now(), n = reqs;
-    await pg.click(`#mapAll [data-map="${map}"]`);
+    await pg.click(`#mapAll [data-map="${map}"]`); await pg.locator('#dlGo').click({ timeout: 2000 }).catch(() => {});
     await pg.waitForFunction('window.__viewer && window.__viewer.S.map', null, { timeout: 240000 });
     r.seconds = (Date.now() - t) / 1000; r.requests = reqs - n;
     await pg.waitForTimeout(800);

@@ -19,7 +19,7 @@ const srv = https.createServer({ key: fs.readFileSync(T + '/key.pem'), cert: fs.
     await pg.click('#hostedItem'); await pg.waitForTimeout(300);
     const label = await pg.textContent(`#mapAll [data-map="${map}"] .size`);
     const t0 = Date.now(), n0 = r2;
-    await pg.click(`#mapAll [data-map="${map}"]`);
+    await pg.click(`#mapAll [data-map="${map}"]`); await pg.locator('#dlGo').click({ timeout: 2000 }).catch(() => {});
     await pg.waitForFunction('window.__viewer && window.__viewer.S.map', null, { timeout: 600000 });
     await pg.waitForTimeout(3000);
     const st = await pg.evaluate(() => { const mi = window.__viewer.S.map.missing; return { textures: window.__viewer.S.map.stats.textures, missingTextures: mi.textures.length, missingMaterials: mi.materials.length, missingModels: mi.models.length }; });

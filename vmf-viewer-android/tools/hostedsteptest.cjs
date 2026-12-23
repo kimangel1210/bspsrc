@@ -49,7 +49,7 @@ srv.listen(APP ? 8443 : 0, async () => {
   const ready = () => pg.waitForFunction(() => /개/.test(document.getElementById('hostedLine').textContent), null, { timeout: 30000 });
   const walk = async () => {
     await pg.click('#hostedItem'); await pg.waitForTimeout(300);
-    await pg.click('#mapAll [data-map="test_map"]');
+    await pg.click('#mapAll [data-map="test_map"]'); await pg.locator('#dlGo').click({ timeout: 2000 }).catch(() => {});
     await pg.waitForFunction('window.__viewer && window.__viewer.S.map && window.__viewer.S.ents', null, { timeout: 120000 });
     await pg.waitForTimeout(800);
     if (await pg.evaluate(() => window.__viewer.S.picking)) await pg.click('#picker [data-cls="soldier"]');
