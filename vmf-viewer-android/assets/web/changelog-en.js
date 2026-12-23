@@ -1,6 +1,12 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.16.0': [
+    "On Team Fortress 2 maps you hold your class's default weapons. Guns are only held; melee weapons can be swung. The settings can hide them or change their size",
+    'Number keys or the mouse wheel switch weapons, and a click swings the melee weapon',
+    'Only the melee weapon is shown',
+    'Hitting windows and breakable walls with a melee weapon breaks them, as in the game. Large panes break bit by bit from where they are hit',
+  ],
   '1.15.7': [
     'On Counter-Strike maps, climbing a ladder while crouched is slow and silent, as in the game',
     'Speed from pads that push you now stays with you when you leave them, as in the game, so bhop and surf gaps that need the boost can be crossed',

@@ -7,11 +7,11 @@ import { parseKeyValues } from './vmf.js';
 import { localPose, blendPose, worldPose, skinPose, seqDuration } from './anim.js';
 
 const C = 'models/weapons/c_models/', c = (n) => `${C}c_${n}/c_${n}`;
-const gun = (key, model, pre) => ({ key, model, pre }), melee = (model, pre, snd, more) => ({ key: 3, model, pre, melee: { snd, every: 0.8, smack: 0.2, ...more } });
+const gun = (key, model, pre) => ({ key, model, pre }), melee = (model, pre, snd, more) => ({ key: 3, model, pre, melee: { snd, every: 0.8, smack: 0.2, damage: 65, ...more } });
 const shotgun = (key, pre = '') => gun(key, c('shotgun'), pre);
 // per class: its arms and what the number keys draw. pre: the names of its motions in the arms' animations
 export const HANDS = {
-  scout: { arms: 'scout', slots: [gun(1, C + 'c_scattergun', 'sg_'), gun(2, c('pistol'), 'p_'), melee(C + 'c_bat', 'b_', 'bat', { every: 0.5 })] },
+  scout: { arms: 'scout', slots: [gun(1, C + 'c_scattergun', 'sg_'), gun(2, c('pistol'), 'p_'), melee(C + 'c_bat', 'b_', 'bat', { every: 0.5, damage: 35 })] },
   soldier: { arms: 'soldier', slots: [gun(1, c('rocketlauncher'), 'dh_'), shotgun(2), melee(c('shovel'), 's_', 'shovel')] },
   pyro: { arms: 'pyro', slots: [gun(1, c('flamethrower'), 'ft_'), shotgun(2), melee(c('fireaxe_pyro'), 'fa_', 'fireaxe')] },
   demoman: { arms: 'demo', slots: [gun(1, c('grenadelauncher'), 'g_'), gun(2, c('stickybomb_launcher'), 'sb_'), melee(c('bottle'), 'b_', 'bottle')] },
@@ -20,7 +20,7 @@ export const HANDS = {
     gun(4, c('builder'), 'bld_'), gun(5, c('pda_engineer'), 'pda_')] },
   medic: { arms: 'medic', slots: [gun(1, c('syringegun'), 'sg_'), gun(2, c('medigun'), ''), melee(c('bonesaw'), 'bs_', 'bonesaw')] },
   sniper: { arms: 'sniper', slots: [gun(1, c('sniperrifle'), ''), gun(2, c('smg'), 'smg_'), melee(c('machete'), 'm_', 'machete')] },
-  spy: { arms: 'spy', slots: [gun(1, c('revolver'), ''), gun(2, c('sapper'), 'c_sapper_'), melee(c('knife'), 'knife_', 'knife', { smack: 0 }),
+  spy: { arms: 'spy', slots: [gun(1, c('revolver'), ''), gun(2, c('sapper'), 'c_sapper_'), melee(c('knife'), 'knife_', 'knife', { smack: 0, damage: 40 }),
     { key: 4, whole: 'models/weapons/v_models/v_pda_spy', pre: '' }] }, // the disguise kit brings its own hands
 };
 export const FOV_MIN = 54, FOV_MAX = 70; // viewmodel_fov
@@ -50,6 +50,16 @@ export const SOUNDS = {
   'weapon_knife.miss': on(s(0.6, 'knife_swing')), 'weapon_knife.hitworld': s(1, 'blade_hitworld'),
 };
 
+// things breaking (game_sounds_physics.txt; entities.js names them), a bundle of their own
+const ph = (d, ...n) => n.map((x) => `sound/${/^ambient/.test(d) ? d : 'physics/' + d}/${x}.wav`), n3 = (x, ...k) => k.map((i) => x + i);
+export const BREAK_FILE = 'weapons/break.bin.gz';
+export const BREAKS = {
+  'breakable.glass': ph('glass', ...n3('glass_largesheet_break', 1, 2, 3)), 'breakable.crate': ph('wood', ...n3('wood_crate_break', 1, 2, 3, 4)),
+  'breakable.metal': ph('metal', ...n3('metal_box_break', 1, 2)), 'breakable.matmetal': ph('metal', ...n3('metal_box_break', 1, 2)), 'breakable.flesh': ph('flesh', 'flesh_bloody_break'),
+  'breakable.concrete': ph('concrete', ...n3('concrete_break', 2, 3)), 'breakable.matconcrete': ph('concrete', 'concrete_break2'), 'breakable.ceiling': ph('plaster', ...n3('ceilingtile_break', 1, 2)),
+  'breakable.computer': ph('ambient/energy', ...n3('spark', 5, 6)), 'breakable.matwood': ph('wood', ...n3('wood_plank_break', 1, 2, 3, 4)), 'breakable.matglass': ph('glass', 'glass_cup_break1', 'glass_cup_break2', 'glass_bottle_break2'),
+};
+
 // ---------------------------------------------------------------- files
 // Two bundles per class in the bucket: 'melee' (arms, motions, the melee weapon: all a phone needs) and 'guns'.
 export const bundleFile = (cls, part) => `weapons/${cls}-${part}.bin.gz`;
@@ -75,7 +85,7 @@ export async function collect(cls, part, read) {
   for (const m of models) {
     for (const f of mdlSet(m)) if (!await get(f)) throw new Error('missing ' + f);
     for (const mat of modelMaterials(files.get(m + '.mdl'))) {
-      if (/_gold$|_sheen$/.test(mat)) continue;
+      if (/_gold$/.test(mat)) continue;
       const v = await get(`materials/${mat}.vmt`); if (!v) continue;
       const kv = readMaterial(v);
       for (const k of TEX_KEYS) if (kv[k] && /[\\/]/.test(kv[k])) await get(`materials/${slash(kv[k])}.vtf`);
@@ -152,7 +162,7 @@ export class Hands {
   }
   /** the next weapon (step 1 or -1), round the end */
   step(step, now) { const l = this.set.slots, i = l.indexOf(this.weapon); if (l.length > 1) this.draw(l[(i + step + l.length) % l.length].key, now); }
-  /** a, b: the mouse buttons; hit(reach, box): is there something solid that far ahead? */
+  /** a, b: the mouse buttons; hit(reach, box): what is solid that far ahead, or null */
   update(now, a, b, hit) {
     this.t = now;
     // sounds written into the motion
@@ -170,7 +180,10 @@ export class Hands {
     if (now > this.idleAt) this.play(this.find([this.weapon.pre + 'idle', this.weapon.pre + 'idle_tap']), now);
     this.fades = this.fades.filter((f) => now - f.since < FADE);
   }
-  land(hit) { if (hit(REACH, null) || hit(REACH, BOX)) this.events.push(`weapon_${this.weapon.melee.snd}.hitworld`); }
+  land(hit) {
+    const met = hit(REACH, null) || hit(REACH, BOX), m = this.weapon.melee; if (!met) return;
+    this.events.push(`weapon_${m.snd}.hitworld`); this.struck = { hit: met, damage: m.damage, type: 'club' }; // what app.js hurts
+  }
   /** skinning matrices now: { arms, weapon } (weapon's bones of the same name follow the hands') */
   pose() {
     const A = this.anims, now = this.t; let l = localPose(A, this.seq, (now - this.at) * this.rate);

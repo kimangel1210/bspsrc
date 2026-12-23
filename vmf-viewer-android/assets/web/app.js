@@ -1635,6 +1635,8 @@ function enterMap(map, name) {
       if (dir[2] > 0) S.P.onGround = false;
     },
     gravity: (g) => { S.P.gravity = g; },
+    sound: (name) => breakSound(name),
+    panes: (i, g) => cutPanes(S.bodyObjs[i], g),
     kill: () => { goSpawn(S.spawnIdx); toast(L('죽었어요! 스폰으로 돌아갑니다', 'You died! Back to spawn')); },
     message: (t) => toast(t, 4000),
     bodyChanged: (i, es) => {
@@ -2968,8 +2970,63 @@ function handLight(H, V, u, dt) {
 // does a swing from the eye along f meet something solid within reach? (MASK_SOLID: player clips do not count)
 const swingHits = (f) => (reach, box) => {
   const h = box || [0, 0, 0], p = camera.position, low = [p.x, p.y, p.z - h[2]]; // moveEnv traces from the feet
-  return moveEnv.trace(low, low.map((x, i) => x + [f.x, f.y, f.z][i] * reach), h, null, true).fraction < 1;
+  const d = [f.x, f.y, f.z], tr = moveEnv.trace(low, low.map((x, i) => x + d[i] * reach), h, null, true);
+  return tr.fraction < 1 ? { body: tr.body, at: [p.x, p.y, p.z].map((x, i) => x + d[i] * reach * tr.fraction) } : null;
 };
+// what a swing met takes its damage: glass, crates and walls made to break do, buttons made to be hit are pressed
+function strike(hands) {
+  const s = hands.struck; hands.struck = null;
+  if (s && s.hit.body !== undefined) S.ents.hurt(s.hit.body, s.damage, s.type, s.hit.at);
+}
+// glass broken pane by pane (entities.js _crack): the window's own triangles, cut to the panes still there
+function cutPanes(obj, g) {
+  if (!obj) return;
+  obj.traverse((m) => {
+    if (!m.isMesh) return;
+    const whole = m.userData.whole = m.userData.whole || m.geometry, names = Object.keys(whole.attributes), at = names.map((n) => whole.attributes[n]), P = whole.attributes.position;
+    const ix = whole.index ? whole.index.array : Array.from({ length: P.count }, (_, i) => i), out = names.map(() => []), pi = names.indexOf('position');
+    const corner = (i) => at.map((a) => Array.from({ length: a.itemSize }, (_, k) => a.array[i * a.itemSize + k]));
+    const along = (v, d, size) => (d[0] * (v[pi][0] - g.o[0]) + d[1] * (v[pi][1] - g.o[1]) + d[2] * (v[pi][2] - g.o[2])) / size;
+    const clip = (poly, f) => poly.flatMap((a, i) => { // keeps f >= 0
+      const b = poly[(i + 1) % poly.length], x = f(a), y = f(b), r = x >= 0 ? [a] : [];
+      if ((x >= 0) !== (y >= 0)) { const t = x / (x - y); r.push(a.map((c, n) => c.map((q, k) => q + (b[n][k] - q) * t))); }
+      return r;
+    });
+    for (let t = 0; t + 2 < ix.length; t += 3) {
+      const tri = [corner(ix[t]), corner(ix[t + 1]), corner(ix[t + 2])];
+      for (let y = 0; y < g.nh; y++) for (let x = 0; x < g.nw; x++) {
+        if (g.s[y * g.nw + x] === -1) continue;
+        // the outermost panes keep what lies past the glass's stated corners
+        let p = tri;
+        if (x) p = clip(p, (v) => along(v, g.w, g.pw) - x); if (x < g.nw - 1) p = clip(p, (v) => x + 1 - along(v, g.w, g.pw));
+        if (y) p = clip(p, (v) => along(v, g.h, g.ph) - y); if (y < g.nh - 1) p = clip(p, (v) => y + 1 - along(v, g.h, g.ph));
+        for (let k = 1; k + 1 < p.length; k++) for (const v of [p[0], p[k], p[k + 1]]) v.forEach((c, n) => out[n].push(...c));
+      }
+    }
+    if (m.geometry !== whole) m.geometry.dispose();
+    const geo = new THREE.BufferGeometry();
+    names.forEach((n, i) => geo.setAttribute(n, new THREE.BufferAttribute(new at[i].array.constructor(out[i]), at[i].itemSize, at[i].normalized)));
+    geo.computeBoundingSphere(); m.geometry = geo; m.visible = out[pi].length > 0;
+  });
+}
+// the sounds of things breaking (game_sounds_physics.txt), one small bundle for both games
+var BREAKS = { job: null, bufs: new Map(), log: [] };
+const loadBreaks = () => BREAKS.job = BREAKS.job || (async () => {
+  const [A, V] = await Promise.all([import('./weapons.js'), import('./viewmodel.js')]); await HOSTED.ready;
+  const g = HOSTED.mod && HOSTED.games.find((x) => x.id === 'tf');
+  return { A, files: g ? V.readBundle(await fetchKept(g, A.BREAK_FILE)) : new Map() };
+})().catch((err) => { console.warn('break sounds', err); BREAKS.job = null; return null; });
+async function breakSound(name) {
+  BREAKS.log.push(name); if (BREAKS.log.length > 50) BREAKS.log.shift(); // for tests
+  if (!audioCtx || SET.volume <= 0) return;
+  const b = await loadBreaks(), l = b && b.A.BREAKS[name]; if (!l) return;
+  const w = l[Math.floor(Math.random() * l.length)], u8 = b.files.get(w), bufs = BREAKS.bufs;
+  if (!bufs.has(w)) bufs.set(w, u8 ? audioCtx.decodeAudioData(u8.slice().buffer).catch(() => null) : Promise.resolve(null));
+  const buf = await bufs.get(w); if (!buf) return;
+  const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
+  src.buffer = buf; src.playbackRate.value = Math.random() < 1 / 3 ? 1 : 0.95 + Math.random() * 0.34; gain.gain.value = SET.volume * (0.75 + Math.random() * 0.25);
+  src.connect(gain).connect(audioCtx.destination); src.start();
+}
 function drawKnife(dt) {
   if (!KNIFE.data || !knifeOn() || S.mode !== 'walk' || S.picking) { if (KNIFE.state && S.mode !== 'walk') KNIFE.state = null; return; }
   const V = KNIFE.data.V, anim = KNIFE.data.model.anim;
@@ -2978,7 +3035,7 @@ function drawKnife(dt) {
   if (!KNIFE.state) { KNIFE.t = 0; KNIFE.state = new V.Knife(anim); KNIFE.sway = new V.Sway(); KNIFE.lightAt = null; }
   const f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
   const play = !S.paused && !S.settingsOpen;
-  KNIFE.state.update(KNIFE.t, play && !!(KNIFE.btn & 1), play && !!(KNIFE.btn & 2), swingHits(f));
+  KNIFE.state.update(KNIFE.t, play && !!(KNIFE.btn & 1), play && !!(KNIFE.btn & 2), swingHits(f)); strike(KNIFE.state);
   for (const e of KNIFE.state.events.splice(0)) knifeSound(e);
   // pose
   const st = KNIFE.state, pose = KNIFE.pose = poseAt(anim, st.seq, KNIFE.t - st.at, KNIFE.pose);
@@ -3164,7 +3221,7 @@ function drawArms(dt) {
   ARMS.t += dt;
   if (!ARMS.state) { ARMS.t = 0; ARMS.state = new A.Hands(ARMS.set, ARMS.key || (FINE_POINTER ? 1 : 3)); ARMS.sway = new V.Sway(); ARMS.lightAt = null; }
   const st = ARMS.state, f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), play = !S.paused && !S.settingsOpen;
-  st.update(ARMS.t, play && !!(KNIFE.btn & 1), play && !!(KNIFE.btn & 2), swingHits(f));
+  st.update(ARMS.t, play && !!(KNIFE.btn & 1), play && !!(KNIFE.btn & 2), swingHits(f)); strike(st);
   for (const e of st.events.splice(0)) armSound(e);
   // the bob of the game's hands; TF2's do not trail behind a turning view
   const b = ARMS.sway.update(dt, Math.hypot(S.vel.x, S.vel.y), [f.x, f.y, f.z]);
@@ -3673,4 +3730,4 @@ $('notesBtn').onclick = (e) => {
 
 renderRecent(); pushIn(); selectTitle(0);
 
-window.__viewer = { S, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, KEYS, RES, updatePvs };
+window.__viewer = { S, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, BREAKS, KEYS, RES, updatePvs };
