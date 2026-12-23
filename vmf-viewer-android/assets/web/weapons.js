@@ -25,9 +25,11 @@ export const HANDS = {
 };
 export const FOV_MIN = 54, FOV_MAX = 70; // viewmodel_fov
 
+// The wall hits are not at the script's 1.0 but as loud as running steps here (about 0.13 rms): at the game's own
+// levels they were some eight times louder than the steps.
 // game_sounds_weapons.txt: volume, waves, and whether it takes the weapon's one channel (a new sound there cuts the last)
 const W = 'sound/weapons/', s = (vol, ...w) => ({ vol, waves: w.map((x) => W + x + '.wav') }), on = (x) => ({ ...x, channel: true });
-const primary = s(0.5, 'draw_primary'), secondary = s(0.5, 'draw_secondary'), draw3 = s(0.5, 'draw_melee'), swing = on(s(0.6, 'cbar_miss1')), metal = s(1, 'cbar_hit1', 'cbar_hit2');
+const primary = s(0.5, 'draw_primary'), secondary = s(0.5, 'draw_secondary'), draw3 = s(0.5, 'draw_melee'), swing = on(s(0.6, 'cbar_miss1')), metal = s(0.24, 'cbar_hit1', 'cbar_hit2');
 const handHit = ['metal_hit_hand1', 'metal_hit_hand2', 'metal_hit_hand3'];
 export const SOUNDS = {
   'weapon_scatter_gun.draw': secondary, 'weapon_pistol.draw': secondary, 'weapon_pistol.draw2': s(1, 'draw_pistol_engineer'), 'weapon_rpg.draw': on(primary),
@@ -40,14 +42,14 @@ export const SOUNDS = {
   'weapon_bat.miss': swing, 'weapon_bat.hitworld': metal,
   'weapon_shovel.draw': s(1, 'draw_shovel_soldier'), 'weapon_shovel.miss': on(s(0.6, 'shovel_swing')), 'weapon_shovel.hitworld': metal,
   'weapon_fireaxe.draw': draw3, 'weapon_fireaxe.miss': swing, 'weapon_fireaxe.hitworld': metal,
-  'weapon_bottle.draw': secondary, 'weapon_bottle.miss': swing, 'weapon_bottle.hitworld': s(1, 'bottle_hit1', 'bottle_hit2', 'bottle_hit3'),
-  'weapon_fist.draw': draw3, 'weapon_fist.hithand': s(1, ...handHit), 'weapon_fist.miss': on(s(1, 'bat_draw_swoosh1', 'bat_draw_swoosh2')), 'weapon_fist.hitworld': s(1, 'fist_hit_world1', 'fist_hit_world2'),
+  'weapon_bottle.draw': secondary, 'weapon_bottle.miss': swing, 'weapon_bottle.hitworld': s(0.21, 'bottle_hit1', 'bottle_hit2', 'bottle_hit3'),
+  'weapon_fist.draw': draw3, 'weapon_fist.hithand': s(1, ...handHit), 'weapon_fist.miss': on(s(1, 'bat_draw_swoosh1', 'bat_draw_swoosh2')), 'weapon_fist.hitworld': s(0.34, 'fist_hit_world1', 'fist_hit_world2'),
   'weapon_wrench.draw': primary, 'weapon_wrench.draw2': s(1, 'draw_wrench_engineer'), 'weapon_wrench.hithand': s(0.1, ...handHit),
-  'weapon_wrench.miss': on(s(0.6, 'wrench_swing')), 'weapon_wrench.hitworld': { ...s(0.5, 'wrench_hit_world'), pitch: [95, 105] },
+  'weapon_wrench.miss': on(s(0.6, 'wrench_swing')), 'weapon_wrench.hitworld': { ...s(0.25, 'wrench_hit_world'), pitch: [95, 105] },
   'weapon_bonesaw.miss': swing, 'weapon_bonesaw.hitworld': metal,
   'weapon_machete.draw': s(1, 'draw_machete_sniper'), 'weapon_machete.miss': on(s(0.6, 'machete_swing')), 'weapon_machete.hitworld': metal,
   'weapon_knife.draw': draw3, 'weapon_knife.open1': s(1, 'knife_open1'), 'weapon_knife.open5': s(1, 'knife_open5'), 'weapon_knife.open8': s(1, 'knife_open8'),
-  'weapon_knife.miss': on(s(0.6, 'knife_swing')), 'weapon_knife.hitworld': s(1, 'blade_hitworld'),
+  'weapon_knife.miss': on(s(0.6, 'knife_swing')), 'weapon_knife.hitworld': s(0.27, 'blade_hitworld'),
 };
 
 // things breaking (game_sounds_physics.txt; entities.js names them), a bundle of their own

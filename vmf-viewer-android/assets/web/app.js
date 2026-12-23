@@ -2734,7 +2734,7 @@ function playStep(ev) {
   const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
   src.buffer = buf;
   src.playbackRate.value = (e.pitch[0] + Math.random() * (e.pitch[1] - e.pitch[0])) / 100;
-  gain.gain.value = ev.vol * SET.volume;
+  gain.gain.value = Math.min(1, ev.vol * 2) * SET.volume; // twice the game's level, beside the weapon sounds
   src.connect(gain).connect(audioCtx.destination);
   src.start();
   (S.stepLog || (S.stepLog = [])).push({ surf: ev.surf, type: ev.type, wave: w.split('/').pop() }); // for tests
@@ -3049,7 +3049,7 @@ async function breakSound(name) {
   if (!bufs.has(w)) bufs.set(w, u8 ? audioCtx.decodeAudioData(u8.slice().buffer).catch(() => null) : Promise.resolve(null));
   const buf = await bufs.get(w); if (!buf) return;
   const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
-  src.buffer = buf; src.playbackRate.value = Math.random() < 1 / 3 ? 1 : 0.95 + Math.random() * 0.34; gain.gain.value = SET.volume * (0.75 + Math.random() * 0.25);
+  src.buffer = buf; src.playbackRate.value = Math.random() < 1 / 3 ? 1 : 0.95 + Math.random() * 0.34; gain.gain.value = SET.volume * (0.3 + Math.random() * 0.1); // the game's 0.75 to 1, brought down with the wall hits
   src.connect(gain).connect(audioCtx.destination); src.start();
 }
 function drawKnife(dt) {
@@ -3113,7 +3113,7 @@ function knifeSound(name) {
     if (KNIFE.src) try { KNIFE.src.stop(); } catch {} // one weapon sound at a time, like the game's channel
     const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
     src.buffer = buf; src.playbackRate.value = (s.pitch[0] + Math.random() * (s.pitch[1] - s.pitch[0])) / 100;
-    gain.gain.value = SET.volume * 0.7;
+    gain.gain.value = SET.volume * (name === 'wall' ? 0.3 : 0.7); // a wall hit as loud as a running step
     src.connect(gain).connect(audioCtx.destination); src.start(); KNIFE.src = src;
   });
 }
