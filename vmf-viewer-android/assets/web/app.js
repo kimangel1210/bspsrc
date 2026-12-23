@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CollisionWorld } from './vmf.js';
 import { EntitySystem } from './entities.js';
-import { loosePath, openVpks } from './vpk.js';
+import { loosePath, openVpks, VPK_NAME, vpkGame } from './vpk.js';
 import { poseAt, skinMesh, seqDuration } from './anim.js';
 import { pointArea, pointLeaf, pvsRow } from './bsp.js';
 import { loadStepTable } from './footsteps.js';
@@ -1243,8 +1243,11 @@ async function openMapFile(blob, name, fromCache = false) {
 // ---------------------------------------------------------------- game content (VPK) the user links
 // Nothing is uploaded: the browser hands us only the files/folder the user picks, and we read them locally.
 // sound VPKs are kept apart (GAME.sound): the map loader does not need them, and they are not copied when remembering
-const GAME = { files: [], extra: [], sound: [], stored: false };
-const VPK_RE = /^(?:tf2|hl2)_(?:textures|misc|sound_misc)_(?:dir|\d{3})\.vpk$/i;
+const GAME = { files: [], extra: [], sound: [], stored: false, game: null }; // game: 'tf' | 'cstrike', from the VPK names
+const VPK_RE = VPK_NAME;
+// the games whose folder can be linked: their install folder name, and what only their own VPKs hold
+const GAMES = { tf: { name: 'Team Fortress 2', dir: 'tf', need: /^tf2_textures_dir/i, needName: 'tf2_textures' },
+  cstrike: { name: 'Counter-Strike: Source', dir: 'cstrike', need: /^cstrike_pak_dir/i, needName: 'cstrike_pak' } };
 const SOUND_VPK = /_sound_misc_/i;
 // picked files → VPKs plus loose models/materials (tf/custom, tf/download, loose tf, or an added content folder)
 function gameEntries(files, forcePrio) {
@@ -1272,17 +1275,19 @@ function setGame(entries, label, extra) {
     gameLine(L('VPK를 찾지 못했습니다', 'No VPK files found'), 'warn');
     return;
   }
+  GAME.game = vpkGame(vpks.map((f) => f.name)) || GAME.game;
+  const G = GAMES[GAME.game || 'tf'];
   const missing = [];
-  if (vpks.length && !has(/^tf2_textures_dir/i)) missing.push('tf2_textures');
+  if (vpks.length && !has(G.need)) missing.push(G.needName);
   if (vpks.length && !has(/^hl2_textures_dir/i)) missing.push(L('hl2 텍스처', 'hl2 textures'));
   // tf picked instead of its parent: hl2 is next to it, not inside
   const noHl2 = vpks.length && !has(/^hl2_/i) && !GAME.stored;
   el.className = noHl2 ? 'warn' : 'ok';
   el.textContent = `${label ? label + ' · ' : ''}` + L(`VPK ${vpks.length}개` + (loose ? ` · 낱개 파일 ${loose}개` : '') + ' 연결됨', `${vpks.length} VPKs` + (loose ? ` · ${loose} loose files` : '') + ' linked') +
     (missing.length ? L(` (없음: ${missing.join(', ')})`, ` (missing: ${missing.join(', ')})`) : '') +
-    (noHl2 ? L(' — hl2 폴더가 빠졌습니다. tf 폴더 말고 그 위의 "Team Fortress 2" 폴더를 다시 연결해 주세요.', ' — the hl2 folder is missing. Link the "Team Fortress 2" folder above tf, not tf itself.') : '');
+    (noHl2 ? L(` — hl2 폴더가 빠졌습니다. ${G.dir} 폴더 말고 그 위의 "${G.name}" 폴더를 다시 연결해 주세요.`, ` — the hl2 folder is missing. Link the "${G.name}" folder above ${G.dir}, not ${G.dir} itself.`) : '');
   $('gameBtn').textContent = L('다른 폴더 고르기', 'Pick another folder');
-  gameLine(noHl2 ? L('hl2 폴더가 빠졌습니다 · 다시 연결해 주세요', 'The hl2 folder is missing · link again') : `✓ ${label && !extra ? label : 'Team Fortress 2'} ${L('연결됨', 'linked')}`, noHl2 ? 'warn' : 'ok');
+  gameLine(noHl2 ? L('hl2 폴더가 빠졌습니다 · 다시 연결해 주세요', 'The hl2 folder is missing · link again') : `✓ ${label && !extra ? label : G.name} ${L('연결됨', 'linked')}`, noHl2 ? 'warn' : 'ok');
 }
 // the short line under 'TF2 폴더 연결' on the title (the full text is in the folder window)
 function gameLine(t, cls = '') { const l = $('gameLine'); l.textContent = t; l.className = 'tl ' + cls; }
@@ -1644,7 +1649,7 @@ function spawnGroups(map) {
   sp.forEach((_, i) => { const r = find(i); if (!byRoot.has(r)) byRoot.set(r, []); byRoot.get(r).push(i); });
   const groups = [...byRoot.values()].sort((x, y) => x[0] - y[0]).map((idx) => ({ team: sp[idx[0]].team, idx }));
   const nth = {};
-  for (const g of groups) { nth[g.team] = (nth[g.team] || 0) + 1; g.label = `${g.team || L('공용', 'Neutral')} ${L('스폰', 'spawn')} ${nth[g.team]}`; }
+  for (const g of groups) { nth[g.team] = (nth[g.team] || 0) + 1; g.label = `${g.team || L('공용', 'Neutral')} ${L('스폰', 'spawn')} ${nth[g.team]}`; g.shown = `${g.team ? teamLabel(g.team) : L('공용', 'Neutral')} ${L('스폰', 'spawn')} ${nth[g.team]}`; }
   return groups;
 }
 const spawnGroupOf = (i) => (S.spawnGroups || []).find((g) => g.idx.includes(i));
@@ -1665,12 +1670,15 @@ function goSpawn(i) {
 const PICK_KEY = 'tfviewer.pick';
 const savedPick = () => { try { return JSON.parse(localStorage.getItem(PICK_KEY)) || {}; } catch { return {}; } };
 const teamOf = (n) => (n === 2 ? 'RED' : n === 3 ? 'BLU' : '');
+// what a team is called on screen: RED/BLU, or T/CT on a CS:S map (the same team slots inside)
+const teamLabel = (t) => (S.map && S.map.csTeams ? { RED: 'T', BLU: 'CT' }[t] || t : t);
 function openPicker(onOpen) {
   const el = $('picker'), last = savedPick();
   const hasTeams = S.map.spawns.some((sp) => sp.team);
   let team = hasTeams ? (S.team || last.team || 2) : 0;
   let cls = (CLASSES.find((c) => c.id === (onOpen ? last.cls : S.P.cls.id)) || CLASSES[1]).id;
   el.querySelector('.teams').style.display = hasTeams ? '' : 'none';
+  for (const b of el.querySelectorAll('[data-team]')) b.textContent = teamLabel(teamOf(Number(b.dataset.team)));
   $('pickMap').textContent = (S.mapName || '').replace(/\.(bsp|vmf)$/i, '');
   $('pickFoot').innerHTML = FINE_POINTER ? L('<b>1–9</b> 병과 · <b>Enter</b> 시작 · 맵 안에서는 메뉴 → 병과 변경', '<b>1–9</b> class · <b>Enter</b> start · in the map: menu → Change class')
     : L('병과를 누르면 시작 · 맵 안에서는 ☰ → 병과 변경', 'Tap a class to start · in the map: ☰ → Change class');
@@ -1692,7 +1700,7 @@ function openPicker(onOpen) {
       goSpawn(i >= 0 ? i : 0);
     }
     S.P.eye = S.P.ducking ? S.P.eye : c.eye;
-    toast(`${teamOf(team) ? teamOf(team) + ' ' : ''}${c.name} (${L('속도', 'speed')} ${c.speed})`);
+    toast(`${teamOf(team) ? teamLabel(teamOf(team)) + ' ' : ''}${c.name} (${L('속도', 'speed')} ${c.speed})`);
   };
   for (const b of el.querySelectorAll('[data-team]')) b.onclick = () => { team = Number(b.dataset.team); mark(); };
   for (const b of box.querySelectorAll('[data-cls]')) b.onclick = () => { cls = b.dataset.cls; mark(); done(); };
@@ -1742,7 +1750,7 @@ function useSpawnGroup(g) {
   goSpawn(g.idx[0]);
   const t = g.team === 'RED' ? 2 : g.team === 'BLU' ? 3 : 0;
   if (t && t !== S.team) { S.team = t; S.ents.playerTeam = t; }
-  toast(`${g.label}${g.idx.length > 1 ? L(` (${g.idx.length}곳)`, ` (${g.idx.length} spots)`) : ''}`);
+  toast(`${g.shown}${g.idx.length > 1 ? L(` (${g.idx.length}곳)`, ` (${g.idx.length} spots)`) : ''}`);
   updatePauseUi();
 }
 async function toggleGyro() {
@@ -1924,7 +1932,7 @@ function renderScore() {
   const ents = es ? es.ents : m.entities;
   const count = (f) => ents.filter(f).length;
   const cls = (c) => count((e) => e.cls === c);
-  const teamName = { 2: L('레드', 'RED'), 3: L('블루', 'BLU') };
+  const teamName = { RED: teamLabel('RED'), BLU: teamLabel('BLU') };
   const spawns = {};
   for (const sp of m.spawns) { const t = sp.team || L('공용', 'Neutral'); spawns[t] = (spawns[t] || 0) + 1; }
   let timer = '';
@@ -2139,7 +2147,7 @@ async function loadMapsIndex() {
 function setFolderMaps(files) {
   const found = new Map();
   for (const f of files) {
-    const m = /(?:^|\/)tf\/(download\/)?maps\/([^/]+\.bsp)$/i.exec(f.webkitRelativePath || '');
+    const m = /(?:^|\/)(?:tf|cstrike)\/(download\/)?maps\/([^/]+\.bsp)$/i.exec(f.webkitRelativePath || '');
     if (!m) continue;
     const key = m[2].toLowerCase(), dl = !!m[1];
     if (!found.has(key) || (found.get(key).dl && !dl)) found.set(key, { file: f, dl }); // tf/maps wins, like the game
@@ -2418,7 +2426,7 @@ async function contentFs() {
 // footsteps read only what they need (sound and misc VPKs, loose sounds and scripts), like before v1.10:
 // opening every texture VPK as well is slower and one more thing that can fail
 async function stepFs() {
-  const list = GAME.sound.concat(gameList().filter((f) => (f.path ? /^(sound|scripts)\//.test(f.path) : /_misc_/i.test(f.name))));
+  const list = GAME.sound.concat(gameList().filter((f) => (f.path ? /^(sound|scripts)\//.test(f.path) : /_misc_|^cstrike_pak_/i.test(f.name))));
   return list.length ? openVpks(list) : hostedStepFs();
 }
 // no TF2 content linked: the footstep scripts and sounds from the official map bucket (index.steps), read when a step
@@ -2706,7 +2714,7 @@ function updatePauseUi() {
   $('pClass').textContent = `${team ? team + ' · ' : ''}${S.P.cls.name}${FINE_POINTER ? ' · ,' : ''}`;
   const n = S.map.spawns.length;
   const g = spawnGroupOf(S.spawnIdx);
-  $('pSpawn').textContent = n ? `${L('지금', 'Now')}: ${g ? g.label : L('스폰', 'spawn')}${FINE_POINTER ? L(' · R: 다음', ' · R: next') : ''}` : L('스폰 지점 없음', 'No spawn points');
+  $('pSpawn').textContent = n ? `${L('지금', 'Now')}: ${g ? g.shown : L('스폰', 'spawn')}${FINE_POINTER ? L(' · R: 다음', ' · R: next') : ''}` : L('스폰 지점 없음', 'No spawn points');
   const ONOFF = (on) => (on ? L('켬', 'on') : L('끔', 'off'));
   $('pMode').textContent = ONOFF(S.mode !== 'walk');
   $('pModeTl').textContent = `${L('벽 통과, 중력 없이 날기', 'Fly through walls, no gravity')}${FINE_POINTER ? ' · F' : ''}`;
@@ -2760,7 +2768,7 @@ const PAUSE_ACTIONS = {
     const cur = spawnGroupOf(S.spawnIdx);
     const teams = [...new Set(gs.map((g) => g.team))];
     let pick = cur;
-    $('spawnList').innerHTML = teams.map((t) => `<div class="sgroup"><h4 class="${t === 'RED' ? 'red' : t === 'BLU' ? 'blu' : ''}">${t || L('공용', 'Neutral')}</h4><div class="opts">` +
+    $('spawnList').innerHTML = teams.map((t) => `<div class="sgroup"><h4 class="${t === 'RED' ? 'red' : t === 'BLU' ? 'blu' : ''}">${t ? teamLabel(t) : L('공용', 'Neutral')}</h4><div class="opts">` +
       gs.filter((g) => g.team === t).map((g) => `<button data-sg="${gs.indexOf(g)}" class="${g === cur ? 'on' : ''}">${esc(g.label.replace(/^(RED|BLU|공용|Neutral) /, ''))}<small>${L(`${g.idx.length}곳`, `${g.idx.length} spots`)}</small></button>`).join('') + '</div></div>').join('');
     const go = () => { if (pick) { useSpawnGroup(pick); closePause(true); } };
     // like the old options dialogs: click selects, 이동 (or a double click) applies

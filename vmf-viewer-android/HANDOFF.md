@@ -620,6 +620,13 @@
 - 열차 밀기를 Source 코드대로 옮김 (같은 날, `_shove` 삭제 → `_trainPush`). 원본: Source SDK 2013 (ValveSoftware/source-sdk-2013, 공개) src/game/server/physics_main.cpp `CPhysicsPushedEntities`, src/game/server/tf/tf_pushentity.cpp `CTFPhysicsPushEntities`, trains.cpp `CFuncTrackTrain::Blocked`. 열차 + parentname 자식 브러시가 한 덩어리(`_hierarchy`), 밀기 판정·스윕에서 그 덩어리는 빼고(`traceBodies` skip). **페이로드 맵**(team_train_watcher 있으면, TF2 GameModeUsesEscortPushLogic 대신): 플레이어는 열차를 절대 못 막고 절대 안 다침. 회전 → 타고 있으면 기울기만큼 위로(tan·반지름·1.1), 아니면 중심 반대쪽으로 (반지름 합 − 거리)·1.1을 0.35씩 3번 + 남으면 한 번 더; 직선 → 타면 이동량 그대로, 아니면 수평 방향으로, 자리가 안 맞으면 한 번 더. 이동은 MovePlayer(4번 스윕하며 벽 따라 미끄러짐). **그 외 맵**: 서 있는 점을 열차 변환대로 옮김; spawnflag 512(막히지 않음)이면 그 자리로(안 되면 ±0.5 비틀기, 그래도 안 되면 벽에 박지 않게 스윕까지만) 절대 안 다침; 아니면 막힘 → 열차 되돌림 + dmg 100+ 즉사. app.js player에 feet/setFeet/sweep/valid 추가. 시뮬레이션: badwater·upward 밀기 끝까지 즉사 0.
 - 완전 게임대로 (사용자 요청): 막히지 않는 열차(512)는 플레이어를 벽 속이라도 그 자리에 둔다(±0.5 비틀기만). 끼임 탈출도 엔진 그대로: movement.js `checkStuck` = gamemovement.cpp CheckStuck 서버판(CreateStuckTable 54개 표에서 0.05초마다 하나씩, 끼어 있는 동안 이동 없음). 예전의 넓은 탐색 `unstick`(최대 36유닛)은 스폰 직후 한 번만 (`P.placed`, app.js goSpawn에서 켬). 노클립을 벽 속에서 끄면 게임처럼 끼인다. 바닥에 딱 닿은 위치도 엔진처럼 끼임으로 친다(0.1초쯤 뒤 +0.125로 빠짐) — movetest.mjs는 시작을 스폰처럼(`P.placed`) 둬서 결과 전과 같음.
 
+## CS:S 지원 (2026-12-23, `claude/web`에만, 배포 전)
+- 사용자 결정: 범위 넓히기 1번(다른 Source 1 게임) 진행, CS:S부터.
+- 시험 데이터: CS:S 전용 서버(앱 232330, 디포 232330, 익명)에 **cstrike_pak 전체(vtf 4,673개 포함)**와 공식 맵 23개가 있다(TF2 전용 서버와 달리 텍스처까지). hl2_textures는 목차만 있어서 hl2 텍스처(벽 일부, 데칼 몇 개)는 시험에서 빠진다(실제 설치본에는 있음). 받는 도구: scratchpad `css/list.mjs`, `css/dl.mjs`(steam.js + ws + https-proxy-agent, CM은 cmp1-iad1 고정, 콘텐츠는 cache1-lax2). 브라우저 시험 `css/ui.cjs`(실제 UI로 폴더 연결 → 맵 목록 → T 선택), 폴더는 하드링크 복사(`cp -al`; 심볼릭 링크는 Playwright가 안 따라감).
+- 바꾼 것: `vpk.js` VPK_NAME에 `cstrike_pak`, `vpkGame()`, 게임 자체 VPK는 tfIndex 자리(검색 순서는 CS:S gameinfo와 같음: custom → cstrike_pak → 낱개 → hl2 → download). app.js `GAMES`(이름·폴더·필수 VPK), 연결 문구에 게임 이름, 맵 목록 `cstrike/maps`, 발소리 stepFs에 cstrike_pak. vmf.js: info_player_terrorist/counterterrorist에 팀 2/3(CS도 같은 번호) + `csTeams`; 화면 이름은 `teamLabel`(T/CT).
+- 결과: de_dust2·cs_office(v19)·de_inferno·cs_militia 빠짐 0, 로드 2~5초, 스폰 T/CT 나뉨.
+- 남은 것: 타이틀·폴더 창 문구(아직 "TF2 폴더 연결"), 브랜딩("TF2 맵 뷰어"), CS 병과/이동속도(지금은 TF2 병과), 발소리 확인, 공식 맵 R2에 CS:S 맵 올리기 여부, 일시정지 메뉴 "지금: … 스폰" 문구가 병과 선택 직후 옛 값(원래 있던 것).
+
 ## v1.13.3 (2026-12-21, 사이트 + APK versionCode 34)
 - 모델 조명 위치 = MDL illumposition(헤더 오프셋 92)을 모델 각도로 돌린 점(`lightAt`). 전에는 hull 중심을 돌리지 않고 더해서, 270도 돌린 pl_badwater 차고 문이 벽 밖 햇빛 쪽에서 조명을 받았다.
 - 태양/빛 가림: 잎 걷기(solidAt)는 detail 브러시와 toolsblocklight(CONTENTS_OPAQUE 0x80)를 지나친다 → 월드 모델의 그런 브러시를 `occluders`로 모아 seesSky/clearPath에서 선분 검사. badwater는 서쪽 절벽 위 blocklight가 골목 전체를 그늘지게 한다.

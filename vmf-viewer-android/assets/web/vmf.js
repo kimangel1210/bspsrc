@@ -337,7 +337,10 @@ export function buildMap(text, onProgress) {
 export function registerPointEntity(out, e) {
   const cls = e.cls, kv = e.kv;
   if (/^info_player_(teamspawn|start|deathmatch|terrorist|counterterrorist)$/.test(cls)) {
-    out.spawns.push({ origin: e.origin, yaw: e.angles[1] || 0, team: kv.teamnum === '2' ? 'RED' : kv.teamnum === '3' ? 'BLU' : '', name: kv.targetname || '' });
+    // CS:S spawns have no teamnum: the class says the team, and its number is the same slot (2 T, 3 CT) as RED and BLU
+    const tn = cls === 'info_player_terrorist' ? '2' : cls === 'info_player_counterterrorist' ? '3' : kv.teamnum;
+    if (tn && cls.endsWith('terrorist')) out.csTeams = true;
+    out.spawns.push({ origin: e.origin, yaw: e.angles[1] || 0, team: tn === '2' ? 'RED' : tn === '3' ? 'BLU' : '', name: kv.targetname || '' });
   } else if ((cls === 'info_teleport_destination' || cls === 'info_target' || cls === 'info_landmark') && kv.targetname) {
     out.destinations[kv.targetname.toLowerCase()] = { origin: e.origin, yaw: e.angles[1] || 0 };
   } else if (cls === 'light_environment' && !out.sun) {
