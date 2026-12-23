@@ -3,6 +3,9 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.15.7', date: '2026-12-23', items: [
+    '카운터 스트라이크 맵에서 앉아서 사다리를 타면 게임처럼 느리게, 소리 없이 움직입니다',
+  ] },
   { v: '1.15.6', date: '2026-12-23', items: [
     '카운터 스트라이크 맵에서 사다리를 탈 수 있습니다. 사다리를 보고 앞으로 가면 올라가고, 뒤로 가면 내려가고, 점프하면 떨어집니다',
     '맵에 아직 지원하지 않는 기능이 있으면 들어갈 때 화면 위에 10초 동안 알려 줍니다',
