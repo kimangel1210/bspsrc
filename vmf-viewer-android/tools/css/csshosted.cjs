@@ -33,6 +33,9 @@ const srv = http.createServer((q, r) => {
     await ctx.route(SITE + '**', (rt) => { const f = local(decodeURIComponent(new URL(rt.request().url()).pathname.replace('/bspsrc/', ''))); return f ? rt.fulfill({ path: f, contentType: type(f) }) : rt.fulfill({ status: 404 }); });
     await ctx.route('https://*.r2.dev/**', (rt) => { if (cut) return rt.abort(); reqs++; return rt.continue(); });
   }
+  // a pause between frames, as a GPU leaves: without one, software drawing takes the whole main thread and IndexedDB
+  // answers wait for half a minute on big maps (de_inferno)
+  await ctx.addInitScript(() => { const raf = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = (f) => setTimeout(() => raf(f), 60); });
   const pg = await ctx.newPage(), errors = [], res = {};
   pg.on('pageerror', (e) => errors.push(e.message));
   pg.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errors.push(m.text().slice(0, 200)); });

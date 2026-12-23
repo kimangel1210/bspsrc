@@ -620,7 +620,18 @@
 - 열차 밀기를 Source 코드대로 옮김 (같은 날, `_shove` 삭제 → `_trainPush`). 원본: Source SDK 2013 (ValveSoftware/source-sdk-2013, 공개) src/game/server/physics_main.cpp `CPhysicsPushedEntities`, src/game/server/tf/tf_pushentity.cpp `CTFPhysicsPushEntities`, trains.cpp `CFuncTrackTrain::Blocked`. 열차 + parentname 자식 브러시가 한 덩어리(`_hierarchy`), 밀기 판정·스윕에서 그 덩어리는 빼고(`traceBodies` skip). **페이로드 맵**(team_train_watcher 있으면, TF2 GameModeUsesEscortPushLogic 대신): 플레이어는 열차를 절대 못 막고 절대 안 다침. 회전 → 타고 있으면 기울기만큼 위로(tan·반지름·1.1), 아니면 중심 반대쪽으로 (반지름 합 − 거리)·1.1을 0.35씩 3번 + 남으면 한 번 더; 직선 → 타면 이동량 그대로, 아니면 수평 방향으로, 자리가 안 맞으면 한 번 더. 이동은 MovePlayer(4번 스윕하며 벽 따라 미끄러짐). **그 외 맵**: 서 있는 점을 열차 변환대로 옮김; spawnflag 512(막히지 않음)이면 그 자리로(안 되면 ±0.5 비틀기, 그래도 안 되면 벽에 박지 않게 스윕까지만) 절대 안 다침; 아니면 막힘 → 열차 되돌림 + dmg 100+ 즉사. app.js player에 feet/setFeet/sweep/valid 추가. 시뮬레이션: badwater·upward 밀기 끝까지 즉사 0.
 - 완전 게임대로 (사용자 요청): 막히지 않는 열차(512)는 플레이어를 벽 속이라도 그 자리에 둔다(±0.5 비틀기만). 끼임 탈출도 엔진 그대로: movement.js `checkStuck` = gamemovement.cpp CheckStuck 서버판(CreateStuckTable 54개 표에서 0.05초마다 하나씩, 끼어 있는 동안 이동 없음). 예전의 넓은 탐색 `unstick`(최대 36유닛)은 스폰 직후 한 번만 (`P.placed`, app.js goSpawn에서 켬). 노클립을 벽 속에서 끄면 게임처럼 끼인다. 바닥에 딱 닿은 위치도 엔진처럼 끼임으로 친다(0.1초쯤 뒤 +0.125로 빠짐) — movetest.mjs는 시작을 스폰처럼(`P.placed`) 둬서 결과 전과 같음.
 
-## 다음 세션 시작점 (2026-12-23 세션 끝) — 먼저 읽을 것
+## v1.14.0 (2026-12-23, 사이트만) — 먼저 읽을 것
+- **CS:S 공식 맵 18개가 R2 `css/`에 올라감**(25개 파일, 661MB, `css/packs/202612230250/`). 업로드 `r2upload.mjs <폴더> <계정> spawnpoint --prefix css/`(30초). 버킷 전체 약 12GB(무료 10GB 초과분은 유료).
+- 묶음에 빠진 파일 0: hl2_textures·hl2_sound_misc는 사용자가 준 **TF2의 hl2 폴더**에서 채움(CRC가 CS:S 목차와 같음). `cssexport.mjs`의 `HL2_DATA`.
+- 뷰어: `hosted.js` `HOSTED_GAMES`(tf = 버킷 맨 위, css = `css/`), 게임마다 목록·저장 키(`f:css/<경로>`, `#indexcss/`)가 따로. 공식 맵 창은 게임별 제목으로 나눔. 게임을 더하려면 여기에 한 줄 + 버킷 폴더.
+- 발소리: 맵이 열린 뒤 그 게임(`stepGame`, csTeams)의 것을 읽음. CS:S는 재질표가 VPK가 아니라 낱개 `hl2/scripts/surfaceproperties.txt`(`loosePath`가 받음), 소리 정의는 game_sounds_physics.txt.
+- 모델 경로가 `./models/...`인 CS:S 맵(de_train 등)이 있음 → bsp.js에서 `./` 제거.
+- 저장소 `touch`는 워커에서 하고 한 시간 안에 표시한 파일은 건너뜀. GPU 없는 헤드리스에서는 화면 그리기가 스레드를 독차지해 IndexedDB 답이 30초씩 밀림 → `csshosted.cjs`는 프레임 사이에 60ms를 쉼.
+- 확인: 실제 R2로 de_inferno·cs_office·koth_harvest_final 빠짐 0, 발소리, 오프라인 다시 열기. 실제 CS:S 설치 폴더 연결은 아직 사람이 확인 안 함(발소리 재질표는 node로만 확인).
+- APK는 1.13.3(versionCode 34) 그대로. **다음 APK는 versionCode 35.**
+- 아래 "다음 세션 시작점"의 R2 할 일 1~5는 모두 끝남.
+
+## 이전 세션 시작점 (2026-12-23 첫 세션 끝)
 > 사용자에게는 모두 한국어로. 배포 상태는 직접 확인할 것.
 
 **배포 상태**

@@ -3,6 +3,12 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.14.0', date: '2026-12-23', items: [
+    '카운터 스트라이크: 소스 공식 맵 18개를 열 수 있습니다 (de_dust2, cs_office, de_inferno 등). 게임이 없어도 타이틀의 "공식 맵"에서 고르면 텍스처와 모델까지 받아서 엽니다',
+    '카운터 스트라이크 맵에서는 테러리스트와 대테러리스트 스폰을 고를 수 있고, 걷는 속도와 점프, 발소리도 카운터 스트라이크 것을 따릅니다',
+    ['"TF2 폴더 연결"이 "게임 폴더 연결"이 됐습니다. "Counter-Strike Source" 폴더를 연결하면 그 안의 맵도 열 수 있습니다', 'pc'],
+    '공식 맵을 많이 저장해 두었거나 기기가 느릴 때 발소리가 한참 뒤에야 나오던 것을 고쳤습니다',
+  ] },
   { v: '1.13.3', date: '2026-12-21', items: [
     '그늘진 곳의 문과 소품이 햇빛을 받은 것처럼 밝게 나오던 문제를 고쳤습니다. 빛을 막는 보이지 않는 벽과 디테일 벽도 이제 그림자를 드리웁니다 (pl_badwater 차고 문 등)',
   ] },

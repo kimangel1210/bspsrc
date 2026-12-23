@@ -2391,6 +2391,15 @@ function renderHosted() {
     : `<h3>${HOSTED.err ? L('공식 맵 목록을 받지 못했습니다: ', 'Could not get the official map list: ') + esc(HOSTED.err) : L('공식 맵 목록을 받는 중…', 'Getting the official map list…')}</h3>`;
   $('mapNote').textContent = L('게임을 설치하지 않아도 텍스처·모델까지 받아서 엽니다. 텍스처는 512px로 줄인 것입니다.', 'Opens with textures and models, no game install needed. Textures are scaled down to 512px.');
 }
+// in a worker: over a thousand small writes, which on the page wait for its drawing and hold up everything else that
+// reads the store (footsteps, the next map) for minutes on a slow device
+function touchHosted(touch, max) {
+  const w = new Worker('./worker.js', { type: 'module' });
+  const end = (warn) => { w.terminate(); if (warn) console.warn(warn); refreshKept(); };
+  w.onmessage = (e) => end(e.data.message);
+  w.onerror = (e) => end('hosted trim: ' + e.message);
+  w.postMessage({ touch, max });
+}
 async function openHosted(name) {
   const g = hostedGame(name), ix = g && g.ix, m = ix && ix.maps[name], mod = HOSTED.mod;
   if (!m || HOSTED.job) return;
@@ -2418,7 +2427,7 @@ async function openHosted(name) {
       onNet: (d) => status(L(`${name}: 텍스처·모델 받는 중… ${d.n} / ${d.total}개`, `${name}: downloading textures and models… ${d.n} / ${d.total}`) + ` · ${mbStr(d.bytes)} / ${mbStr(total)}`),
       onDone: () => {
         if (!st || !save) return;
-        st.touch(['m:' + name, ...files.concat(mod.stepFiles(ix)).map((f) => st.fileKey(f[0]))], mod.HOSTED_KEEP_MAX).catch((err) => console.warn('hosted trim', err)).then(refreshKept);
+        touchHosted(['m:' + name, ...files.concat(mod.stepFiles(ix)).map((f) => st.fileKey(f[0]))], mod.HOSTED_KEEP_MAX);
       },
       onEnd: () => { worker = null; done(); },
     });

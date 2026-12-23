@@ -199,12 +199,15 @@ export function hostedStore(ns = '') {
     fileKey: fk,
     // a map was opened: it and its files are the newest; then drop the oldest over max (never these)
     async touch(keys, max) {
-      const now = Date.now(), meta = await this.allMeta();
-      await tx(['meta'], 'readwrite', (m) => { for (const k of keys) { const v = meta.get(k); if (v) { v.t = now; m.put(v, k); } } });
+      // files marked within the hour (all of them, when just downloaded) are left as they are: over a thousand small
+      // writes took half a minute on a slow device, and everything reading the store waited for them
+      const now = Date.now(), meta = await this.allMeta(), mine = new Set(keys);
+      const old = keys.filter((k) => meta.has(k) && now - meta.get(k).t > 3600e3);
+      if (old.length) await tx(['meta'], 'readwrite', (m) => { for (const k of old) { const v = meta.get(k); v.t = now; m.put(v, k); } });
       const all = [...meta].sort((a, b) => a[1].t - b[1].t);
       let total = all.reduce((a, [, v]) => a + v.s, 0);
       const drop = [];
-      for (const [k, v] of all) { if (total <= max) break; if (v.t >= now) continue; drop.push(k); total -= v.s; }
+      for (const [k, v] of all) { if (total <= max) break; if (mine.has(k)) continue; drop.push(k); total -= v.s; }
       if (drop.length) await tx(['data', 'meta'], 'readwrite', (d, m) => { for (const k of drop) { d.delete(k); m.delete(k); } });
     },
     async usage() {

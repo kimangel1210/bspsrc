@@ -1,6 +1,12 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.14.0': [
+    '18 official Counter-Strike: Source maps can be opened (de_dust2, cs_office, de_inferno and more). No game needed: pick one from "Official maps" on the title and it downloads with textures and models',
+    'Counter-Strike maps let you pick a Terrorist or Counter-Terrorist spawn, and walking speed, jumps and footsteps follow Counter-Strike',
+    '"Link TF2 folder" is now "Link game folder": link the "Counter-Strike Source" folder and its maps open too',
+    'Fixed footsteps starting very late with many official maps saved or on a slow device',
+  ],
   '1.13.3': [
     'Doors and props in shade no longer show as if in sunlight: invisible light blockers and detail walls now cast their shadow on them too (the garage door on pl_badwater, among others)',
   ],

@@ -4,6 +4,11 @@ import { openVpks } from './vpk.js';
 import { appNet, idbStore, workerVpks } from './steamfs.js';
 
 self.onmessage = async (e) => {
+  if (e.data.touch) { // mark an opened official map's files as the newest and trim the oldest (app.js touchHosted)
+    try { const { hostedStore } = await import('./hosted.js'); await hostedStore().touch(e.data.touch, e.data.max); self.postMessage({ type: 'touched' }); }
+    catch (err) { self.postMessage({ type: 'warn', message: 'hosted trim: ' + err.message }); }
+    return;
+  }
   const progress = (p) => self.postMessage({ type: 'progress', p });
   try {
     const bufs = [], used = new Set(), touched = new Set(); // touched: Steam chunks the map read
