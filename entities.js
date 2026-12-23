@@ -409,6 +409,7 @@ export class EntitySystem {
 
   /** the few things maps do to the player: a name, their gravity, a boost (Source: base velocity, which stays as speed) */
   _playerInput(input, param) {
+    if (input === 'sethealth') { if (num(param, 1) <= 0) this.hooks.kill('sethealth'); return; }
     const m = input === 'addoutput' && param.trim().match(/^(\S+)\s+(.*)$/);
     if (!m) return;
     const key = m[1].toLowerCase(), val = m[2].trim();

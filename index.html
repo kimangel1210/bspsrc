@@ -203,6 +203,10 @@
   #quick { position: absolute; left: calc(max(16px, env(safe-area-inset-left)) + 52px); top: max(12px, env(safe-area-inset-top)); z-index: 2; display: flex; gap: 6px; pointer-events: auto; }
   #quick button { height: 36px; padding: 0 12px; border-radius: 8px; background: rgba(10,11,13,.45); border: 1px solid rgba(255,255,255,.14); color: rgba(255,255,255,.85); font-size: 13px; }
   #quick button.on { color: var(--accent); border-color: rgba(232,162,58,.6); background: rgba(232,162,58,.14); }
+  #missNote { position: absolute; left: 50%; top: calc(max(18px, env(safe-area-inset-top)) + 62px); transform: translateX(-50%); width: max-content; max-width: min(560px, 62vw); background: rgba(10,11,13,.72); border-left: 2px solid #ff8a4a;
+    padding: 8px 14px; font-size: 13px; line-height: 1.5; color: rgba(255,255,255,.92); pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .6s, visibility .6s; }
+  #missNote.on { opacity: 1; visibility: visible; transition: opacity .2s; }
+  body:not(.fine) #missNote { top: calc(max(12px, env(safe-area-inset-top)) + 92px); font-size: 12px; }
   body:not(.fine) #toast { top: calc(max(12px, env(safe-area-inset-top)) + 46px); }
   #pause.quick { background: rgba(8,9,11,.35); }
   #pause.quick .plogo, #pause.quick #pMenu { visibility: hidden; }
@@ -417,7 +421,7 @@
   </nav>
   <div id="tLoad"><div id="status"></div><div id="bar"><i></i></div><button id="dlCancel" style="display:none" data-en="Cancel">취소</button></div>
   <div id="tRecent"></div>
-  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel">v1.15.5</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div></div>
+  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel">v1.15.6</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div></div>
   <div id="tFoot"><div id="tCredit"></div><div id="tLegal" class="legalText"></div></div>
 
   <div class="tpop" id="mapsPop"><div class="tbox">
@@ -475,6 +479,7 @@
   <div id="hint" data-en="Left: move · right: drag to look around · ☰: menu">왼쪽: 이동 · 오른쪽: 끌어서 둘러보기 · ☰: 메뉴</div>
   <div id="speedo"></div>
   <div id="toast"></div>
+  <div id="missNote"></div>
   <div id="score"></div>
   <div id="pause">
     <div class="plogo"><div class="w clogo" aria-label="Spawnpoint"><span class="p">]</span>spawnpoint<span class="c"></span></div><div class="m cmd" id="pMap"></div></div>

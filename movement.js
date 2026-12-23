@@ -13,7 +13,7 @@ export const DUCK_EYE = 45;
 export const RULES = {
   tf: { tf: true, hull: HULL, duckEye: DUCK_EYE, accel: 10, stopSpeed: 100, jump: 289, airJump: 268.3281573, bunnyCap: 1.2, backClamp: true, airDucks: 2,
     duckSpeed: 1 / 3, nonJump: 250, duckTime: 0.2, unduckTime: 0.2, waterJumpUp: 300, waterJumpReach: 30, floors: { gravel: 0.4 } },
-  cs: { hull: { stand: [16, 16, 36], duck: [16, 16, 27] }, duckEye: 46, accel: 5, stopSpeed: 75, jump: Math.sqrt(2 * 800 * 57),
+  cs: { ladders: true, hull: { stand: [16, 16, 36], duck: [16, 16, 27] }, duckEye: 46, accel: 5, stopSpeed: 75, jump: Math.sqrt(2 * 800 * 57),
     bunnyCap: 1.1, stamina: { max: 100, jump: 25, recover: 19 }, backClamp: false, airDucks: Infinity, duckSpeed: 0.34, nonJump: 140, duckTime: 0.4, unduckTime: 0.2,
     waterJumpUp: 256, waterJumpReach: 24, floors: {} },
 };
@@ -47,6 +47,9 @@ const WATER_SPEED_SCALE = 0.8, WATER_SINK = 60, SWIM_UP = 100, WATERJUMP_HEIGHT 
 const FLOORS = { ice: 0.1, slipperymetal: 0.1, slipperyslime: 0.1, metal_bouncy: 0, glass: 0.5, combine_glass: 0.5,
   mud: 0.6, glassbottle: 0.4, pottery: 0.4, popcan: 0.3, paintcan: 0.3, roller: 0.7, slidingrubbertire: 0.2,
   slidingrubbertire_front: 0.2, slidingrubbertire_rear: 0.2, brakingrubbertire: 0.6 };
+// ladders (CGameMovement::LadderMove with its Counter-Strike part; TF2 has none): reach, MAX_CLIMB_SPEED, jumping off,
+// sv_ladder_dampen and sv_ladder_angle (facing the ladder, sideways movement along it is damped)
+const LADDER_REACH = 2, CLIMB_SPEED = 200, LADDER_JUMP = 270, LADDER_DAMPEN = 0.2, LADDER_ANGLE = -0.707;
 const RISING_FRICTION = 0.25; // m_surfaceFriction while rising through the air: a quarter of the air control
 
 // ---------------------------------------------------------------- swept box against convex brushes
@@ -171,6 +174,7 @@ export function newPlayer() {
     // ducking: hull ducked (FL_DUCKING), in a transition (m_bDucking), seconds since the transition began, eye fraction
     inTrans: false, duckT: 1, duckFrac: 0, oldDuck: false, duckTimer: 0, airDucks: 0,
     stamina: 0, fallVel: 0, punch: 0, punchVel: 0, stepTime: 0, stepSide: 0, events: [], surf: null,
+    ladder: null, // normal of the ladder being climbed (MOVETYPE_LADDER)
     gravity: 1, fric: 1, wjVel: [0, 0], // m_surfaceFriction, and the push while leaping out of water
   };
 }
@@ -182,7 +186,7 @@ export const hullOf = (P) => (P.ducking ? rulesOf(P).hull.duck : rulesOf(P).hull
  * One movement tick.
  * P    player state (see newPlayer), pos {x,y,z} and vel {x,y,z} are THREE.Vector3-like
  * inp  { fwd: -1..1, side: -1..1 (right +), jump: bool, duck: bool, yaw, pitch (deg, + looks down) }
- * env  { trace(fromFeet, toFeet, half) -> {fraction, normal, startSolid, allSolid}, inWater(p) -> bool, baseVel: [x,y,z],
+ * env  { trace(fromFeet, toFeet, half, skip, noClip: through player clips) -> {fraction, normal, startSolid, allSolid}, inWater(p) -> bool, baseVel: [x,y,z],
  *        airAccel (sv_airaccelerate, default 10), autoHop (holding jump jumps again on every landing),
  *        free (CS:S: no speed cut and no stamina) }
  * Returns the height change to smooth for the eye (stairs).
@@ -220,13 +224,15 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   P.stamina = tired ? Math.max(0, P.stamina - tired.recover * dt) : 0;
   decayPunch();
   if (v[2] > 250) P.onGround = false;
+  if (P.ladder) categorizePosition(); // PlayerMove does this first for anyone not walking
   if (!P.onGround) P.fallVel = -v[2];
   // ---- ducking (TF2: the eye glides 0.2 s on the ground and the hull changes when it ends; in the air at once)
   duck();
   // ---- water
   categorizeWater();
 
-  fullWalkMove();
+  if (R.ladders && !ladderMove()) P.ladder = null;
+  if (P.ladder) fullLadderMove(); else fullWalkMove();
   stepSound();
 
   P.eye = eyeNow();
@@ -238,6 +244,44 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
 
   // ------------------------------------------------------------ the engine's walk, in its own order (TF: CTFGameMovement, else CGameMovement)
   function eyeNow() { return P.cls.eye + (R.duckEye - P.cls.eye) * P.duckFrac; }
+  // LadderMove: true while there is a ladder; P.ladder is its normal while climbing. Sets the velocity outright, no gravity
+  function ladderMove() {
+    const cp = Math.cos(pitch), f3 = [Math.cos(yaw) * cp, Math.sin(yaw) * cp, -Math.sin(pitch)];
+    const mix = (f, s) => [0, 1, 2].map((k) => f3[k] * f + right[k] * s);
+    let to;
+    if (P.ladder) to = P.ladder.map((x) => -x);
+    else {
+      if (!inp.fwd && !inp.side) return false;
+      to = mix(inp.fwd, inp.side);
+      const l = Math.hypot(...to) || 1; to = to.map((x) => x / l);
+    }
+    // LadderMask: player clips do not count. Official maps put them flush beside the ladder (de_nuke, de_train, cs_militia),
+    // where they would be hit first and nobody could get on
+    const t = env.trace(o, [0, 1, 2].map((k) => o[k] + to[k] * LADDER_REACH), hullOf(P), null, true);
+    if (t.fraction === 1 || !t.brush || !(t.brush.ladder || /^(wood)?ladder$/.test(surfaceOf(t)))) return false; // the contents, or a climbable surface
+    const n = t.normal;
+    P.ladder = n; P.gravity = 1; // SetGravity(0) reads as normal gravity once off it
+    if (inp.jump) { P.ladder = null; v = n.map((x) => x * LADDER_JUMP); return true; }
+    const below = [o[0], o[1], o[2] - 1], onFloor = P.onGround || env.trace(below, below, [0, 0, 0]).startSolid;
+    const fs = inp.fwd * CLIMB_SPEED, ss = inp.side * CLIMB_SPEED; // the keys, crouched or not (a phone's stick by how far it is pushed)
+    if (!fs && !ss) { v = [0, 0, 0]; return true; }
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const w = mix(fs, ss), pl = Math.hypot(n[0], n[1]) || 1, perp = [-n[1] / pl, n[0] / pl, 0], up = cross(n, perp);
+    const into = dot(w, n), off = n.map((x) => x * into);
+    let lat = w.map((x, k) => x - off[k]);
+    const side = dot(perp, lat), ang = perp.map((x, k) => x * side + off[k]), al = Math.hypot(...ang) || 1;
+    if (dot(ang, n) / al < LADDER_ANGLE) { const u = dot(up, lat); lat = up.map((x, k) => x * u + perp[k] * LADDER_DAMPEN * side); }
+    v = lat.map((x, k) => x - into * up[k]); // pushing into the ladder climbs it
+    if (onFloor && into > 0) v = v.map((x, k) => x + CLIMB_SPEED * n[k]); // on the floor, walking away from it
+    return true;
+  }
+  // FullLadderMove
+  function fullLadderMove() {
+    categorizeWater();
+    for (let k = 0; k < 3; k++) v[k] += bv[k];
+    tryPlayerMove();
+    for (let k = 0; k < 3; k++) v[k] -= bv[k];
+  }
   // FullWalkMove
   function fullWalkMove() {
     if (P.water < 2) { v[2] += bv[2] * dt - GRAVITY * P.gravity * 0.5 * dt; clampVelocity(); }
@@ -293,7 +337,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   function categorizePosition() {
     P.fric = 1;
     categorizeWater();
-    if (v[2] > NON_JUMP_VELOCITY) { P.onGround = false; return; }
+    if (v[2] > NON_JUMP_VELOCITY || (P.ladder && v[2] > 0)) { P.onGround = false; return; }
     const walking = TF && P.onGround && P.water < 3, down = walking ? 2 + STEP : 2;
     let t = trace(o, [o[0], o[1], o[2] - down]);
     const stands = (q) => q.fraction < 1 && !q.allSolid && q.normal[2] >= WALKABLE;
@@ -610,7 +654,9 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   // footsteps (TF2 CTFPlayer::GetStepSoundVelocities / SetStepSoundTime). Ankle-deep water splashes, knee-deep
   // water wades (Source UpdateStepSound); otherwise the floor's own material
   function stepSound() {
-    if (P.stepTime > 0 || !P.onGround || P.water > 1) return;
+    if (P.stepTime > 0) return;
+    if (P.ladder) { if (Math.hypot(v[0], v[1], v[2]) >= 60) { P.stepTime = 0.45; stepEvent('step', 0.5, 'ladder'); } return; }
+    if (!P.onGround || P.water > 1) return;
     const speed = Math.hypot(v[0], v[1], v[2]), ground2 = Math.hypot(v[0], v[1]);
     const walkV = maxSpeed * (P.ducking ? 0.25 : 0.3), runV = maxSpeed * (P.ducking ? 0.3 : 0.8);
     if (speed < walkV || ground2 <= 0.0001) return;

@@ -777,6 +777,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         // here collides in the game too (up to v1.15.4 those touching terrain were dropped, floors among them)
         const cb = contents(bi);
         if (!(cb & 0x1) && (cb & 0x10000)) b.k = 'clip'; // player clip: blocks players, never drawn
+        if (cb & 0x20000000) b.ladder = true; // CONTENTS_LADDER
         (body ? body.brushes : out.brushes).push(b);
       }
     }
