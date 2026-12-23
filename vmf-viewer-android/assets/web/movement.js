@@ -7,12 +7,14 @@ export const HULL = { stand: [24, 24, 41], duck: [24, 24, 31] };
 export const DUCK_EYE = 45;
 // what differs between games. TF2: CTFGameMovement. CS:S: the base CGameMovement with CS:S's own cvars and box
 // (32 x 32 x 72, ducked 54; sv_accelerate 5, sv_stopspeed 75, jump 57 units high, ducked walk 0.34 x speed;
-// no TF2 back-pedal limit, air-duck limit or 1.2 x bunny-hop cap)
+// no TF2 back-pedal limit or air-duck limit; a jump cuts the speed to 1.1 x the top speed (sv_enablebunnyhopping 0)
+// and leaves the player tired: stamina, which lowers the next jump and slows walking until it recovers.
+// env.free lifts both, as surf, bhop and kz servers do)
 export const RULES = {
   tf: { hull: HULL, duckEye: DUCK_EYE, accel: 10, stopSpeed: 100, jump: 289, bunnyCap: 1.2, backClamp: true, airDucks: 2,
     duckSpeed: 1 / 3, nonJump: 250, duckTime: 0.2, unduckTime: 0.2 },
   cs: { hull: { stand: [16, 16, 36], duck: [16, 16, 27] }, duckEye: 46, accel: 5, stopSpeed: 75, jump: Math.sqrt(2 * 800 * 57),
-    bunnyCap: 0, backClamp: false, airDucks: Infinity, duckSpeed: 0.34, nonJump: 140, duckTime: 0.4, unduckTime: 0.2 },
+    bunnyCap: 1.1, stamina: { max: 100, jump: 25, recover: 19 }, backClamp: false, airDucks: Infinity, duckSpeed: 0.34, nonJump: 140, duckTime: 0.4, unduckTime: 0.2 },
 };
 // CS:S maps: one player, knife out (250; guns are 210-250)
 export const CS_CLASSES = [{ id: 'cs', name: '칼', speed: 250, eye: 64, rules: RULES.cs }];
@@ -161,7 +163,7 @@ export function newPlayer() {
     onGround: false, ducking: false, oldJump: false, airDashed: false, water: 0, waterJump: 0, eye: 68, cls: CLASSES[1],
     // ducking: hull ducked (FL_DUCKING), in a transition (m_bDucking), seconds since the transition began, eye fraction
     inTrans: false, duckT: 1, duckFrac: 0, oldDuck: false, duckTimer: 0, airDucks: 0,
-    fallVel: 0, punch: 0, punchVel: 0, stepTime: 0, stepSide: 0, events: [], surf: null,
+    stamina: 0, fallVel: 0, punch: 0, punchVel: 0, stepTime: 0, stepSide: 0, events: [], surf: null,
   };
 }
 const rulesOf = (P) => (P.cls && P.cls.rules) || RULES.tf;
@@ -173,7 +175,8 @@ export const hullOf = (P) => (P.ducking ? rulesOf(P).hull.duck : rulesOf(P).hull
  * P    player state (see newPlayer), pos {x,y,z} and vel {x,y,z} are THREE.Vector3-like
  * inp  { fwd: -1..1, side: -1..1 (right +), jump: bool, duck: bool, yaw, pitch (deg, + looks down) }
  * env  { trace(fromFeet, toFeet, half) -> {fraction, normal, startSolid, allSolid}, inWater(p) -> bool, baseVel: [x,y,z],
- *        airAccel (sv_airaccelerate, default 10) }
+ *        airAccel (sv_airaccelerate, default 10), autoHop (holding jump jumps again on every landing),
+ *        free (CS:S: no speed cut and no stamina) }
  * Returns the height change to smooth for the eye (stairs).
  */
 export function playerTick(P, pos, vel, inp, env, dt = TICK) {
@@ -191,7 +194,8 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   const R = rulesOf(P), HULL = R.hull, STOP_SPEED = R.stopSpeed, ACCEL = R.accel, JUMP_SPEED = R.jump;
   const DUCK_TIME = R.duckTime, UNDUCK_TIME = R.unduckTime, AIR_DUCKS = R.airDucks, NON_JUMP_VELOCITY = R.nonJump;
   const DUCK_LIFT = HULL.stand[2] * 2 - HULL.duck[2] * 2; // TF2 20, CS:S 18: ducking in the air pulls the feet up
-  const jumpPressed = inp.jump && !P.oldJump;
+  const jumpPressed = inp.jump && (!P.oldJump || (env.autoHop && P.onGround)); // on the ground only: a scout's air jump stays a press
+  const tired = R.stamina && !env.free ? R.stamina : null;
   P.oldJump = inp.jump;
 
   // ---- stuck inside something: just placed at a spawn, a wide search (the viewer's own); otherwise the engine's
@@ -203,6 +207,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   P.duckT = Math.min(1, P.duckT + dt);
   P.duckTimer = Math.max(0, P.duckTimer - dt);
   P.stepTime = Math.max(0, P.stepTime - dt);
+  P.stamina = tired ? Math.max(0, P.stamina - tired.recover * dt) : 0;
   decayPunch();
   if (!P.onGround) P.fallVel = -v[2];
   // ---- ducking (TF2: the eye glides 0.2 s on the ground and the hull changes when it ends; in the air at once)
@@ -383,6 +388,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   }
   function walkMove() {
     const { dir, speed } = wish(false);
+    if (P.stamina > 0) { const k = Math.pow(1 - P.stamina / tired.max, dt * 70); v[0] *= k; v[1] *= k; } // CS:S, per 1/70 s
     v[2] = 0;
     // TF2: a wish speed too low to beat friction gets just enough acceleration to creep forward
     let accel = ACCEL;
@@ -436,12 +442,19 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
       }
       return;
     }
-    if (P.ducking) return; // TF2: no jumping while crouched (or standing up from it) on the ground; a duck still in its
+    if (P.ducking && (R !== RULES.cs || P.inTrans)) return; // CS:S jumps crouched too, only not while standing up. TF2: no jumping while crouched (or standing up from it) on the ground; a duck still in its
                            // 0.2 s transition does not count, which is how a crouch jump (duck + jump together) works
     const spd = Math.hypot(v[0], v[1], v[2]), capSpd = R.bunnyCap * maxSpeed;
-    if (R.bunnyCap && spd > capSpd) for (let k = 0; k < 3; k++) v[k] *= capSpd / spd;
+    if (R.bunnyCap && !(R.stamina && env.free) && spd > capSpd) for (let k = 0; k < 3; k++) v[k] *= capSpd / spd;
     P.onGround = false;
     v[2] = JUMP_SPEED;
+    if (R === RULES.cs) {
+      // the engine adds the jump on top of the half tick of gravity already taken (crouched, it sets it), and takes
+      // the other half at once: 54.7 units standing, not the 57 its formula is named after
+      if (!P.ducking) v[2] -= GRAVITY * 0.5 * dt;
+      if (tired) { v[2] *= 1 - P.stamina / tired.max; P.stamina = tired.jump; }
+      v[2] -= GRAVITY * 0.5 * dt;
+    }
     stepEvent('jump', 1);
   }
   // TF2 CTFGameMovement::Duck: DuckOverrides, then OnDuck / OnUnDuck

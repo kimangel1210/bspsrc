@@ -11,7 +11,7 @@ self.onmessage = async (e) => {
   }
   const progress = (p) => self.postMessage({ type: 'progress', p });
   try {
-    const bufs = [], used = new Set(), touched = new Set(); // touched: Steam chunks the map read
+    const bufs = [], used = new Set(), touched = new Set(), filled = new Set(); // touched: Steam chunks the map read; filled: files from our bucket
     let map;
     if (e.data.buffer) {
       let fs = null;
@@ -39,6 +39,20 @@ self.onmessage = async (e) => {
           return { size: hit.size, read() { used.add(path); return hit.read(); } };
         };
       }
+      if (e.data.fill) {
+        // a map opened from a file: what the linked folder has not (all of it, with none linked) comes from our bucket.
+        // A folder of another game is searched last: the same path can be a different file there
+        const { hostedFs, hostedStore, layeredFs } = await import('./hosted.js');
+        const f = e.data.fill, store = f.save ? hostedStore(f.ns) : null;
+        const have = store ? await store.have(f.files).catch(() => []) : [];
+        const net = hostedFs(f.base, f.files, f.packs, (n, bytes, total) => self.postMessage({ type: 'net', n, bytes, total }), 6, store, have, f.save, true);
+        const get = net.get;
+        net.get = (path) => {
+          const hit = get(path);
+          return hit && { ...hit, read() { filled.add(path); return hit.read(); } };
+        };
+        fs = !fs ? net : f.folderLast ? layeredFs(net, fs, net) : layeredFs(fs, net, net);
+      }
       map = await loadBsp(e.data.buffer, progress, { maxTex: e.data.maxTex, maxExtTex: e.data.maxExtTex, fs });
       if (fs) map.stats.vpk = fs.sets;
       if (fs && fs.flush) await fs.flush(); // the downloaded files are kept before this worker goes
@@ -58,7 +72,7 @@ self.onmessage = async (e) => {
       const sets = [map, ...map.bodies.filter((b) => b.render).map((b) => b.render)];
       for (const r of sets) for (const k of ['opaque', 'translucent']) for (const a of ['positions', 'normals', 'colors', 'uvs']) bufs.push(r[k][a].buffer);
     }
-    self.postMessage({ type: 'done', map, used: e.data.steam || e.data.hosted ? [] : [...used], steamChunks: [...touched] }, bufs);
+    self.postMessage({ type: 'done', map, used: e.data.steam || e.data.hosted ? [] : [...used], steamChunks: [...touched], filled: [...filled] }, bufs);
   } catch (err) {
     const where = String(err && err.stack || '').split('\n').find((l) => /\.js:\d/.test(l)) || '';
     self.postMessage({ type: 'error', message: String(err && err.message || err) + (where ? ' (' + where.replace(/^.*\//, '').replace(/^\s*at\s*/, '') + ')' : '') });

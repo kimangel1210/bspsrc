@@ -340,7 +340,8 @@ export function registerPointEntity(out, e) {
     // CS:S spawns have no teamnum: the class says the team, and its number is the same slot (2 T, 3 CT) as RED and BLU
     const tn = cls === 'info_player_terrorist' ? '2' : cls === 'info_player_counterterrorist' ? '3' : kv.teamnum;
     if (tn && cls.endsWith('terrorist')) out.csTeams = true;
-    out.spawns.push({ origin: e.origin, yaw: e.angles[1] || 0, team: tn === '2' ? 'RED' : tn === '3' ? 'BLU' : '', name: kv.targetname || '' });
+    out.spawns.push({ origin: e.origin, yaw: e.angles[1] || 0, team: tn === '2' ? 'RED' : tn === '3' ? 'BLU' : '', name: kv.targetname || '',
+      off: kv.startdisabled === '1', rounds: { RED: (kv.round_redspawn || '').toLowerCase(), BLU: (kv.round_bluespawn || '').toLowerCase() } }); // the round each team spawns here in
   } else if ((cls === 'info_teleport_destination' || cls === 'info_target' || cls === 'info_landmark') && kv.targetname) {
     out.destinations[kv.targetname.toLowerCase()] = { origin: e.origin, yaw: e.angles[1] || 0 };
   } else if (cls === 'light_environment' && !out.sun) {

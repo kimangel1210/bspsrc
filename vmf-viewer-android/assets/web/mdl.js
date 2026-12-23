@@ -284,3 +284,14 @@ function guessStripGroupSize(x, bodyOfs) {
     return n25 >= 0 && n25 < 65536 ? 25 : n33 >= 0 && n33 < 65536 ? 33 : 25;
   } catch { return 25; }
 }
+
+/** The materials a model may use, from its .mdl alone: every texture name in every folder it lists. */
+export function modelMaterials(mdl) {
+  const m = new DataView(mdl.buffer, mdl.byteOffset, mdl.byteLength), i32 = (o) => m.getInt32(o, true);
+  if (m.getUint32(0, true) !== 0x54534449) return [];
+  const name = (o) => cstr(mdl, o).toLowerCase().replace(/\\/g, '/'), tex = [], cds = [], out = [];
+  for (let i = 0; i < i32(204); i++) { const o = i32(208) + i * 64; tex.push(name(o + i32(o))); }
+  for (let i = 0; i < i32(212); i++) cds.push(name(i32(i32(216) + i * 4)));
+  for (const cd of cds.length ? cds : ['']) for (const t of tex) out.push((cd + t).replace(/^\/+/, ''));
+  return out;
+}
