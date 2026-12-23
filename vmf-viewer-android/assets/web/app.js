@@ -11,6 +11,7 @@ import { CHANGELOG } from './changelog.js';
 import { CHANGELOG_EN } from './changelog-en.js';
 import { missingFeatures } from './support.js';
 import { MapFog } from './fog.js';
+import { mapRopes } from './rope.js';
 import { L, EN, LANG, applyStatic, setLang, saveLang } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
@@ -779,6 +780,55 @@ const propFragment = `
     c = pow(c, vec3(1.0 / 2.2));
     gl_FragColor = vec4(withFog(c), translucent ? t.a : 1.0);
   }`;
+// ---------------------------------------------------------------- ropes (rope.js): ribbons that face the eye, one mesh an area.
+// Their textures are not among the files we have, so they are plain colours; round by shading alone.
+const ROPE_LOOKS = [[/cable_red/, [0.3, 0.09, 0.07]], [/cable_blu/, [0.1, 0.17, 0.3]], [/cable_grey/, [0.3, 0.3, 0.3]], [/white/, [0.75, 0.75, 0.73]], [/hazard/, [0.5, 0.4, 0.12]], [/vine/, [0.17, 0.2, 0.09]],
+  [/rope/, [0.36, 0.28, 0.19]], [/xmas|christmas|bulb/, [0.06, 0.13, 0.07], 1.5]]; // [name, colour, widest: strings of lights are as wide as their bulbs, which are not drawn]
+const ropeVertex = `
+  attribute vec3 along; attribute vec3 look; // side (-1, 1), width
+  attribute vec3 tint; uniform float screenH;
+  varying vec3 vView; varying float vSide; varying float vShow; varying vec3 vTint;
+  void main() {
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vec3 t = (modelViewMatrix * vec4(along, 0.0)).xyz, n = cross(t, mv.xyz);
+    float l = length(n), px = max(-mv.z, 0.1) * 2.0 / (projectionMatrix[1][1] * screenH); // size of a pixel out there
+    float w = max(look.y, px * 1.2);     // thinner than that it would come and go; it turns fainter instead
+    vShow = clamp(look.y / w, 0.2, 1.0);
+    if (l > 1e-4) mv.xyz += n / l * look.x * w * 0.5;
+    vView = mv.xyz; vSide = look.x; vTint = tint;
+    gl_Position = projectionMatrix * mv;
+  }`;
+const ropeFragment = `
+  ${FOG_GLSL}
+  varying float vSide; varying float vShow; varying vec3 vTint;
+  void main() { gl_FragColor = vec4(withFog(vTint * (1.25 - 0.6 * vSide * vSide)), vShow); }`;
+function ropeMeshes(map) {
+  if (map.kind !== 'bsp') return [];
+  const areas = new Map();
+  for (const rope of mapRopes(map.entities)) {
+    const P = rope.points, n = P.length;
+    // the area it hangs in: its middle, or an end when that is inside something
+    const area = map.areas ? pointArea(map.areas, P[n >> 1]) || pointArea(map.areas, P[0]) || pointArea(map.areas, P[n - 1]) : 0;
+    if (!areas.has(area)) areas.set(area, { pos: [], along: [], look: [], tint: [], index: [] });
+    const g = areas.get(area), [, tint, widest] = ROPE_LOOKS.find(([re]) => re.test(rope.material.replace(/^.*\//, ''))) || [0, [0.07, 0.07, 0.075]];
+    const width = widest ? Math.min(rope.width, widest) : rope.width, first = g.pos.length / 3;
+    for (let i = 0; i < n; i++) {
+      const a = P[Math.max(0, i - 1)], b = P[Math.min(n - 1, i + 1)];
+      for (const side of [-1, 1]) { g.pos.push(...P[i]); g.along.push(b[0] - a[0], b[1] - a[1], b[2] - a[2]); g.look.push(side, width, 0); g.tint.push(...tint); }
+      if (i) { const q = first + i * 2; g.index.push(q - 2, q - 1, q, q, q - 1, q + 1); }
+    }
+  }
+  return [...areas].map(([area, g]) => {
+    const geo = new THREE.BufferGeometry();
+    for (const [name, list] of [['position', g.pos], ['along', g.along], ['look', g.look], ['tint', g.tint]]) geo.setAttribute(name, new THREE.Float32BufferAttribute(list, 3));
+    geo.setIndex(g.index); geo.computeBoundingSphere();
+    const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: ropeVertex, fragmentShader: ropeFragment, side: THREE.DoubleSide, transparent: true, depthWrite: false,
+      uniforms: { fogColor: uniforms.fogColor, fogRange: uniforms.fogRange, screenH: { value: 720 } } }));
+    m.onBeforeRender = (r) => { const t = r.getRenderTarget(); m.material.uniforms.screenH.value = t ? t.height : r.domElement.height; m.material.uniformsNeedUpdate = true; };
+    m.userData.area = area; m.userData.ropes = true; m.renderOrder = 1;
+    return m;
+  });
+}
 function additiveMaterial(tex) {
   return new THREE.MeshBasicMaterial({ map: tex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide });
 }
@@ -1622,6 +1672,7 @@ function enterMap(map, name) {
     const o = makeProp(map, p, T, geoCache); o.visible = !p.hidden; o.userData.area = p.area || 0; S.group.add(o); return o;
   });
   S.camArea = -1; S.areaObjs = null;
+  for (const m of ropeMeshes(map)) S.group.add(m);
   setupSky3d(map);
   S.pvsMeshes = []; S.pvsCluster = -2; S.pvsRow = null; S.pvsObjs = null;
   S.group.traverse((o) => { if (o.userData.pvs && !o.userData.sky3d) S.pvsMeshes.push(o); }); // the sky room is drawn whole
