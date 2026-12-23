@@ -3,6 +3,9 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.15.5', date: '2026-12-23', items: [
+    '지형에 맞닿은 바닥과 벽을 그대로 통과하던 문제를 고쳤습니다. 여러 맵에서 빠져 있던 바닥, 벽, 투명 벽이 게임처럼 막습니다',
+  ] },
   { v: '1.15.4', date: '2026-12-23', items: [
     '버니합 맵에서 블록에 머물거나 바닥에 떨어지면 게임처럼 텔레포트됩니다. 지금까지는 그대로 서 있을 수 있었습니다',
   ] },
