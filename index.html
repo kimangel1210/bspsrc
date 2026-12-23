@@ -228,6 +228,8 @@
   #upBtn { left: 0; top: 0; width: 84px; height: 84px; }
   #useBtn { left: -96px; top: -64px; width: 62px; height: 62px; }
   #downBtn { left: -104px; top: 34px; width: 62px; height: 62px; }
+  #hitBtn { left: -104px; top: 104px; width: 62px; height: 62px; display: none; } /* only with a weapon in hand (app.js attackUi) */
+  @media (max-height: 350px) { #actions { top: 50%; } } /* room for the attack button on a short screen */
   #hint { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); color: rgba(255,255,255,.8); font-size: 13px; letter-spacing: 1px; text-shadow: 0 1px 3px #000;
     transition: opacity 1s; white-space: nowrap; }
   #keyHelp { position: absolute; right: max(16px, env(safe-area-inset-right)); top: 50%; transform: translateY(-50%); display: grid; grid-template-columns: auto auto; gap: 7px 10px; align-items: center;
@@ -490,6 +492,7 @@
     <button id="upBtn" data-en="Jump">점프</button>
     <button id="useBtn" data-en="Use">사용</button>
     <button id="downBtn" data-en="Crouch">앉기</button>
+    <button id="hitBtn" data-en="Attack">공격</button>
   </div>
   <div id="keyHelp"></div>
   <div id="hint" data-en="Left: move · right: drag to look around · ☰: menu">왼쪽: 이동 · 오른쪽: 끌어서 둘러보기 · ☰: 메뉴</div>
