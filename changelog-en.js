@@ -1,6 +1,10 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.15.2': [
+    'Counter-Strike maps show the knife in your hand: it is drawn, idles, and sways as you walk. Can be turned off with "Show the knife in hand" in the settings',
+    'Left click slashes, right click stabs',
+  ],
   '1.15.1': [
     'New: community maps. surf_utopia_v3, bhop_arcane_v1 and bkz_goldbhop_v2 open right away without the game, and surf_utopia_v3 can be played with TF2 or Counter-Strike movement',
     'bkz_ maps have no speed limit, like kz_ maps',

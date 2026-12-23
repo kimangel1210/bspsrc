@@ -1293,6 +1293,25 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     if (L.type <= 3 && !(L.flags & 1)) lights.push(L);
   }
   out.stats.worldLights = lights.length;
+  // the same data for the knife in the player's hand, lit wherever they stand (viewmodel.js eyeLight)
+  try {
+    const n = Math.floor(ambIdx.len / 4), index = new Uint16Array(n * 2), box = new Int16Array(n * 6);
+    for (let i = 0; i < n; i++) {
+      index[i * 2] = dv.getUint16(ambIdx.ofs + i * 4, true); index[i * 2 + 1] = dv.getUint16(ambIdx.ofs + i * 4 + 2, true);
+      for (let k = 0; k < 6; k++) box[i * 6 + k] = dv.getInt16(leafsL.ofs + i * leafSize + 8 + k * 2, true);
+    }
+    if (n) out.eyeLight = { index, box, samples: u8.slice(ambLight.ofs, ambLight.ofs + ambLight.len), lights };
+    else if (leafSize === 56) { // older maps (version 19): one cube inside each leaf
+      const m = Math.floor(leafsL.len / 56), E = { index: new Uint16Array(m * 2), box: new Int16Array(m * 6), samples: new Uint8Array(m * 28).fill(128), lights };
+      for (let i = 0; i < m; i++) {
+        const o = leafsL.ofs + i * 56;
+        E.index[i * 2] = dv.getInt32(o, true) & 1 ? 0 : 1; E.index[i * 2 + 1] = i;
+        for (let k = 0; k < 6; k++) E.box[i * 6 + k] = dv.getInt16(o + 8 + k * 2, true);
+        E.samples.set(u8.subarray(o + 30, o + 54), i * 28);
+      }
+      if (m && m < 65536) out.eyeLight = E;
+    }
+  } catch (err) { out.stats.warnings.push('eye light: ' + err.message); }
   if (!lights.length) return;
   const solidAt = (q) => { const l = findLeaf(q); return l < 0 || (dv.getInt32(leafsL.ofs + l * leafSize, true) & 1) !== 0; };
   const clearPath = (a, b) => {

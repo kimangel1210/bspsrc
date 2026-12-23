@@ -3,6 +3,10 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.15.2', date: '2026-12-23', items: [
+    '카운터 스트라이크 맵에서 손에 든 칼이 보입니다. 꺼내기와 대기 동작이 나오고, 걸으면 손이 흔들립니다. 설정의 "손에 든 칼 표시"에서 끌 수 있습니다',
+    ['왼쪽 클릭으로 베고 오른쪽 클릭으로 찌릅니다', 'pc'],
+  ] },
   { v: '1.15.1', date: '2026-12-23', items: [
     '커뮤니티 맵이 생겼습니다. surf_utopia_v3, bhop_arcane_v1, bkz_goldbhop_v2를 게임 없이 바로 열 수 있고, surf_utopia_v3는 TF2와 카운터 스트라이크 이동 중에 고를 수 있습니다',
     'bkz_ 맵도 kz_ 맵처럼 속도 제한 없이 움직입니다',

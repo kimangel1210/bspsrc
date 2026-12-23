@@ -264,6 +264,9 @@ export function hostedStore(ns = '') {
       for (const [k, v] of await this.allMeta()) { bytes += v.s; if (k.startsWith('m:')) maps.push(k.slice(2)); }
       return { bytes, maps };
     },
+    // a file on its own, like the knife's bundle: the browser's cache serves it online, this copy offline
+    getKept: (k) => get('data', k + ns),
+    putKept: (k, u8) => tx(['data'], 'readwrite', (d) => { d.put(u8, k + ns); }),
     getIndex: () => get('data', '#index' + ns),
     putIndex: (ix) => tx(['data'], 'readwrite', (d) => { d.put(ix, '#index' + ns); }),
     // every game's maps and files; the lists stay
