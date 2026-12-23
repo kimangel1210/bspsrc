@@ -629,6 +629,9 @@
 - 맵까지 모아 1.15.0 한 번에 배포. APK는 사용자가 말할 때만.
 - **2026-12-23 사용자 지시로 맵 없이 v1.15.0 먼저 배포.** 커뮤니티 맵은 R2 `community/`에 올리기만 하면 메뉴가 저절로 나온다(사이트 배포 불필요, 올린 뒤 패치 내역에는 다음 버전 때 적기). 공기 가속 자동은 `surf_`·`bhop_`·`kz_` 모두 150.
 - **구현 상태**: 위 기능 전부 구현·시험 끝. `css/more/`(14,737개, 664MB) R2 업로드. **남은 것: 사용자가 줄 맵 → `community/` 업로드 → 버전·changelog → 배포.** 맵이 없으면 커뮤니티 맵 메뉴는 숨는다.
+- **1인칭 칼(2026-12-23, 구현·시험 끝, 배포 전).** CS:S 맵(`S.map.csTeams`)에서 걷는 동안만. `viewmodel.js`(파일 묶음, 휘두르기 간격, 흔들림, 눈 위치의 조명) + app.js의 KNIFE. 배포 전에 R2 `css/knife.bin.gz`(290KB) 업로드 필요: `node tools/css/knifepack.mjs <cstrike 폴더> <출력>` 후 `r2upload.mjs <출력> … --prefix css/`. 시험 `tools/css/knifetest.cjs`(`KNIFE=<출력>`이면 로컬 묶음).
+  - 간격은 베기 0.4초(맞으면 0.5), 찌르기 1.0초(맞으면 1.1), 닿는 거리 48/32유닛, 시야각 74. 이 값들은 공개 SDK와 알려진 값 기준이고 실제 게임과 나란히 재 보지는 않았다. 부수기·데칼은 없음. 폰은 보이기만.
+  - 조명: 버전 19 맵은 주변광 큐브가 잎(56바이트)의 30번째 바이트부터 들어 있다. 프롭 조명(`lightProps`)은 아직 이걸 안 읽어서 cs_office, de_aztec 등의 구운 빛 없는 프롭은 기본 밝기다(고치면 화면이 바뀌니 따로 할 것).
 - **예시맵 3개 R2 업로드, v1.15.1 배포(2026-12-23).** 아래 배포 조건을 알리고 사용자가 셋 다 올리라고 정했다. 삭제 요청이 오면 `community/index.json`에서 빼고 맵 파일도 지운다. surf_utopia_v3(Panzerhandschuh, TF2용 파일. TF2·CS:S 양쪽에), bhop_arcane_v1(Panzerhandschuh, CS:S), bkz_goldbhop_v2(원작 Sprite, 옮긴 사람 불명, CS:S). GameBanana: 앞의 둘은 CC BY-NC-ND 4.0(출처 표시·비영리·수정 금지면 공유 가능)인데 체크리스트에는 "다른 사이트 재배포는 문의". goldbhop은 1.6 원본 페이지만 있고 라이선스 없음, 재배포 문의.
 - 같은 맵을 두 게임에 넣으려면 index.json에 `game`만 다르게 두 번 적는다. 걷는 규칙은 `game`을 따르고 게임 파일은 맵의 스폰으로 정한다(`openBsp`의 game). `bkz_`도 `kz_`로 친다.  시험: `tools/css/commtest.cjs`. arcane의 바닥 무기 모델 6종은 묶음에서 일부러 뺀 것이라 안 보인다.
 - 커뮤니티 맵 올리는 법: R2에 `community/maps/<이름>.bsp.gz`, 그다음 `community/index.json` = `{"maps":[{"game":"css"|"tf","name","by","b":원본 바이트,"z":gz 바이트}]}`. 게임 파일 묶음은 따로 안 만든다. 파일로 연 맵처럼 `openBsp`가 필요한 것만 받는다. 미리 `tools/css/filemap.cjs`로 빠진 파일 0인지 확인.

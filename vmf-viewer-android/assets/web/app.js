@@ -57,7 +57,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, autoFull: true, titleMotion: true, fill: true }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, autoFull: true, titleMotion: true, fill: true }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -1562,6 +1562,7 @@ function enterMap(map, name) {
   applyAir();
   S.autoHop = FINE_POINTER && modeOf() === 'bhop'; S.checkpoints = [];
   applyRules();
+  KNIFE.state = null; loadKnife();
   setTimeout(prepareSteps, 0); // the floor materials of this map: decode their footsteps ahead
   S.world = new CollisionWorld(map.brushes);
   S.waterWorld = map.water && map.water.length ? new CollisionWorld(map.water) : null;
@@ -1916,6 +1917,7 @@ document.addEventListener('onpointerrawupdate' in window ? 'pointerrawupdate' : 
 });
 document.addEventListener('pointerlockchange', () => {
   if (locked()) { $('hint').style.opacity = 0; return; }
+  KNIFE.btn = 0;
   // the browser takes the first Esc to release the mouse: treat that as "open the menu", like TF2's Esc
   // (not right after resuming: a lock the browser drops at once must not reopen the menu)
   if (inMap() && !S.picking && !S.settingsOpen && !S.paused && !S.scorePinned && document.hasFocus() &&
@@ -1963,7 +1965,7 @@ addEventListener('keydown', (e) => {
   }
 });
 addEventListener('keyup', (e) => { S.keys.delete(e.code); if (e.code === 'Tab') showScore(false); });
-addEventListener('blur', () => { S.keys.clear(); showScore(false); });
+addEventListener('blur', () => { S.keys.clear(); KNIFE.btn = 0; showScore(false); });
 // a clicked HUD button gives focus back, so keys keep driving the player
 document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('#hud button'); if (b) b.blur(); });
 
@@ -2758,6 +2760,8 @@ $('setAutoFull').onchange = (e) => { SET.autoFull = e.target.checked; };
 if (!(FINE_POINTER && navigator.keyboard && navigator.keyboard.lock)) for (const id of ['setAutoFullRow', 'setAutoFullNote']) $(id).remove();
 settingShows.push(() => { if ($('setAutoFull')) $('setAutoFull').checked = SET.autoFull !== false; });
 $('setFill').onchange = (e) => { SET.fill = e.target.checked; };
+$('setKnife').onchange = (e) => { SET.knife = e.target.checked; loadKnife(); };
+settingShows.push(() => { $('setKnife').checked = SET.knife !== false; });
 settingShows.push(() => { $('setFill').checked = SET.fill !== false; });
 // automatic bunny hop belongs to the open map (S.autoHop, set by its name), so it is not among the saved settings
 $('setHop').onchange = (e) => { S.autoHop = e.target.checked; applyRules(); };
@@ -2852,6 +2856,122 @@ function updateAnims() {
   }
 }
 
+// ---------------------------------------------------------------- the knife in hand (CS:S maps, viewmodel.js)
+// Drawn over the finished picture with its own field of view, placed at the camera and lit by the light there.
+// The mouse swings it only while the mouse is locked (PC); phones just see it.
+var KNIFE = { data: null, job: null, obj: null, state: null, sway: null, btn: 0, t: 0, light: null, lightAt: null, log: [] };
+const knifeOn = () => SET.knife !== false && !!S.map && !!S.map.csTeams;
+async function loadKnife() {
+  if (!knifeOn() || KNIFE.data || KNIFE.job) return;
+  KNIFE.job = (async () => {
+    const V = await import('./viewmodel.js');
+    let files = null;
+    await HOSTED.ready;
+    if (SET.fill !== false && HOSTED.mod) {
+      const g = HOSTED.games.find((x) => x.id === 'css'), st = g && g.store, key = '#' + V.KNIFE_FILE;
+      if (g) try {
+        let gz = null;
+        try { const r = await fetch(g.base + V.KNIFE_FILE); if (!r.ok) throw new Error(`HTTP ${r.status}`); gz = new Uint8Array(await r.arrayBuffer()); if (st && hostedKeep()) st.putKept(key, gz).catch(() => {}); }
+        catch (err) { gz = st ? await st.getKept(key).catch(() => null) : null; if (!gz) throw err; }
+        files = V.readBundle(await HOSTED.mod.gunzipBytes(gz));
+      } catch (err) { console.warn('knife', err); }
+    }
+    if (!files && GAME.game === 'cstrike' && gameList().length) {
+      const fs = await openVpks(gameList()); files = new Map();
+      for (const p of V.KNIFE_PATHS) { const e = fs.get(p); if (e) files.set(p, await e.read()); }
+      if (!files.has(V.KNIFE_PATHS[0])) files = null;
+    }
+    if (files) KNIFE.data = { V, ...V.buildKnife(files), bufs: new Map() };
+  })().catch((err) => console.warn('knife', err)).finally(() => { KNIFE.job = null; });
+}
+const knifeScene = new THREE.Scene(), knifeCam = new THREE.PerspectiveCamera(50, 1, 0.5, 200);
+function knifeObject() {
+  const K = KNIFE.data;
+  const texs = K.textures.map((t) => {
+    const tex = new THREE.DataTexture(t.data, t.w, t.h, THREE.RGBAFormat);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true; tex.needsUpdate = true;
+    return tex;
+  });
+  const obj = makeProp({ models: [K.model] }, { modelIndex: 0, origin: [0, 0, 0], angles: [0, 0, 0], light: new Array(18).fill(0.4), dlights: new Array(24).fill(0) }, { texs }, new Map());
+  obj.traverse((o) => { o.frustumCulled = false; });
+  knifeScene.add(obj);
+  return obj;
+}
+const lightTrace = (a, b) => { // how far light gets from a to b through the world's brushes
+  const tr = { fraction: 1, normal: [0, 0, 1], startSolid: false, allSolid: false };
+  S.world.query([0, 1, 2].map((k) => Math.min(a[k], b[k])), [0, 1, 2].map((k) => Math.max(a[k], b[k])), (br) => { if (br.k !== 'clip') clipBoxToBrush(br, a, b, [0, 0, 0], tr); });
+  return tr.fraction;
+};
+function knifeLight(dt) {
+  const p = camera.position, u = KNIFE.obj.children[0].material.uniforms;
+  if (!KNIFE.lightAt || (KNIFE.t - KNIFE.lightT > 0.1 && p.distanceToSquared(KNIFE.lightAt) > 64)) {
+    const first = !KNIFE.lightAt;
+    KNIFE.lightAt = p.clone(); KNIFE.lightT = KNIFE.t;
+    const vis = S.map.vis ? S.map.vis.tree : S.map.areas, l = S.map.kind === 'bsp' && KNIFE.data.V.eyeLight(S.map, vis, [p.x, p.y, p.z], lightTrace);
+    if (l || first) KNIFE.light = l || { cube: DEFAULT_CUBE.flat(), dl: [] };
+    if (first) KNIFE.snap = true;
+  }
+  // it fades over about a tenth of a second instead of jumping
+  const L = KNIFE.light, a = KNIFE.snap ? 1 : 1 - Math.exp(-dt * 12); KNIFE.snap = false;
+  u.cube.value.forEach((v, f) => v.lerp(new THREE.Vector3(L.cube[f * 3], L.cube[f * 3 + 1], L.cube[f * 3 + 2]), a));
+  for (let k = 0; k < 4; k++) {
+    const d = L.dl[k];
+    if (d) u.dlDir.value[k].fromArray(d.dir);
+    u.dlCol.value[k].lerp(d ? new THREE.Vector3(...d.col) : new THREE.Vector3(), a);
+  }
+}
+function drawKnife(dt) {
+  if (!KNIFE.data || !knifeOn() || S.mode !== 'walk' || S.picking) { if (KNIFE.state && S.mode !== 'walk') KNIFE.state = null; return; }
+  const V = KNIFE.data.V, anim = KNIFE.data.model.anim;
+  if (!KNIFE.obj) KNIFE.obj = knifeObject();
+  KNIFE.t += dt;
+  if (!KNIFE.state) { KNIFE.t = 0; KNIFE.state = new V.Knife(anim); KNIFE.sway = new V.Sway(); KNIFE.lightAt = null; }
+  const f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), eye = [camera.position.x, camera.position.y, camera.position.z];
+  const play = !S.paused && !S.settingsOpen;
+  KNIFE.state.update(KNIFE.t, play && !!(KNIFE.btn & 1), play && !!(KNIFE.btn & 2), (reach, box) => {
+    const h = box || [0, 0, 0], low = [eye[0], eye[1], eye[2] - h[2]]; // moveEnv traces from the feet
+    return moveEnv.trace(low, low.map((x, i) => x + [f.x, f.y, f.z][i] * reach), h).fraction < 1;
+  });
+  for (const e of KNIFE.state.events.splice(0)) knifeSound(e);
+  // pose
+  const st = KNIFE.state, pose = KNIFE.pose = poseAt(anim, st.seq, KNIFE.t - st.at, KNIFE.pose);
+  for (const { me, geo } of KNIFE.obj.userData.skin) {
+    skinMesh(me, pose, geo.attributes.position.array, geo.attributes.normal.array);
+    geo.attributes.position.needsUpdate = geo.attributes.normal.needsUpdate = true;
+  }
+  // place: the camera's axes, then the bob's own turn and shift
+  const b = KNIFE.sway.update(dt, Math.hypot(S.vel.x, S.vel.y), [f.x, f.y, f.z]);
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), upv = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+  const m = new THREE.Matrix4().makeBasis(f, right.clone().negate(), upv).multiply(angleMatrix4([-b.v * 0.4, -b.l * 0.3, b.v * 0.5]));
+  const at = camera.position.clone().addScaledVector(f, b.v * 0.1).addScaledVector(right, b.l * 0.8).add(new THREE.Vector3(...b.drag)); at.z += b.v * 0.1;
+  KNIFE.obj.matrix.copy(m).setPosition(at); KNIFE.obj.matrixWorldNeedsUpdate = true;
+  knifeLight(dt);
+  knifeCam.fov = 2 * Math.atan(Math.tan(V.KNIFE_FOV * DEG / 2) * 3 / 4) / DEG; knifeCam.aspect = camera.aspect; knifeCam.updateProjectionMatrix();
+  knifeCam.position.copy(camera.position); knifeCam.quaternion.copy(camera.quaternion);
+  renderer.autoClear = false;
+  renderer.clearDepth();
+  renderer.render(knifeScene, knifeCam);
+  renderer.autoClear = true;
+}
+function knifeSound(name) {
+  KNIFE.log.push(name); if (KNIFE.log.length > 50) KNIFE.log.shift(); // for tests
+  if (!audioCtx || SET.volume <= 0) return;
+  const { V, files, bufs } = KNIFE.data, s = V.KNIFE_SOUNDS[name], w = s.waves[Math.floor(Math.random() * s.waves.length)];
+  if (!bufs.has(w)) bufs.set(w, files.has(w) ? audioCtx.decodeAudioData(files.get(w).slice().buffer).catch((err) => { console.warn('knife', w, err); return null; }) : Promise.resolve(null));
+  bufs.get(w).then((buf) => {
+    if (!buf) return;
+    const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
+    src.buffer = buf; src.playbackRate.value = (s.pitch[0] + Math.random() * (s.pitch[1] - s.pitch[0])) / 100;
+    gain.gain.value = SET.volume * 0.7;
+    src.connect(gain).connect(audioCtx.destination); src.start();
+  });
+}
+if (FINE_POINTER) {
+  addEventListener('mousedown', (e) => { if (locked() && (e.button === 0 || e.button === 2)) KNIFE.btn |= e.button ? 2 : 1; });
+  addEventListener('mouseup', (e) => { KNIFE.btn &= e.button === 2 ? ~2 : e.button === 0 ? ~1 : ~0; });
+}
+
 // ---------------------------------------------------------------- loop
 let last = performance.now(), fpsT = 0, frames = 0, fps = 0;
 function frame(now) {
@@ -2869,6 +2989,7 @@ function frame(now) {
   WATER.time.value = now / 1000;
   const fogKeep = waterFog();
   if (WATER.meshes.length) renderWithWater(); else renderView();
+  drawKnife(dt);
   if (fogKeep) { uniforms.fogColor.value.copy(fogKeep.c); uniforms.fogDist.value = fogKeep.d; scene.background = fogKeep.bg; }
   if (S.map && now - THUMB.t > 8000) grabThumb(now);
   frames++; fpsT += realDt; // real time: dt is capped, which would hide frame rates under 20
@@ -2924,9 +3045,9 @@ function selectPause(i) {
   const items = pauseItems();
   items.forEach((el, k) => el.classList.toggle('sel', k === Math.max(0, Math.min(items.length - 1, i))));
 }
-const CONTROLS_PC = EN ? [['W A S D', 'Move'], ['Space', 'Jump'], ['C or Ctrl', 'Crouch'], ['Shift', 'Faster in noclip'], ['E', 'Use (the button or door you aim at)'], ['Mouse', 'Look around (click the screen to lock the mouse)'],
+const CONTROLS_PC = EN ? [['W A S D', 'Move'], ['Space', 'Jump'], ['C or Ctrl', 'Crouch'], ['Shift', 'Faster in noclip'], ['E', 'Use (the button or door you aim at)'], ['Mouse', 'Look around (click the screen to lock the mouse)'], ['Left / right click', 'Slash / stab with the knife (Counter-Strike maps)'],
   ['F', 'Noclip on/off'], ['R', 'Restart from your team\'s first spawn'], ['Q', 'Save a checkpoint (on the ground)'], ['T', 'Back to the last checkpoint'], ['G', 'Back to the checkpoint before it'], [',', 'Change class'], ['V', 'Collision view'], ['M', 'Markers (spawn points, boxes for props with missing models)'], ['Tab', 'Map info (while held)'], ['P', 'Speedometer'], ['Esc', 'Menu'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Hold Esc', 'Leave full screen']] : [])]
-  : [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'],
+  : [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'], ['왼쪽 · 오른쪽 클릭', '칼 베기 · 찌르기 (카운터 스트라이크 맵)'],
   ['F', '노클립 켜기·끄기'], ['R', '다시 시작 (팀의 첫 스폰으로)'], ['Q', '체크포인트 저장 (땅에서만)'], ['T', '최근 체크포인트로'], ['G', '한 단계 이전 체크포인트로'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
 const CONTROLS_TOUCH = EN ? [['Left half', 'Where you press is the joystick center: drag to move'], ['Right half', 'Drag to look around'], ['Jump / Crouch', 'Up / down in noclip'], ['Noclip · Spawn · Settings', 'Top left, next to the menu button'],
   ['Use', 'Use the button or door you aim at'], ['☰', 'Menu'], ['Gyro', 'Turn it on in the menu to look around by tilting the phone']]
@@ -3321,4 +3442,4 @@ $('notesBtn').onclick = (e) => {
 
 renderRecent(); pushIn(); selectTitle(0);
 
-window.__viewer = { S, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, RES, updatePvs };
+window.__viewer = { S, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, RES, updatePvs };
