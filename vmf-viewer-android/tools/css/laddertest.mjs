@@ -24,10 +24,13 @@ for (const name of process.argv.slice(2)) {
       if (best && top <= best.top) continue;
       // again: half way up, hold still, then down, then jump off
       const Q = newPlayer(); Object.assign(P, Q, { cls: CS_CLASSES[0] }); Object.assign(p, { x: dx ? (dx > 0 ? L.max[0] + 17 : L.min[0] - 17) : c[0], y: dy ? (dy > 0 ? L.max[1] + 17 : L.min[1] - 17) : c[1], z: z0 }); v.x = v.y = v.z = 0;
-      go(Math.round((L.max[2] - z0) / 2 / 3), { fwd: 1 }); const a = p.z; go(60, {}); const still = p.z - a; go(10, { fwd: -1 }); const down = v.z; go(1, { jump: true });
-      best = { top, on, spd, still, down, jump: Math.hypot(v.x, v.y), over: top >= L.max[2] - 1 };
+      go(Math.round((L.max[2] - z0) / 2 / 3), { fwd: 1 }); const a = p.z; go(60, {}); const still = p.z - a; go(10, { fwd: -1 }); const down = v.z; go(1, { jump: true }); const jump = Math.hypot(v.x, v.y);
+      // crouched: up at 0.34 of the speed, without a sound
+      Object.assign(P, newPlayer(), { cls: CS_CLASSES[0] }); Object.assign(p, { x: dx ? (dx > 0 ? L.max[0] + 17 : L.min[0] - 17) : c[0], y: dy ? (dy > 0 ? L.max[1] + 17 : L.min[1] - 17) : c[1], z: z0 }); v.x = v.y = v.z = 0;
+      for (let k = 0; k < 60 && !P.ducking; k++) go(1, { fwd: k < 3 ? 1 : 0, duck: true }); P.events.length = 0; go(12, { fwd: 1, duck: true }); const slow = v.z, heard = P.events.length;
+      best = { top, on, spd, still, down, jump, slow, heard, over: top >= L.max[2] - 1 };
     }
-    console.log(name, L.min.map(Math.round) + '', 'h', Math.round(L.max[2] - L.min[2]), best ? `top ${best.over ? 'reached' : 'NOT reached, ' + Math.round(L.max[2] - best.top) + ' short'} speed ${best.spd.toFixed(0)} still ${best.still.toFixed(1)} back ${best.down.toFixed(0)} jump ${best.jump.toFixed(0)}` : 'no room at its foot');
+    console.log(name, L.min.map(Math.round) + '', 'h', Math.round(L.max[2] - L.min[2]), best ? `top ${best.over ? 'reached' : 'NOT reached, ' + Math.round(L.max[2] - best.top) + ' short'} speed ${best.spd.toFixed(0)} still ${best.still.toFixed(1)} back ${best.down.toFixed(0)} jump ${best.jump.toFixed(0)} crouched ${best.slow.toFixed(0)} sounds ${best.heard}` : 'no room at its foot');
   }
 }
 process.exit(0);

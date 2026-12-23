@@ -263,7 +263,8 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     P.ladder = n; P.gravity = 1; // SetGravity(0) reads as normal gravity once off it
     if (inp.jump) { P.ladder = null; v = n.map((x) => x * LADDER_JUMP); return true; }
     const below = [o[0], o[1], o[2] - 1], onFloor = P.onGround || env.trace(below, below, [0, 0, 0]).startSolid;
-    const fs = inp.fwd * CLIMB_SPEED, ss = inp.side * CLIMB_SPEED; // the keys, crouched or not (a phone's stick by how far it is pushed)
+    const climb = CLIMB_SPEED * (P.ducking ? R.duckSpeed : 1); // crouched: slower, and silent (stepSound)
+    const fs = inp.fwd * climb, ss = inp.side * climb; // the keys (a phone's stick by how far it is pushed)
     if (!fs && !ss) { v = [0, 0, 0]; return true; }
     const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     const w = mix(fs, ss), pl = Math.hypot(n[0], n[1]) || 1, perp = [-n[1] / pl, n[0] / pl, 0], up = cross(n, perp);
@@ -655,7 +656,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   // water wades (Source UpdateStepSound); otherwise the floor's own material
   function stepSound() {
     if (P.stepTime > 0) return;
-    if (P.ladder) { if (Math.hypot(v[0], v[1], v[2]) >= 60) { P.stepTime = 0.45; stepEvent('step', 0.5, 'ladder'); } return; }
+    if (P.ladder) { if (!P.ducking && Math.hypot(v[0], v[1], v[2]) >= 60) { P.stepTime = 0.45; stepEvent('step', 0.5, 'ladder'); } return; }
     if (!P.onGround || P.water > 1) return;
     const speed = Math.hypot(v[0], v[1], v[2]), ground2 = Math.hypot(v[0], v[1]);
     const walkV = maxSpeed * (P.ducking ? 0.25 : 0.3), runV = maxSpeed * (P.ducking ? 0.3 : 0.8);
