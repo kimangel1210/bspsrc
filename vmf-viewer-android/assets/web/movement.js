@@ -171,7 +171,7 @@ export function newPlayer() {
     // ducking: hull ducked (FL_DUCKING), in a transition (m_bDucking), seconds since the transition began, eye fraction
     inTrans: false, duckT: 1, duckFrac: 0, oldDuck: false, duckTimer: 0, airDucks: 0,
     stamina: 0, fallVel: 0, punch: 0, punchVel: 0, stepTime: 0, stepSide: 0, events: [], surf: null,
-    fric: 1, wjVel: [0, 0], // m_surfaceFriction, and the push while leaping out of water
+    gravity: 1, fric: 1, wjVel: [0, 0], // m_surfaceFriction, and the push while leaping out of water
   };
 }
 const rulesOf = (P) => (P.cls && P.cls.rules) || RULES.tf;
@@ -240,7 +240,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   function eyeNow() { return P.cls.eye + (R.duckEye - P.cls.eye) * P.duckFrac; }
   // FullWalkMove
   function fullWalkMove() {
-    if (P.water < 2) { v[2] += bv[2] * dt - GRAVITY * 0.5 * dt; clampVelocity(); }
+    if (P.water < 2) { v[2] += bv[2] * dt - GRAVITY * P.gravity * 0.5 * dt; clampVelocity(); }
     if (P.waterJump > 0) {
       // leaping out of water: straight at the ledge until out of the water
       P.waterJump -= dt;
@@ -262,7 +262,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     clampVelocity();
     if (P.onGround) { v[2] = 0; friction(); walkMove(); } else airMove();
     categorizePosition();
-    if (P.water < 2 && !P.waterJump) { v[2] -= GRAVITY * 0.5 * dt; clampVelocity(); }
+    if (P.water < 2 && !P.waterJump) { v[2] -= GRAVITY * P.gravity * 0.5 * dt; clampVelocity(); }
     if (P.onGround) v[2] = 0;
     checkFalling();
   }
@@ -286,7 +286,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     // TF2 50 units standing, 52.2 for a crouch jump; CS:S 54.7 standing, not the 57 its formula is named after
     v[2] = (P.inTrans || P.ducking ? 0 : v[2]) + JUMP_SPEED * (P.surf === 'slipperyslime' ? 0.7 : 1);
     if (tired) { v[2] *= 1 - P.stamina / tired.max; P.stamina = tired.jump; }
-    v[2] -= GRAVITY * 0.5 * dt;
+    v[2] -= GRAVITY * P.gravity * 0.5 * dt;
     stepEvent('jump', 1);
   }
   // CategorizePosition: what we stand on (TF2: stepping down up to 18 units with it while walking)
