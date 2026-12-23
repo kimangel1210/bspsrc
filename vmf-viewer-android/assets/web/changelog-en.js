@@ -6,6 +6,7 @@ export const CHANGELOG_EN = {
     'Number keys or the mouse wheel switch weapons, and a click swings the melee weapon',
     'Only the melee weapon is shown',
     'Hitting windows and breakable walls with a melee weapon breaks them, as in the game. Large panes break bit by bit from where they are hit',
+    'Fixed open doorways that looked blocked by black, such as the one in BLU\'s first spawn on Badwater',
   ],
   '1.15.7': [
     'On Counter-Strike maps, climbing a ladder while crouched is slow and silent, as in the game',
