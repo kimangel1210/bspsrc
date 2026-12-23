@@ -5,7 +5,7 @@ import { loosePath, openVpks, VPK_NAME, vpkGame } from './vpk.js';
 import { poseAt, skinMesh, seqDuration } from './anim.js';
 import { pointArea, pointLeaf, pvsRow } from './bsp.js';
 import { loadStepTable } from './footsteps.js';
-import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, clipBoxToBrush, hullOf } from './movement.js';
+import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, baseVelocityTick, setPush, clipBoxToBrush, hullOf } from './movement.js';
 import { titleMusic } from './music.js';
 import { CHANGELOG } from './changelog.js';
 import { CHANGELOG_EN } from './changelog-en.js';
@@ -1184,7 +1184,7 @@ const S = {
   pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0,
   mode: 'walk', ducking: false, onGround: false, eyeZ: null, eyeOfs: 0, gyro: false, spawnIdx: 0,
   move: { x: 0, y: 0 }, keys: new Set(), up: false, down: false, tpCooldown: 0,
-  P: newPlayer(), prevPos: new THREE.Vector3(), acc: 0, baseVel: [0, 0, 0], team: 0, picking: false,
+  P: newPlayer(), prevPos: new THREE.Vector3(), acc: 0, team: 0, picking: false,
 };
 
 // ---------------------------------------------------------------- loading
@@ -1625,15 +1625,14 @@ function enterMap(map, name) {
   S.group.traverse((o) => { if (o.userData.pvs && !o.userData.sky3d) S.pvsMeshes.push(o); }); // the sky room is drawn whole
   // a CS:S map (T/CT spawns) walks by CS:S rules, any other by TF2's
   const classes = classList();
-  S.P = { ...newPlayer(), cls: classes.includes(S.P.cls) ? S.P.cls : classes === CS_CLASSES ? CS_CLASSES[0] : CLASSES[1] }; S.acc = 0; S.baseVel = [0, 0, 0];
+  S.P = { ...newPlayer(), cls: classes.includes(S.P.cls) ? S.P.cls : classes === CS_CLASSES ? CS_CLASSES[0] : CLASSES[1] }; S.acc = 0;
   S.ents = new EntitySystem(map, {
-    teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.prevPos.copy(S.pos); S.vel.set(0, 0, 0); S.eyeZ = null; S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
-    // trigger_push: base velocity while touching (like the engine), or one kick for "once" pushes
-    push: (dir, speed, once) => {
+    teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.prevPos.copy(S.pos); S.vel.set(0, 0, 0); S.P.base = [0, 0, 0]; S.P.pushed = false; S.eyeZ = null; S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
+    // a trigger_push that kicks once; the others push in step()
+    push: (dir, speed) => {
       if (S.mode !== 'walk') return;
-      if (once) { S.vel.x += dir[0] * speed; S.vel.y += dir[1] * speed; S.vel.z += dir[2] * speed; }
-      else for (let k = 0; k < 3; k++) S.baseVel[k] += dir[k] * speed;
-      if (dir[2] > 0 && S.P.onGround) { S.P.onGround = false; S.pos.z += 1; }
+      S.vel.x += dir[0] * speed; S.vel.y += dir[1] * speed; S.vel.z += dir[2] * speed;
+      if (dir[2] > 0) S.P.onGround = false;
     },
     gravity: (g) => { S.P.gravity = g; },
     kill: () => { goSpawn(S.spawnIdx); toast(L('죽었어요! 스폰으로 돌아갑니다', 'You died! Back to spawn')); },
@@ -1808,7 +1807,7 @@ function setMarkers(on) {
 function toggleMode() {
   if (!S.map) return;
   S.mode = S.mode === 'walk' ? 'fly' : 'walk';
-  S.vel.set(0, 0, 0); S.eyeZ = null; S.P.ladder = null;
+  S.vel.set(0, 0, 0); S.eyeZ = null; S.P.ladder = null; S.P.base = [0, 0, 0]; S.P.pushed = false;
   if (S.mode === 'walk' && !free(S.pos.x, S.pos.y, S.pos.z)) { S.mode = 'fly'; updateModeUi(); toast(L('벽 안에서는 노클립을 끌 수 없어요', 'Cannot turn noclip off inside a wall')); return; }
   updateModeUi();
   toast(S.mode === 'walk' ? L('노클립 끔 (충돌·중력·트리거)', 'Noclip off (collision, gravity, triggers)') : L('노클립 켬 (벽 통과, 트리거 무시)', 'Noclip on (through walls, triggers ignored)'));
@@ -2165,7 +2164,6 @@ function step(dt) {
   const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
 
-  S.baseVel = [0, 0, 0];
   S.ents.update(dt, S.mode === 'walk' ? player : null);
   if (S.mode === 'fly') {
     const speed = 900 * (S.keys.has('ShiftLeft') ? 2.5 : 1);
@@ -2181,17 +2179,18 @@ function step(dt) {
   const fl = Math.hypot(fwd.x, fwd.y);
   const inp = { fwd: Math.max(-1, Math.min(1, my)), side: Math.max(-1, Math.min(1, mx)), jump: up, duck: down,
     yaw: fl > 1e-4 ? Math.atan2(fwd.y, fwd.x) / DEG : S.yaw, pitch: -Math.asin(Math.max(-1, Math.min(1, fwd.z))) / DEG };
-  moveEnv.baseVel = S.baseVel;
   S.acc += dt;
   let ticks = 0;
   while (S.acc >= TICK && ticks < 10) {
     S.prevPos.copy(S.pos);
+    baseVelocityTick(S.P, S.vel);
+    moveEnv.baseVel = S.P.base;
     playerTick(S.P, S.pos, S.vel, inp, moveEnv);
+    setPush(S.P, S.pos, S.ents.pushes(player));
     S.acc -= TICK; ticks++;
   }
   if (ticks === 10) S.acc = 0;
-  const riding = S.baseVel && (S.baseVel[0] || S.baseVel[1] || S.baseVel[2]);
-  S.baseVel = [0, 0, 0];
+  const riding = S.P.pushed;
   S.onGround = S.P.onGround; S.ducking = S.P.ducking;
 
   // fell out of the map

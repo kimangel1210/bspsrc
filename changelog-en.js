@@ -3,6 +3,7 @@
 export const CHANGELOG_EN = {
   '1.15.7': [
     'On Counter-Strike maps, climbing a ladder while crouched is slow and silent, as in the game',
+    'Speed from pads that push you now stays with you when you leave them, as in the game, so bhop and surf gaps that need the boost can be crossed',
   ],
   '1.15.6': [
     'You can climb ladders on Counter-Strike maps. Face a ladder and walk forward to go up, back to go down, and jump to let go',
