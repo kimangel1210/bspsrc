@@ -1,0 +1,57 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><title>상자 소리 뽑기</title>
+<style>body{font:16px/1.6 sans-serif;max-width:640px;margin:40px auto;padding:0 16px;background:#1b1b1d;color:#eee}button{font:inherit;padding:10px 18px;margin:4px 8px 4px 0;background:#c8641e;color:#fff;border:0;cursor:pointer}#log{white-space:pre-wrap;margin-top:16px;padding:12px;background:#26262a}code{color:#ffb070}</style>
+<h2>상자 소리 뽑기</h2>
+<p>아래 단추를 누르고 <code>Team Fortress 2</code> 폴더를 고르세요. <b>안쪽 tf 폴더가 아니라 Team Fortress 2 폴더 자체</b>를 골라야 합니다. 구급상자와 탄약 상자 소리 5개만 꺼내 <code>tf2_items.zip</code>으로 저장합니다. 파일은 어디로도 전송되지 않고, 게임 파일은 바뀌지 않습니다.</p>
+<button id="a">폴더 고르기</button><button id="b" style="background:#555">위 단추가 안 되면 이걸로</button><input id="f" type="file" webkitdirectory hidden><div id="log">대기 중</div>
+<script>
+// archive -> the files wanted from it
+const WANT = { tf2_sound_misc: ['sound/items/gunpickup2.wav', 'sound/items/spawn_item.wav', 'sound/items/regenerate.wav'],
+  hl2_sound_misc: ['sound/items/smallmedkit1.wav', 'sound/items/ammo_pickup.wav'] };
+const $ = (i) => document.getElementById(i), say = (t) => { $('log').textContent = t; };
+// VPK directory: path -> { archive, offset, length, preload }
+function dir(buf) {
+  const v = new DataView(buf), u = new Uint8Array(buf); if (v.getUint32(0, true) !== 0x55aa1234) throw new Error('VPK 목차가 아닙니다');
+  let o = v.getUint32(4, true) === 2 ? 28 : 12; const out = new Map(), td = new TextDecoder(), base = o + v.getUint32(8, true);
+  const str = () => { const s = o; while (u[o]) o++; return td.decode(u.subarray(s, o++)); };
+  for (let e; (e = str());) for (let p; (p = str());) for (let n; (n = str());) {
+    const pre = v.getUint16(o + 4, true), archive = v.getUint16(o + 6, true), offset = v.getUint32(o + 8, true), length = v.getUint32(o + 12, true); o += 18;
+    out.set(((p === ' ' ? '' : p + '/') + n + '.' + e).toLowerCase(), { archive, offset: archive === 0x7fff ? base + offset : offset, length, preload: u.slice(o, o + pre) }); o += pre;
+  }
+  return out;
+}
+const T = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+const crc = (u) => { let c = 0xffffffff; for (let i = 0; i < u.length; i++) c = T[(c ^ u[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+async function run(files) { // files: lower-case name -> File
+  const trees = {};
+  for (const v in WANT) {
+    const d = files.get(v + '_dir.vpk'); if (!d) { say(`${v}_dir.vpk를 찾지 못했습니다. "Team Fortress 2" 폴더 자체를 골라 주세요.`); return; }
+    trees[v] = { d, tree: dir(await d.arrayBuffer()) };
+  }
+  const parts = [], cd = [], miss = [], all = Object.entries(WANT).flatMap(([v, l]) => l.map((p) => [v, p])); let at = 0, n = 0; const te = new TextEncoder();
+  for (const [v, p] of all) {
+    say(`꺼내는 중 ${++n} / ${all.length}\n${p}`);
+    const { d, tree } = trees[v], e = tree.get(p), src = e && (e.archive === 0x7fff ? d : files.get(v + '_' + String(e.archive).padStart(3, '0') + '.vpk'));
+    if (!e || !src) { miss.push(p); continue; }
+    const body = new Uint8Array(await src.slice(e.offset, e.offset + e.length).arrayBuffer()), u = new Uint8Array(e.preload.length + body.length);
+    if (body.length !== e.length) { miss.push(p); continue; }
+    u.set(e.preload); u.set(body, e.preload.length);
+    const z = new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()), name = te.encode(p), c = crc(u);
+    const mk = (central) => { const h = new DataView(new ArrayBuffer(central ? 46 : 30)); let q = 0; const w = (x) => { h.setUint16(q, x, true); q += 2; }, l = (x) => { h.setUint32(q, x, true); q += 4; };
+      l(central ? 0x02014b50 : 0x04034b50); if (central) w(20); w(20); w(0x800); w(8); w(0); w(33); l(c); l(z.length); l(u.length); w(name.length); w(0); if (central) { w(0); w(0); w(0); l(0); l(at); } return h.buffer; };
+    cd.push(mk(true), name); const h = mk(false); parts.push(h, name, z); at += h.byteLength + name.length + z.length;
+  }
+  const got = all.length - miss.length, size = cd.reduce((a, x) => a + x.byteLength, 0), end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, got, true); end.setUint16(10, got, true); end.setUint32(12, size, true); end.setUint32(16, at, true);
+  const blob = new Blob([...parts, ...cd, end.buffer], { type: 'application/zip' }), a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = 'tf2_items.zip'; a.click();
+  say(`끝났습니다. 다운로드 폴더의 tf2_items.zip (${(blob.size / 1e3).toFixed(0)} KB, ${got}개)을 올려 주세요.` + (miss.length ? `\n못 찾은 것 ${miss.length}개 (이 글도 같이 알려 주세요):\n${miss.join('\n')}` : ''));
+}
+const ours = (n) => /^(tf2|hl2)_sound_misc_(dir|\d{3})\.vpk$/i.test(n), fail = (e) => { if (e.name !== 'AbortError') say('오류: ' + e.message); };
+$('a').onclick = async () => { try {
+  const top = await showDirectoryPicker(), m = new Map(), dirs = [top]; for (const d of ['tf', 'hl2']) try { dirs.push(await top.getDirectoryHandle(d)); } catch {}
+  for (const h of dirs) for await (const [n, x] of h.entries()) if (x.kind === 'file' && ours(n)) m.set(n.toLowerCase(), await x.getFile());
+  await run(m);
+} catch (e) { fail(e); } };
+$('b').onclick = () => $('f').click();
+$('f').onchange = () => run(new Map([...$('f').files].filter((x) => ours(x.name)).map((x) => [x.name.toLowerCase(), x]))).catch(fail);
+</script></html>

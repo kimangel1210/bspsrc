@@ -21,6 +21,7 @@ function axisAngleMatrix(ax, ang) {
 import { clipBoxToBrush } from './movement.js';
 import { findSeq, seqDuration } from './anim.js';
 import { L } from './i18n.js';
+import { MapFog } from './fog.js';
 const IDENT = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 const ARENA_PREROUND = 10; // seconds, TF2 tf_arena_preround_time
 const mul3 = (a, b) => [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]));
@@ -39,6 +40,7 @@ export class EntitySystem {
     this.time = 0;
     this.queue = [];
     this.ents = map.entities.map((e) => ({ ...e, alive: true, outputs: e.outputs.map((o) => ({ ...o })), st: {} }));
+    this.fog = new MapFog(this.ents, !!map.officialTf);
     this.byName = new Map();
     for (const e of this.ents) if (e.name) { if (!this.byName.has(e.name)) this.byName.set(e.name, []); this.byName.get(e.name).push(e); }
     this.bodies = map.bodies.map((b) => ({
@@ -266,6 +268,7 @@ export class EntitySystem {
       case 'addoutput': this._addOutput(e, param); return;
       case 'clearparent': this._unparent(e); return;
     }
+    if (e.cls === 'env_fog_controller') { this.fog.input(e, input, param, this.time); return; }
     if (e.cls === 'trigger_capture_area') {
       if (input === 'setcontrolpoint') { e.kv.area_cap_point = param; return; }
       if (input === 'capturecurrentcp') { this._capture(e); return; }
@@ -412,6 +415,7 @@ export class EntitySystem {
 
   /** the few things maps do to the player: a name, their gravity, a boost (Source: base velocity, which stays as speed) */
   _playerInput(input, param) {
+    if (input === 'setfogcontroller') { const c = (this.byName.get(param.trim().toLowerCase()) || [])[0]; if (c) this.fog.setPlayer(c, this.time); return; }
     if (input === 'sethealth') { if (num(param, 1) <= 0) this.hooks.kill('sethealth'); return; }
     const m = input === 'addoutput' && param.trim().match(/^(\S+)\s+(.*)$/);
     if (!m) return;

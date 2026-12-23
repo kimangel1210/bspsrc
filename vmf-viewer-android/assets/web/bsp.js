@@ -715,10 +715,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   // 3D skybox: the room around sky_camera, drawn scaled up behind the map (as seen from the camera's place in it)
   const sc = out.entities.find((e) => e.cls === 'sky_camera');
   if (sc && out.areas) {
-    const area = pointArea(out.areas, sc.origin), kv = sc.kv;
-    const fc = (kv.fogcolor || '').split(/\s+/).map(Number);
-    if (area > 0) out.skyCamera = { origin: sc.origin, scale: Number(kv.scale) || 16, area,
-      fog: kv.fogenable === '1' && fc.length >= 3 ? { color: fc.slice(0, 3).map((v) => v / 255), start: Number(kv.fogstart) || 0, end: Number(kv.fogend) || 0 } : null };
+    const area = pointArea(out.areas, sc.origin);
+    if (area > 0) out.skyCamera = { origin: sc.origin, scale: Number(sc.kv.scale) || 16, area };
   }
   out.bounds = { min: bmin, max: bmax };
   onProgress(0.92);
