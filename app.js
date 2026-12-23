@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { CollisionWorld } from './vmf.js';
 import { EntitySystem } from './entities.js';
-import { loosePath, openVpks } from './vpk.js';
+import { loosePath, openVpks, VPK_NAME, vpkGame } from './vpk.js';
 import { poseAt, skinMesh, seqDuration } from './anim.js';
 import { pointArea, pointLeaf, pvsRow } from './bsp.js';
 import { loadStepTable } from './footsteps.js';
-import { TICK, CLASSES, newPlayer, playerTick, clipBoxToBrush } from './movement.js';
+import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, clipBoxToBrush, hullOf } from './movement.js';
 import { titleMusic } from './music.js';
 import { CHANGELOG } from './changelog.js';
 import { CHANGELOG_EN } from './changelog-en.js';
@@ -15,6 +15,7 @@ const $ = (id) => document.getElementById(id);
 applyStatic();
 // class names as the English game has them
 if (EN) for (const c of CLASSES) c.name = c.id === 'heavy' ? 'Heavy' : c.id[0].toUpperCase() + c.id.slice(1);
+if (EN) CS_CLASSES[0].name = 'Knife';
 $('langBtn').lang = EN ? 'ko' : 'en';
 $('langBtn').onclick = () => setLang(EN ? 'ko' : 'en');
 // settings → 정보: on the title the page reloads in the new language; in a map it is kept for next time
@@ -32,8 +33,8 @@ for (const b of document.querySelectorAll('#setLang [data-l]')) {
 {
   const mail = ['wiwwow1210', 'gmail.com'].join('@');
   for (const el of document.querySelectorAll('.legalText')) {
-    el.textContent = L('비공식 팬 프로젝트이며 Valve와 관련이 없습니다. Team Fortress 2와 게임 콘텐츠의 권리는 Valve에 있습니다. 삭제 요청: ',
-      'Unofficial fan project, not affiliated with Valve. Team Fortress 2 and its game content belong to Valve. Takedown requests: ');
+    el.textContent = L('비공식 팬 프로젝트이며 Valve와 관련이 없습니다. Team Fortress 2, Counter-Strike: Source와 그 게임 콘텐츠의 권리는 Valve에 있습니다. 삭제 요청: ',
+      'Unofficial fan project, not affiliated with Valve. Team Fortress 2, Counter-Strike: Source and their game content belong to Valve. Takedown requests: ');
     const a = document.createElement('a');
     a.href = 'mailto:' + mail; a.textContent = mail;
     el.appendChild(a);
@@ -1216,7 +1217,7 @@ async function loadBuffer(buf, name) {
   loadText(await bytesToText(buf, name), name);
 }
 
-// PC browser with no TF2 folder linked: say first that textures and footsteps will be missing (1.12.3)
+// PC browser with no game folder linked: say first that textures and footsteps will be missing (1.12.3)
 $('openBtn').onclick = () => {
   if (!IN_ANDROID_APP && !MOBILE_WEB && !gameList().length && !GAME.stored) {
     $('ngHosted').style.display = $('hostedItem').classList.contains('gone') ? 'none' : '';
@@ -1243,8 +1244,11 @@ async function openMapFile(blob, name, fromCache = false) {
 // ---------------------------------------------------------------- game content (VPK) the user links
 // Nothing is uploaded: the browser hands us only the files/folder the user picks, and we read them locally.
 // sound VPKs are kept apart (GAME.sound): the map loader does not need them, and they are not copied when remembering
-const GAME = { files: [], extra: [], sound: [], stored: false };
-const VPK_RE = /^(?:tf2|hl2)_(?:textures|misc|sound_misc)_(?:dir|\d{3})\.vpk$/i;
+const GAME = { files: [], extra: [], sound: [], stored: false, game: null }; // game: 'tf' | 'cstrike', from the VPK names
+const VPK_RE = VPK_NAME;
+// the games whose folder can be linked: their install folder name, and what only their own VPKs hold
+const GAMES = { tf: { name: 'Team Fortress 2', dir: 'tf', need: /^tf2_textures_dir/i, needName: 'tf2_textures' },
+  cstrike: { name: 'Counter-Strike: Source', dir: 'cstrike', need: /^cstrike_pak_dir/i, needName: 'cstrike_pak' } };
 const SOUND_VPK = /_sound_misc_/i;
 // picked files → VPKs plus loose models/materials (tf/custom, tf/download, loose tf, or an added content folder)
 function gameEntries(files, forcePrio) {
@@ -1268,23 +1272,25 @@ function setGame(entries, label, extra) {
   CONTENT.fs = null; CONTENT.gen++;
   if (!all.length) {
     el.className = '';
-    el.textContent = `${label ? label + ': ' : ''}` + L('TF2 VPK 파일을 찾지 못했습니다. "Team Fortress 2" 폴더를 골라 주세요.', 'No TF2 VPK files found. Pick the "Team Fortress 2" folder.');
+    el.textContent = `${label ? label + ': ' : ''}` + L('게임 VPK 파일을 찾지 못했습니다. "Team Fortress 2"나 "Counter-Strike Source" 폴더를 골라 주세요.', 'No game VPK files found. Pick the "Team Fortress 2" or "Counter-Strike Source" folder.');
     gameLine(L('VPK를 찾지 못했습니다', 'No VPK files found'), 'warn');
     return;
   }
+  GAME.game = vpkGame(vpks.map((f) => f.name)) || GAME.game;
+  const G = GAMES[GAME.game || 'tf'];
   const missing = [];
-  if (vpks.length && !has(/^tf2_textures_dir/i)) missing.push('tf2_textures');
+  if (vpks.length && !has(G.need)) missing.push(G.needName);
   if (vpks.length && !has(/^hl2_textures_dir/i)) missing.push(L('hl2 텍스처', 'hl2 textures'));
   // tf picked instead of its parent: hl2 is next to it, not inside
   const noHl2 = vpks.length && !has(/^hl2_/i) && !GAME.stored;
   el.className = noHl2 ? 'warn' : 'ok';
   el.textContent = `${label ? label + ' · ' : ''}` + L(`VPK ${vpks.length}개` + (loose ? ` · 낱개 파일 ${loose}개` : '') + ' 연결됨', `${vpks.length} VPKs` + (loose ? ` · ${loose} loose files` : '') + ' linked') +
     (missing.length ? L(` (없음: ${missing.join(', ')})`, ` (missing: ${missing.join(', ')})`) : '') +
-    (noHl2 ? L(' — hl2 폴더가 빠졌습니다. tf 폴더 말고 그 위의 "Team Fortress 2" 폴더를 다시 연결해 주세요.', ' — the hl2 folder is missing. Link the "Team Fortress 2" folder above tf, not tf itself.') : '');
+    (noHl2 ? L(` — hl2 폴더가 빠졌습니다. ${G.dir} 폴더 말고 그 위의 "${G.name}" 폴더를 다시 연결해 주세요.`, ` — the hl2 folder is missing. Link the "${G.name}" folder above ${G.dir}, not ${G.dir} itself.`) : '');
   $('gameBtn').textContent = L('다른 폴더 고르기', 'Pick another folder');
-  gameLine(noHl2 ? L('hl2 폴더가 빠졌습니다 · 다시 연결해 주세요', 'The hl2 folder is missing · link again') : `✓ ${label && !extra ? label : 'Team Fortress 2'} ${L('연결됨', 'linked')}`, noHl2 ? 'warn' : 'ok');
+  gameLine(noHl2 ? L('hl2 폴더가 빠졌습니다 · 다시 연결해 주세요', 'The hl2 folder is missing · link again') : `✓ ${label && !extra ? label : G.name} ${L('연결됨', 'linked')}`, noHl2 ? 'warn' : 'ok');
 }
-// the short line under 'TF2 폴더 연결' on the title (the full text is in the folder window)
+// the short line under '게임 폴더 연결' on the title (the full text is in the folder window)
 function gameLine(t, cls = '') { const l = $('gameLine'); l.textContent = t; l.className = 'tl ' + cls; }
 const gameList = () => GAME.files.concat(GAME.extra);
 
@@ -1411,12 +1417,12 @@ $('storeClear').onclick = async () => {
   try {
     if (IN_ANDROID_APP) {
       if (OFFICIAL.sc) await OFFICIAL.sc.clear();
-      if (HOSTED.store) { const ix = await HOSTED.store.getIndex().catch(() => null); await HOSTED.store.clear(); if (ix) await HOSTED.store.putIndex(ix); HOSTED.kept = new Set(); }
+      if (HOSTED.store) { await HOSTED.store.clear(); HOSTED.kept = new Set(); }
       await updateStoreUi(); if (OFFICIAL.sc) renderOfficial(); renderHosted();
     }
     else {
       if (OPFS_OK) await clearStore();
-      if (HOSTED.store) { const ix = await HOSTED.store.getIndex().catch(() => null); await HOSTED.store.clear(); if (ix) await HOSTED.store.putIndex(ix); HOSTED.kept = new Set(); renderHosted(); }
+      if (HOSTED.store) { await HOSTED.store.clear(); HOSTED.kept = new Set(); renderHosted(); }
       await updateStoreUi();
     }
     $('storeUse').textContent += L(' · 지웠습니다', ' · cleared');
@@ -1450,7 +1456,7 @@ async function loadStoredGame() {
   if (gameList().length) return;
   setGame(entries, L('저장된 콘텐츠', 'Saved content'));
   GAME.stored = true;
-  $('gameStatus').textContent = L(`저장된 콘텐츠 ${entries.length}개 (${gb(storedBytes())}) 사용 중 · 처음 여는 맵은 TF2 폴더를 연결해야 텍스처가 나옵니다`, `Using ${entries.length} saved files (${gb(storedBytes())}) · maps opened for the first time need the TF2 folder for textures`);
+  $('gameStatus').textContent = L(`저장된 콘텐츠 ${entries.length}개 (${gb(storedBytes())}) 사용 중 · 처음 여는 맵은 게임 폴더를 연결해야 텍스처가 나옵니다`, `Using ${entries.length} saved files (${gb(storedBytes())}) · maps opened for the first time need the game folder for textures`);
   gameLine(L(`저장된 콘텐츠 ${gb(storedBytes())} 사용 중`, `Using saved content (${gb(storedBytes())})`), '');
 }
 // Browsers cannot open a picker at an arbitrary path (and Chrome's folder-access API refuses
@@ -1481,7 +1487,7 @@ $('gameBtn').onclick = () => {
 };
 // phones and tablets have no TF2 install: the user picks the VPK files themselves (iOS);
 // the Android app does not ask for game files at all
-if (IS_IOS) $('gameBtn').textContent = L('TF2 VPK 파일 연결', 'Link TF2 VPK files');
+if (IS_IOS) $('gameBtn').textContent = L('게임 VPK 파일 연결', 'Link game VPK files');
 $('vpkDir').onchange = () => {
   const files = [...$('vpkDir').files];
   const top = files.length ? files[0].webkitRelativePath.split('/')[0] : '';
@@ -1536,7 +1542,7 @@ function enterMap(map, name) {
     S.group.add(g);
     return g;
   });
-  // sky (TF2 folder or the map's own files), otherwise the plain colour
+  // sky (game folder or the map's own files), otherwise the plain colour
   uniforms.fogColor.value.set(SKY.r, SKY.g, SKY.b);
   S.sky = map.sky && T ? makeSky(map, T) : null;
   if (S.sky) S.group.add(S.sky);
@@ -1558,7 +1564,9 @@ function enterMap(map, name) {
   setupSky3d(map);
   S.pvsMeshes = []; S.pvsCluster = -2; S.pvsRow = null; S.pvsObjs = null;
   S.group.traverse((o) => { if (o.userData.pvs && !o.userData.sky3d) S.pvsMeshes.push(o); }); // the sky room is drawn whole
-  S.P = { ...newPlayer(), cls: S.P.cls }; S.acc = 0; S.baseVel = [0, 0, 0];
+  // a CS:S map (T/CT spawns) walks by CS:S rules, any other by TF2's
+  const classes = classList();
+  S.P = { ...newPlayer(), cls: classes.includes(S.P.cls) ? S.P.cls : classes === CS_CLASSES ? CS_CLASSES[0] : CLASSES[1] }; S.acc = 0; S.baseVel = [0, 0, 0];
   S.ents = new EntitySystem(map, {
     teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.prevPos.copy(S.pos); S.vel.set(0, 0, 0); S.eyeZ = null; S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
     // trigger_push: base velocity while touching (like the engine), or one kick for "once" pushes
@@ -1644,7 +1652,7 @@ function spawnGroups(map) {
   sp.forEach((_, i) => { const r = find(i); if (!byRoot.has(r)) byRoot.set(r, []); byRoot.get(r).push(i); });
   const groups = [...byRoot.values()].sort((x, y) => x[0] - y[0]).map((idx) => ({ team: sp[idx[0]].team, idx }));
   const nth = {};
-  for (const g of groups) { nth[g.team] = (nth[g.team] || 0) + 1; g.label = `${g.team || L('공용', 'Neutral')} ${L('스폰', 'spawn')} ${nth[g.team]}`; }
+  for (const g of groups) { nth[g.team] = (nth[g.team] || 0) + 1; g.label = `${g.team || L('공용', 'Neutral')} ${L('스폰', 'spawn')} ${nth[g.team]}`; g.shown = `${g.team ? teamLabel(g.team) : L('공용', 'Neutral')} ${L('스폰', 'spawn')} ${nth[g.team]}`; }
   return groups;
 }
 const spawnGroupOf = (i) => (S.spawnGroups || []).find((g) => g.idx.includes(i));
@@ -1665,17 +1673,23 @@ function goSpawn(i) {
 const PICK_KEY = 'tfviewer.pick';
 const savedPick = () => { try { return JSON.parse(localStorage.getItem(PICK_KEY)) || {}; } catch { return {}; } };
 const teamOf = (n) => (n === 2 ? 'RED' : n === 3 ? 'BLU' : '');
+const classList = () => (S.map && S.map.csTeams ? CS_CLASSES : CLASSES);
+// what a team is called on screen: RED/BLU, or T/CT on a CS:S map (the same team slots inside)
+const teamLabel = (t) => (S.map && S.map.csTeams ? { RED: 'T', BLU: 'CT' }[t] || t : t);
 function openPicker(onOpen) {
   const el = $('picker'), last = savedPick();
   const hasTeams = S.map.spawns.some((sp) => sp.team);
   let team = hasTeams ? (S.team || last.team || 2) : 0;
-  let cls = (CLASSES.find((c) => c.id === (onOpen ? last.cls : S.P.cls.id)) || CLASSES[1]).id;
+  const classes = classList();
+  let cls = (classes.find((c) => c.id === (onOpen ? last.cls : S.P.cls.id)) || classes[Math.min(1, classes.length - 1)]).id;
   el.querySelector('.teams').style.display = hasTeams ? '' : 'none';
+  for (const b of el.querySelectorAll('[data-team]')) b.textContent = teamLabel(teamOf(Number(b.dataset.team)));
   $('pickMap').textContent = (S.mapName || '').replace(/\.(bsp|vmf)$/i, '');
   $('pickFoot').innerHTML = FINE_POINTER ? L('<b>1–9</b> 병과 · <b>Enter</b> 시작 · 맵 안에서는 메뉴 → 병과 변경', '<b>1–9</b> class · <b>Enter</b> start · in the map: menu → Change class')
     : L('병과를 누르면 시작 · 맵 안에서는 ☰ → 병과 변경', 'Tap a class to start · in the map: ☰ → Change class');
   const box = el.querySelector('.classes');
-  box.innerHTML = CLASSES.map((c, i) => `<button data-cls="${c.id}"><span class="n">${i + 1}</span>${c.name}<small>${L('속도', 'speed')} ${c.speed}${c.doubleJump ? L(' · 2단', '<br>double jump') : ''}</small></button>`).join('');
+  box.classList.toggle('one', classes.length === 1);
+  box.innerHTML = classes.map((c, i) => `<button data-cls="${c.id}"><span class="n">${i + 1}</span>${c.name}<small>${L('속도', 'speed')} ${c.speed}${c.doubleJump ? L(' · 2단', '<br>double jump') : ''}</small></button>`).join('');
   const mark = () => {
     for (const b of el.querySelectorAll('[data-team]')) b.classList.toggle('on', Number(b.dataset.team) === team);
     for (const b of box.querySelectorAll('[data-cls]')) b.classList.toggle('on', b.dataset.cls === cls);
@@ -1683,7 +1697,7 @@ function openPicker(onOpen) {
   const done = () => {
     el.style.display = 'none'; S.picking = false; S.pickDone = null;
     autoFullscreen();
-    const c = CLASSES.find((x) => x.id === cls);
+    const c = classes.find((x) => x.id === cls);
     const teamChanged = team !== S.team;
     S.P.cls = c; S.team = team; S.ents.playerTeam = team;
     localStorage.setItem(PICK_KEY, JSON.stringify({ team: team || last.team, cls }));
@@ -1692,12 +1706,12 @@ function openPicker(onOpen) {
       goSpawn(i >= 0 ? i : 0);
     }
     S.P.eye = S.P.ducking ? S.P.eye : c.eye;
-    toast(`${teamOf(team) ? teamOf(team) + ' ' : ''}${c.name} (${L('속도', 'speed')} ${c.speed})`);
+    toast(`${teamOf(team) ? teamLabel(teamOf(team)) + ' ' : ''}${c.name} (${L('속도', 'speed')} ${c.speed})`);
   };
   for (const b of el.querySelectorAll('[data-team]')) b.onclick = () => { team = Number(b.dataset.team); mark(); };
   for (const b of box.querySelectorAll('[data-cls]')) b.onclick = () => { cls = b.dataset.cls; mark(); done(); };
   S.pickDone = done;
-  S.pickNum = (n) => { const c = CLASSES[n - 1]; if (c) { cls = c.id; mark(); done(); } };
+  S.pickNum = (n) => { const c = classes[n - 1]; if (c) { cls = c.id; mark(); done(); } };
   mark();
   if (document.pointerLockElement) document.exitPointerLock();
   S.keys.clear(); S.picking = true;
@@ -1742,7 +1756,7 @@ function useSpawnGroup(g) {
   goSpawn(g.idx[0]);
   const t = g.team === 'RED' ? 2 : g.team === 'BLU' ? 3 : 0;
   if (t && t !== S.team) { S.team = t; S.ents.playerTeam = t; }
-  toast(`${g.label}${g.idx.length > 1 ? L(` (${g.idx.length}곳)`, ` (${g.idx.length} spots)`) : ''}`);
+  toast(`${g.shown}${g.idx.length > 1 ? L(` (${g.idx.length}곳)`, ` (${g.idx.length} spots)`) : ''}`);
   updatePauseUi();
 }
 async function toggleGyro() {
@@ -1908,7 +1922,7 @@ function missingHtml(full) {
   const total = MISSING_KINDS.reduce((n, [k]) => n + ms[k].length, 0);
   if (!full) return `<div class="foot">${total ? L(`빠진 콘텐츠 ${total}개 · `, `${total} missing · `) : ''}${RELEASE} · ${L('고정해서 보려면 메뉴 → 맵 정보', 'to keep it open: menu → Map info')}</div>`;
   if (!total) return `<div class="miss"><b>${L('빠진 콘텐츠 없음', 'Nothing missing')}</b></div><div class="foot">${CLOSE}</div>`;
-  const vpkNote = S.map.stats.vpk ? '' : L(' (TF2 폴더를 연결하지 않아서 게임 기본 콘텐츠도 빠진 것으로 나옵니다)', " (no TF2 folder is linked, so the game's own content shows as missing too)");
+  const vpkNote = S.map.stats.vpk ? '' : L(' (게임 폴더를 연결하지 않아서 게임 기본 콘텐츠도 빠진 것으로 나옵니다)', " (no game folder is linked, so the game's own content shows as missing too)");
   return `<div class="miss"><b>${L(`빠진 콘텐츠 ${total}개`, `${total} missing`)}</b>${vpkNote} <button data-copy="all">${L('전체 복사', 'Copy all')}</button>` +
     MISSING_KINDS.filter(([k]) => ms[k].length).map(([k, label]) =>
       `<details><summary>${label} ${ms[k].length} <button data-copy="${k}">${L('복사', 'Copy')}</button></summary><pre>${ms[k].map(esc).join('\n')}</pre></details>`).join('') +
@@ -1924,7 +1938,7 @@ function renderScore() {
   const ents = es ? es.ents : m.entities;
   const count = (f) => ents.filter(f).length;
   const cls = (c) => count((e) => e.cls === c);
-  const teamName = { 2: L('레드', 'RED'), 3: L('블루', 'BLU') };
+  const teamName = { RED: teamLabel('RED'), BLU: teamLabel('BLU') };
   const spawns = {};
   for (const sp of m.spawns) { const t = sp.team || L('공용', 'Neutral'); spawns[t] = (spawns[t] || 0) + 1; }
   let timer = '';
@@ -1948,7 +1962,7 @@ function renderScore() {
     row(L('프롭', 'Props'), `${m.props.length}${st.missingModels ? L(` (모델 없음 ${st.missingModels})`, ` (${st.missingModels} missing models)`) : ''}`),
     m.kind === 'bsp' ? row(L('오버레이 · 데칼', 'Overlays · decals'), `${st.overlays || 0} · ${st.decals || 0}`) : '',
     st.nodrawFaces ? row(`<span style="color:#ffd84a">${L('NODRAW 노출 면', 'Exposed NODRAW faces')}</span>`, `<b style="color:#ffd84a">${st.nodrawFaces}</b> ${L('(노란색으로 표시)', '(shown in yellow)')}`) : '',
-    m.kind === 'bsp' ? row(L('하늘', 'Sky'), m.sky ? esc(m.sky.name) : L('없음 (TF2 폴더 연결 필요)', 'none (needs the TF2 folder)')) : '',
+    m.kind === 'bsp' ? row(L('하늘', 'Sky'), m.sky ? esc(m.sky.name) : L('없음 (게임 폴더 연결 필요)', 'none (needs the game folder)')) : '',
   ];
   const top = $('scoreTop');
   if (top) top.innerHTML = `<table>${rows.join('')}</table>`;
@@ -1974,7 +1988,7 @@ function yawOfQuat(q) {
 }
 
 // ---------------------------------------------------------------- movement / physics
-const hull = () => (S.P.ducking ? HULL.duck : HULL.stand);
+const hull = () => hullOf(S.P);
 const hullCenter = (p = S.pos) => [p.x, p.y, p.z + hull()[2]];
 const free = (x, y, z, skip = -1) => {
   const c = [x, y, z + hull()[2]], h = hull();
@@ -2116,7 +2130,7 @@ function updateAreas() {
 }
 
 // ---------------------------------------------------------------- map list and recent maps
-// The linked TF2 folder hands us every file in it, maps included: list tf/maps and tf/download/maps on the title
+// The linked game folder hands us every file in it, maps included: list tf/maps and tf/download/maps on the title
 // screen. With storing on, maps that were opened are copied into the browser (sharing STORE_MAX with their content),
 // and the list of names is kept, so after a reload they open without linking the folder again.
 const RECENT_MAX = 5;
@@ -2139,7 +2153,7 @@ async function loadMapsIndex() {
 function setFolderMaps(files) {
   const found = new Map();
   for (const f of files) {
-    const m = /(?:^|\/)tf\/(download\/)?maps\/([^/]+\.bsp)$/i.exec(f.webkitRelativePath || '');
+    const m = /(?:^|\/)(?:tf|cstrike)\/(download\/)?maps\/([^/]+\.bsp)$/i.exec(f.webkitRelativePath || '');
     if (!m) continue;
     const key = m[2].toLowerCase(), dl = !!m[1];
     if (!found.has(key) || (found.get(key).dl && !dl)) found.set(key, { file: f, dl }); // tf/maps wins, like the game
@@ -2175,7 +2189,7 @@ async function openMapByName(n) {
     try { const f = await (await (await mapsDir()).getFileHandle('m_' + n)).getFile(); return openMapFile(f, n, true); }
     catch { delete MAPS.index.cache[n]; saveMapsIndex(); }
   }
-  status(`${n.replace(/\.bsp$/, '')}: ` + L('이 맵은 브라우저에 저장돼 있지 않습니다. TF2 폴더를 다시 연결하면 열 수 있습니다.', 'this map is not saved in the browser. Link the TF2 folder again to open it.'));
+  status(`${n.replace(/\.bsp$/, '')}: ` + L('이 맵은 브라우저에 저장돼 있지 않습니다. 게임 폴더를 다시 연결하면 열 수 있습니다.', 'this map is not saved in the browser. Link the game folder again to open it.'));
 }
 function renderMapList() {
   if (MAPS.mode === 'hosted') return renderHosted();
@@ -2187,19 +2201,19 @@ function renderMapList() {
   renderRecent();
   if (!ix.list.length && !ix.recent.length) {
     $('mapRecent').innerHTML = ''; $('mapAll').innerHTML = '';
-    $('mapNote').textContent = L('TF2 폴더를 연결하면 그 안의 맵(tf/maps, tf/download/maps)이 여기에 나옵니다.', 'Link the TF2 folder and its maps (tf/maps, tf/download/maps) show up here.');
+    $('mapNote').textContent = L('게임 폴더를 연결하면 그 안의 맵(tf/maps, cstrike/maps, download/maps)이 여기에 나옵니다.', 'Link the game folder and its maps (tf/maps, cstrike/maps, download/maps) show up here.');
     return;
   }
   const avail = (n) => MAPS.folder.has(n) || !!ix.cache[n];
   const q = $('mapSearch').value.trim().toLowerCase();
-  const item = (n, d) => `<button data-map="${esc(n)}" class="${avail(n) ? '' : 'off'}" title="${avail(n) ? '' : L('TF2 폴더를 다시 연결하면 열 수 있습니다', 'Link the TF2 folder again to open it')}">` +
+  const item = (n, d) => `<button data-map="${esc(n)}" class="${avail(n) ? '' : 'off'}" title="${avail(n) ? '' : L('게임 폴더를 다시 연결하면 열 수 있습니다', 'Link the game folder again to open it')}">` +
     `${esc(n.replace(/\.bsp$/, ''))}${d ? `<small>${L('다운로드', 'download')}</small>` : ''}${!MAPS.folder.has(n) && ix.cache[n] ? `<small>${L('저장됨', 'saved')}</small>` : ''}</button>`;
   const dl = new Map(ix.list.map((m) => [m.n, m.d]));
   const recent = ix.recent.filter((n) => !q || n.includes(q));
   const all = ix.list.map((m) => m.n).filter((n) => !q || n.includes(q)).sort();
   $('mapRecent').innerHTML = recent.length ? `<h3>${L('최근 맵', 'Recent')}</h3>` + recent.map((n) => item(n, dl.get(n))).join('') : '';
   $('mapAll').innerHTML = ix.list.length ? `<h3>${L(`맵 ${all.length}${q ? ` / ${ix.list.length}` : ''}개`, `${all.length}${q ? ` / ${ix.list.length}` : ''} maps`)}</h3>` + all.map((n) => item(n, dl.get(n))).join('') : '';
-  $('mapNote').textContent = ix.list.length && !MAPS.folder.size ? L('TF2 폴더를 다시 연결하면 모든 맵을 열 수 있습니다. 흐린 맵은 브라우저에 저장돼 있지 않은 맵입니다.', 'Link the TF2 folder again to open every map. Dimmed maps are not saved in the browser.') : '';
+  $('mapNote').textContent = ix.list.length && !MAPS.folder.size ? L('게임 폴더를 다시 연결하면 모든 맵을 열 수 있습니다. 흐린 맵은 브라우저에 저장돼 있지 않은 맵입니다.', 'Link the game folder again to open every map. Dimmed maps are not saved in the browser.') : '';
 }
 $('mapSearch').oninput = renderMapList;
 $('maps').addEventListener('click', (e) => {
@@ -2314,33 +2328,43 @@ if (IN_ANDROID_APP) {
 // ---------------------------------------------------------------- official maps from our bucket (web)
 // Maps and exactly the game files they read, put on Cloudflare R2 from a TF2 install (export.html), so a browser
 // with no TF2 (an iPhone, a PC without the game) opens official maps with their textures. Listed under 공식 맵;
-// a linked TF2 folder is not needed and not used for these.
-const HOSTED = { base: '', ix: null, err: '', job: null, mod: null, store: null, kept: new Set() };
+// a linked game folder is not needed and not used for these.
+// HOSTED.games: one bundle per game that could be listed, { id, name, ns, base, ix, store } (hosted.js HOSTED_GAMES).
+const HOSTED = { games: [], err: '', job: null, mod: null, store: null, kept: new Set() };
+const hostedGame = (map) => HOSTED.games.find((g) => g.ix.maps[map]); // the bundle a map is in
 async function initHosted() {
   const mod = HOSTED.mod = await import('./hosted.js');
   let base = new URLSearchParams(location.search).get('hosted') || mod.HOSTED_DEFAULT;
   if (!base) { if (IN_ANDROID_APP) initOfficial(); return; }
-  HOSTED.base = base.endsWith('/') ? base : base + '/';
+  if (!base.endsWith('/')) base += '/';
   $('hostedItem').classList.remove('gone');
   $('hostedLine').textContent = L('목록 받는 중…', 'Getting the list…');
-  // kept maps (app and browsers): the list is kept too, so they open with no internet
-  if (typeof indexedDB !== 'undefined') { HOSTED.store = mod.hostedStore(); refreshKept(); }
-  try {
-    HOSTED.ix = await mod.fetchIndex(HOSTED.base); HOSTED.err = '';
-    if (HOSTED.store) HOSTED.store.putIndex(HOSTED.ix).catch((err) => console.warn('hosted index keep', err));
-  } catch (err) {
-    HOSTED.err = err.message || String(err); console.warn('hosted index', err);
-    if (HOSTED.store) { HOSTED.ix = await HOSTED.store.getIndex().catch(() => null); if (HOSTED.ix) HOSTED.offline = true; }
-  }
+  // kept maps (app and browsers): the lists are kept too, so they open with no internet
+  const canStore = typeof indexedDB !== 'undefined';
+  if (canStore) { HOSTED.store = mod.hostedStore(); refreshKept(); }
+  const got = await Promise.all(mod.HOSTED_GAMES.map(async (def) => {
+    const g = { ...def, base: base + def.dir, ix: null, store: canStore ? mod.hostedStore(def.ns) : null };
+    try {
+      g.ix = await mod.fetchIndex(g.base);
+      if (g.store) g.store.putIndex(g.ix).catch((err) => console.warn('hosted index keep', err));
+    } catch (err) {
+      g.err = err.message || String(err); console.warn('hosted index', def.id, err);
+      if (g.store) { g.ix = await g.store.getIndex().catch(() => null); g.offline = !!g.ix; }
+    }
+    return g;
+  }));
+  HOSTED.games = got.filter((g) => g.ix);
+  HOSTED.offline = HOSTED.games.length > 0 && HOSTED.games.every((g) => g.offline);
+  HOSTED.err = HOSTED.games.length ? '' : got[0].err;
   if (IN_ANDROID_APP) {
     // the app: official maps from the bucket, with textures, in place of Steam's (none); Steam only when the bucket
     // cannot be reached
-    if (HOSTED.ix) { $('hostedItem').classList.remove('web-only'); $('officialItem').classList.add('gone'); }
+    if (HOSTED.games.length) { $('hostedItem').classList.remove('web-only'); $('officialItem').classList.add('gone'); }
     else { $('hostedItem').classList.add('gone'); initOfficial(); }
   }
   renderHosted(); renderRecent();
 }
-const hostedNames = () => (HOSTED.ix ? Object.keys(HOSTED.ix.maps).sort() : []);
+const hostedNames = () => HOSTED.games.flatMap((g) => Object.keys(g.ix.maps));
 async function refreshKept() {
   if (!HOSTED.store) return;
   try { HOSTED.kept = new Set((await HOSTED.store.usage()).maps); } catch (err) { console.warn('hosted kept', err); }
@@ -2349,20 +2373,35 @@ async function refreshKept() {
 function renderHosted() {
   const names = hostedNames();
   $('hostedLine').textContent = HOSTED.offline ? L(`인터넷 없음 · 저장된 맵 ${HOSTED.kept.size}개만 열 수 있습니다`, `No internet · only the ${HOSTED.kept.size} saved maps can open`)
-    : names.length ? L(`${names.length}개 · TF2 없이 텍스처까지`, `${names.length} maps · with textures, no TF2 needed`)
+    : names.length ? L(`${names.length}개 · 게임 없이 텍스처까지`, `${names.length} maps · with textures, no game needed`)
     : HOSTED.err ? L('목록을 받지 못했습니다', 'Could not get the list') : L('목록 받는 중…', 'Getting the list…');
   $('hostedLine').className = 'tl' + (HOSTED.err && !names.length ? ' warn' : '');
   if (MAPS.mode !== 'hosted') return;
   const q = $('mapSearch').value.trim().toLowerCase();
-  const shown = names.filter((n) => !q || n.includes(q));
   $('mapRecent').innerHTML = '';
+  // a heading for each game, its maps under it
+  const section = (g) => {
+    const all = Object.keys(g.ix.maps).sort(), shown = all.filter((n) => !q || n.includes(q));
+    if (q && !shown.length) return '';
+    return `<h3>${esc(g.name)} · ${L(`공식 맵 ${shown.length}${q ? ` / ${all.length}` : ''}개`, `${shown.length}${q ? ` / ${all.length}` : ''} official maps`)}</h3>` +
+      shown.map((n) => `<button data-map="${esc(n)}">${esc(n)}<small class="size">${HOSTED.kept.has(n) ? L('저장됨', 'saved') : mbStr(g.ix.maps[n].z)}</small></button>`).join('');
+  };
   $('mapAll').innerHTML = names.length
-    ? `<h3>${L(`공식 맵 ${shown.length}${q ? ` / ${names.length}` : ''}개`, `${shown.length}${q ? ` / ${names.length}` : ''} official maps`)}</h3>` + shown.map((n) => `<button data-map="${esc(n)}">${esc(n)}<small class="size">${HOSTED.kept.has(n) ? L('저장됨', 'saved') : mbStr(HOSTED.ix.maps[n].z)}</small></button>`).join('')
+    ? HOSTED.games.map(section).join('') || `<h3>${L('찾는 맵이 없습니다', 'No maps found')}</h3>`
     : `<h3>${HOSTED.err ? L('공식 맵 목록을 받지 못했습니다: ', 'Could not get the official map list: ') + esc(HOSTED.err) : L('공식 맵 목록을 받는 중…', 'Getting the official map list…')}</h3>`;
-  $('mapNote').textContent = L('TF2를 설치하지 않아도 텍스처·모델까지 받아서 엽니다. 텍스처는 512px로 줄인 것입니다.', 'Opens with textures and models, no TF2 install needed. Textures are scaled down to 512px.');
+  $('mapNote').textContent = L('게임을 설치하지 않아도 텍스처·모델까지 받아서 엽니다. 텍스처는 512px로 줄인 것입니다.', 'Opens with textures and models, no game install needed. Textures are scaled down to 512px.');
+}
+// in a worker: over a thousand small writes, which on the page wait for its drawing and hold up everything else that
+// reads the store (footsteps, the next map) for minutes on a slow device
+function touchHosted(touch, max) {
+  const w = new Worker('./worker.js', { type: 'module' });
+  const end = (warn) => { w.terminate(); if (warn) console.warn(warn); refreshKept(); };
+  w.onmessage = (e) => end(e.data.message);
+  w.onerror = (e) => end('hosted trim: ' + e.message);
+  w.postMessage({ touch, max });
 }
 async function openHosted(name) {
-  const ix = HOSTED.ix, m = ix && ix.maps[name], mod = HOSTED.mod;
+  const g = hostedGame(name), ix = g && g.ix, m = ix && ix.maps[name], mod = HOSTED.mod;
   if (!m || HOSTED.job) return;
   const ac = new AbortController();
   let worker = null;
@@ -2371,24 +2410,24 @@ async function openHosted(name) {
   $('dlCancel').style.display = '';
   $('dlCancel').onclick = () => job.cancel();
   try {
-    const st = HOSTED.store, save = hostedKeep();
+    const st = g.store, save = hostedKeep();
     // ask once that the browser not clear kept maps when space runs low (it may decline; harmless)
     if (save && !IN_ANDROID_APP && !HOSTED.persistAsked && navigator.storage && navigator.storage.persist) { HOSTED.persistAsked = true; navigator.storage.persist().catch(() => false); }
     let bytes = st ? await st.getMap(name, m.z).catch(() => null) : null;
     if (!bytes) {
       status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` 0 / ${mbStr(m.z)}`); progress(0);
-      bytes = await mod.fetchMap(HOSTED.base, name, m.z, (d, t) => { progress(d / t); status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal);
+      bytes = await mod.fetchMap(g.base, name, m.z, (d, t) => { progress(d / t); status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal);
       if (ac.signal.aborted) return;
       if (st && save) st.putMap(name, m.z, bytes).catch((err) => console.warn('hosted keep map', err)); // copied now
     }
     const files = mod.mapFiles(ix, name);
     const have = st ? await st.have(files).catch(() => []) : [];
     const haveSet = new Set(have), total = files.reduce((a, f) => a + (haveSet.has(f[0]) ? 0 : f[1]), 0);
-    worker = runWorker({ buffer: bytes.buffer, hosted: { base: HOSTED.base, files, packs: ix.packs || [], have, save: !!(st && save) }, ...texLimits(), vpks: [] }, [bytes.buffer], name + '.bsp', {
+    worker = runWorker({ buffer: bytes.buffer, hosted: { base: g.base, ns: g.ns, files, packs: ix.packs || [], have, save: !!(st && save) }, ...texLimits(), vpks: [] }, [bytes.buffer], name + '.bsp', {
       onNet: (d) => status(L(`${name}: 텍스처·모델 받는 중… ${d.n} / ${d.total}개`, `${name}: downloading textures and models… ${d.n} / ${d.total}`) + ` · ${mbStr(d.bytes)} / ${mbStr(total)}`),
       onDone: () => {
         if (!st || !save) return;
-        st.touch(['m:' + name, ...files.concat(mod.stepFiles(ix)).map((f) => 'f:' + f[0])], mod.HOSTED_KEEP_MAX).catch((err) => console.warn('hosted trim', err)).then(refreshKept);
+        touchHosted(['m:' + name, ...files.concat(mod.stepFiles(ix)).map((f) => st.fileKey(f[0]))], mod.HOSTED_KEEP_MAX);
       },
       onEnd: () => { worker = null; done(); },
     });
@@ -2418,22 +2457,29 @@ async function contentFs() {
 // footsteps read only what they need (sound and misc VPKs, loose sounds and scripts), like before v1.10:
 // opening every texture VPK as well is slower and one more thing that can fail
 async function stepFs() {
-  const list = GAME.sound.concat(gameList().filter((f) => (f.path ? /^(sound|scripts)\//.test(f.path) : /_misc_/i.test(f.name))));
+  const list = GAME.sound.concat(gameList().filter((f) => (f.path ? /^(sound|scripts)\//.test(f.path) : /_misc_|^cstrike_pak_/i.test(f.name))));
   return list.length ? openVpks(list) : hostedStepFs();
 }
 // no TF2 content linked: the footstep scripts and sounds from the official map bucket (index.steps), read when a step
 // needs them; the app keeps them with its maps, so they play offline too
+const stepGame = () => { // the bundle of the open map's game (by its spawns, so maps opened from a file too)
+  const has = HOSTED.games.filter((g) => g.ix.steps && g.ix.steps.length);
+  return has.find((g) => g.id === (S.map && S.map.csTeams ? 'css' : 'tf')) || has[0] || null;
+};
 async function hostedStepFs() {
-  const ix = HOSTED.ix, mod = HOSTED.mod;
-  if (!ix || !mod || !ix.steps || !ix.steps.length) return null;
-  const files = mod.stepFiles(ix), st = HOSTED.store;
+  const g = stepGame(), mod = HOSTED.mod;
+  if (!g) return null;
+  const ix = g.ix, files = mod.stepFiles(ix), st = g.store;
   const have = st ? await st.have(files).catch(() => []) : [];
-  return mod.hostedFs(HOSTED.base, files, ix.packs || [], null, 0, st, have, !!(st && hostedKeep()));
+  return mod.hostedFs(g.base, files, ix.packs || [], null, 0, st, have, !!(st && hostedKeep()));
 }
 // the footstep table and decoded sounds, built once per linked content (tried again on the next step if it failed)
 function stepState() {
+  if (!S.map) return { table: null, fs: null, bufs: new Map() }; // which game's sounds: known once a map is open
+  const game = stepGame();
+  if (steps && steps.game !== game) steps = null; // a map of another game was opened, even while the last one's load
   if (steps) return steps;
-  const st = steps = { table: null, fs: null, bufs: new Map() };
+  const st = steps = { table: null, fs: null, bufs: new Map(), game };
   (async () => {
     const fs = await stepFs();
     if (steps !== st) return;
@@ -2706,7 +2752,7 @@ function updatePauseUi() {
   $('pClass').textContent = `${team ? team + ' · ' : ''}${S.P.cls.name}${FINE_POINTER ? ' · ,' : ''}`;
   const n = S.map.spawns.length;
   const g = spawnGroupOf(S.spawnIdx);
-  $('pSpawn').textContent = n ? `${L('지금', 'Now')}: ${g ? g.label : L('스폰', 'spawn')}${FINE_POINTER ? L(' · R: 다음', ' · R: next') : ''}` : L('스폰 지점 없음', 'No spawn points');
+  $('pSpawn').textContent = n ? `${L('지금', 'Now')}: ${g ? g.shown : L('스폰', 'spawn')}${FINE_POINTER ? L(' · R: 다음', ' · R: next') : ''}` : L('스폰 지점 없음', 'No spawn points');
   const ONOFF = (on) => (on ? L('켬', 'on') : L('끔', 'off'));
   $('pMode').textContent = ONOFF(S.mode !== 'walk');
   $('pModeTl').textContent = `${L('벽 통과, 중력 없이 날기', 'Fly through walls, no gravity')}${FINE_POINTER ? ' · F' : ''}`;
@@ -2760,7 +2806,7 @@ const PAUSE_ACTIONS = {
     const cur = spawnGroupOf(S.spawnIdx);
     const teams = [...new Set(gs.map((g) => g.team))];
     let pick = cur;
-    $('spawnList').innerHTML = teams.map((t) => `<div class="sgroup"><h4 class="${t === 'RED' ? 'red' : t === 'BLU' ? 'blu' : ''}">${t || L('공용', 'Neutral')}</h4><div class="opts">` +
+    $('spawnList').innerHTML = teams.map((t) => `<div class="sgroup"><h4 class="${t === 'RED' ? 'red' : t === 'BLU' ? 'blu' : ''}">${t ? teamLabel(t) : L('공용', 'Neutral')}</h4><div class="opts">` +
       gs.filter((g) => g.team === t).map((g) => `<button data-sg="${gs.indexOf(g)}" class="${g === cur ? 'on' : ''}">${esc(g.label.replace(/^(RED|BLU|공용|Neutral) /, ''))}<small>${L(`${g.idx.length}곳`, `${g.idx.length} spots`)}</small></button>`).join('') + '</div></div>').join('');
     const go = () => { if (pick) { useSpawnGroup(pick); closePause(true); } };
     // like the old options dialogs: click selects, 이동 (or a double click) applies
@@ -2903,7 +2949,7 @@ const RECENT_KEY = 'spawnpoint.recent', THUMB_KEY = 'spawnpoint.thumb:';
 const readRecent = () => { try { return (JSON.parse(localStorage.getItem(RECENT_KEY)) || []).filter((r) => r.src !== 'demo'); } catch { return []; } };
 function noteRecent(name) {
   const key = mapKey(name), base = key.replace(/\.(bsp|vmf)$/, '');
-  const hosted = HOSTED.ix && HOSTED.ix.maps[base] && !MAPS.folder.has(key);
+  const hosted = hostedGame(base) && !MAPS.folder.has(key);
   const official = IN_ANDROID_APP && OFFICIAL.sc && OFFICIAL.sc.maps().some((m) => m.name === base);
   const src = hosted ? 'hosted' : official ? 'official' : 'file';
   const list = [{ key, label: base, src }, ...readRecent().filter((r) => r.key !== key)];
@@ -2926,17 +2972,17 @@ function grabThumb(now) {
 function renderRecent() {
   if (!TITLE) return; // called from the map list before this section ran
   const list = readRecent();
-  const avail = (r) => r.src === 'official' ? !!(OFFICIAL.sc || (HOSTED.ix && HOSTED.ix.maps[r.label])) : r.src === 'hosted' ? !!(HOSTED.ix && HOSTED.ix.maps[r.label]) || MAPS.folder.has(r.key) : IN_ANDROID_APP ? false : MAPS.folder.has(r.key) || !!MAPS.index.cache[r.key];
+  const avail = (r) => r.src === 'official' ? !!(OFFICIAL.sc || hostedGame(r.label)) : r.src === 'hosted' ? !!hostedGame(r.label) || MAPS.folder.has(r.key) : IN_ANDROID_APP ? false : MAPS.folder.has(r.key) || !!MAPS.index.cache[r.key];
   $('tRecent').innerHTML = list.length ? '<span class="rl">Recent</span>' + list.map((r) => {
     const th = localStorage.getItem(THUMB_KEY + r.key);
-    return `<div class="rc${avail(r) ? '' : ' off'}" data-key="${esc(r.key)}" title="${avail(r) ? '' : esc(IN_ANDROID_APP ? L('파일로 연 맵은 맵 파일 열기로 다시 고르세요', 'Maps opened from a file: pick it again with Open map file') : L('TF2 폴더를 다시 연결하면 열 수 있습니다', 'Link the TF2 folder again to open it'))}">` +
+    return `<div class="rc${avail(r) ? '' : ' off'}" data-key="${esc(r.key)}" title="${avail(r) ? '' : esc(IN_ANDROID_APP ? L('파일로 연 맵은 맵 파일 열기로 다시 고르세요', 'Maps opened from a file: pick it again with Open map file') : L('게임 폴더를 다시 연결하면 열 수 있습니다', 'Link the game folder again to open it'))}">` +
       `<div class="th"${th ? ` style="background-image:url(${th})"` : ''}></div><div class="nm">${esc(r.label)}</div></div>`;
   }).join('') : '';
 }
 $('tRecent').addEventListener('click', (e) => {
   const c = e.target.closest('.rc'); if (!c) return;
   const r = readRecent().find((x) => x.key === c.dataset.key); if (!r) return;
-  if ((r.src === 'official' || r.src === 'hosted') && HOSTED.ix && HOSTED.ix.maps[r.label] && !MAPS.folder.has(r.key)) openHosted(r.label);
+  if ((r.src === 'official' || r.src === 'hosted') && hostedGame(r.label) && !MAPS.folder.has(r.key)) openHosted(r.label);
   else if (r.src === 'official') openOfficial(r.label);
   else if (IN_ANDROID_APP) status(L(`${r.label}: 파일로 연 맵입니다. 맵 파일 열기로 다시 골라 주세요.`, `${r.label} was opened from a file. Pick it again with Open map file.`));
   else openMapByName(r.key);
@@ -3022,7 +3068,7 @@ function showTitle() {
   applyMusic();
 }
 
-// popups (map list, TF2 folder)
+// popups (map list, game folder)
 function openPop(id) { closePops(); $(id).classList.add('on'); }
 function closePops() { for (const p of document.querySelectorAll('.tpop.on')) p.classList.remove('on'); }
 for (const p of document.querySelectorAll('.tpop')) p.addEventListener('click', (e) => { if (e.target === p || e.target.closest('[data-close]')) { closePops(); if ($('pause').classList.contains('quick')) closePause(false); } });
@@ -3035,7 +3081,7 @@ const ACTIONS = {
   settings: () => openSettings(),
 };
 for (const el of document.querySelectorAll('#tMenu [data-act]')) if (ACTIONS[el.dataset.act]) el.addEventListener('click', ACTIONS[el.dataset.act]);
-if (IS_IOS) $('folderLabel').textContent = L('TF2 VPK 파일 연결', 'Link TF2 VPK files');
+if (IS_IOS) $('folderLabel').textContent = L('게임 VPK 파일 연결', 'Link game VPK files');
 if (MOBILE_WEB) $('folderItem').classList.add('gone');
 
 // keyboard: up/down through the menu, down again into the recent cards, left/right along them, Enter

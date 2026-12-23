@@ -4,6 +4,11 @@ import { openVpks } from './vpk.js';
 import { appNet, idbStore, workerVpks } from './steamfs.js';
 
 self.onmessage = async (e) => {
+  if (e.data.touch) { // mark an opened official map's files as the newest and trim the oldest (app.js touchHosted)
+    try { const { hostedStore } = await import('./hosted.js'); await hostedStore().touch(e.data.touch, e.data.max); self.postMessage({ type: 'touched' }); }
+    catch (err) { self.postMessage({ type: 'warn', message: 'hosted trim: ' + err.message }); }
+    return;
+  }
   const progress = (p) => self.postMessage({ type: 'progress', p });
   try {
     const bufs = [], used = new Set(), touched = new Set(); // touched: Steam chunks the map read
@@ -20,7 +25,7 @@ self.onmessage = async (e) => {
         // official map from our bucket: its game files come from there, fetched ahead of the loader
         const { hostedFs, hostedStore } = await import('./hosted.js');
         const h = e.data.hosted, total = h.files.length;
-        const store = h.have.length || h.save ? hostedStore() : null;
+        const store = h.have.length || h.save ? hostedStore(h.ns) : null;
         fs = hostedFs(h.base, h.files, h.packs, (n, bytes) => self.postMessage({ type: 'net', n, bytes, total: total - h.have.length }), 6, store, h.have, h.save);
       } else if (e.data.vpks && e.data.vpks.length) {
         try { fs = await openVpks(e.data.vpks); } catch (err) { fs = null; self.postMessage({ type: 'warn', message: 'VPK: ' + err.message }); }

@@ -2,14 +2,14 @@
 <html lang="ko"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title data-en="Spawnpoint · TF2 map viewer">Spawnpoint · TF2 맵 뷰어</title>
-<meta name="description" content="스폰포인트(Spawnpoint): 설치 없이 PC · 모바일에서 TF2 공식 맵 243개와 BSP 맵 파일을 열어 직접 걸어 다니는 비공식 맵 뷰어.">
+<title data-en="Spawnpoint · Source map viewer">Spawnpoint · 소스 맵 뷰어</title>
+<meta name="description" content="스폰포인트(Spawnpoint): 설치 없이 PC · 모바일에서 TF2 · 카운터 스트라이크: 소스 공식 맵 261개와 BSP 맵 파일을 열어 직접 걸어 다니는 비공식 맵 뷰어.">
 <link rel="canonical" href="https://kimangel1210.github.io/bspsrc/">
 <meta name="google-site-verification" content="B4Kz_a0_75A5FJX6-Q1VrPjB69GdIpnp76rUKrhnX7M">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Spawnpoint">
-<meta property="og:title" content="Spawnpoint · TF2 맵 뷰어">
-<meta property="og:description" content="스폰포인트(Spawnpoint): 설치 없이 PC · 모바일에서 TF2 공식 맵 243개와 BSP 맵 파일을 열어 직접 걸어 다니는 비공식 맵 뷰어.">
+<meta property="og:title" content="Spawnpoint · 소스 맵 뷰어">
+<meta property="og:description" content="스폰포인트(Spawnpoint): 설치 없이 PC · 모바일에서 TF2 · 카운터 스트라이크: 소스 공식 맵 261개와 BSP 맵 파일을 열어 직접 걸어 다니는 비공식 맵 뷰어.">
 <meta property="og:url" content="https://kimangel1210.github.io/bspsrc/">
 <meta property="og:image" content="https://kimangel1210.github.io/bspsrc/og-image.jpg">
 <meta property="og:image:width" content="1200">
@@ -247,6 +247,7 @@
   #picker .teams .red.on { border-color: #c8483b; color: #ff7b6d; background: linear-gradient(180deg, rgba(184,56,42,.35), rgba(184,56,42,.08)); }
   #picker .teams .blu.on { border-color: #4f7fca; color: #86b2ff; background: linear-gradient(180deg, rgba(70,110,180,.35), rgba(70,110,180,.08)); }
   #picker .classes { display: grid; grid-template-columns: repeat(9, 84px); gap: 6px; }
+  #picker .classes.one { grid-template-columns: 84px; justify-content: center; } /* CS:S: a single player */
   #picker .classes button { height: 84px; border-radius: 0; padding: 0 0 9px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; border: 1px solid rgba(255,255,255,.14);
     background: rgba(10,11,13,.5); font-size: 13px; color: rgba(233,236,239,.85); backdrop-filter: none; }
   #picker .classes button small { display: block; font-size: 10px; letter-spacing: 0; white-space: nowrap; color: rgba(233,236,239,.4); margin-top: 3px; line-height: 12px; }
@@ -405,13 +406,13 @@
     <div class="ti" data-act="open" id="openBtn"><span class="k" data-en="Open map file">맵 파일 열기</span><span class="tl">BSP · VMF</span></div>
     <div class="ti web-only gone" data-act="hosted" id="hostedItem"><span class="k" data-en="Official maps">공식 맵</span><span class="tl" id="hostedLine"></span></div>
     <div class="ti web-only" data-act="maps" id="mapsItem"><span class="k" data-en="Map list">맵 목록</span><span class="tl" id="mapsLine"></span></div>
-    <div class="ti web-only" data-act="folder" id="folderItem"><span class="k" id="folderLabel" data-en="Link TF2 folder">TF2 폴더 연결</span><span class="tl" id="gameLine" data-en="Loads instantly at full quality, no downloads">다운로드 없이 즉시 원본 화질로 로딩합니다</span></div>
+    <div class="ti web-only" data-act="folder" id="folderItem"><span class="k" id="folderLabel" data-en="Link game folder">게임 폴더 연결</span><span class="tl" id="gameLine" data-en="Loads instantly at full quality, no downloads">다운로드 없이 즉시 원본 화질로 로딩합니다</span></div>
     <a class="ti web-only" id="appPromo" style="display:none" href="./VmfViewer.apk" download="VmfViewer.apk"><span class="k" data-en="Get the Android app">Android 앱 받기</span><span class="tl" data-en="Full screen, no address bar">설치해서 앱으로 쓰기 (주소창 없이 전체 화면)</span></a>
     <div class="ti" data-act="settings"><span class="k" data-en="Settings">설정</span></div>
   </nav>
   <div id="tLoad"><div id="status"></div><div id="bar"><i></i></div><button id="dlCancel" style="display:none" data-en="Cancel">취소</button></div>
   <div id="tRecent"></div>
-  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel">v1.13.3</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div></div>
+  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel">v1.14.0</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div></div>
   <div id="tFoot"><div id="tCredit"></div><div id="tLegal" class="legalText"></div></div>
 
   <div class="tpop" id="mapsPop"><div class="tbox">
@@ -431,9 +432,9 @@
   </div></div>
 
   <div class="tpop" id="folderPop"><div class="tbox">
-    <div class="thead"><span data-en="Link TF2 folder">TF2 폴더 연결</span><button class="tx" data-close aria-label="닫기" data-en-aria="Close">✕</button></div>
-    <p class="pick-tip" id="pickTip" data-en="⚠ Pick <b>the &quot;Team Fortress 2&quot; folder itself</b>. <b>Do not pick just the tf folder inside it</b>: the textures and most footsteps in the hl2 folder next to it would be missing.">⚠ <b>"Team Fortress 2" 폴더 자체</b>를 골라 주세요. 그 안의 <b>tf 폴더만 고르면 안 됩니다</b>: 옆의 hl2 폴더에 있는 텍스처와 대부분의 발소리가 빠집니다.</p>
-    <p class="tp" data-en="Link the folder TF2 is installed in and the textures, models and footsteps of maps are read from it. The files never leave this device.">TF2를 설치한 폴더를 연결하면 공식 맵의 텍스처·모델·발소리를 그 폴더에서 읽습니다. 파일은 이 기기 밖으로 나가지 않습니다.</p>
+    <div class="thead"><span data-en="Link game folder">게임 폴더 연결</span><button class="tx" data-close aria-label="닫기" data-en-aria="Close">✕</button></div>
+    <p class="pick-tip" id="pickTip" data-en="⚠ Pick <b>the game's install folder itself</b> (&quot;Team Fortress 2&quot;, &quot;Counter-Strike Source&quot;). <b>Do not pick just the tf or cstrike folder inside it</b>: the textures and most footsteps in the hl2 folder next to it would be missing.">⚠ <b>게임 설치 폴더 자체</b>("Team Fortress 2", "Counter-Strike Source")를 골라 주세요. 그 안의 <b>tf·cstrike 폴더만 고르면 안 됩니다</b>: 옆의 hl2 폴더에 있는 텍스처와 대부분의 발소리가 빠집니다.</p>
+    <p class="tp" data-en="Link the folder the game (TF2 or Counter-Strike: Source) is installed in and the textures, models and footsteps of maps are read from it. The files never leave this device.">게임(TF2, 카운터 스트라이크: 소스)을 설치한 폴더를 연결하면 맵의 텍스처·모델·발소리를 그 폴더에서 읽습니다. 파일은 이 기기 밖으로 나가지 않습니다.</p>
     <div class="trow path" id="gamePathRow" style="display:none"><span data-en="Default install path:">기본 설치 위치:</span> <code id="gamePath"></code> <button id="copyPath" data-en="Copy path">경로 복사</button></div>
     <div class="trow"><button class="primary" id="gameBtn" data-en="Pick folder">폴더 고르기</button></div>
     <p id="gameStatus" data-en="Not linked yet.">아직 연결하지 않았습니다.</p>
@@ -442,8 +443,8 @@
 
   <div class="tpop" id="noGamePop"><div class="tbox">
     <div class="thead"><span data-en="Open map file">맵 파일 열기</span><button class="tx" data-close aria-label="닫기" data-en-aria="Close">✕</button></div>
-    <p class="nogame-msg" data-en="⚠ No TF2 folder is linked. Textures, footsteps and more may not load properly.<br>Link your TF2 folder, or if it is an official map, open it from <b>Official maps</b> in the menu.">⚠ TF2 폴더 연결이 감지되지 않았습니다. 텍스처와 발소리 등이 제대로 로딩되지 않을 수 있습니다.<br>TF2 폴더를 연결하거나, 공식 맵이라면 메뉴의 <b>공식 맵</b> 버튼을 통해 열어 주세요.</p>
-    <div class="trow"><button class="primary" id="ngFolder" data-en="Link TF2 folder">TF2 폴더 연결</button><button id="ngHosted" data-en="Official maps">공식 맵</button></div>
+    <p class="nogame-msg" data-en="⚠ No game folder is linked. Textures, footsteps and more may not load properly.<br>Link your game folder, or if it is an official map, open it from <b>Official maps</b> in the menu.">⚠ 게임 폴더 연결이 감지되지 않았습니다. 텍스처와 발소리 등이 제대로 로딩되지 않을 수 있습니다.<br>게임 폴더를 연결하거나, 공식 맵이라면 메뉴의 <b>공식 맵</b> 버튼을 통해 열어 주세요.</p>
+    <div class="trow"><button class="primary" id="ngFolder" data-en="Link game folder">게임 폴더 연결</button><button id="ngHosted" data-en="Official maps">공식 맵</button></div>
     <div class="trow nogame-end"><button id="ngGo" data-en="Ignore and continue">무시하고 계속하기</button><button id="ngCancel" data-en="Cancel">취소</button></div>
   </div></div>
 
@@ -565,7 +566,7 @@
     </div>
     <div class="vg-page" data-page="store">
       <div class="vg-row web-only"><label class="vg-check"><input type="checkbox" id="storeOn"><b></b><span data-en="Keep opened maps and their content in this browser">연 맵과 그 맵에 쓰인 콘텐츠를 이 브라우저에 저장</span></label></div>
-      <p class="vg-note web-only" data-en="Next time, saved maps open with their textures even without linking the TF2 folder. Uses up to 4GB and removes the least recently opened first. The TF2 folder is not copied whole. Maps from &quot;Official maps&quot; are kept too (up to 3GB), so they open at once without downloading again, even offline.">다음 접속 때 TF2 폴더를 연결하지 않아도 저장된 맵이 텍스처까지 그대로 열립니다. 최대 4GB까지 쓰고, 넘으면 오래 안 연 것부터 지웁니다. TF2 폴더 전체를 복사하지는 않습니다. "공식 맵"에서 받은 맵도 저장해서(최대 3GB) 다시 받지 않고 바로 열리고, 인터넷이 없어도 열립니다.</p>
+      <p class="vg-note web-only" data-en="Next time, saved maps open with their textures even without linking the game folder. Uses up to 4GB and removes the least recently opened first. The game folder is not copied whole. Maps from &quot;Official maps&quot; are kept too (up to 3GB), so they open at once without downloading again, even offline.">다음 접속 때 게임 폴더를 연결하지 않아도 저장된 맵이 텍스처까지 그대로 열립니다. 최대 4GB까지 쓰고, 넘으면 오래 안 연 것부터 지웁니다. 게임 폴더 전체를 복사하지는 않습니다. "공식 맵"에서 받은 맵도 저장해서(최대 3GB) 다시 받지 않고 바로 열리고, 인터넷이 없어도 열립니다.</p>
       <div class="vg-row app-only"><label class="vg-check"><input type="checkbox" id="keepOn"><b></b><span data-en="Keep downloaded official maps in the app">받은 공식 맵을 앱에 저장</span></label></div>
       <p class="vg-note app-only" data-en="Official maps open at once the next time, without downloading again, even offline. Uses up to 3GB and removes the least recently opened maps first.">한 번 받은 공식 맵은 다음에 다시 받지 않고 바로 열립니다. 인터넷이 없어도 열립니다. 최대 3GB까지 쓰고, 넘으면 오래 안 연 맵부터 지웁니다.</p>
       <p class="vg-note" id="storeUse"></p>
@@ -582,7 +583,7 @@
       <div id="contentSec">
       <h4 class="vg-sec" data-en="Content">콘텐츠</h4>
       <div><button id="addDirBtn" data-en="Add content folder…">콘텐츠 폴더 추가…</button></div>
-      <p class="vg-note" id="addDirNote" data-en="Links more content outside the TF2 folder: server content packs or custom model and texture folders (ones with models or materials folders inside). Models shipped apart from the map file, like cars or weapons, then stop showing as &quot;missing model&quot;. The custom and download folders inside TF2 are read with the TF2 folder already.">TF2 폴더 밖에 있는 서버 콘텐츠 팩이나 커스텀 모델·텍스처 폴더(안에 models·materials 폴더가 있는 폴더)를 더 연결합니다. 맵 파일 밖에 따로 배포되는 차·무기 같은 모델이 "모델 없음"으로 나오지 않게 됩니다. TF2 폴더의 custom·download 폴더는 TF2 폴더 연결만으로 함께 읽습니다.</p>
+      <p class="vg-note" id="addDirNote" data-en="Links more content outside the game folder: server content packs or custom model and texture folders (ones with models or materials folders inside). Models shipped apart from the map file, like cars or weapons, then stop showing as &quot;missing model&quot;. The custom and download folders inside TF2 are read with the game folder already.">게임 폴더 밖에 있는 서버 콘텐츠 팩이나 커스텀 모델·텍스처 폴더(안에 models·materials 폴더가 있는 폴더)를 더 연결합니다. 맵 파일 밖에 따로 배포되는 차·무기 같은 모델이 "모델 없음"으로 나오지 않게 됩니다. 게임 폴더의 custom·download 폴더는 게임 폴더 연결만으로 함께 읽습니다.</p>
       <p class="vg-note" id="addDirStatus"></p>
       </div>
       <h4 class="vg-sec" data-en="About">정보</h4>

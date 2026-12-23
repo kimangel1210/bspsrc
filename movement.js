@@ -5,6 +5,17 @@
 export const TICK = 1 / 66.6666667;
 export const HULL = { stand: [24, 24, 41], duck: [24, 24, 31] };
 export const DUCK_EYE = 45;
+// what differs between games. TF2: CTFGameMovement. CS:S: the base CGameMovement with CS:S's own cvars and box
+// (32 x 32 x 72, ducked 54; sv_accelerate 5, sv_stopspeed 75, jump 57 units high, ducked walk 0.34 x speed;
+// no TF2 back-pedal limit, air-duck limit or 1.2 x bunny-hop cap)
+export const RULES = {
+  tf: { hull: HULL, duckEye: DUCK_EYE, accel: 10, stopSpeed: 100, jump: 289, bunnyCap: 1.2, backClamp: true, airDucks: 2,
+    duckSpeed: 1 / 3, nonJump: 250, duckTime: 0.2, unduckTime: 0.2 },
+  cs: { hull: { stand: [16, 16, 36], duck: [16, 16, 27] }, duckEye: 46, accel: 5, stopSpeed: 75, jump: Math.sqrt(2 * 800 * 57),
+    bunnyCap: 0, backClamp: false, airDucks: Infinity, duckSpeed: 0.34, nonJump: 140, duckTime: 0.4, unduckTime: 0.2 },
+};
+// CS:S maps: one player, knife out (250; guns are 210-250)
+export const CS_CLASSES = [{ id: 'cs', name: '칼', speed: 250, eye: 64, rules: RULES.cs }];
 export const CLASSES = [
   { id: 'scout', name: '스카웃', speed: 400, eye: 65, doubleJump: true },
   { id: 'soldier', name: '솔저', speed: 240, eye: 68 },
@@ -17,15 +28,13 @@ export const CLASSES = [
   { id: 'spy', name: '스파이', speed: 320, eye: 75 },
 ];
 
-const GRAVITY = 800, FRICTION = 4, STOP_SPEED = 100, ACCEL = 10, AIR_ACCEL = 10, MAX_VELOCITY = 3500;
-const STEP = 18, JUMP_SPEED = 289, AIR_SPEED_CAP = 30, WALKABLE = 0.7, NON_JUMP_VELOCITY = 250; // TF2 uses 250 (HL2 140)
+const GRAVITY = 800, FRICTION = 4, AIR_ACCEL = 10, MAX_VELOCITY = 3500;
+const STEP = 18, AIR_SPEED_CAP = 30, WALKABLE = 0.7;
 const BACK_SPEED = 0.9, BACK_SPEED_MIN = 100;           // tf_clamp_back_speed(_min): backpedalling is slower
-const DUCK_LIFT = HULL.stand[2] * 2 - HULL.duck[2] * 2; // 20: ducking in the air pulls the feet up
-const BUNNY_CAP = 1.2;                                   // jumping never leaves you above 1.2 x max speed
 const INPUT_SPEED = 450;                                 // cl_forwardspeed / cl_sidespeed
 const DIST_EPS = 0.03125;
 // ducking (TF2): 0.2 s down, 0.2 s up on the ground, instant in the air; 0.3 s before ducking again; 2 air ducks per jump
-const DUCK_TIME = 0.2, UNDUCK_TIME = 0.2, DUCK_RETRY = 0.3, AIR_DUCKS = 2;
+const DUCK_RETRY = 0.3;
 // landing (Source CheckFalling): only falls of 350+ jolt the view (roll = fall speed x 0.013) and make a landing sound
 const FALL_PUNCH = 350, MAX_SAFE_FALL = 580, PUNCH_DAMPING = 9, PUNCH_SPRING = 65;
 const spline = (x) => x * x * (3 - 2 * x); // SimpleSpline
@@ -155,7 +164,9 @@ export function newPlayer() {
     fallVel: 0, punch: 0, punchVel: 0, stepTime: 0, stepSide: 0, events: [], surf: null,
   };
 }
-const hullOf = (P) => (P.ducking ? HULL.duck : HULL.stand);
+const rulesOf = (P) => (P.cls && P.cls.rules) || RULES.tf;
+/** The player's box (half sizes) as it stands now. */
+export const hullOf = (P) => (P.ducking ? rulesOf(P).hull.duck : rulesOf(P).hull.stand);
 
 /**
  * One movement tick.
@@ -177,6 +188,9 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   const yaw = inp.yaw * Math.PI / 180, pitch = inp.pitch * Math.PI / 180;
   const fwd = [Math.cos(yaw), Math.sin(yaw), 0], right = [Math.sin(yaw), -Math.cos(yaw), 0];
   const maxSpeed = P.cls.speed;
+  const R = rulesOf(P), HULL = R.hull, STOP_SPEED = R.stopSpeed, ACCEL = R.accel, JUMP_SPEED = R.jump;
+  const DUCK_TIME = R.duckTime, UNDUCK_TIME = R.unduckTime, AIR_DUCKS = R.airDucks, NON_JUMP_VELOCITY = R.nonJump;
+  const DUCK_LIFT = HULL.stand[2] * 2 - HULL.duck[2] * 2; // TF2 20, CS:S 18: ducking in the air pulls the feet up
   const jumpPressed = inp.jump && !P.oldJump;
   P.oldJump = inp.jump;
 
@@ -224,7 +238,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   if (P.onGround) { P.airDashed = false; P.airDucks = 0; }
   stepSound();
 
-  P.eye = P.cls.eye + (DUCK_EYE - P.cls.eye) * P.duckFrac;
+  P.eye = P.cls.eye + (R.duckEye - P.cls.eye) * P.duckFrac;
 
   pos.x = o[0]; pos.y = o[1]; pos.z = o[2];
   vel.x = v[0]; vel.y = v[1]; vel.z = v[2];
@@ -261,7 +275,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     } else w = [fwd[0] * f + right[0] * s, fwd[1] * f + right[1] * s, 0];
     let speed = Math.hypot(w[0], w[1], w[2]);
     let cap = maxSpeed;
-    if (P.ducking && P.onGround) cap = maxSpeed / 3;
+    if (P.ducking && P.onGround) cap = maxSpeed * R.duckSpeed;
     const dir = speed > 0 ? [w[0] / speed, w[1] / speed, w[2] / speed] : [0, 0, 0];
     if (speed > cap) { w = w.map((x) => x * cap / speed); speed = cap; }
     return { w, dir, speed };
@@ -380,7 +394,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     v[2] = 0;
     capSpeed();
     // TF2: moving backwards is limited to 90% of max speed (not below 100, so slow classes keep theirs)
-    if (Math.hypot(v[0], v[1]) > BACK_SPEED_MIN) {
+    if (R.backClamp && Math.hypot(v[0], v[1]) > BACK_SPEED_MIN) {
       const back = v[0] * fwd[0] + v[1] * fwd[1];
       if (back < 0) {
         const side = v[0] * right[0] + v[1] * right[1];
@@ -424,8 +438,8 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     }
     if (P.ducking) return; // TF2: no jumping while crouched (or standing up from it) on the ground; a duck still in its
                            // 0.2 s transition does not count, which is how a crouch jump (duck + jump together) works
-    const spd = Math.hypot(v[0], v[1], v[2]), capSpd = BUNNY_CAP * maxSpeed;
-    if (spd > capSpd) for (let k = 0; k < 3; k++) v[k] *= capSpd / spd;
+    const spd = Math.hypot(v[0], v[1], v[2]), capSpd = R.bunnyCap * maxSpeed;
+    if (R.bunnyCap && spd > capSpd) for (let k = 0; k < 3; k++) v[k] *= capSpd / spd;
     P.onGround = false;
     v[2] = JUMP_SPEED;
     stepEvent('jump', 1);
