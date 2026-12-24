@@ -56,7 +56,7 @@ export const CHANGELOG_EN = {
     'Counter-Strike movement follows the engine too: you can jump while crouched, and jumping again at once goes less high. No speed limit or jump fatigue on surf_, bhop_ and kz_ maps',
     '"Auto" air acceleration is now 150 on bhop_ and kz_ maps as well',
     'R restarts at your team\'s first spawn; Q saves a checkpoint, T goes back to the last one and G to the one before',
-    'Auto bunny hop: hold jump to hop on every landing. On for bhop_ maps, and in the settings for any other map',
+    'Auto bunnyhop: hold jump to hop on every landing. On for bhop_ maps, and in the settings for any other map',
   ],
   '1.14.0': [
     '18 official Counter-Strike: Source maps can be opened (de_dust2, cs_office, de_inferno and more). No game needed: pick one from "Official maps" on the title and it downloads with textures and models',

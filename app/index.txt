@@ -571,7 +571,7 @@
         <div class="vg-slide"><input type="range" id="set_volumeR"><i class="ticks"></i></div><input type="number" id="set_volumeN"></div>
       <div class="vg-row"><label for="set_musicN" data-en="Title music volume">타이틀 음악 볼륨</label>
         <div class="vg-slide"><input type="range" id="set_musicR"><i class="ticks"></i></div><input type="number" id="set_musicN"></div>
-      <p class="vg-note" data-en="Effects are footsteps and landing sounds. With the &quot;Team Fortress 2&quot; folder linked, each floor material gets its own sound from the game files; with only the tf folder, every step sounds like dirt. Without a folder, maps opened from &quot;Official maps&quot; download their footsteps from the server.">효과음은 발소리와 착지 소리입니다. "Team Fortress 2" 폴더를 연결하면 게임의 소리 파일에서 바닥 재질마다 다른 소리를 읽어 옵니다. tf 폴더만 연결하면 흙 소리만 납니다. 연결하지 않았을 때 "공식 맵"으로 연 맵에서는 서버에서 발소리를 받아 씁니다.</p>
+      <p class="vg-note" data-en="Effects are footsteps and landing sounds. With the &quot;Team Fortress 2&quot; folder linked, each floor material gets its own sound from the game files. Without a folder, maps opened from &quot;Official maps&quot; download their footsteps from the server.">효과음은 발소리와 착지 소리입니다. "Team Fortress 2" 폴더를 연결하면 게임의 소리 파일에서 바닥 재질마다 다른 소리를 읽어 옵니다. 연결하지 않았을 때 "공식 맵"으로 연 맵에서는 서버에서 발소리를 받아 씁니다.</p>
     </div>
     <div class="vg-page" data-page="touch">
       <div class="vg-row"><label for="set_touchN" data-en="Touch sensitivity">터치 감도</label>
@@ -589,12 +589,12 @@
     </div>
     <div class="vg-page" data-page="others">
       <h4 class="vg-sec" data-en="Movement">이동</h4>
-      <div class="vg-row"><label data-en="Air acceleration">공기 가속</label>
+      <div class="vg-row"><label data-en="Air acceleration">공중 가속</label>
         <div id="setAirMode" class="vg-seg"><button data-a="auto" data-en="Auto">자동</button><button data-a="manual" data-en="Manual">직접 입력</button></div></div>
       <div class="vg-row"><label for="set_airAccelN" data-en="Value (sv_airaccelerate)">값 (sv_airaccelerate)</label>
         <div class="vg-slide"><input type="range" id="set_airAccelR"><i class="ticks"></i></div><input type="number" id="set_airAccelN"></div>
       <p class="vg-note" id="airNote" data-en="How much speed you gain turning in the air. Auto uses 10 by default, and 150 for maps starting with surf_.">공중에서 좌우로 방향을 틀 때 속도가 붙는 정도입니다. 자동이면 맵 이름이 surf_로 시작할 때 서프 서버처럼 150, 아니면 TF2 기본값 10을 씁니다.</p>
-      <div class="vg-row hopOnly"><label class="vg-check"><input type="checkbox" id="setHop"><b></b><span data-en="Auto bunny hop (this map)">자동 버니합 (이 맵에서만)</span></label></div>
+      <div class="vg-row hopOnly"><label class="vg-check"><input type="checkbox" id="setHop"><b></b><span data-en="Auto bunnyhop (this map)">자동 버니합 (이 맵에서만)</span></label></div>
       <p class="vg-note hopOnly" data-en="Hold jump to jump again on every landing. On by itself for maps starting with bhop_, off for all others; a change here lasts until you leave the map.">점프를 누르고 있으면 착지할 때마다 다시 뜁니다. 맵 이름이 bhop_로 시작하면 켜지고, 다른 맵에서는 꺼집니다. 여기서 바꾸면 맵을 나갈 때까지만 유지됩니다.</p>
       <h4 class="vg-sec" data-en="Game files">게임 파일</h4>
       <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setFill"><b></b><span data-en="Download missing game files for map files">파일로 연 맵에 없는 게임 파일 받기</span></label></div>
