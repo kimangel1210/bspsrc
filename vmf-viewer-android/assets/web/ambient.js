@@ -329,6 +329,7 @@ function adpcm(data, f, v) {
   return out.map((a) => a.slice(0, at));
 }
 
+const HIDDEN = 10 ** (-2.7 / 20); // a sound with a wall before it (snd_obscured_gain_dB)
 const QUIET = 0.003; // below this nothing is played (its place in time is kept)
 export class AmbientMixer {
   /** @param read path -> Promise<{ u8, info } | null> (info: the loop of a packed mp3)  @param keep decoded bytes to hold on to */
@@ -370,7 +371,8 @@ export class AmbientMixer {
       let g = s.vol, pan = 0;
       if (s.pos && s.level) {
         const d = [0, 1, 2].map((k) => s.pos[k] - ear[k]), n = Math.hypot(...d);
-        g *= distGain(s.level, n); pan = n > 1 ? (d[0] * right[0] + d[1] * right[1] + d[2] * right[2]) / n : 0;
+        if (this.hidden && g * distGain(s.level, n) >= QUIET && !(t < v.look)) { v.look = t + 0.25 + Math.random() * 0.1; v.wall = this.hidden(ear, s.pos); }
+        g *= distGain(s.level, n) * (v.wall ? HIDDEN : 1); pan = n > 1 ? (d[0] * right[0] + d[1] * right[1] + d[2] * right[2]) / n : 0;
       }
       if (g < QUIET && !v.node) { const b = this.bufs.get(s.wave); if (b && b.buf && !b.loop && s.age * s.pitch / 100 > b.buf.duration) v.done = true; if (!b && s.age > 120) v.done = v.done || !!s.shot; continue; }
       const b = this._buffer(s.wave); b.used = t;

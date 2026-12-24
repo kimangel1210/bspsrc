@@ -6,7 +6,7 @@ import fs from 'fs'; import path from 'path'; import crypto from 'crypto';
 const SHELL = 1; // the least MainActivity.SHELL these files work with
 const HOSTS = ['pub-d6aafcb9e8fb403f9cadba48f9bc9d1b.r2.dev'];
 const [web, site, apk] = process.argv.slice(2), read = (f) => fs.readFileSync(path.join(web, f));
-const version = /VERSION = 'v([\d.]+)'/.exec(read('sw.js').toString())[1];
+const version = /VERSION = 'v([\d.]+)(?:-\d+)?'/.exec(read('sw.js').toString())[1];
 const page = read('index.html').toString(), cut = page.indexOf('<style'), label = `id="verLabel">v${version}<`;
 if (cut < 0 || page.split(label).length !== 2) throw new Error('index.html: no <style> or no version label');
 const index = `<!DOCTYPE html>\n<html lang="ko"><head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">\n<title>Spawnpoint</title>\n`
