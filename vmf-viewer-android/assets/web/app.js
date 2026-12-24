@@ -69,6 +69,8 @@ const SET = (() => {
   if (v.markers && !v.markersV2) v.markers = false;
   return { ...SETTINGS_DEFAULT, ...v, markersV2: true };
 })();
+// the effects setting as heard: 30% under the number shown, which was too loud even at its 0.5 (the user's ears)
+const fxVolume = () => SET.volume * 0.7;
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(SET)); } catch {} }
 
 
@@ -2915,7 +2917,7 @@ async function playWater(st, ev) {
   if (!buf) return;
   const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
   src.buffer = buf; src.playbackRate.value = (s.pitch[0] + Math.random() * (s.pitch[1] - s.pitch[0])) / 100;
-  gain.gain.value = Math.min(1, ev.vol * 2) * SET.volume; // as loud beside the footsteps as in the game
+  gain.gain.value = Math.min(1, ev.vol * 2) * fxVolume(); // as loud beside the footsteps as in the game
   src.connect(gain).connect(audioCtx.destination); src.start();
   (S.stepLog || (S.stepLog = [])).push({ type: ev.type, wave: w.split('/').pop() }); // for tests
 }
@@ -2932,7 +2934,7 @@ function itemSound(what, p) {
   Promise.resolve(stepBuffer(st, file)).then((buf) => {
     if (!buf) return;
     const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
-    src.buffer = buf; gain.gain.value = level * SET.volume;
+    src.buffer = buf; gain.gain.value = level * fxVolume();
     src.connect(gain).connect(audioCtx.destination); src.start();
   });
 }
@@ -2985,7 +2987,7 @@ function playStep(ev) {
   const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
   src.buffer = buf;
   src.playbackRate.value = (e.pitch[0] + Math.random() * (e.pitch[1] - e.pitch[0])) / 100;
-  gain.gain.value = Math.min(1, ev.vol * 2) * SET.volume; // twice the game's level, beside the weapon sounds
+  gain.gain.value = Math.min(1, ev.vol * 2) * fxVolume(); // twice the game's level, beside the weapon sounds
   src.connect(gain).connect(audioCtx.destination);
   src.start();
   (S.stepLog || (S.stepLog = [])).push({ surf: ev.surf, type: ev.type, wave: w.split('/').pop() }); // for tests
@@ -3302,7 +3304,7 @@ async function breakSound(name) {
   if (!bufs.has(w)) bufs.set(w, u8 ? audioCtx.decodeAudioData(u8.slice().buffer).catch(() => null) : Promise.resolve(null));
   const buf = await bufs.get(w); if (!buf) return;
   const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
-  src.buffer = buf; src.playbackRate.value = Math.random() < 1 / 3 ? 1 : 0.95 + Math.random() * 0.34; gain.gain.value = SET.volume * (0.3 + Math.random() * 0.1); // the game's 0.75 to 1, brought down with the wall hits
+  src.buffer = buf; src.playbackRate.value = Math.random() < 1 / 3 ? 1 : 0.95 + Math.random() * 0.34; gain.gain.value = fxVolume() * (0.6 + Math.random() * 0.2); // the game's 0.75 to 1, a little down with the wall hits
   src.connect(gain).connect(audioCtx.destination); src.start();
 }
 function drawKnife(dt) {
@@ -3366,7 +3368,7 @@ function knifeSound(name) {
     if (KNIFE.src) try { KNIFE.src.stop(); } catch {} // one weapon sound at a time, like the game's channel
     const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
     src.buffer = buf; src.playbackRate.value = (s.pitch[0] + Math.random() * (s.pitch[1] - s.pitch[0])) / 100;
-    gain.gain.value = SET.volume * (name === 'wall' ? 0.3 : 0.7); // a wall hit as loud as a running step
+    gain.gain.value = fxVolume() * (name === 'wall' ? 0.6 : 0.7); // a wall hit about twice a running step
     src.connect(gain).connect(audioCtx.destination); src.start(); KNIFE.src = src;
   });
 }
@@ -3529,7 +3531,7 @@ function armSound(name) {
     if (!buf || (s.channel && turn !== ARMS.turn)) return;
     if (s.channel && ARMS.src) try { ARMS.src.stop(); } catch {}
     const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), p = s.pitch || [100, 100];
-    src.buffer = buf; src.playbackRate.value = (p[0] + Math.random() * (p[1] - p[0])) / 100; gain.gain.value = SET.volume * s.vol;
+    src.buffer = buf; src.playbackRate.value = (p[0] + Math.random() * (p[1] - p[0])) / 100; gain.gain.value = fxVolume() * s.vol;
     src.connect(gain).connect(audioCtx.destination); src.start(); if (s.channel) ARMS.src = src;
   });
 }
