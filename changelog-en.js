@@ -1,18 +1,21 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
-  '1.16.6': [
-    'Things that shine by themselves, such as lamps, windows, signs and computer screens, are bright in dark places too',
-    'The whole picture takes the colours a map asks for (ctf_2fort, cp_badlands, cp_well and more). It can be turned off in the Video tab of the settings, and is off at Low quality',
-    'Three Team Fortress 2 maps joined the community maps: tr_walkway_rc2, mge_training_v8_beta4b and jump_sketchy2_rc1',
+  '1.16.7': [
+    'New community maps: surf_kitsune (Team Fortress 2 and Counter-Strike: Source), tr_walkway_rc2, mge_training_v8_beta4b and jump_sketchy2_rc1',
+    'When a map file seems to be played in both games, you choose which one to open it as. The Game item in the in-map menu changes it later',
+    'While you choose a team and class, the map is seen from its welcome camera, as in the game',
     'The noclip speed can be changed in the Others tab of the settings',
     'While playing, [ lowers the noclip speed by 100 and ] raises it by 100',
     'Conveyor belts move. Step on the launch pad of tr_walkway and it throws you',
     'Turning doors and plates push whoever is in the way, as in the game',
-    'While you choose a team and class, the map is seen from its welcome camera, as in the game',
     'Fixed pictures and text on some walls showing up mirrored',
     'Moving doors and ramps change speed the way they do in the game',
     'Fixed maps whose file is slightly cut short losing their start positions, doors and buttons',
+  ],
+  '1.16.6': [
+    'Things that shine by themselves, such as lamps, windows, signs and computer screens, are bright in dark places too',
+    'The whole picture takes the colours a map asks for (ctf_2fort, cp_badlands, cp_well and more). It can be turned off in the Video tab of the settings, and is off at Low quality',
   ],
   '1.16.5': [
     'The Sound tab of the settings has details: separate volumes for footsteps, weapons, objects, area ambience, map sounds and map music',

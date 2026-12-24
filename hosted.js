@@ -180,10 +180,14 @@ export function hostedFs(base, list, packs, onNet, lanes = 6, store = null, have
  * Which game a map file is from: 'css' when it has T or CT spawns, else 'tf'. A packed entity list (only TF2 packs its
  * maps so) counts as TF2.
  */
-export function gameOfBsp(buffer) {
-  const dv = new DataView(buffer), ofs = dv.getInt32(8, true), len = dv.getInt32(12, true); // lump 0: entities
-  if (ofs < 0 || len < 0 || ofs + len > buffer.byteLength) return 'tf';
-  return /info_player_(counter)?terrorist"/i.test(new TextDecoder('latin1').decode(new Uint8Array(buffer, ofs, len))) ? 'css' : 'tf';
+export const gameOfBsp = (buffer) => gamesOfBsp(buffer).game;
+/** The same, and whether the file has spawns of both games. */
+export function gamesOfBsp(buffer) {
+  const dv = new DataView(buffer), ofs = dv.getInt32(8, true); let len = dv.getInt32(12, true); // lump 0: entities
+  if (ofs >= 0 && ofs + len > buffer.byteLength && ofs + len - buffer.byteLength <= 4) len = buffer.byteLength - ofs; // a file a few bytes short (bsp.js unpackLumps)
+  if (ofs < 0 || len < 0 || ofs + len > buffer.byteLength) return { game: 'tf', both: false };
+  const t = new TextDecoder('latin1').decode(new Uint8Array(buffer, ofs, len)), css = /info_player_(counter)?terrorist"/i.test(t);
+  return { game: css ? 'css' : 'tf', both: css && /info_player_teamspawn"/i.test(t) };
 }
 /** One list out of a game's index and its extra one (HOSTED_GAMES more: files no official map reads), pack numbers joined. */
 export function allFiles(ix, more, dir) {

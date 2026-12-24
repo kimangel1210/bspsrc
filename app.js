@@ -1522,10 +1522,10 @@ function loadText(text, name) {
   }
   runWorker({ text }, [], name);
 }
-async function loadBuffer(buf, name) {
+async function loadBuffer(buf, name, game = null) {
   const u8 = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
   if (u8[0] === 0x56 && u8[1] === 0x42 && u8[2] === 0x53 && u8[3] === 0x50) { // VBSP
-    await openBsp(buf, name);
+    await openBsp(buf, name, true, game);
     return;
   }
   loadText(await bytesToText(buf, name), name);
@@ -1534,6 +1534,7 @@ async function loadBuffer(buf, name) {
 // (hosted.js), unless turned off. keep: remember the map and what it read from the folder (not for example maps)
 // game: walk it by this game's rules instead of its spawns' (an example map listed under both games)
 async function openBsp(buf, name, keep = true, game = null) {
+  if (!keep) FILE_MAP.next = null;
   const fill = await fillFor(buf).catch((err) => { console.warn('fill', err); return null; });
   let worker = null;
   const end = () => { worker = null; $('dlCancel').style.display = 'none'; };
@@ -1583,11 +1584,49 @@ $('file').onchange = async () => {
   $('file').value = '';
   await openMapFile(f, f.name);
 };
-async function openMapFile(blob, name, fromCache = false) {
+// Which game a map opened from a file is played as. Its spawns say so; when they cannot (surf, bhop and kz maps are played in both
+// games, or it has spawns of both) a window asks, with the last choice for this map picked, and the pause menu can change it.
+// next: the file being opened; now: the one that is open (null: an official or community map, whose game is known)
+var FILE_MAP = { next: null, now: null };
+const GAMES_KEY = 'spawnpoint.games', GAME_LABEL = { tf: L('팀 포트리스 2', 'Team Fortress 2'), css: L('카운터 스트라이크: 소스', 'Counter-Strike: Source') };
+const readGames = () => { try { return JSON.parse(localStorage.getItem(GAMES_KEY)) || {}; } catch { return {}; } };
+function rememberGame(name, game) {
+  const all = readGames(), key = mapBase(name); delete all[key]; all[key] = game;
+  try { localStorage.setItem(GAMES_KEY, JSON.stringify(Object.fromEntries(Object.entries(all).slice(-200)))); } catch {}
+}
+/** 'tf' or 'css', or null when the window was closed */
+async function gameForFile(buf, name) {
+  const mod = HOSTED.mod || await import('./hosted.js'), { game, both } = mod.gamesOfBsp(buf), last = readGames()[mapBase(name)];
+  if (!both && !/^(surf|bhop|b?kz)_/.test(mapBase(name))) return last || game;
+  let pick = last || game;
+  $('gameName').textContent = mapBase(name);
+  const seg = [...document.querySelectorAll('#gameSeg [data-g]')], show = () => { for (const b of seg) b.classList.toggle('on', b.dataset.g === pick); };
+  show();
+  openPop('gamePop'); $('gameGo').focus();
+  return new Promise((done) => {
+    const go = () => { rememberGame(name, pick); GAME_ASK = null; closePops(); done(pick); };
+    GAME_ASK = () => done(null); // any other way the window closes
+    for (const b of seg) { b.onclick = () => { pick = b.dataset.g; show(); $('gameGo').focus(); }; b.ondblclick = go; }
+    $('gameGo').onclick = go;
+  });
+}
+/** the other game than the one the open file is played as */
+function switchGame() {
+  const f = FILE_MAP.now, game = S.map.csTeams ? 'tf' : 'css';
+  if (!f) return;
+  rememberGame(f.name, game);
+  closePause(false); showTitle(); openMapFile(f.blob, f.name, f.fromCache, game);
+}
+async function openMapFile(blob, name, fromCache = false, game = null) {
   status(L(`${name} 읽는 중…`, `Reading ${name}…`) + ` (${(blob.size / 1048576).toFixed(1)} MB)`);
   CONTENT.mapBlob = /\.bsp$/i.test(name) && !fromCache ? blob : null;
-  if (/\.bsp$/i.test(name)) touchRecent(name);
-  try { await loadBuffer(await blob.arrayBuffer(), name); }
+  try {
+    const buf = await blob.arrayBuffer(), bsp = buf.byteLength > 1036 && new DataView(buf).getUint32(0, true) === 0x50534256; // "VBSP"
+    if (bsp && !game && !(game = await gameForFile(buf, name))) { status(L('취소했습니다', 'Cancelled')); return; }
+    if (/\.bsp$/i.test(name)) touchRecent(name);
+    FILE_MAP.next = bsp && !hostedGame(mapBase(name)) ? { blob, name, fromCache } : null;
+    await loadBuffer(buf, name, game);
+  }
   catch (err) { status(L('파일을 읽지 못했습니다: ', 'Could not read the file: ') + err.message); }
 }
 // ---------------------------------------------------------------- game content (VPK) the user links
@@ -1873,6 +1912,7 @@ function enterMap(map, name) {
   ensureRenderer();
   S.map = map;
   S.mapName = name;
+  FILE_MAP.now = FILE_MAP.next && FILE_MAP.next.name === name ? FILE_MAP.next : null; FILE_MAP.next = null;
   applyAir();
   S.autoHop = FINE_POINTER && modeOf() === 'bhop'; S.checkpoints = [];
   applyRules();
@@ -3868,6 +3908,9 @@ function updatePauseUi() {
   const g = spawnGroupOf(S.spawnIdx);
   $('pSpawn').textContent = n ? `${L('지금', 'Now')}: ${g ? g.shown : L('스폰', 'spawn')}${FINE_POINTER ? L(' · R: 다음', ' · R: next') : ''}` : L('스폰 지점 없음', 'No spawn points');
   const ONOFF = (on) => (on ? L('켬', 'on') : L('끔', 'off'));
+  $('pGameItem').style.display = FILE_MAP.now ? '' : 'none';
+  $('pGame').textContent = GAME_LABEL[S.map.csTeams ? 'css' : 'tf'];
+  $('pGameTl').textContent = L(`${GAME_LABEL[S.map.csTeams ? 'tf' : 'css']}로 다시 열기`, `Open again as ${GAME_LABEL[S.map.csTeams ? 'tf' : 'css']}`);
   $('pMode').textContent = ONOFF(S.mode !== 'walk');
   $('pModeTl').textContent = `${L('벽 통과, 중력 없이 날기', 'Fly through walls, no gravity')}${FINE_POINTER ? ' · F' : ''}`;
   $('qNoclip').classList.toggle('on', S.mode !== 'walk');
@@ -3931,6 +3974,7 @@ const PAUSE_ACTIONS = {
     $('spawnGo').onclick = go;
     openPop('spawnPop');
   },
+  game: () => switchGame(),
   mode: () => toggleMode(),
   coll: () => toggleColl(),
   markers: () => setMarkers(!SET.markers),
@@ -4187,8 +4231,9 @@ function showTitle() {
 }
 
 // popups (map list, game folder)
+var GAME_ASK = null; // the game window is open: what to do if it closes without an answer
 function openPop(id) { closePops(); $(id).classList.add('on'); }
-function closePops() { for (const p of document.querySelectorAll('.tpop.on')) p.classList.remove('on'); }
+function closePops() { if (GAME_ASK) { const f = GAME_ASK; GAME_ASK = null; f(); } for (const p of document.querySelectorAll('.tpop.on')) p.classList.remove('on'); }
 for (const p of document.querySelectorAll('.tpop')) p.addEventListener('click', (e) => { if (e.target === p || e.target.closest('[data-close]')) { closePops(); if ($('pause').classList.contains('quick')) closePause(false); } });
 
 const ACTIONS = {

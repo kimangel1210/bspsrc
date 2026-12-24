@@ -271,6 +271,8 @@
   .spawnvg { width: 420px; }
   .dlvg { width: 420px; }
   .dlvg .vg-page { border-top: 1px solid var(--hi); min-height: 0; padding: 14px 18px 12px; }
+  #gameSeg { margin: 0 0 8px; }
+  #gameSeg button { padding: 10px 6px; text-align: center; }
   .dl-msg { margin: 0 0 14px; line-height: 1.5; }
   .dlvg .vg-check { width: fit-content; padding: 4px 0; }
   .dlvg .vg-check input:focus-visible + b { outline: 1px dotted var(--txt); outline-offset: 2px; }
@@ -426,7 +428,7 @@
   </nav>
   <div id="tLoad"><div id="status"></div><div id="bar"><i></i></div><button id="dlCancel" style="display:none" data-en="Cancel">취소</button></div>
   <div id="tRecent"></div>
-  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel" data-en="App v1.16.6">앱 v1.16.6</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div><div id="appUpd" role="status"></div></div>
+  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel" data-en="App v1.16.7">앱 v1.16.7</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div><div id="appUpd" role="status"></div></div>
   <div id="tFoot"><div id="tCredit"></div><div id="tLegal" class="legalText"></div></div>
 
   <div class="tpop" id="mapsPop"><div class="tbox">
@@ -472,6 +474,17 @@
     <div class="vg-foot"><span class="grow"></span><button id="dlGo" data-en="Continue">진행</button><button id="dlNo" data-en="Cancel">취소</button></div>
   </div></div>
 
+  <div class="tpop" id="gamePop"><div class="vg dlvg" role="dialog" aria-label="게임 선택" data-en-aria="Choose a game">
+    <div class="vg-title"><span class="vg-icon"></span><span data-en="Choose a game">게임 선택</span><button class="vg-x" data-close aria-label="닫기" data-en-aria="Close"></button></div>
+    <div class="vg-page on">
+      <h4 class="vg-sec" id="gameName"></h4>
+      <p class="dl-msg" data-en="This map seems to be played in both games. Which one should it open as?">팀포와 카스에서 모두 쓰이는 맵 같습니다. 어느 게임으로 열까요?</p>
+      <div id="gameSeg" class="vg-seg"><button data-g="tf" data-en="Team Fortress 2">팀 포트리스 2</button><button data-g="css" data-en="Counter-Strike: Source">카운터 스트라이크: 소스</button></div>
+      <p class="vg-note" data-en="Classes, speed, jumps and weapons follow the game you pick. You can change it later in the menu.">병과와 속도, 점프, 무기가 고른 게임의 것으로 바뀝니다. 나중에 메뉴에서 바꿀 수 있습니다.</p>
+    </div>
+    <div class="vg-foot"><span class="grow"></span><button id="gameGo" data-en="Open">열기</button><button data-close data-en="Cancel">취소</button></div>
+  </div></div>
+
   <input type="file" id="vpkFiles" multiple hidden>
   <input type="file" id="vpkDir" webkitdirectory hidden>
   <input type="file" id="addDir" webkitdirectory hidden>
@@ -504,6 +517,7 @@
         <div class="ti" data-p="resume"><span class="k" data-en="Resume">계속하기</span></div>
         <div class="ti" data-p="class"><span class="k" data-en="Change class">병과 변경</span><span class="tl" id="pClass"></span></div>
         <div class="ti" data-p="spawn"><span class="k" data-en="Choose spawn">스폰 선택</span><span class="tl" id="pSpawn"></span></div>
+        <div class="ti" data-p="game" id="pGameItem"><span class="k"><span data-en="Game">게임</span>: <em id="pGame"></em></span><span class="tl" id="pGameTl"></span></div>
         <div class="gap"></div>
         <div class="ti" data-p="mode"><span class="k"><span data-en="Noclip">노클립</span>: <em id="pMode"></em></span><span class="tl" id="pModeTl"></span></div>
         <div class="ti" data-p="coll"><span class="k"><span data-en="Collision view">충돌 보기</span>: <em id="pColl"></em></span><span class="tl fine">V</span></div>
