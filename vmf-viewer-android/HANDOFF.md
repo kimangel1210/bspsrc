@@ -32,6 +32,7 @@
 - **사이트 배포 순서에 한 단계 추가:** `assets/web`을 pages에 복사한 뒤 `node tools/appsite.mjs assets/web <pages 폴더>`를 꼭 돌리고 같이 커밋할 것(안 하면 앱이 새 파일을 안 받는다). APK를 만들 때는 셋째 인자로 `<android>/assets/web`을 준다(그 폴더를 새로 만든다. 예전의 손으로 복사하고 index.html 고치기는 필요 없음). `tools/phonesettings.cjs`는 앱 화면도 보니 배포 전에 돌릴 것.
 - 껍데기(`MainActivity`)를 고쳐야 되는 기능이면 `MainActivity.SHELL`과 `appsite.mjs`의 `SHELL`을 같이 올린다. 옛 앱은 그 버전을 안 받고 타이틀에 "새 앱 받기"를 보인다. 새 주소에 접속해야 하면 `appsite.mjs`의 `HOSTS`에 넣으면 된다(껍데기 그대로).
 - 확인: `UpdaterTest`, Robolectric `test/robolectric/ShellTest.java`(android 브랜치 `test/README.md`)로 실제 사이트에서 받기·적용·되돌리기까지. **실제 폰에서는 아직 확인 못 함**(사용자에게 부탁함).
+- **실제 폰에서 확인됨(2026-12-24, 사용자)**: APK 1.17.0이 스스로 업데이트되어 할로윈 구급상자가 돈다. 받는 건 켰을 때, 적용은 다음에 켤 때. 잠수함 배포는 버전 숫자로 구분이 안 되니, 물어볼 때는 바뀐 글자나 "업데이트됨" 표시로 가린다.
 - 타이틀 표시(2026-12-24, `#appUpd`, app.js 끝): 다 받으면 "업데이트 준비됨 · 앱을 껐다 켜면 적용돼요", 새 파일로 처음 켜면 "업데이트됨" 8초. "지금 적용" 버튼은 껍데기를 고쳐야 할 수 있어 다음에 APK를 만들 때 넣기로 함(사용자 결정). 배포함(잠수함).
 - 같이 고침: 뒤로 가기가 없어진 `menuBtn`을 찾다가 맵에서 앱이 꺼지던 문제(app.js `__appBack`), 바깥 링크는 폰 브라우저로.
 
