@@ -1500,7 +1500,7 @@ async function bytesToText(buf, name) {
 function runWorker(msg, transfer, name, opts = {}) {
   status(L(`${name} 처리 중…`, `Processing ${name}…`));
   progress(0);
-  if (opts.game !== 'css') warmAmbient();
+  warmAmbient(opts.game || (hostedGame(mapBase(name)) || { id: 'tf' }).id);
   const worker = new Worker('./worker.js', { type: 'module' });
   const end = (ok) => { worker.terminate(); if (opts.onEnd) opts.onEnd(ok); };
   worker.onmessage = (e) => {
@@ -3170,16 +3170,16 @@ function playStep(ev) {
   if (S.stepLog.length > 50) S.stepLog.shift();
 }
 
-// ---------------------------------------------------------------- ambient sounds (ambient.js): TF2 maps only
-// Their files come down once the map is open (bucket ambient/: tools/tf/ambpack.mjs), none of them with the volume at 0.
-var AMB = { data: null, map: null, scapes: null, mixer: null, fs: null, trace: null }; // var: the title may run before this line
-const ambientOn = () => SET.ambient > 0 && !!S.map && !S.map.csTeams;
+// ---------------------------------------------------------------- ambient sounds (ambient.js)
+// Their files come down once the map is open (bucket ambient/ and css/ambient/: tools/tf/ambpack.mjs), none of them with the volume at 0.
+var AMB = { data: null, game: null, map: null, scapes: null, mixer: null, fs: null, trace: null }; // var: the title may run before this line
+const ambientOn = () => SET.ambient > 0 && !!S.map;
 const ambientVolume = () => 0.7 * SET.ambient; // the game's level, on the same scale as fxVolume
-async function ambientData() {
+async function ambientData(game) {
   await HOSTED.ready;
-  const g = HOSTED.games.find((x) => x.id === 'tf'), mod = HOSTED.mod;
+  const g = HOSTED.games.find((x) => x.id === game), mod = HOSTED.mod;
   if (!g) return null;
-  const st = HOSTED.store ? mod.hostedStore('ambient/') : null;
+  const st = HOSTED.store ? mod.hostedStore(g.ns + 'ambient/') : null;
   let ix;
   try { ix = await mod.fetchIndex(g.base + 'ambient/'); if (st && hostedKeep()) st.putIndex(ix).catch(() => {}); } catch (err) { ix = st ? await st.getIndex().catch(() => null) : null; if (!ix) throw err; }
   const have = st ? await st.have(ix.files).catch(() => []) : [];
@@ -3187,9 +3187,10 @@ async function ambientData() {
 }
 // Got while the map is still being loaded: once it is drawn, a slow device leaves the network and the store so little time
 // that this alone took half a minute.
-function warmAmbient() {
-  if (AMB.data || !(SET.ambient > 0)) return;
-  const p = AMB.data = ambientData().catch((err) => { console.warn('ambient sounds', err); return null; });
+function warmAmbient(game) {
+  if (AMB.data && AMB.game === game || !(SET.ambient > 0)) return;
+  AMB.game = game;
+  const p = AMB.data = ambientData(game).catch((err) => { console.warn('ambient sounds', err); return null; });
   p.then((d) => { if (!d && AMB.data === p) AMB.data = null; });
 }
 function resetAmbient() {
@@ -3199,7 +3200,7 @@ function resetAmbient() {
 }
 function openAmbient() {
   const map = S.map, own = map.ambient || { scapes: {}, sounds: {}, files: {} };
-  AMB.map = map; warmAmbient();
+  AMB.map = map; warmAmbient(map.csTeams ? 'css' : 'tf');
   AMB.data.then((d) => {
     if (S.map !== map) return;
     d = d || { scapes: {}, sounds: {}, loop: {}, fs: null };
