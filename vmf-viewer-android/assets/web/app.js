@@ -3731,9 +3731,10 @@ function warmUp(ms) {
   do {
     const o = list.pop(), hid = [];
     if (!o.parent) continue;
-    o.traverse((x) => { if (!x.visible || x.frustumCulled) { hid.push([x, x.visible, x.frustumCulled]); x.visible = true; x.frustumCulled = false; } });
+    // one triangle of each: its vertices, textures and shader are sent all the same, and a slow card has nothing to draw
+    o.traverse((x) => { const d = x.geometry && x.geometry.drawRange; hid.push([x, x.visible, x.frustumCulled, d && d.start, d && d.count]); x.visible = true; x.frustumCulled = false; if (d) x.geometry.setDrawRange(0, 3); });
     renderer.render(o, WARM.cam);
-    for (const [x, v, f] of hid) { x.visible = v; x.frustumCulled = f; }
+    for (const [x, v, f, from, n] of hid.reverse()) { x.visible = v; x.frustumCulled = f; if (n !== undefined) x.geometry.setDrawRange(from, n); }
   } while (list.length && performance.now() - t < ms);
   renderer.setRenderTarget(keep); renderer.autoClear = info;
 }
