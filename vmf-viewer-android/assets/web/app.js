@@ -304,7 +304,7 @@ function modelKind(model, mat) {
   return mat.kindGuess && model.surfKind ? model.surfKind : mat.kind;
 }
 const bspFragment = `
-  uniform sampler2D map; uniform sampler2D lightmap; uniform bool hasMap; uniform vec3 color;
+  uniform sampler2D map; uniform sampler2D lightmap; uniform bool hasMap; uniform vec3 color; uniform vec2 scroll; uniform float time;
   uniform bool alphaTest; uniform float alpha; ${FOG_GLSL}
   uniform sampler2D map2; uniform bool hasMap2;  // WorldVertexTransition: second texture, mixed by vertex alpha
   uniform sampler2D detail; uniform int detailMode; uniform float detailScale; uniform float detailFactor;
@@ -315,7 +315,7 @@ const bspFragment = `
   #endif
   ${PATTERN_GLSL}
   void main() {
-    vec4 t = hasMap ? texture2D(map, vUv) : vec4(1.0);
+    vec4 t = hasMap ? texture2D(map, vUv + fract(scroll * time)) : vec4(1.0);
     if (hasMap2) t.rgb = mix(t.rgb, texture2D(map2, vUv).rgb, clamp(vBlend, 0.0, 1.0));
     if (alphaTest && t.a < 0.5) discard;
     // $detail on the gamma-space colour: 0 = mod2x (128 is neutral), 1 = added, 2 = laid over by its alpha
@@ -370,7 +370,7 @@ function bspTextures(map) {
 }
 // Untextured opaque surfaces (no texture found, as with official maps from Steam) differ only by their colour:
 // one mesh per area for all of them, the colour per vertex. Same picture, far fewer draw calls.
-const plainGroup = (g) => { const m = g.mat; return m.tex < 0 && !m.additive && !m.translucent && !m.alphatest && !g.blends && !g.decal && !(m.detail >= 0) && g.positions.length; };
+const plainGroup = (g) => { const m = g.mat; return m.tex < 0 && !m.refract && !m.additive && !m.translucent && !m.alphatest && !g.blends && !g.decal && !(m.detail >= 0) && g.positions.length; };
 function mergePlain(list, T) {
   let n = 0;
   for (const g of list) n += g.positions.length / 3;
@@ -398,7 +398,7 @@ function mergePlain(list, T) {
     uniforms: {
       map: { value: null }, hasMap: { value: false }, lightmap: { value: T.lm }, color: { value: new THREE.Vector3() }, alphaTest: { value: false },
       alpha: { value: 1 }, fogColor: uniforms.fogColor, fogRange: uniforms.fogRange, map2: { value: null }, hasMap2: { value: false },
-      detail: { value: null }, detailMode: { value: -1 }, detailScale: { value: 4 }, detailFactor: { value: 1 },
+      detail: { value: null }, detailMode: { value: -1 }, detailScale: { value: 4 }, detailFactor: { value: 1 }, scroll: { value: new THREE.Vector2() }, time: WATER.time,
     },
   });
   const mesh = new THREE.Mesh(geo, mat);
@@ -423,6 +423,7 @@ function makeBspMeshes(groups, T) {
     geo.computeBoundingSphere();
     const m = g.mat;
     if (m.water) { meshes.push(makeWaterMesh(geo, g, T)); continue; }
+    if (m.refract) { const r = makeRefractMesh(geo, g, T); if (r) meshes.push(r); continue; }
     if (m.additive) {
       if (m.tex >= 0) { const am = new THREE.Mesh(geo, additiveMaterial(T.texs[m.tex])); am.renderOrder = 3; am.userData.area = g.area || 0; meshes.push(am); }
       continue;
@@ -441,6 +442,7 @@ function makeBspMeshes(groups, T) {
         map2: { value: g.blends && m.tex2 >= 0 ? T.texs[m.tex2] : null }, hasMap2: { value: !!(g.blends && m.tex2 >= 0) },
         detail: { value: m.detail >= 0 ? T.texs[m.detail] : null }, detailMode: { value: m.detail >= 0 ? m.detailMode : -1 },
         detailScale: { value: m.detailScale || 4 }, detailFactor: { value: m.detailFactor ?? 1 },
+        scroll: { value: new THREE.Vector2(...(m.scroll || [0, 0])) }, time: WATER.time,
       },
     });
     if (g.decal) { mat.polygonOffset = true; mat.polygonOffsetFactor = -1; mat.polygonOffsetUnits = -4; }
@@ -556,6 +558,43 @@ function makeWaterMesh(geo, g, T) {
   return mesh;
 }
 // the frame without water → WATER.rt, then onto the screen with its depth, then the water
+// Refract materials: drawn in the water's pass, from the same copy of the scene. Before the water (renderOrder), so water
+// seen through a waterfall stays water. Where nothing is bent or tinted the sharp picture already there shows.
+const refractFragment = `
+  uniform sampler2D normalMap; uniform bool hasN; uniform sampler2D tintMap; uniform bool hasT; uniform vec3 tint; uniform float amount; uniform float blur; uniform bool fade;
+  uniform float time; uniform vec2 scroll; uniform sampler2D sceneTex; uniform sampler2D sceneDepth; uniform vec2 screenSize; uniform float cNear; uniform float cFar; uniform bool refractOn;
+  varying vec2 vUv; varying vec3 vWorld; varying vec3 vView;
+  float linDepth(float d) { float z = d * 2.0 - 1.0; return 2.0 * cNear * cFar / (cFar + cNear - z * (cFar - cNear)); }
+  void main() {
+    vec2 at = vUv + fract(scroll * time);
+    vec3 col = tint * (hasT ? 2.0 * texture(tintMap, at).rgb : vec3(1.0));
+    if (!refractOn) { // low quality has no copy of the scene: only the tint, thinly
+      gl_FragColor = vec4(min(col * 0.5, vec3(1.0)), hasT ? 0.5 : 0.0);
+      return;
+    }
+    vec4 n = hasN ? texture(normalMap, at) : vec4(0.5, 0.5, 1.0, 1.0);
+    vec3 face = normalize(cross(dFdx(vView), dFdy(vView)));
+    float k = fade ? pow(abs(dot(face, normalize(vView))), 3.0) : 1.0; // $fadeoutonsilhouette: nothing when seen edge on
+    vec2 uv = gl_FragCoord.xy / screenSize, off = (n.xy * 2.0 - 1.0) * n.a * amount, uv2 = uv + off;
+    if (linDepth(texture(sceneDepth, uv2).r) < -vView.z) uv2 = uv; // that spot is in front of it
+    vec3 c = texture(sceneTex, uv2).rgb;
+    if (blur > 0.5) { vec2 b = vec2(1.0 / 512.0); c = (c * 4.0 + texture(sceneTex, uv2 + b * vec2(1.0, 0.0)).rgb + texture(sceneTex, uv2 - b * vec2(1.0, 0.0)).rgb + texture(sceneTex, uv2 + b * vec2(0.0, 1.0)).rgb + texture(sceneTex, uv2 - b * vec2(0.0, 1.0)).rgb) / 8.0; }
+    float bent = smoothstep(0.3, 1.5, length(off * screenSize)), tinted = clamp(length(col - 1.0) * 20.0, 0.0, 1.0);
+    gl_FragColor = vec4(pow(pow(c, vec3(2.2)) * col, vec3(1.0 / 2.2)), k * max(bent, tinted));
+  }`;
+function makeRefractMesh(geo, g, T) {
+  const r = g.mat.refract, none = WATER.none || (WATER.none = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1));
+  if (r.normalTex < 0 && r.tintTex < 0 && r.tint.every((x) => x === 1)) return null; // nothing it would change
+  none.needsUpdate = true;
+  const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: waterVertex, fragmentShader: refractFragment, side: g.mat.nocull ? THREE.DoubleSide : THREE.FrontSide, transparent: true, depthWrite: false,
+    uniforms: { ...waterShared, normalMap: { value: r.normalTex >= 0 ? T.texs[r.normalTex] : none }, hasN: { value: r.normalTex >= 0 }, tintMap: { value: r.tintTex >= 0 ? T.texs[r.tintTex] : none }, hasT: { value: r.tintTex >= 0 },
+      tint: { value: new THREE.Vector3(...r.tint) }, amount: { value: r.amount }, blur: { value: r.blur }, fade: { value: r.fade }, scroll: { value: new THREE.Vector2(...(g.mat.scroll || [0, 0])) } } }));
+  mesh.layers.set(WATER_LAYER); mesh.renderOrder = 0;
+  if (g.sigs && CULL) mesh.userData.pvs = pvsIndex(geo, g.sigs);
+  mesh.userData.area = g.area || 0; mesh.userData.water = true; mesh.userData.refract = true;
+  WATER.meshes.push(mesh);
+  return mesh;
+}
 function renderWithWater() {
   const visible = WATER.meshes.some((m) => m.visible && m.parent && m.parent.visible !== false);
   const refract = visible && Q().name !== QUALITY.low.name;
@@ -603,7 +642,7 @@ function renderWithWater() {
 // under water: the whole view takes the murk of the water's underside
 function waterFog() {
   const under = S.waterWorld && S.waterWorld.boxHits([camera.position.x, camera.position.y, camera.position.z], [0.05, 0.05, 0.05]);
-  const w = under && WATER.meshes.length ? (WATER.meshes[0].userData.water.under || WATER.meshes[0].userData.water) : null;
+  const first = under && WATER.meshes.find((m) => !m.userData.refract), w = first ? first.userData.water.under || first.userData.water : null;
   if (!w) return null;
   const keep = { fog: fogNow(), bg: scene.background };
   setFog({ color: w.fogColor, start: 0, end: Math.max(220, w.fogEnd * 0.415), max: 0.922 }); // 85% murk at most
