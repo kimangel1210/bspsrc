@@ -4,6 +4,7 @@ export const CHANGELOG_EN = {
   '1.16.10': [
     'Glass, metal, wet floors and other shiny materials mirror their surroundings, as in the game',
     'The colour reflected by water is the one stored in the map',
+    'Blades and metal of the weapon in your hands mirror the surroundings too',
   ],
   '1.16.9': [
     'Counter-Strike: Source maps have their ambient sounds too: the music of Dust 2, the opera of Italy, the rain and thunder of Aztec change from area to area',
