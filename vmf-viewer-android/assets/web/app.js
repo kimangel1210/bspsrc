@@ -2224,7 +2224,7 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (S.settingsOpen) {
-    if (e.code === 'Escape') { e.preventDefault(); if ($('mixPop').classList.contains('on')) mixOpen(false); else closeSettings(false, true); }
+    if (e.code === 'Escape') { e.preventDefault(); if (mixTipOn()) mixTip(false); else if ($('mixPop').classList.contains('on')) mixOpen(false); else closeSettings(false, true); }
     return;
   }
   if (S.paused) { pauseKey(e); return; }
@@ -3248,8 +3248,26 @@ $('setOk').onclick = () => closeSettings(true, true);
 $('setCancel').onclick = () => closeSettings(true, false);
 $('setX').onclick = () => closeSettings(true, true);
 // the sound details, a small window over the settings: its changes are kept or dropped with theirs
-const mixOpen = (on) => { $('mixPop').classList.toggle('on', on); (on ? $('mixOk') : $('mixBtn')).focus(); };
+const mixOpen = (on) => { mixTip(false); $('mixPop').classList.toggle('on', on); (on ? $('mixOk') : $('mixBtn')).focus(); };
 $('mixBtn').onclick = () => mixOpen(true);
+// how the two volumes go together: the ⓘ shows it while the mouse is on it; a finger taps it open, and anywhere shuts it
+const mixTip = (on) => {
+  const b = $('mixTipBtn'), t = $('mixTip');
+  t.classList.toggle('on', on); b.classList.toggle('on', on);
+  if (!on) return;
+  const win = b.closest('.vg').getBoundingClientRect(); // inside the window it belongs to
+  t.style.maxWidth = `${win.width - 16}px`;
+  const r = b.getBoundingClientRect(), w = t.offsetWidth, h = t.offsetHeight, under = r.bottom + 7;
+  t.style.left = `${Math.max(win.left + 8, Math.min(r.left - 46, win.right - w - 8))}px`;
+  t.style.top = `${under + h <= innerHeight - 8 ? under : Math.max(8, r.top - h - 7)}px`;
+};
+const mixTipOn = () => $('mixTip').classList.contains('on');
+$('mixTipBtn').onpointerenter = (e) => { if (e.pointerType === 'mouse') mixTip(true); };
+$('mixTipBtn').onpointerleave = (e) => { if (e.pointerType === 'mouse') mixTip(false); };
+$('mixTipBtn').onblur = () => mixTip(false);
+$('mixTipBtn').onclick = (e) => { if (e.pointerType !== 'mouse') mixTip(!mixTipOn()); }; // a finger, or Enter
+addEventListener('pointerdown', (e) => { if (mixTipOn() && !e.target.closest('#mixTipBtn')) mixTip(false); }, true);
+document.querySelector('#mixPop .vg-page').addEventListener('scroll', () => mixTip(false));
 $('mixOk').onclick = $('mixX').onclick = () => mixOpen(false);
 $('mixPop').onclick = (e) => { if (e.target === $('mixPop')) mixOpen(false); };
 $('mixReset').onclick = () => { for (const k of MIX_KEYS) SET[k] = 1; settingShows.forEach((f) => f()); };
@@ -3285,7 +3303,7 @@ function openSettings() {
 // 확인, ✕ and Esc keep the changes (saved in this browser, so they survive a restart); only 취소 puts them back
 function closeSettings(relock = false, keep = true) {
   if (!S.settingsOpen) return;
-  S.settingsOpen = false; $('mixPop').classList.remove('on');
+  S.settingsOpen = false; $('mixPop').classList.remove('on'); mixTip(false);
   if (!keep) { Object.assign(SET, setSaved); S.autoHop = hopSaved; applyRules(); }
   saveSettings();
   applySettingEffects();
@@ -4178,6 +4196,7 @@ renderRecent(); pushIn(); selectTitle(0);
 // back to the ones before. Its back button asks __appBack: 1 when something was closed or opened, 0 on the bare title.
 if (IN_ANDROID_APP) {
   window.__appBack = () => {
+    if (mixTipOn()) { mixTip(false); return 1; }
     if ($('mixPop').classList.contains('on')) { mixOpen(false); return 1; }
     if (S.settingsOpen) { closeSettings(false, false); return 1; }
     if (document.querySelector('.tpop.on')) { closePops(); if ($('pause').classList.contains('quick')) closePause(false); return 1; }
