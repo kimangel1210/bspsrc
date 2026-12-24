@@ -161,13 +161,14 @@ export function bodyKind(cls, kv) {
   if (TRIGGER_BODY.test(cls)) return 'trigger';
   if (cls === 'func_respawnroomvisualizer') return 'teamwall'; // solid only for the other team
   if (MOVER_CLASS.test(cls)) return 'mover';
+  if (cls === 'func_conveyor') return 'toggle'; // who stands on it must know it
   if (kv.parentname && !NONSOLID_ONLY.test(cls)) return 'toggle'; // follows its parent (a train's walls, a door's handle)
   if (cls === 'func_breakable_surf' || (cls === 'func_breakable' && Number(kv.health) > 0 && !(Number(kv.spawnflags) & 1))) return 'toggle'; // a hit breaks it
   if (TOGGLE_CLASS.test(cls) && (kv.targetname || kv.startdisabled === '1' || (cls === 'func_wall_toggle' && (Number(kv.spawnflags) & 1)))) return 'toggle';
   return null;
 }
 export function isSolidEntity(cls, kv) {
-  return !NONSOLID_CLASS.test(cls) && !(cls === 'func_brush' && kv.solidity === '1');
+  return !NONSOLID_CLASS.test(cls) && !(cls === 'func_brush' && kv.solidity === '1') && !(cls === 'func_conveyor' && (Number(kv.spawnflags) & 2));
 }
 // Outputs: "target,input,param,delay,times" (comma or ESC separated)
 export function parseOutput(event, value) {
@@ -461,13 +462,14 @@ export class CollisionWorld {
   }
 }
 
-export function boxInBrush(b, c, h, eps = 0.03) {
+/** reach: for a turned brush, how far the box goes along a plane's normal (movement.js boxReach); h is then what the box spans in the brush's space */
+export function boxInBrush(b, c, h, eps = 0.03, reach = null) {
   if (c[0] + h[0] <= b.min[0] + eps || c[0] - h[0] >= b.max[0] - eps) return false;
   if (c[1] + h[1] <= b.min[1] + eps || c[1] - h[1] >= b.max[1] - eps) return false;
   if (c[2] + h[2] <= b.min[2] + eps || c[2] - h[2] >= b.max[2] - eps) return false;
   for (const p of b.planes) {
     const n = p.n;
-    const r = Math.abs(n[0]) * h[0] + Math.abs(n[1]) * h[1] + Math.abs(n[2]) * h[2];
+    const r = reach ? reach(n) : Math.abs(n[0]) * h[0] + Math.abs(n[1]) * h[1] + Math.abs(n[2]) * h[2];
     if (dot(n, c) - r >= p.d - eps) return false;
   }
   return true;

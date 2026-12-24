@@ -53,6 +53,10 @@
   - **mge_training은 까만 방 하나에서 시작하는 것이 원래 모습.** 스폰이 하나뿐이고 게임에서는 서버의 MGE 플러그인이 경기장으로 보낸다. 경기장 이름과 위치는 공개 저장소 `sapphonie/MGEMod`의 `mgemod_spawns.cfg`에 있다. 경기장 고르기는 사용자가 넣지 않기로 했다(2026-12-24).
   - jump_sketchy2에 없는 파일: ivy·shot5·bills 데칼, water_coast01, med_ladder001 등 10개(팀포 설치본에는 있음).
 - **노클립 속도(v1.16.6-1, 2026-12-24, 사용자 요청).** 설정 기타 탭 `SET.flySpeed`(100~5000, 기본 900 = 전과 같음), `[`/`]`로 100씩(app.js `changeFlySpeed`). Shift 2.5배는 그대로. MGE 경기장 메뉴는 사용자가 만들지 않기로 함.
+- **컨베이어 벨트와 도는 판(2026-12-24, 사용자 제보: tr_walkway 발사대, 배포 안 함).** 시험 `tools/belttest.mjs`.
+  - `func_conveyor`(entities.js `belt`, movement.js `rideBelt`): 원작 bmodels.cpp + player_command.cpp CheckMovingGround. 서 있으면 `speed`×`movedir`가 바닥 속도로 더해지고 벗어나면 그대로 내 속도가 된다. 방향은 부모가 돌아도 안 바뀐다(원작). 입력 SetSpeed·ToggleDirection·AddOutput speed. 재질 흐르는 그림(ConveyorScroll)은 안 넣음. 공식 맵에는 없다.
+  - `func_door_rotating`과 붙은 조각이 있는 문·승강기는 `_pushAside`: 위에 선 사람이나 부딪힌 사람을 판이 움직인 만큼 옮긴다(physics_main.cpp). 전에는 도는 문이 사람 앞에서 멈췄고, 붙은 조각은 사람 몸속을 지나갔다. 안 넣은 것: 문에 낀 사람의 피해(dmg), 막히면 되돌아가기, 도는 만큼 시선 돌리기.
+  - 돌아간 물체와의 충돌은 `boxReach`로 정확한 상자 크기를 쓴다(전에는 크게 잡아 닿기 전에 끼었다).
 - **다음 후보: 실내 울림.** 값(`scripts/dsp_presets.txt`)은 디포에 있다. 그 값으로 소리를 만드는 엔진 코드는 비공개라 비슷하게만 된다. 사용자가 "다음 작업으로" 미뤘다.
 
 **사용자 답을 기다리는 것**: 줄인 효과음 크기가 적당한지, 빛이 많은 맵이 폰에서 끊기는지, 폭포 그림이 흐르는 방향과 속도가 맞는지(정지 사진으로만 확인함).

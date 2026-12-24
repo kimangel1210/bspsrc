@@ -145,12 +145,17 @@ export function surfaceOf(tr) {
 }
 /** the sides a player's sweep needs, worked out ahead of the first touch */
 export const readyBrush = (b) => { brushPlanes(b); };
-export function clipBoxToBrush(b, s, e, h, tr) {
+/** how far a box reaches along a plane's normal; rot: how the brush is turned (s and e are in its own space, the box is not turned) */
+export function boxReach(p, h, rot) {
+  if (!rot) return Math.abs(p[0]) * h[0] + Math.abs(p[1]) * h[1] + Math.abs(p[2]) * h[2];
+  return Math.abs(rot[0] * p[0] + rot[1] * p[1] + rot[2] * p[2]) * h[0] + Math.abs(rot[3] * p[0] + rot[4] * p[1] + rot[5] * p[2]) * h[1] + Math.abs(rot[6] * p[0] + rot[7] * p[1] + rot[8] * p[2]) * h[2];
+}
+export function clipBoxToBrush(b, s, e, h, tr, rot = null) {
   let enter = -1, leave = 1, clip = null, clipI = -1, startOut = false, getOut = false;
   const tp = brushPlanes(b, h[0] === 0 && h[1] === 0 && h[2] === 0);
   for (let i = 0; i < tp.length; i++) {
     const p = tp[i];
-    const dist = p[3] + Math.abs(p[0]) * h[0] + Math.abs(p[1]) * h[1] + Math.abs(p[2]) * h[2];
+    const dist = p[3] + boxReach(p, h, rot);
     const d1 = p[0] * s[0] + p[1] * s[1] + p[2] * s[2] - dist;
     const d2 = p[0] * e[0] + p[1] * e[1] + p[2] * e[2] - dist;
     if (d2 > 0) getOut = true;
@@ -212,6 +217,11 @@ export function baseVelocityTick(P, vel, dt = TICK) {
   P.pushed = false;
 }
 /** After each tick (CTriggerPush::Touch): push = EntitySystem.pushes(). */
+/** CheckMovingGround: a conveyor belt under the feet (its velocity, or null) carries like a push. Before baseVelocityTick */
+export function rideBelt(P, belt) {
+  if (!belt) return;
+  P.base = P.pushed ? P.base.map((x, k) => x + belt[k]) : belt; P.pushed = true;
+}
 export function setPush(P, pos, push) {
   if (P.water < 2) P.base[2] = 0; // StartGravity has used the upward part
   if (!push) return;
@@ -398,7 +408,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
       }
       if (!t) { P.onGround = false; if (v[2] > 0) P.fric = RISING_FRICTION; return; }
     }
-    P.onGround = true;
+    P.onGround = true; P.ground = t.body ?? -1; // the entity stood on, for conveyor belts
     P.surf = surfaceOf(t);
     P.fric = Math.min(1, (R.floors[P.surf] ?? FLOORS[P.surf] ?? 0.8) * 1.25);
     P.waterJump = 0; P.airDashed = false; P.airDucks = 0;
