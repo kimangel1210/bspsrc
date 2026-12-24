@@ -957,8 +957,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   // ---- prop lighting from the leaf ambient cubes
   try { lightProps(); } catch (err) { out.stats.warnings.push('prop lighting: ' + err.message); }
   onProgress(1);
-  // the sound scripts and ambient sounds the map brings itself (Counter-Strike maps have no ambient sounds here yet)
-  if (!out.entities.some((e) => /^info_player_(counter)?terrorist$/.test(e.cls))) out.ambient = await mapAmbient(pak, out.entities, (opts.name || '').toLowerCase().replace(/\.bsp$/, '')).catch((err) => { console.warn('map sounds', err); return null; });
+  // the sound scripts and ambient sounds the map brings itself
+  out.ambient = await mapAmbient(pak, out.entities, (opts.name || '').toLowerCase().replace(/\.bsp$/, '')).catch((err) => { console.warn('map sounds', err); return null; });
   return out;
 
   // grid coords (s along start->previous corner, t along start->next) of world point q on a displacement

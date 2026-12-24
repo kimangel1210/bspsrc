@@ -22,14 +22,15 @@ const srv = http.createServer((q, r) => {
 srv.listen(0, async () => {
   const at = `http://127.0.0.1:${srv.address().port}`, b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] });
   for (const map of maps.split(',')) {
-    const ctx = await b.newContext({ ...(phone ? devices['Pixel 7 landscape'] : { viewport: { width: 640, height: 360 } }), locale: 'ko-KR', serviceWorkers: 'block' }), pg = await ctx.newPage(), bad = [];
+    const ctx = await b.newContext({ ...(phone ? { ...devices['Pixel 7 landscape'], deviceScaleFactor: 0.4 } : { viewport: { width: 640, height: 360 } }), locale: 'ko-KR', serviceWorkers: 'block' }), pg = await ctx.newPage(), bad = [];
     pg.on('pageerror', (e) => bad.push(e.message)); pg.on('console', (m) => { if (/ambient|map sound/.test(m.text()) || m.type() === 'error') bad.push(m.text().slice(0, 200)); });
-    await pg.addInitScript(() => localStorage.setItem('vmfviewer.settings', JSON.stringify({ quality: 'low', askDl: false, ambient: 0.5 })));
+    await pg.addInitScript(() => localStorage.setItem('vmfviewer.settings', JSON.stringify({ quality: 'low', askDl: false, autoFull: false, ambient: 0.5 })));
     await pg.goto(`${at}/index.html?hosted=${at}/r2/`); await pg.waitForFunction(() => /개/.test(document.getElementById('hostedLine').textContent), null, { timeout: 60000 });
-    ambientBytes = 0; await pg.click('#hostedItem'); await pg.evaluate((m) => document.querySelector(`#mapAll [data-map="${m}"]`).click(), map); await pg.locator('#dlGo').click({ timeout: 1000 }).catch(() => {});
+    ambientBytes = 0; await pg.click(map.includes(':') ? '#communityItem' : '#hostedItem'); await pg.evaluate((m) => { const [n, g] = m.split(':'); document.querySelector(`#mapAll [data-map="${n}"]${g ? `[data-game="${g}"]` : ''}`).click(); }, map); // name:tf, a community map await pg.locator('#dlGo').click({ timeout: 1000 }).catch(() => {});
     await pg.waitForFunction('window.__viewer && window.__viewer.S.map && window.__viewer.S.ents', null, { timeout: 300000 });
     if (await pg.evaluate(() => window.__viewer.S.picking)) await pg.evaluate(() => document.querySelector('#picker [data-cls="soldier"]').click());
-    if (phone) await pg.touchscreen.tap(700, 60); else await pg.keyboard.press('KeyX');
+    if (phone) await pg.touchscreen.tap(500, 60); else await pg.keyboard.press('KeyX');
+    if (!phone) await pg.setViewportSize({ width: 240, height: 136 }); // drawn in software: small is quick
     await pg.waitForFunction('!!window.__viewer.AMB.mixer', null, { timeout: 40000 }).catch(async () => { console.log(map, 'no sound:', await pg.evaluate(() => { const { AMB, S, SET, actx } = window.__viewer; return JSON.stringify({ map: AMB.map === S.map, data: !!AMB.data, vol: SET.ambient, ctx: actx && actx.state, hud: document.getElementById('hud').style.display, picking: S.picking }); }), bad.join(' | ')); process.exit(1); });
     const look = () => pg.evaluate(async () => {
       const { AMB, S } = window.__viewer, M = AMB.mixer, an = M.ctx.createAnalyser(); an.fftSize = 32768; M.after.connect(an); await new Promise((r) => setTimeout(r, 900)); const d = new Float32Array(32768); an.getFloatTimeDomainData(d); M.after.disconnect(an);
@@ -39,7 +40,7 @@ srv.listen(0, async () => {
     await pg.waitForTimeout(6000); console.log(map, 'spawn', JSON.stringify(await look()));
     // fly to a few looping map sounds and zones
     const spots = await pg.evaluate(() => { const { S, AMB } = window.__viewer, a = [...S.ents.sounds.live].map((s) => S.ents.whereIs(s.src)), z = AMB.scapes.zones.map((x) => x.pos); return [a[0], z[Math.floor(z.length / 2)], z[z.length - 1]].filter(Boolean); });
-    for (const p of spots) { await pg.evaluate((p) => { const { S } = window.__viewer; S.mode = 'fly'; S.pos.set(p[0] + 30, p[1], p[2] - 60); }, p); await pg.waitForTimeout(4500); console.log(map, p.map(Math.round).join(' '), JSON.stringify(await look())); }
+    for (const p of spots) { await pg.evaluate((p) => { const { S } = window.__viewer; S.mode = 'fly'; S.pos.set(p[0] + 30, p[1], p[2] - 60); }, p); await pg.waitForTimeout(3500); console.log(map, p.map(Math.round).join(' '), JSON.stringify(await look())); }
     // a sound the map plays on a signal, heard at its place; and what a frame of all this costs
     const shot = await pg.evaluate(async () => {
       const { S, AMB } = window.__viewer, M = S.ents.sounds, c = [...M.of.values()].find((s) => !s.loops && !/vo[/]|announcer|halloween/.test(s.msg) && (s.wave || AMB.sounds[s.msg])); if (!c) return null;
@@ -49,6 +50,15 @@ srv.listen(0, async () => {
     });
     const cost = await pg.evaluate(() => { const { AMB, S, camera } = window.__viewer, e = camera.position.toArray(), t = performance.now(); for (let i = 0; i < 60; i++) { AMB.scapes.update(1 / 60, e, [0, 1, 0], [1, 0, 0], () => false, { c: e, h: [1, 1, 1] }); AMB.mixer.update([...AMB.scapes.list(), ...S.ents.sounds.list(AMB.sounds, S.ents)], e, [0, 1, 0]); } return ((performance.now() - t) / 60).toFixed(2) + ' ms'; });
     console.log(map, 'on a signal:', JSON.stringify(shot), 'a frame:', cost);
+    // another tab in front, then back; what is stored; the title
+    const away = await pg.evaluate(async () => {
+      const { AMB, S } = window.__viewer, w = (t) => new Promise((r) => setTimeout(r, t)), hide = (h) => { Object.defineProperty(document, 'hidden', { value: h, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }, on = () => AMB.mixer.ctx.state + ' ' + [...AMB.mixer.voices.values()].filter((v) => v.node).length;
+      const r = [on()]; hide(true); await w(400); r.push(on()); hide(false); await w(400); r.push(on());
+      const ix = await (await import('./hosted.js')).fetchIndex(new URLSearchParams(location.search).get('hosted') + 'ambient/'); r.push('kept ' + (await (await import('./hosted.js')).hostedStore('ambient/').have(ix.files)).length);
+      document.querySelector('#pMenu [data-p="title"]').click(); await w(500); r.push(on());
+      return r;
+    });
+    console.log(map, 'here, away, back, files kept, title:', JSON.stringify(away));
     const off = await pg.evaluate(async () => { const { AMB, SET } = window.__viewer; const o = AMB.mixer; document.getElementById('set_ambientN').value = 0; document.getElementById('set_ambientN').onchange(); await new Promise((r) => setTimeout(r, 500)); return [SET.ambient, o.voices.size]; });
     console.log(map, 'volume 0:', JSON.stringify(off), 'downloaded', (ambientBytes / 1e6).toFixed(1) + ' MB', 'errors', JSON.stringify(bad)); await ctx.close();
   }
