@@ -85,7 +85,7 @@
   - 방향 확인: 반사 그림 자리에 서서 화면과 비교하면 일치 0.91~0.99, 뒤집으면 떨어진다. 끄고 비교는 `?noenvmap`.
   - "어디가 비치는지" 그림이 없으면 안 비치게 둔다. CS:S 441개는 디포(232330)와 사용자의 hl2_textures에서 `css/packs/env-1.bin`(88MB, 맵당 보통 5MB, 최대 20MB). TF2 132개는 사용자가 `tools/tf/envmasks.html`로 뽑아 줌(tf2_env.zip) → `packs/env-1.bin`(49MB, 맵 241개, 보통 2MB, 최대 18MB). 둘 다 `tools/tf/texpack.mjs`가 묶는다. 이전 목록은 `index.before-env.json.gz`. 없는 것: `moon/space_craters_normal`.
   - WorldVertexTransition은 `$bumpmap2`도 섞고, `$blendmodulatetexture`가 있으면 비치는 정도(알파)도 섞는다.
-  - **손에 든 무기(v1.16.10-1, 배포 안 함).** 플레이어에게서 가장 가까운 반사 그림(엔진 쪽이라 추정). app.js `handMirror`·`handLight`(`H.mirror`). TF2 무기 20여 개는 묶음의 vmt 그대로(weapons.js `env`), CS:S 칼·손은 그림 2장이 더 든 `css/knife.bin.gz`(**배포 때 R2에 올릴 것**. 다시 만들기는 knifepack.mjs). 맵의 반사 그림은 200장이 넘기도 해 푸는 데 1.5초가 걸려서, 면이 쓰지 않는 것은 압축된 채 보내고(`cubeSpots[].raw`) 가까워진 것만 푼다.
+  - **손에 든 무기(v1.16.10-1, 2026-12-24).** 플레이어에게서 가장 가까운 반사 그림(엔진 쪽이라 추정). app.js `handMirror`·`handLight`(`H.mirror`). TF2 무기 20여 개는 묶음의 vmt 그대로(weapons.js `env`), CS:S 칼·손은 그림 2장이 더 든 `css/knife.bin.gz`(R2에 올림. 다시 만들기는 knifepack.mjs). 맵의 반사 그림은 200장이 넘기도 해 푸는 데 1.5초가 걸려서, 면이 쓰지 않는 것은 압축된 채 보내고(`cubeSpots[].raw`) 가까워진 것만 푼다.
   - 안 넣음: Refract 재질의 `$envmap`, WindowImposter, `$phong` 자체의 하이라이트.
 - **다음 후보: 실내 울림.** 값(`scripts/dsp_presets.txt`)은 디포에 있다. 그 값으로 소리를 만드는 엔진 코드는 비공개라 비슷하게만 된다. 사용자가 "다음 작업으로" 미뤘다.
 
