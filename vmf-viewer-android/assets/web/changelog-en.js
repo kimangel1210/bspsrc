@@ -6,6 +6,7 @@ export const CHANGELOG_EN = {
     "Map music, big explosions and MvM sounds are as loud as in the game's sound mixer",
     'Swinging a weapon or a big explosion lowers wind and water for a moment, as in the game',
     'Fixed far-off forests showing up white. Cliffs, rocks, grass, railings and more have the colour and brightness they have in the game',
+    'Far fewer stutters when moving into new parts of a map',
   ],
   '1.16.4': [
     'Team Fortress 2 maps have their ambient sounds. Wind, birds and room noise change from area to area, and waterfalls and machines get louder as you come closer',
