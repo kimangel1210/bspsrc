@@ -4,8 +4,8 @@ const near = (a, b, e = 1e-3) => assert(Math.abs(a - b) < e, `${a} != ${b}`);
 const E = (cls, kv, origin = [0, 0, 0], name = '') => ({ cls, kv, origin, name, alive: true, body: -1, st: {}, outputs: [] });
 const ES = (ents) => ({ ents, bodies: [], time: 0, byName: ents.reduce((m, e) => (e.name ? m.set(e.name, [...(m.get(e.name) || []), e]) : m), new Map()), whereIs: (e) => e.origin });
 assert.equal(wavePath(')Ambient\\Wind//a.WAV'), 'sound/ambient/wind/a.wav');
-// falloff: 60 dB is one at 36 units' reference; halves with every doubling, full (almost) close by
-near(distGain(0, 9999), 1); near(distGain(75, 810), 0.25, 0.01); near(distGain(75, 1620), 0.125, 0.005); assert(distGain(75, 10) > 0.97 && distGain(75, 10) <= 1); assert(distGain(75, 300) < distGain(75, 200));
+// falloff: halves with every doubling and loses 4 dB more every 1200 units, full (almost) close by
+near(distGain(0, 9999), 1); near(distGain(75, 1200), 0.1688 * 10 ** (-4 / 20), 0.002); near(distGain(85, 3218), 0.058, 0.002); assert(distGain(75, 10) > 0.97 && distGain(75, 10) <= 1); assert(distGain(75, 300) < distGain(75, 200));
 { // ambient_generic: started or silent, one-shots, fades, the map's volume against the script's
   const g = (fl, kv = {}, o) => E('ambient_generic', { message: 'x.wav', health: '5', pitch: '100', radius: '1250', spawnflags: String(fl), ...kv }, o);
   const a = g(0), b = g(16), c = g(48), d = g(0, { health: '0' }), f = g(16, { fadeinsecs: '1', fadeoutsecs: '2', health: '10' }), h = g(48, { message: 'Bell' }), M = new MapSounds([a, b, c, d, f, h]), es = ES([]);

@@ -38,6 +38,7 @@ srv.listen(0, async () => {
       return { zone: AMB.scapes.playing, on: [...M.voices.values()].filter((v) => v.node).map((v) => `${v.wave.slice(6)} ${v.g.toFixed(2)}`), waiting: [...M.bufs.values()].filter((x) => x.buf === undefined).length, peak: +p.toFixed(3), rms: +Math.sqrt(q / d.length).toFixed(4), decodedMB: +(M.size / 1e6).toFixed(0) };
     });
     await pg.waitForTimeout(6000); console.log(map, 'spawn', JSON.stringify(await look()));
+    if (process.env.AT) { const p = process.env.AT.split(',').map(Number); await pg.evaluate((p) => { const { S } = window.__viewer; S.mode = 'fly'; S.pos.set(...p); }, p); await pg.waitForTimeout(4500); console.log(map, 'at', process.env.AT, JSON.stringify(await look())); } // AT=x,y,z: a spot someone reported
     // fly to a few looping map sounds and zones
     const spots = await pg.evaluate(() => { const { S, AMB } = window.__viewer, a = [...S.ents.sounds.live].map((s) => S.ents.whereIs(s.src)), z = AMB.scapes.zones.map((x) => x.pos); return [a[0], z[Math.floor(z.length / 2)], z[z.length - 1]].filter(Boolean); });
     for (const p of spots) { await pg.evaluate((p) => { const { S } = window.__viewer; S.mode = 'fly'; S.pos.set(p[0] + 30, p[1], p[2] - 60); }, p); await pg.waitForTimeout(3500); console.log(map, p.map(Math.round).join(' '), JSON.stringify(await look())); }

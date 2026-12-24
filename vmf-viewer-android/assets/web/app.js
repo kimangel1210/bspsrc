@@ -5,7 +5,7 @@ import { loosePath, openVpks, VPK_NAME, vpkGame } from './vpk.js';
 import { poseAt, skinMesh, seqDuration } from './anim.js';
 import { pointArea, pointLeaf, pvsRow } from './bsp.js';
 import { loadStepTable } from './footsteps.js';
-import { Soundscapes, AmbientMixer, ambientFiles } from './ambient.js';
+import { Soundscapes, AmbientMixer, ambientFiles, distGain } from './ambient.js';
 import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, baseVelocityTick, setPush, clipBoxToBrush, hullOf } from './movement.js';
 import { titleMusic } from './music.js';
 import { CHANGELOG } from './changelog.js';
@@ -2970,8 +2970,8 @@ function itemSound(what, p) {
   if (!audioCtx || SET.volume <= 0) return;
   const st = stepState(), file = ITEM_SOUNDS[what === 'back' ? 'back' : p.item];
   if (!st.fs) return;
-  // SNDLVL_75dB: full up to 202 units, then half for every doubling
-  const d = Math.hypot(p.origin[0] - S.pos.x, p.origin[1] - S.pos.y, p.origin[2] - S.pos.z), level = what === 'back' ? 0.25 * Math.min(1, 202 / Math.max(1, d)) : 1;
+  // SNDLVL_75dB
+  const d = Math.hypot(p.origin[0] - S.pos.x, p.origin[1] - S.pos.y, p.origin[2] - S.pos.z), level = what === 'back' ? 0.25 * distGain(75, d) : 1;
   if (level * SET.volume < 0.004) return;
   Promise.resolve(stepBuffer(st, file)).then((buf) => {
     if (!buf) return;

@@ -69,10 +69,11 @@ export async function mapAmbient(pak, ents, name) {
 }
 
 // ---------------------------------------------------------------- how loud: the engine's distance falloff
-// 60 dB at 36 units; close by, the curve is bent so that it never passes full volume
+// 60 dB at 36 units (snd_refdb, snd_refdist) and 4 dB more lost every 1200 units (snd_foliage_db_loss, for every sound whatever its name
+// says); close by, the curve is bent so that it never passes full volume
 export function distGain(level, dist) {
   if (!level) return 1;
-  const rel = dist * 10 ** ((60 - level) / 20) / 36;
+  const rel = dist * 10 ** ((60 - level + 4 * dist / 1200) / 20) / 36;
   let g = rel > 0.1 ? 1 / rel : 10;
   if (g > 0.5) { const p = level > 90 ? 2.5 + (0.8 - 2.5) * clamp((level - 90) / 50, 0, 1) : 2.5; g = 1 - 1 / (-1 / (0.5 ** p * (0.5 - 1)) * g ** p); }
   if (g < 0.01) g = Math.max(0.001, 0.01 * (2 - rel * 0.01));
