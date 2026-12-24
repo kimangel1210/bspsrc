@@ -163,7 +163,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         for (const kv of [root.kv, ...root.children.map((c) => c.kv)]) {
           if (kv.include) next.push(norm(kv.include).replace(/\.vmt$/, ''));
           if (kv.$bottommaterial) next.push(norm(kv.$bottommaterial).replace(/\.vmt$/, ''));
-          for (const k of root.name === 'water' ? texKeys.concat(waterKeys) : texKeys) if (kv[k]) tex.push(`materials/${norm(kv[k])}.vtf`);
+          for (const k of root.name === 'water' ? texKeys.concat(waterKeys) : root.name === 'refract' ? ['$normalmap', '$refracttinttexture'] : texKeys) if (kv[k]) tex.push(`materials/${norm(kv[k])}.vtf`);
         }
       }));
       ext.prefetch(tex.filter((p) => !pak.has(p)));
@@ -214,7 +214,21 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       decalScale: isFinite(parseFloat(kv.$decalscale)) ? parseFloat(kv.$decalscale) : 1, // infodecal size: texture × this
       alpha: isFinite(parseFloat(kv.$alpha)) ? parseFloat(kv.$alpha) : 1,
       // light shafts, glows, sprites: added on top of what is behind, never solid black
-      additive: kv.$additive === '1', unlit: /^(unlitgeneric|sprite|spritecard|unlittwotexture)$/.test(shader) };
+      additive: kv.$additive === '1', unlit: /^(unlitgeneric|sprite|spritecard|unlittwotexture)$/.test(shader),
+      refract: shader === 'refract' ? refractParams(kv) : false, scroll: scrollOf(root) };
+  }
+  // Refract shader: no colour of its own, it shows what lies behind it bent by a normal map (waterfalls, ice, some glass)
+  function refractParams(kv) {
+    const w = waterParams(kv);
+    return { normal: w.normal, tintTex: kv.$refracttinttexture ? norm(kv.$refracttinttexture) : null, amount: isFinite(+kv.$refractamount) && kv.$refractamount !== undefined ? +kv.$refractamount : 2,
+      tint: w.refractTint, blur: kv.$bluramount !== undefined ? +kv.$bluramount || 0 : 1, fade: kv.$fadeoutonsilhouette !== '0' };
+  }
+  // the TextureScroll proxy: how fast the texture runs over the surface, [u, v] a second
+  function scrollOf(root) {
+    const px = root.children.find((c) => c.name === 'proxies'), t = px && px.children.find((c) => c.name === 'texturescroll'), n = (k, d) => (t && isFinite(parseFloat(t.kv[k])) ? parseFloat(t.kv[k]) : d);
+    if (!t || !/^\$(basetexturetransform|bumptransform)$/i.test(t.kv.texturescrollvar || '')) return null;
+    const rate = n('texturescrollrate', 1), a = n('texturescrollangle', 0) * Math.PI / 180;
+    return rate ? [rate * Math.cos(a), rate * Math.sin(a)] : null;
   }
   // Water shader settings. Colours are "{r g b}" (0-255) or "[r g b]" (0-1).
   function waterParams(kv) {
@@ -322,6 +336,13 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         m.translucent = r.translucent; m.alphatest = r.alphatest; m.additive = !!r.additive; m.unlit = !!r.unlit; m.nocull = !!r.nocull;
         m.decalScale = r.decalScale ?? 1; if (r.alpha !== undefined && r.alpha < 1) { m.alpha = r.alpha; m.translucent = true; }
         if (r.water) { m.color = [0.16, 0.32, 0.42]; m.translucent = true; m.water = await waterMaterial(r.water); }
+        if (r.scroll) m.scroll = r.scroll;
+        if (r.refract) {
+          const f = r.refract, has = (t) => t && (pak.get(`materials/${t}.vtf`) || get(`materials/${t}.vtf`));
+          const nt = has(f.normal) ? await loadTexture(f.normal) : null, tt = has(f.tintTex) ? await loadTexture(f.tintTex) : null;
+          // its tint picture is not here: a plain surface instead, or an ice floor would not be there at all
+          if (tt || !f.tintTex) { m.refract = { amount: f.amount, tint: f.tint, blur: f.blur, fade: f.fade, normalTex: nt ? nt.idx : -1, tintTex: tt ? tt.idx : -1 }; m.translucent = true; }
+        }
         if (r.base) {
           const t = await loadTexture(r.base);
           m.tex = t.idx; if (t.w) { m.tw = t.w; m.th = t.h; }
@@ -341,7 +362,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         }
       }
     } catch (err) { /* broken vmt: keep colour */ }
-    if (m.tex < 0 && !m.water) {
+    if (m.tex < 0 && !m.water && !m.refract) {
       // no texture: what it is made of, for a drawn pattern in its place ($surfaceprop, then the texture's name)
       let sp = null; try { sp = await surfOfMaterial(name.replace(/\.vmt$/, '')); } catch {}
       m.kind = surfaceKind(((sp && sp.s1) || '') + ' ' + name, 0);

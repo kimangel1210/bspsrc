@@ -63,7 +63,7 @@ export class EntitySystem {
       const a = this._anim(p);
       if (!a) continue;
       const si = p.anim ? findSeq(a, p.anim) : -1;
-      p.seq = { index: si >= 0 ? si : 0, t0: 0, rate: 1, done: true };
+      p.seq = { index: si >= 0 ? si : 0, t0: 0, rate: p.isStatic ? 0 : 1, done: true }; // a static prop stands in its first frame
       p.defaultSeq = si;
     }
     this.items = this.ents.filter((e) => e.prop >= 0 && this.props[e.prop].item);

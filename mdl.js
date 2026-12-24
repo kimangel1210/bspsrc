@@ -1,7 +1,8 @@
 // Source studio model loader (MDL v44-v49 + VVD + VTX, LOD 0).
 // Returns triangle meshes in model (bind pose) space with the material names they use; models with more than
 // one bone also get each vertex's bone weights and their skeleton and sequences (see anim.js for posing).
-// A model with a single bone is posed here once: its vertices are moved by that bone (first sequence, first frame).
+// A model with a single bone that never moves is posed here once: its vertices are moved by that bone (first sequence,
+// first frame). One whose bone does move (Halloween's health kits turn on theirs) is animated like the others.
 import { poseAt } from './anim.js';
 
 const cstr = (u8, o) => { let e = o; while (e < u8.length && u8[e]) e++; return new TextDecoder('latin1').decode(u8.subarray(o, e)); };
@@ -122,7 +123,15 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0, only = null) {
   if (skinned) { try { anim = parseSkeleton(mdl, m, only); } catch (err) { anim = null; } }
   // one bone: the engine still draws every vertex through it. Usually it is identity, but some models (Badwater's
   // pit lid) are built standing and laid flat by their bone
-  if (numBones === 1 && !skinned) { try { bakeBone(meshes, poseAt(parseSkeleton(mdl, m), 0, 0)); } catch (err) { /* keep bind pose */ } }
+  if (numBones === 1 && !skinned) {
+    try {
+      const sk = parseSkeleton(mdl, m);
+      if (boneMoves(sk)) {
+        anim = sk;
+        for (const me of meshes) { const n = me.positions.length; me.weights = new Float32Array(n); for (let i = 0; i < n; i += 3) me.weights[i] = 1; me.bones = new Uint8Array(n); }
+      } else bakeBone(meshes, poseAt(sk, 0, 0));
+    } catch (err) { /* keep bind pose */ }
+  }
   return { meshes, textures, cdtextures, skins, surfaceprop, hullMin: valid(hullMin) ? hullMin : viewMin, hullMax: valid(hullMax) ? hullMax : viewMax, illum: illum.every(Number.isFinite) ? illum : null, version, anim, checksum: m.getUint32(8, true) };
 }
 
@@ -150,6 +159,12 @@ function bakeBone(meshes, M) {
 // to a local position + quaternion per bone. Animations kept in external .ani blocks are skipped (rest pose).
 const ANIM_RAWPOS = 0x01, ANIM_RAWROT = 0x02, ANIM_ANIMPOS = 0x04, ANIM_ANIMROT = 0x08, ANIM_DELTA = 0x10, ANIM_RAWROT2 = 0x20;
 const MAX_ANIM_FLOATS = 4 << 20; // per model; past this the remaining sequences stay in the rest pose
+
+// one bone: does any frame of any sequence put it elsewhere than the first one does?
+function boneMoves(sk) {
+  const first = sk.seqs.length && sk.seqs[0].data;
+  return !!first && sk.seqs.some((s) => { for (let i = 0; s.data && i < s.data.length; i++) if (Math.abs(s.data[i] - first[i % 7]) > 1e-3) return true; return false; });
+}
 
 /** a model file with nothing but bones and sequences (the arms' c_*_animations.mdl); only(name): which to decode */
 export const parseAnimations = (mdl, only = null) => parseSkeleton(mdl, new DataView(mdl.buffer, mdl.byteOffset, mdl.byteLength), only);
