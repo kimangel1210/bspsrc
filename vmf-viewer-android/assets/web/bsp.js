@@ -1219,12 +1219,10 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       }
       if (!best) { out.stats.warnings.push(`infodecal ${name}: no surface at ${o.map(Math.round).join(' ')}`); continue; }
       const it0 = items[best[0]], tv = it0.ti.tv, n0 = best[4];
-      // decal axes: the surface texture's s axis in the plane, t at right angles on the side of the texture's t
+      // decal axes: the surface texture's t axis (down) in the plane, s at right angles so that the picture is never mirrored.
+      // Of two walls that face each other, one has its texture mirrored in the maps; text put on it still reads right
       const proj = (v) => { const d = dot3(v, n0); const r = v.map((x, k) => x - n0[k] * d), l = Math.hypot(...r); return l > 1e-6 ? r.map((x) => x / l) : null; };
-      let su = proj(tv[0].slice(0, 3)) || proj(Math.abs(n0[2]) > 0.7 ? [1, 0, 0] : [0, 0, 1]);
-      let sv = cross3(n0, su);
-      const tt = proj(tv[1].slice(0, 3));
-      if (tt && dot3(sv, tt) < 0) sv = sv.map((x) => -x);
+      const sv = proj(tv[1].slice(0, 3)) || proj(Math.abs(n0[2]) > 0.7 ? [0, -1, 0] : [0, 0, -1]), su = cross3(n0, sv);
       const d0 = dot3(n0, sub3(o, best[1]));
       const c = o.map((x, k) => x - n0[k] * d0);
       const g = decalGroup(name, mat, it0.area || areaAt(o, n0));

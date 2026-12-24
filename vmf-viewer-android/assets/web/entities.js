@@ -1235,6 +1235,22 @@ export class EntitySystem {
     const d = angleDir(vec(e.kv.movedir)), s = num(e.kv.speed, 0);
     return d.map((x) => x * s);
   }
+  /** CTFPlayer::PickWelcomeObserverPoint: what the player sees while choosing a team and class, or null */
+  welcomeView() {
+    // a map played in rounds: a camera that belongs to a point of a later round does not count
+    const rounds = this.ents.filter((e) => e.cls === 'team_control_point_round'), first = Math.max(...rounds.map((r) => num(r.kv.cpr_priority, 0)));
+    const now = rounds.length ? new Set(rounds.filter((r) => num(r.kv.cpr_priority, 0) === first).flatMap((r) => (r.kv.cpr_cp_names || '').toLowerCase().split(/\s+/))) : null;
+    const later = (e) => { const n = (e.kv.associated_team_entity || '').toLowerCase(), p = now && n && (this.byName.get(n) || [])[0]; return !!p && p.cls === 'team_control_point' && !now.has(n); };
+    let at = null;
+    for (const e of this.ents) {
+      if (e.cls !== 'info_observer_point') continue;
+      if (e.kv.startdisabled !== '1' && e.kv.match_summary !== '1' && !later(e)) at = e;
+      if (e.kv.defaultwelcome === '1') break;
+    }
+    if (!at) return null;
+    const a = vec(at.kv.angles);
+    return { pos: at.origin, pitch: a[0] || 0, yaw: a[1] || 0, fov: num(at.kv.fov, 0) };
+  }
   pushes(player) {
     this._push = this._push || this.ents.filter((e) => e.cls === 'trigger_push' && e.body >= 0 && !(sf(e) & 128));
     let v = null;
