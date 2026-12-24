@@ -1,10 +1,10 @@
-n 202612231523
+n 202612240010
 version 1.17.0
 shell 1
 host pub-d6aafcb9e8fb403f9cadba48f9bc9d1b.r2.dev
 file d992de786128de33f30a6b0a68d6dfa4b687fcb9cc7e5443dfe61d8588f3064a 65627 index.html app/index.txt
 file 27b58930015e783159994a6028f4672cd58a92c0bf2200f36f33ddcc322d9fc9 5780 anim.js anim.js
-file a644e78cf282b8ecd5eac70c4a0bdc2416f876ada3eefe3c0af23cffa31211ca 250282 app.js app.js
+file 596974d8aeae65261b2dabea7fbddd9aeee5fb6dd0b6b77ce83428a2252be92d 250439 app.js app.js
 file a0d49e37375347990721a543c32206b1bd02e9eda4dd966b6e3641bfd0fe4a7a 100732 bsp.js bsp.js
 file 4ec44e819577a46a1a51465b7cc0e41ca12cbc2b45cf979ac60de7d3955b023e 16209 changelog-en.js changelog-en.js
 file 38acc30b0211910fb1bfb7447577911afc470c16b9a90610cc34bad40b411bca 21400 changelog.js changelog.js
@@ -29,7 +29,7 @@ file 08fd7545d13d2c7fb65ab691530a802dafefd638596501854f267d0fb13c39e7 691648 thr
 file 570affb0f45d4f298c9e511b5b17fc3c3deab49b130256d1a47d059589fea926 9842 viewmodel.js viewmodel.js
 file e8067327464a9d402ba22367be08aa1ffb4c278e35c9512a9d010506211d2e29 23573 vmf.js vmf.js
 file 761d6174b9c243722469894e00ead623bfc92d2611f32aba821a6efa75f76e56 6467 vpk.js vpk.js
-file e17872a810e667a524912cbac37b1feb40e42d3cc5a810dcf40f507f0f493cf5 16693 weapons.js weapons.js
+file 2000a40f7b402e1911b8ae76731d10b51ea223b4bff9e2f7407ce2cbb9a7d1c3 16698 weapons.js weapons.js
 file b6866642c12df24bf386fa4dca5102b6d3572eaad0bbc664294337b63848137f 5355 worker.js worker.js
 file 55ddcb716019393ccec1e2554aaa0c7ab6d4e9574b381f7f96e7d2334c85940b 11504 title/LICENSE-JetBrainsMono.txt title/LICENSE-JetBrainsMono.txt
 file 0687c51a3126ae6963389181135a2eaea02f2e88f31230d27409952f28e84da5 4390 title/OFL-Oswald.txt title/OFL-Oswald.txt
