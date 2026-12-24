@@ -1,0 +1,18 @@
+// Sound settings kept for each game. usage: node soundgames.cjs <web folder> <surf map .bsp> [screenshot folder]
+const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path');
+const [root, map, out] = process.argv.slice(2), types = { '.js': 'text/javascript', '.html': 'text/html' };
+const srv = http.createServer((q, r) => fs.readFile(path.join(root, q.url.split('?')[0]), (e, d) => { r.writeHead(e ? 404 : 200, { 'content-type': types[path.extname(q.url.split('?')[0])] || 'application/octet-stream' }); r.end(d); }));
+srv.listen(0, async () => {
+  const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }), p = await (await b.newContext({ viewport: { width: 960, height: 620 }, serviceWorkers: 'block', locale: 'ko-KR' })).newPage(), bad = []; let fails = 0;
+  const ok = (n, v, x = '') => { if (!v) fails++; console.log(v ? 'ok  ' : 'BAD ', n, x); }, V = (f, a) => p.evaluate(f, a), set = () => V(() => { const { SET } = window.__viewer; return [SET.volume, SET['css.volume'], SET.mixMusic, SET['css.mixMusic'], SET.ambient, SET['css.ambient']].join(); });
+  p.on('pageerror', (e) => bad.push(e.message));
+  // someone who set things before games were kept apart
+  await p.addInitScript(() => { const raf = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = (f) => raf((t) => (f.name === 'frame' ? setTimeout(() => f(performance.now()), 150) : f(t))); if (!localStorage.getItem('vmfviewer.settings')) localStorage.setItem('vmfviewer.settings', JSON.stringify({ quality: 'low', autoFull: false, volume: 0.3, ambient: 0.2, mixMusic: 1.5, fill: false })); });
+  await p.goto(`http://127.0.0.1:${srv.address().port}/index.html?hosted=http://127.0.0.1:1/`); await p.waitForTimeout(700); ok('old values go to both games', (await set()) === '0.3,0.3,1.5,1.5,0.2,0.2', await set());
+  await p.setInputFiles('#file', map); await p.waitForSelector('#gamePop.on'); await p.click('#gameSeg [data-g="css"]'); await p.click('#gameGo'); await p.waitForFunction(() => window.__viewer.S.map && window.__viewer.S.picking, null, { timeout: 30000 }); await V(() => document.querySelector('#picker [data-cls]').click()); await p.waitForTimeout(600);
+  const open = async () => { await V(() => document.getElementById('qSettings').click()); await p.waitForTimeout(200); await V(() => document.querySelector('#settings [data-tab="audio"]').click()); }, type = async (id, v) => { await p.fill(id, v); await p.press(id, 'Tab'); };
+  await open(); ok('the open map\'s game is picked', (await p.textContent('#setSndGame .on')) === '카운터 스트라이크: 소스'); await type('#set_volumeN', '0.8'); await p.click('#mixBtn'); await type('#set_mixMusicN', '0.5'); if (out) await p.screenshot({ path: out + '/snd-mix.png' }); await p.click('#mixOk'); if (out) await p.screenshot({ path: out + '/snd.png' });
+  ok('only that game changes', (await set()) === '0.3,0.8,1.5,0.5,0.2,0.2', await set()); await p.click('#setSndGame [data-g="tf"]'); ok('the other shows its own', (await p.inputValue('#set_volumeN')) === '0.3'); await type('#set_ambientN', '0.9'); await p.click('#setOk'); ok('saved', (await set()) === '0.3,0.8,1.5,0.5,0.9,0.2', await set());
+  await open(); await type('#set_volumeN', '0'); await p.click('#setCancel'); ok('cancel', (await set()) === '0.3,0.8,1.5,0.5,0.9,0.2', await set());
+  await p.reload(); await p.waitForTimeout(700); ok('kept after a reload', (await set()) === '0.3,0.8,1.5,0.5,0.9,0.2', await set()); ok('no errors', !bad.length, bad.join(' / ').slice(0, 300)); await b.close(); srv.close(); process.exit(fails ? 1 : 0);
+});
