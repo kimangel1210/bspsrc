@@ -64,6 +64,13 @@
 - **게임 고르기(v1.16.7).** 파일로 연 맵만. hosted.js `gamesOfBsp`(T·CT 시작 위치가 있으면 css, 없으면 tf), 이름이 surf_·bhop_·kz_·bkz_이거나 두 게임 시작 위치가 다 있으면 `#gamePop`으로 묻는다(app.js `gameForFile`). 마지막 선택은 `spawnpoint.games`에 기억. 맵 안 메뉴의 "게임"(`switchGame`)은 `FILE_MAP.now`가 있을 때만. 고르는 것은 플레이 규칙만이고, 게임 파일은 항상 맵을 만든 게임 것을 받는다(`fillFor`). 시험 `tools/gamechoice.cjs`.
 - **surf_kitsune(TF2·CS:S 양쪽, 2026-12-24, 사용자가 줌).** 제작자 Arblarg(맵 파일에는 없고 win.gg 기사에서 확인). 재배포 조건은 못 찾음.
 - **브러시 물체의 투명도(2026-12-24, 사용자 제보: surf_kitsune 배경이 무지개, v1.16.7-1).** `rendermode`가 0이 아니면 `renderamt`(0~255)만큼 비친다(vmf.js `fadeOf`, 공개 SDK ComputeFxBlend). 0이면 안 보이지만 막는 것은 그대로. `Alpha` 입력도 됨. 전에는 무시해서 숨김 판이 다 보였다. 공식 맵에서도 cp_holyhell·cp_canaveral_5cp·2koth_abbey 등에 있다. 안 넣은 것: `rendercolor`와 `Color` 입력, `renderfx` 깜빡임, 렌더 모드별 섞는 방식.
+- **1.16.8(2026-12-24, 배포 안 함, 합의는 grilling).**
+  - **조준선.** `crosshair.js` + app.js `CROSS`·`updateCross`. TF2: 그림 한 장(`sprites/crosshairs`, R2 `cross/crosshairs.vtf`)에서 무기마다 칸이 다르다. 칸은 공개 서버 디포의 `scripts/tf_weapon_*.ctx`(암호 열쇠는 공개 SDK tf_shareddefs.cpp), 색 200 200 200과 그리는 크기는 공개 SDK. 새퍼·PDA는 빈칸을 가리켜 메디건 십자가 윗조각이 나오는데 **데이터 그대로라 고치지 말 것**. 노클립에서는 마지막 무기 것. 그림이 없으면 옛 십자.
+  - CS:S는 초록 네 줄. 코드가 비공개라 간격·길이·굵기는 기억에 따른 값이고 게임과 비교 못 함(사용자가 게임이 없음). **움직이면 벌어지는 것은 보류.**
+  - 설정은 게임대로 / 끄기 둘뿐(사용자 결정).
+  - **원작과 다름: 무기 크기(viewmodel_fov) 기본 70**, 범위 54~90(원작 기본 54, 메뉴 54~70). 사용자 취향. 54로 저장돼 있던 사람도 한 번 70으로 바뀐다(`vmFovV2`).
+  - **원작과 다름(서버 관행, 사용자 결정): 맵 이름별 기본값.** surf_ 에어악셀 150·자동 버니합 켬, bhop_ 1000·켬, kz_·bkz_ 100·끔, 나머지 10·끔(app.js `airAccelAuto`, `hopAuto`). 자동 버니합은 PC만.
+  - **빠진 텍스처.** 재질이 텍스처 이름 앞에 `/`를 붙이면 못 찾았고(bsp.js `norm`), 그래서 export 때도 빠져 R2에 없었다. 36개를 `tools/tf/crossfiles.html`로 받아 `tools/tf/texpack.mjs`가 `packs/tex-1.bin`(6MB)으로 묶음: 맵 112개에 붙음.
 - **다음 후보: 실내 울림.** 값(`scripts/dsp_presets.txt`)은 디포에 있다. 그 값으로 소리를 만드는 엔진 코드는 비공개라 비슷하게만 된다. 사용자가 "다음 작업으로" 미뤘다.
 
 **사용자 답을 기다리는 것**: 줄인 효과음 크기가 적당한지, 빛이 많은 맵이 폰에서 끊기는지, 폭포 그림이 흐르는 방향과 속도가 맞는지(정지 사진으로만 확인함).

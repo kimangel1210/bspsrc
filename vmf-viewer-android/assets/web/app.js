@@ -63,13 +63,15 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, ambient: 0.5, mixSteps: 1, mixDraw: 1, mixHit: 1, mixThings: 1, mixZone: 1, mixMap: 1, mixMusic: 1, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 54, keys: true, autoFull: true, cc: true, flySpeed: 900, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, ambient: 0.5, mixSteps: 1, mixDraw: 1, mixHit: 1, mixThings: 1, mixZone: 1, mixMap: 1, mixMusic: 1, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 70, cross: 'game', keys: true, autoFull: true, cc: true, flySpeed: 900, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
   // markers used to be on by default and every save stored that: turn them off once for everyone
   if (v.markers && !v.markersV2) v.markers = false;
-  return { ...SETTINGS_DEFAULT, ...v, markersV2: true };
+  // the weapon size's default was the game's 54 until 1.16.8, and every save stored it: 70 for everyone who had not picked another
+  if (v.vmFov === 54 && !v.vmFovV2) v.vmFov = 70;
+  return { ...SETTINGS_DEFAULT, ...v, markersV2: true, vmFovV2: true };
 })();
 // Every sound is at the game's own volume times this one (the ambient ones: ambientVolume, the same scale).
 // the effects setting as heard: 30% under the number shown, which was too loud even at its 0.5 (the user's ears)
@@ -1915,7 +1917,7 @@ function enterMap(map, name) {
   S.mapName = name;
   FILE_MAP.now = FILE_MAP.next && FILE_MAP.next.name === name ? FILE_MAP.next : null; FILE_MAP.next = null;
   applyAir();
-  S.autoHop = FINE_POINTER && modeOf() === 'bhop'; S.checkpoints = [];
+  S.autoHop = hopAuto(); S.checkpoints = [];
   applyRules();
   KNIFE.state = null; ARMS.state = null; ARMS.key = 0; loadKnife();
   setTimeout(prepareSteps, 0); // the floor materials of this map: decode their footsteps ahead
@@ -3281,7 +3283,9 @@ setSpeedo(SET.speedo);
 let setSaved = { ...SET }, hopSaved = false;
 function applySettingEffects() { applyMusic(); ambientLevel(); setFov(); setSpeedo(SET.speedo, false); applyQuality(); showQuality(); for (const f of settingShows) f(); showAir(); }
 // sv_airaccelerate: surf, bhop and kz servers run about 150, the games themselves 10
-const airAccelAuto = () => (modeOf() ? 150 : 10);
+// what servers for these maps run (the user's choice); anything else: the game's 10
+const airAccelAuto = () => ({ surf: 150, bhop: 1000, kz: 100, bkz: 100 })[modeOf()] || 10;
+const hopAuto = () => FINE_POINTER && /^(surf|bhop)$/.test(modeOf());
 function applyAir() { moveEnv.airAccel = SET.airAuto ? airAccelAuto() : SET.airAccel; }
 // how this map is played, by its name: bhop_ maps hop while jump is held (PC only), and CS:S's jump limits are off on
 // surf, bhop and kz maps, as on the servers that run them
@@ -3337,7 +3341,7 @@ const settingShows = [
   settingRow('sens', 0.1, 10, 0.01),
   settingRow('touch', 0.2, 3, 0.05),
   settingRow('fov', 20, 90, 1, setFov),
-  settingRow('vmFov', 54, 70, 1),
+  settingRow('vmFov', 54, 90, 1),
   settingRow('flySpeed', ...FLY_SPEED),
   settingRow('volume', 0, 1, 0.05),
   settingRow('music', 0, 1, 0.05, () => applyMusic()),
@@ -3365,12 +3369,15 @@ settingShows.push(() => { $('setFill').checked = SET.fill !== false; });
 $('setHop').onchange = (e) => { S.autoHop = e.target.checked; applyRules(); };
 settingShows.push(() => { if ($('setHop')) { $('setHop').checked = S.autoHop; $('setHop').disabled = !S.map; } }); // the row is gone on phones
 if (!FINE_POINTER) for (const el of document.querySelectorAll('.hopOnly')) el.remove();
+for (const b of document.querySelectorAll('#setCross [data-x]')) b.onclick = () => { SET.cross = b.dataset.x; showCross(); };
+function showCross() { for (const b of document.querySelectorAll('#setCross [data-x]')) b.classList.toggle('on', b.dataset.x === (SET.cross === 'off' ? 'off' : 'game')); }
+settingShows.push(showCross);
 $('setCc').onchange = (e) => { SET.cc = e.target.checked; };
 settingShows.push(() => { $('setCc').checked = SET.cc !== false; });
 $('setTitleMotion').onchange = (e) => { SET.titleMotion = e.target.checked; applyTitleMotion(); };
 settingShows.push(() => { $('setTitleMotion').checked = titleMotionOn(); });
 settingShows.push(() => { $('setPattern').checked = SET.patterns !== false; $('setFps').checked = SET.showFps; $('setPos').checked = SET.showPos; });
-$('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); S.autoHop = FINE_POINTER && modeOf() === 'bhop'; applyRules(); applySettingEffects(); applyTitleMotion(); };
+$('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); S.autoHop = hopAuto(); applyRules(); applySettingEffects(); applyTitleMotion(); };
 $('setApply').onclick = () => { saveSettings(); setSaved = { ...SET }; hopSaved = S.autoHop; };
 $('setOk').onclick = () => closeSettings(true, true);
 $('setCancel').onclick = () => closeSettings(true, false);
@@ -3488,6 +3495,34 @@ function updateAnims() {
 var KNIFE = { data: null, job: null, obj: null, state: null, sway: null, btn: 0, t: 0, light: null, lightAt: null, log: [] };
 const knifeOn = () => SET.knife !== false && !!S.map && !!S.map.csTeams;
 // a bundle from the bucket (gzipped there), kept in the browser's store for offline if maps are
+// The crosshair of the game the map is played as (crosshair.js): TF2's follows the weapon in hand, and stays that of the last one in noclip.
+// Without the picture (offline, not there): the plain cross
+var CROSS = { mod: null, pic: undefined, now: '' };
+function updateCross() {
+  const el = $('cross'), off = SET.cross === 'off', cs = !!S.map.csTeams, key = ARMS.state ? ARMS.state.key : ARMS.key || (FINE_POINTER ? 1 : 3), dpr = window.devicePixelRatio || 1;
+  const want = off ? 'off' : cs ? `cs ${innerWidth} ${innerHeight} ${dpr}` : `tf ${S.P.cls.id} ${key} ${dpr} ${CROSS.pic ? 1 : 0}`;
+  if (want === CROSS.now) return;
+  if (!CROSS.mod) { if (!CROSS.job) CROSS.job = import('./crosshair.js').then((m) => { CROSS.mod = m; }).catch((err) => console.warn('crosshair', err)); return; }
+  CROSS.now = want; el.style.display = off ? 'none' : '';
+  if (off) return;
+  if (!cs && CROSS.pic === undefined) { CROSS.pic = null; loadCross().catch((err) => console.warn('crosshair', err)); }
+  el.classList.toggle('plain', !cs && !CROSS.pic);
+  const c = el.firstElementChild;
+  if (cs) CROSS.mod.drawCs(c, innerWidth, innerHeight, dpr); else if (CROSS.pic) CROSS.mod.drawTf(c, CROSS.pic, CROSS.mod.crossOf(S.P.cls.id, key), dpr);
+}
+async function loadCross() {
+  const file = CROSS.mod.CROSS_FILE; let u = null;
+  await HOSTED.ready;
+  if (SET.fill !== false && HOSTED.mod) {
+    const g = HOSTED.games.find((x) => x.id === 'tf'), st = HOSTED.store, key = 'cross/crosshairs.vtf';
+    if (g) {
+      try { const r = await fetch(g.base + key); if (r.ok) { u = new Uint8Array(await r.arrayBuffer()); if (st && hostedKeep()) st.putKept(key, u).catch(() => {}); } } catch {}
+      if (!u && st) u = await st.getKept(key).catch(() => null);
+    }
+  }
+  if (!u && GAME.game === 'tf' && gameList().length) { const e = (await openVpks(gameList())).get(file); if (e) u = await e.read(); }
+  if (u) CROSS.pic = (await import('./bsp.js')).decodeVtf(u, 256);
+}
 async function fetchKept(g, file) {
   const st = g.store, key = '#' + file; let gz = null;
   try { const r = await fetch(g.base + file); if (!r.ok) throw new Error(`HTTP ${r.status}`); gz = new Uint8Array(await r.arrayBuffer()); if (st && hostedKeep()) st.putKept(key, gz).catch(() => {}); }
@@ -3872,6 +3907,7 @@ function frame(now) {
   warmUp(S.picking ? 12 : 2);
   if (S.toReady && S.toReady.length) { const t = performance.now(), most = S.picking ? 12 : 1.5; do readyBrush(S.toReady.pop()); while (S.toReady.length && performance.now() - t < most); }
   if (SET.speedo) updateSpeedo();
+  updateCross();
   for (const o of S.group.children) if (o.userData.spawn) o.visible = SET.markers && o.position.distanceToSquared(S.pos) > 140 * 140;
   if (S.sky) S.sky.position.copy(camera.position);
   updateAreas();

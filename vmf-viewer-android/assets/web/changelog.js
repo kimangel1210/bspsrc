@@ -3,6 +3,13 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.16.8', date: '2026-12-24', items: [
+    '조준선이 게임의 것으로 바뀌었습니다. 팀 포트리스 2에서는 손에 든 무기마다 모양이 다르고, 카운터 스트라이크: 소스에서는 초록색 네 줄입니다. 설정의 화면 탭에서 끌 수 있습니다',
+    '무기 크기(viewmodel_fov)를 90까지 늘릴 수 있고, 기본값이 70이 되었습니다',
+    '맵 이름에 따라 공중 가속 기본값이 달라집니다. surf_는 150, bhop_은 1000, kz_는 100입니다',
+    ['surf_ 맵에서도 자동 버니합이 켜진 채로 시작합니다', 'pc'],
+    '사다리, 굴뚝, 돌계단 등 일부 모델의 텍스처가 빠져 있던 문제를 고쳤습니다',
+  ] },
   { v: '1.16.7', date: '2026-12-24', items: [
     '커뮤니티 맵에 surf_kitsune(팀 포트리스 2, 카운터 스트라이크: 소스), tr_walkway_rc2, mge_training_v8_beta4b, jump_sketchy2_rc1을 추가했습니다',
     '파일로 연 맵이 팀포와 카스에서 모두 쓰이는 맵 같으면 어느 게임으로 열지 고를 수 있습니다. 맵 안 메뉴의 게임 항목에서 바꿀 수도 있습니다',
