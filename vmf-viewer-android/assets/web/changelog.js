@@ -3,6 +3,13 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.16.6', date: '2026-12-24', items: [
+    '전등, 창문, 간판, 컴퓨터 화면처럼 스스로 빛나는 물건이 어두운 곳에서도 환하게 보입니다',
+    '맵마다 정해진 색감이 화면 전체에 입혀집니다(ctf_2fort, cp_badlands, cp_well 등). 설정의 화면 탭에서 끌 수 있고, 화질 "낮음"에서는 꺼집니다',
+    '커뮤니티 맵에 팀 포트리스 2 맵 3개를 추가했습니다: tr_walkway_rc2, mge_training_v8_beta4b, jump_sketchy2_rc1',
+    '움직이는 문과 경사로가 속도를 바꾸는 방식을 게임과 맞췄습니다',
+    '파일 끝이 조금 모자란 맵에서 시작 위치와 문, 버튼이 모두 사라지던 문제를 고쳤습니다',
+  ] },
   { v: '1.16.5', date: '2026-12-24', items: [
     '설정의 소리 탭에 세부 설정이 생겼습니다. 발소리, 무기, 물건, 구역 배경음, 맵 소리, 맵 음악의 크기를 따로 조절합니다',
     '맵 음악과 큰 폭발, MvM 소리의 크기를 게임의 사운드 믹서와 맞췄습니다',

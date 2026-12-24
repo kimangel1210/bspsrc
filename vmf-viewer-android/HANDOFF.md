@@ -44,11 +44,14 @@
   - 원인 3: 처음 보이는 물체를 그 순간 그래픽카드로 보내기 → 미리 조금씩(`warmUp`, `S.toWarm`, 삼각형 하나만 그림). 사용자 폰(낮음 화질)에서 확인: 돌아다닐 때 끊김 거의 없음, 들어갈 때 3초쯤 버벅이는데 괜찮다고 함. 더 줄이려면 폰에서만 `S.toWarm`을 끄거나 나눠 보내기.
   - 먼 충돌 빼기와 가려진 벽 빼기는 이미 하고 있어(칸 나누기, PVS) 더 하지 않기로 함(사용자 결정).
   - 시험판 APK: `assets/web`을 `appsite.mjs`의 셋째 인자로 넣고 라벨과 `update.txt`의 index.html 해시를 고쳐 만들었다. versionCode는 36 그대로 두면 위에 설치되고, 정식 배포가 나오면 스스로 업데이트된다.
-- **빛나는 재질과 색 보정(1.16.6, 만드는 중, 배포 안 함).** 합의(2026-12-24, grilling): 색 보정은 "낮음" 화질에서만 끔(**원작과 다름**, 폰 속도 때문), 설정 "화면" 탭에 켜기·끄기(기본 켜기).
-  - **빛나는 재질.** `$selfillum`: 텍스처 알파(또는 `$selfillummask` 그림)만큼 조명 없이 `$selfillumtint`×텍스처. bsp.js `m.glow`, app.js `glowOf`. 마스크 파일이 없으면 안 빛나게 둔다. 마스크 53개와 tr_walkway용 12개는 사용자가 `tools/tf/glowmasks.html`로 뽑아 줌(tf2_glow.zip, 2026-12-24). `tools/tf/glowpack.mjs`가 묶음 `packs/glow-1.bin`(2.7MB)과 새 목록을 만든다: 그 그림을 쓰는 맵 238개에만 붙음(보통 131KB). **R2에는 아직 안 올렸다, 배포 때 같이.** 마스크는 재질의 `>=DX90` 묶음에 적혀 있어 bsp.js `resolveMaterial`이 그 묶음을 읽는다. `$selfillumfresnel`과 깜빡이는 프록시는 안 넣음.
-  - **색 보정.** `colorcorrect.js`(`MapColors`, 규칙은 공개 SDK, 시험 `tools/colortest.mjs`), app.js `CC`·`ccBegin`·`ccEnd`(다 그린 화면을 텍스처에 받아 32³ 색 표로 바꿈, 무기 포함). 표는 맵 파일 안 것이 먼저(bsp.js `out.cc`), 없으면 R2 `cc/<이름>.raw`. 게임 자체 표 7개는 디포에서(`tfserver.mjs '\.raw$'`). **R2 `cc/`에는 아직 안 올렸다.** 비중 합이 1을 넘을 때 나누는 것은 엔진 쪽이라 추정.
-- **끝이 1~4바이트 모자란 맵 파일(2026-12-24, 배포 안 함).** tr_walkway_rc2가 그렇다(엔티티 목록 끝의 0이 없음). bsp.js `unpackLumps`가 그 덩어리를 통째로 버려 스폰·문·버튼이 하나도 없었다. 이제 있는 만큼 읽는다.
-- **문에 SetSpeed(2026-12-24, 배포 안 함).** 원작(doors.cpp)은 움직이는 중 속도를 바꿔도 다음 Open/Close부터 적용된다(`st.rate`). 전에는 바로 바꿔 tr_walkway 경사로가 안 기울었다. func_movelinear는 원작도 바로 바꾼다. 맵 버튼 시험은 `tools/buttontest.mjs`(tr_walkway 152개 중 29개가 맵을 바꿈). 아직 없는 입력: SetParent, 버튼 Color, TouchTest, point_teleport.
+- **빛나는 재질과 색 보정(v1.16.6 배포, 2026-12-24).** 합의(2026-12-24, grilling): 색 보정은 "낮음" 화질에서만 끔(**원작과 다름**, 폰 속도 때문), 설정 "화면" 탭에 켜기·끄기(기본 켜기).
+  - **빛나는 재질.** `$selfillum`: 텍스처 알파(또는 `$selfillummask` 그림)만큼 조명 없이 `$selfillumtint`×텍스처. bsp.js `m.glow`, app.js `glowOf`. 마스크 파일이 없으면 안 빛나게 둔다. 마스크 53개와 tr_walkway용 12개는 사용자가 `tools/tf/glowmasks.html`로 뽑아 줌(tf2_glow.zip, 2026-12-24). `tools/tf/glowpack.mjs`가 묶음 `packs/glow-1.bin`(2.7MB)과 새 목록을 만든다: 그 그림을 쓰는 맵 238개에만 붙음(보통 131KB). R2에 올림(이전 목록은 `index.before-glow.json.gz`). 마스크는 재질의 `>=DX90` 묶음에 적혀 있어 bsp.js `resolveMaterial`이 그 묶음을 읽는다. `$selfillumfresnel`과 깜빡이는 프록시는 안 넣음.
+  - **색 보정.** `colorcorrect.js`(`MapColors`, 규칙은 공개 SDK, 시험 `tools/colortest.mjs`), app.js `CC`·`ccBegin`·`ccEnd`(다 그린 화면을 텍스처에 받아 32³ 색 표로 바꿈, 무기 포함). 표는 맵 파일 안 것이 먼저(bsp.js `out.cc`), 없으면 R2 `cc/<이름>.raw`. 게임 자체 표 7개는 디포에서(`tfserver.mjs '\.raw$'`). R2 `cc/`에 올림. 비중 합이 1을 넘을 때 나누는 것은 엔진 쪽이라 추정.
+- **끝이 1~4바이트 모자란 맵 파일(v1.16.6).** tr_walkway_rc2가 그렇다(엔티티 목록 끝의 0이 없음). bsp.js `unpackLumps`가 그 덩어리를 통째로 버려 스폰·문·버튼이 하나도 없었다. 이제 있는 만큼 읽는다.
+- **문에 SetSpeed(v1.16.6).** 원작(doors.cpp)은 움직이는 중 속도를 바꿔도 다음 Open/Close부터 적용된다(`st.rate`). 전에는 바로 바꿔 tr_walkway 경사로가 안 기울었다. func_movelinear는 원작도 바로 바꾼다. 맵 버튼 시험은 `tools/buttontest.mjs`(tr_walkway 152개 중 29개가 맵을 바꿈). 아직 없는 입력: SetParent, 버튼 Color, TouchTest, point_teleport.
+- **커뮤니티 맵 3개 추가(TF2, 2026-12-24, 사용자가 골라 줌).** tr_walkway_rc2(Washipato, Wiseguy149. 리드미에 재배포 금지 없음, 봇은 안 나옴), mge_training_v8_beta4b(Jstn7477, 맵 파일의 comment), jump_sketchy2_rc1(sitood, 맵 안 글. 사용자의 릴리즈 `ass`에 있던 파일). 뒤의 둘은 재배포 조건을 찾지 못했다. 요청이 오면 내린다.
+  - **mge_training은 까만 방 하나에서 시작하는 것이 원래 모습.** 스폰이 하나뿐이고 게임에서는 서버의 MGE 플러그인이 경기장으로 보낸다. 경기장 이름과 위치는 공개 저장소 `sapphonie/MGEMod`의 `mgemod_spawns.cfg`에 있다. 뷰어에 경기장 고르기를 넣을지는 사용자에게 물어볼 것.
+  - jump_sketchy2에 없는 파일: ivy·shot5·bills 데칼, water_coast01, med_ladder001 등 10개(팀포 설치본에는 있음).
 - **다음 후보: 실내 울림.** 값(`scripts/dsp_presets.txt`)은 디포에 있다. 그 값으로 소리를 만드는 엔진 코드는 비공개라 비슷하게만 된다. 사용자가 "다음 작업으로" 미뤘다.
 
 **사용자 답을 기다리는 것**: 줄인 효과음 크기가 적당한지, 빛이 많은 맵이 폰에서 끊기는지, 폭포 그림이 흐르는 방향과 속도가 맞는지(정지 사진으로만 확인함).
