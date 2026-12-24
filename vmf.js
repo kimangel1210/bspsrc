@@ -477,3 +477,42 @@ export function boxInBrush(b, c, h, eps = 0.03, reach = null) {
   }
   return true;
 }
+
+/** the faces of a brush, out of its planes: [{ poly, n }] */
+export function brushPolys(br, onlyFirst) {
+  const polys = [];
+  const size = Math.max(64, ...[0, 1, 2].map((k) => br.max[k] - br.min[k])) * 4;
+  const c = [0, 1, 2].map((k) => (br.min[k] + br.max[k]) / 2);
+  const planes = br.planes;
+  for (let i = 0; i < (onlyFirst ? 1 : planes.length); i++) {
+    const { n, d } = planes[i];
+    const a = Math.abs(n[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+    let u = [n[1] * a[2] - n[2] * a[1], n[2] * a[0] - n[0] * a[2], n[0] * a[1] - n[1] * a[0]];
+    const ul = Math.hypot(...u); u = u.map((x) => x / ul);
+    const v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+    const dc = n[0] * c[0] + n[1] * c[1] + n[2] * c[2] - d;
+    const o = c.map((x, k) => x - n[k] * dc);
+    let poly = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([s, t]) => o.map((x, k) => x + (u[k] * s + v[k] * t) * size));
+    for (let j = 0; j < planes.length && poly.length >= 3; j++) {
+      if (j === i) continue;
+      const q = planes[j];
+      if (q.n[0] * n[0] + q.n[1] * n[1] + q.n[2] * n[2] > 0.9999) continue;
+      const next = [];
+      for (let k = 0; k < poly.length; k++) {
+        const P = poly[k], Q = poly[(k + 1) % poly.length];
+        const dp = q.n[0] * P[0] + q.n[1] * P[1] + q.n[2] * P[2] - q.d, dq = q.n[0] * Q[0] + q.n[1] * Q[1] + q.n[2] * Q[2] - q.d;
+        if (dp <= 0.01) next.push(P);
+        if ((dp < -0.01 && dq > 0.01) || (dp > 0.01 && dq < -0.01)) { const t = dp / (dp - dq); next.push(P.map((x, m) => x + (Q[m] - x) * t)); }
+      }
+      poly = next;
+    }
+    if (poly.length < 3) continue;
+    let area = 0;
+    for (let k = 1; k < poly.length - 1; k++) {
+      const e1 = poly[k].map((x, m) => x - poly[0][m]), e2 = poly[k + 1].map((x, m) => x - poly[0][m]);
+      area += Math.hypot(e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]) / 2;
+    }
+    if (area > 0.5) polys.push({ poly, n });
+  }
+  return polys;
+}

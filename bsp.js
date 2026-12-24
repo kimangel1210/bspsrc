@@ -6,7 +6,7 @@ import { parsePhy } from './phy.js';
 import { lightTextures } from './lights.js';
 import { mapAmbient } from './ambient.js';
 import { ccPaths } from './colorcorrect.js';
-import { pushes } from './pushaway.js';
+import { propMode } from './pushaway.js';
 import { envKeys, envOf, nearestCube, halfFace, MASK } from './envmap.js';
 import { lzmaDecode, isValveLzma, decodeValveLzma } from './lzma.js';
 
@@ -1004,7 +1004,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       { n: [0, -1, 0], d: -mn[1] }, { n: [0, 0, 1], d: mx[2] }, { n: [0, 0, -1], d: -mn[2] }] });
   }
   try { out.stats.settled = settleProps(out, phyOf); } catch (err) { out.stats.warnings.push('settle props: ' + err.message); }
-  out.pushers = pushers(out, phyOf, massOf);
+  out.loose = looseProps(out, phyOf, massOf);
   if (out.areas) for (const p of out.props) p.area = areaAt(p.origin, [0, 0, 1]);
   // static props: clusters of the leaves the lump lists for them
   if (out.vis) for (const p of out.props) if (p.leaves) { p.sig = sigFor(p.leaves.map((l) => out.vis.leafCluster[l] ?? -1)); delete p.leaves; }
@@ -1628,17 +1628,17 @@ function settleProps(out, phyOf) {
   return n;
 }
 
-/** the loose props that push players out of themselves (pushaway.js), each with the box of its collision */
-function pushers(out, phyOf, massOf) {
+/** the props nothing holds: what propphysics.js moves, and of those the ones that push players out of themselves (pushaway.js) */
+function looseProps(out, phyOf, massOf) {
   const held = new Set(), low = (v) => (v || '').toLowerCase(), list = [];
   for (const e of out.entities) if (/^phys_/.test(e.cls)) for (const k of ['attach1', 'attach2']) if (e.kv[k]) held.add(low(e.kv[k]));
   out.props.forEach((p, i) => {
     const e = p.ent >= 0 ? out.entities[p.ent] : null, hulls = phyOf.get(p.modelIndex);
-    if (!e || e.cls !== 'prop_physics_multiplayer' || !hulls || p.hidden || e.kv.parentname || (e.name && held.has(low(e.name)))) return;
+    if (!e || !/^prop_physics/.test(e.cls) || !hulls || p.hidden || e.kv.parentname || (e.name && held.has(low(e.name)))) return;
     const pts = hulls.flatMap((h) => h.points), min = [0, 1, 2].map((k) => Math.min(...pts.map((q) => q[k]))), max = [0, 1, 2].map((k) => Math.max(...pts.map((q) => q[k])));
-    const mass = pushes(out.models[p.modelIndex].propData, massOf.get(p.modelIndex) || 0, e.kv, max.map((x, k) => x - min[k])); if (!mass) return;
-    const R = angleMatrix(p.angles), c = Array.from({ length: 8 }, (_, n) => [0, 1, 2].map((k) => (n >> k & 1 ? max : min)[k])).map((q) => [0, 1, 2].map((k) => R[k * 3] * q[0] + R[k * 3 + 1] * q[1] + R[k * 3 + 2] * q[2] + p.origin[k]));
-    list.push({ prop: i, R, o: p.origin, min, max, wmin: [0, 1, 2].map((k) => Math.min(...c.map((q) => q[k]))), wmax: [0, 1, 2].map((k) => Math.max(...c.map((q) => q[k]))), mass });
+    const { mass, push } = propMode(out.models[p.modelIndex].propData, massOf.get(p.modelIndex) || 0, { ...e.kv, classname: e.cls }, max.map((x, k) => x - min[k]));
+    const fixed = !!(Number(e.kv.spawnflags) & 8) || Number(e.kv.damagetoenablemotion) > 0 || Number(e.kv.forcetoenablemotion) > 0; // motion off until something breaks it loose
+    list.push({ prop: i, R: angleMatrix(p.angles), o: p.origin, min, max, mass: Math.max(0.1, mass), push, fixed, hulls: hulls.map((h) => ({ points: h.points, planes: h.planes })), surf: out.models[p.modelIndex].surf || '' });
   });
   return list;
 }

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CollisionWorld, fadeOf } from './vmf.js';
+import { CollisionWorld, fadeOf, brushPolys } from './vmf.js';
 import { EntitySystem } from './entities.js';
 import { loosePath, openVpks, VPK_NAME, vpkGame } from './vpk.js';
 import { poseAt, skinMesh, seqDuration } from './anim.js';
@@ -780,43 +780,6 @@ function makeSky(map, T) {
 const COLL_COLORS = { world: [0.29, 0.64, 1], clip: [1, 0.55, 0.19], disp: [0.25, 0.82, 0.75], prop: [0.49, 0.86, 0.29], body: [0.75, 0.45, 1],
   teleport: [1, 0.3, 0.7], hurt: [1, 0.18, 0.18], push: [1, 0.88, 0.2], trigger: [0.88, 0.9, 0.95] };
 const triggerKind = (cls) => (/^trigger_teleport/.test(cls) ? 'teleport' : cls === 'trigger_hurt' ? 'hurt' : /push$|catapult/.test(cls) ? 'push' : 'trigger');
-function brushPolys(br, onlyFirst) {
-  const polys = [];
-  const size = Math.max(64, ...[0, 1, 2].map((k) => br.max[k] - br.min[k])) * 4;
-  const c = [0, 1, 2].map((k) => (br.min[k] + br.max[k]) / 2);
-  const planes = br.planes;
-  for (let i = 0; i < (onlyFirst ? 1 : planes.length); i++) {
-    const { n, d } = planes[i];
-    const a = Math.abs(n[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
-    let u = [n[1] * a[2] - n[2] * a[1], n[2] * a[0] - n[0] * a[2], n[0] * a[1] - n[1] * a[0]];
-    const ul = Math.hypot(...u); u = u.map((x) => x / ul);
-    const v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
-    const dc = n[0] * c[0] + n[1] * c[1] + n[2] * c[2] - d;
-    const o = c.map((x, k) => x - n[k] * dc);
-    let poly = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([s, t]) => o.map((x, k) => x + (u[k] * s + v[k] * t) * size));
-    for (let j = 0; j < planes.length && poly.length >= 3; j++) {
-      if (j === i) continue;
-      const q = planes[j];
-      if (q.n[0] * n[0] + q.n[1] * n[1] + q.n[2] * n[2] > 0.9999) continue;
-      const next = [];
-      for (let k = 0; k < poly.length; k++) {
-        const P = poly[k], Q = poly[(k + 1) % poly.length];
-        const dp = q.n[0] * P[0] + q.n[1] * P[1] + q.n[2] * P[2] - q.d, dq = q.n[0] * Q[0] + q.n[1] * Q[1] + q.n[2] * Q[2] - q.d;
-        if (dp <= 0.01) next.push(P);
-        if ((dp < -0.01 && dq > 0.01) || (dp > 0.01 && dq < -0.01)) { const t = dp / (dp - dq); next.push(P.map((x, m) => x + (Q[m] - x) * t)); }
-      }
-      poly = next;
-    }
-    if (poly.length < 3) continue;
-    let area = 0;
-    for (let k = 1; k < poly.length - 1; k++) {
-      const e1 = poly[k].map((x, m) => x - poly[0][m]), e2 = poly[k + 1].map((x, m) => x - poly[0][m]);
-      area += Math.hypot(e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]) / 2;
-    }
-    if (area > 0.5) polys.push({ poly, n });
-  }
-  return polys;
-}
 function collisionMesh(brushes, kindOf, trigger = false) {
   const pos = [], col = [], lines = [];
   for (const br of brushes) {
@@ -847,14 +810,22 @@ function collisionMesh(brushes, kindOf, trigger = false) {
   }
   return g;
 }
+// loose props that push the player away (CS:S): their boxes, in the colour of moving things, drawn anew when one has moved
+function drawPushBoxes() {
+  const at = S.collObjs.indexOf(S.pushBoxes);
+  if (at >= 0) { S.collObjs.splice(at, 1); S.group.remove(S.pushBoxes); S.pushBoxes.traverse((o) => { if (o.geometry) { o.geometry.dispose(); o.material.dispose(); } }); }
+  S.pushBoxes = null;
+  const l = pushingProps(); if (!l.length) return;
+  S.pushBoxes = collisionMesh(l.map((p) => { const R = p.R, pl = []; for (let k = 0; k < 3; k++) { const n = [R[k], R[3 + k], R[6 + k]], d = n[0] * p.o[0] + n[1] * p.o[1] + n[2] * p.o[2]; pl.push({ n, d: d + p.max[k] }, { n: n.map((x) => -x), d: -(d + p.min[k]) }); } return { min: p.wmin, max: p.wmax, planes: pl }; }), () => 'body');
+  S.group.add(S.pushBoxes); S.collObjs.push(S.pushBoxes); S.pushBoxes.visible = S.collView;
+}
 function setCollisionView(on) {
   S.collView = on;
   if (on && !S.collObjs) {
     S.collObjs = [];
     const world = collisionMesh(S.map.brushes, (br) => br.k || (br.prop ? 'prop' : 'world'));
     S.group.add(world); S.collObjs.push(world);
-    // loose props that push the player away: their boxes, in the colour of moving things
-    if (S.map.pushers && S.map.pushers.length) { const m = collisionMesh(S.map.pushers.map((p) => { const R = p.R, pl = []; for (let k = 0; k < 3; k++) { const n = [R[k], R[3 + k], R[6 + k]], d = n[0] * p.o[0] + n[1] * p.o[1] + n[2] * p.o[2]; pl.push({ n, d: d + p.max[k] }, { n: n.map((x) => -x), d: -(d + p.min[k]) }); } return { min: p.wmin, max: p.wmax, planes: pl }; }), () => 'body'); S.group.add(m); S.collObjs.push(m); }
+    drawPushBoxes();
     S.map.bodies.forEach((b, i) => {
       if (!b.solid || !S.bodyObjs[i]) return;
       const m = collisionMesh(b.brushes, () => 'body');
@@ -1963,7 +1934,7 @@ function enterMap(map, name) {
   applyAir();
   S.autoHop = hopAuto(); S.checkpoints = [];
   applyRules();
-  KNIFE.state = null; ARMS.state = null; ARMS.key = 0; loadKnife();
+  KNIFE.state = null; ARMS.state = null; ARMS.key = 0; loadKnife(); loadPhysics(map);
   setTimeout(prepareSteps, 0); // the floor materials of this map: decode their footsteps ahead
   S.world = new CollisionWorld(map.brushes);
   S.waterWorld = map.water && map.water.length ? new CollisionWorld(map.water) : null;
@@ -2563,10 +2534,52 @@ function lookQuat() {
   return anglesQuat(S.yaw, S.pitch);
 }
 // a camera turned to Source's angles
+// Loose props (propphysics.js). Counter-Strike: Source has players and barrels push each other; nothing in TF2's public code does, so
+// there one walks through them.
+const pushingProps = () => (S.phys ? S.phys.items.filter((p) => p.push === 1 && !p.dead && S.ents.props[p.prop].visible !== false) : []);
+function loadPhysics(map) {
+  S.phys = null; S.pushBoxes = null;
+  if (!map.csTeams || !(map.loose || []).some((l) => l.push)) return;
+  Promise.all([import('./propphysics.js'), import('./viewmodel.js')]).then(([M, V]) => {
+    if (S.map !== map) return;
+    S.world.bottom = map.bounds.min[2];
+    S.phys = new M.PropPhysics(map.loose, { world: S.world, bodies: () => S.ents.bodies, shown: (i) => S.ents.props[i].visible !== false, wet: (p) => !!S.waterWorld && S.waterWorld.boxHits(p, [0.05, 0.05, 0.05]) });
+    S.phys.V = V;
+  }).catch((err) => console.warn('prop physics', err));
+}
+const physM = new THREE.Matrix4();
+function movePropsBy(dt, walking) {
+  const P = S.phys; if (!P) return;
+  const c = walking ? hullCenter() : null;
+  P.update(dt, walking ? { c, h: hull(), speed: Math.hypot(S.vel.x, S.vel.y) } : null);
+  if (!P.moved.size) return;
+  const part = P.acc / (1 / 66.67), now = performance.now(); let still = true;
+  for (const it of P.moved) {
+    const o = S.propObjs[it.prop], rest = !it.body || it.body.sleepState === 2;
+    // drawn between the last two steps
+    const t = rest ? 1 : Math.min(1, part), q = new THREE.Quaternion(it.was.q.x, it.was.q.y, it.was.q.z, it.was.q.w).slerp(new THREE.Quaternion(it.q.x, it.q.y, it.q.z, it.q.w), t);
+    const m = new THREE.Vector3(...it.com).applyQuaternion(q), a = it.was.m, b = [0, 1, 2].map((k) => it.o[k] + it.R[k * 3] * it.com[0] + it.R[k * 3 + 1] * it.com[1] + it.R[k * 3 + 2] * it.com[2]);
+    physM.makeRotationFromQuaternion(q).setPosition(...[0, 1, 2].map((k) => a[k] + (b[k] - a[k]) * t - m.getComponent(k)));
+    o.matrix.copy(physM); o.userData.base = physM.clone(); o.matrixWorldNeedsUpdate = true;
+    if (it.dead) o.visible = false;
+    if (rest || !(now - it.litAt < 100)) { it.litAt = now; relightProp(o, it.c, P.V); }
+    if (rest) P.moved.delete(it); else still = false;
+  }
+  if (S.collView && (still || !(now - P.boxAt < 200))) { P.boxAt = now; drawPushBoxes(); }
+}
+// a model that moved takes the light of where it is now
+function relightProp(o, at, V) {
+  const l = V.eyeLight(S.map, S.map.vis ? S.map.vis.tree : S.map.areas, at, lightTrace); if (!l) return;
+  o.traverse((x) => {
+    const u = x.material && x.material.uniforms; if (!u || !u.cube) return;
+    u.cube.value.forEach((v, f) => v.set(l.cube[f * 3], l.cube[f * 3 + 1], l.cube[f * 3 + 2]));
+    for (let k = 0; k < 4; k++) { const d = l.dl[k]; if (d) { u.dlDir.value[k].fromArray(d.dir); u.dlCol.value[k].fromArray(d.col); } else u.dlCol.value[k].set(0, 0, 0); }
+  });
+}
 // the walking keys with what barrels and other loose props add to them (AvoidPushawayProps)
 function awayFromProps(inp) {
-  const l = S.map.pushers; if (!l || !l.length || S.P.ladder) return inp;
-  const v = pushAway(l.filter((p) => S.ents.props[p.prop].visible !== false), hullCenter(), hull()); if (!v) return inp;
+  if (!S.phys || S.P.ladder) return inp;
+  const v = pushAway(pushingProps(), hullCenter(), hull()); if (!v) return inp;
   const y = inp.yaw * DEG, p = inp.pitch * DEG, c = Math.cos(p);
   return { ...inp, fwd: inp.fwd + (v[0] * Math.cos(y) * c + v[1] * Math.sin(y) * c - v[2] * Math.sin(p)) / INPUT_SPEED, side: inp.side + (v[0] * Math.sin(y) - v[1] * Math.cos(y)) / INPUT_SPEED };
 }
@@ -2595,6 +2608,7 @@ function step(dt) {
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
 
   S.ents.update(dt, S.mode === 'walk' ? player : null);
+  movePropsBy(dt, S.mode === 'walk');
   if (S.mode === 'fly') {
     const speed = SET.flySpeed * (S.keys.has('ShiftLeft') ? 2.5 : 1);
     const v = fwd.clone().multiplyScalar(my).add(right.clone().multiplyScalar(mx));

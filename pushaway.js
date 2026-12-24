@@ -6,12 +6,12 @@ const SOLID = 1, LOOSE = 2, CLIENT = 3; // physicsmode
 const BASES = { [SOLID]: 'cardboard.large cardboard.break cloth.large wooden.large wooden.huge wooden.sticks wooden.barrel wooden.small2 wooden.barrel2 stone.large stone.huge stone.gigantic glass.window glass.cswindow glass.picture glass.cswindow2 metal.medium metal.large metal.break metal.break2 plastic.large plastic.break plastic.small2 item.large pottery.large pottery.huge pottery.break2',
   [CLIENT]: 'cardboard.breakclient cloth.object wooden.tiny stone.small glass.small metal.mediumclient plasticsmall.break pottery.break pottery.plant pottery.plantbreak' };
 const MODE = new Map(Object.entries(BASES).flatMap(([m, l]) => l.split(' ').map((n) => [n, Number(m)])));
-/** the model's own "prop_data" and mass, the entity, and the size of its collision -> whether it pushes players away, and the mass */
-export function pushes(data, mass, kv, size) {
-  if (Number(kv.spawnflags) & 4) return 0; // debris
+/** the model's own "prop_data" and mass, the entity, and the size of its collision -> its mass and how it and players push each other:
+  1 both ways, 2 only the player does, 0 not at all (debris, what only the client simulates, the plain prop_physics) */
+export function propMode(data, mass, kv, size) {
   const m = mass * (Number(kv.massscale) > 0 ? Number(kv.massscale) : 1), mode = Number(data && data.physicsmode) || MODE.get(((data && data.base) || '').toLowerCase()) || Number(kv.physicsmode)
     || (size[0] * size[1] * size[2] < MIN_SIZE ** 3 ? CLIENT : m < 8 ? LOOSE : SOLID);
-  return mode === SOLID ? m : 0;
+  return { mass: m, push: Number(kv.spawnflags) & 4 || kv.classname !== 'prop_physics_multiplayer' ? 0 : mode === SOLID ? 1 : mode === LOOSE ? 2 : 0 };
 }
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x)), len = (v) => Math.hypot(v[0], v[1], v[2]);
 /** list: [{ R, o, min, max (in its own space), wmin, wmax, mass }]; c, h: the player's box. -> what is added to the wished move, or null */
