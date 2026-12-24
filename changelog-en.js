@@ -5,6 +5,7 @@ export const CHANGELOG_EN = {
     'Team Fortress 2 maps have their ambient sounds. Wind, birds and room noise change from area to area, and waterfalls and machines get louder as you come closer',
     'Sounds for things that happen on a map, like the cart exploding or a bell ringing, play too',
     'The Sound tab of the settings has an ambient volume. At 0 the sound files are not downloaded',
+    'Footsteps, melee weapons, ambient sounds: every sound now has the same relative volume as in the game',
   ],
   '1.16.3': [
     'Health kits and ammo boxes placed in maps are there. Walk up and they go with a sound, and are back 10 seconds later. Halloween maps show their Halloween ones',

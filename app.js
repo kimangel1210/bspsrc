@@ -70,6 +70,7 @@ const SET = (() => {
   if (v.markers && !v.markersV2) v.markers = false;
   return { ...SETTINGS_DEFAULT, ...v, markersV2: true };
 })();
+// Every sound is at the game's own volume times this one (the ambient ones: ambientVolume, the same scale).
 // the effects setting as heard: 30% under the number shown, which was too loud even at its 0.5 (the user's ears)
 const fxVolume = () => SET.volume * 0.7;
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(SET)); } catch {} }
@@ -2958,7 +2959,7 @@ async function playWater(st, ev) {
   if (!buf) return;
   const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
   src.buffer = buf; src.playbackRate.value = (s.pitch[0] + Math.random() * (s.pitch[1] - s.pitch[0])) / 100;
-  gain.gain.value = Math.min(1, ev.vol * 2) * fxVolume(); // as loud beside the footsteps as in the game
+  gain.gain.value = ev.vol * fxVolume();
   src.connect(gain).connect(audioCtx.destination); src.start();
   (S.stepLog || (S.stepLog = [])).push({ type: ev.type, wave: w.split('/').pop() }); // for tests
 }
@@ -3028,7 +3029,7 @@ function playStep(ev) {
   const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
   src.buffer = buf;
   src.playbackRate.value = (e.pitch[0] + Math.random() * (e.pitch[1] - e.pitch[0])) / 100;
-  gain.gain.value = Math.min(1, ev.vol * 2) * fxVolume(); // twice the game's level, beside the weapon sounds
+  gain.gain.value = ev.vol * fxVolume();
   src.connect(gain).connect(audioCtx.destination);
   src.start();
   (S.stepLog || (S.stepLog = [])).push({ surf: ev.surf, type: ev.type, wave: w.split('/').pop() }); // for tests
@@ -3039,8 +3040,7 @@ function playStep(ev) {
 // Their files come down once the map is open (bucket ambient/: tools/tf/ambpack.mjs), none of them with the volume at 0.
 var AMB = { data: null, map: null, scapes: null, mixer: null, fs: null, trace: null }; // var: the title may run before this line
 const ambientOn = () => SET.ambient > 0 && !!S.map && !S.map.csTeams;
-// twice the game's level, as the footsteps are
-const ambientVolume = () => 2 * 0.7 * SET.ambient;
+const ambientVolume = () => 0.7 * SET.ambient; // the game's level, on the same scale as fxVolume
 async function ambientData() {
   await HOSTED.ready;
   const g = HOSTED.games.find((x) => x.id === 'tf'), mod = HOSTED.mod;
@@ -3095,6 +3095,20 @@ function ambientSees(a, b) {
   }
   return true;
 }
+// whether the map itself (not its props or doors) stands between the ear and a sound: the engine then plays it 2.7 dB lower
+function ambientHidden(ear, at) {
+  const n = Math.max(1, Math.ceil(Math.hypot(at[0] - ear[0], at[1] - ear[1], at[2] - ear[2]) / 256)), h = [0, 0, 0], p = (t) => [0, 1, 2].map((k) => ear[k] + (at[k] - ear[k]) * t * 0.99);
+  for (let i = 0; i < n; i++) {
+    const s = p(i / n), e = p((i + 1) / n); let hit = false;
+    S.world.query([0, 1, 2].map((k) => Math.min(s[k], e[k])), [0, 1, 2].map((k) => Math.max(s[k], e[k])), (br) => {
+      if (hit || br.k === 'clip' || br.prop) return;
+      const tr = { fraction: 1, normal: null, startSolid: false, allSolid: false };
+      clipBoxToBrush(br, s, e, h, tr); hit = tr.startSolid || tr.fraction < 1;
+    });
+    if (hit) return true;
+  }
+  return false;
+}
 function updateAmbient(dt) {
   if (!audioCtx || audioCtx.state !== 'running' || !ambientOn()) return;
   if (AMB.map !== S.map) openAmbient();
@@ -3103,6 +3117,7 @@ function updateAmbient(dt) {
   if (M.voices.size === 0) ambientLevel(); // back from the title
   const c = camera.position, q = camera.quaternion, ear = [c.x, c.y, c.z], r = new THREE.Vector3(1, 0, 0).applyQuaternion(q).toArray(), f = new THREE.Vector3(0, 0, -1).applyQuaternion(q).toArray();
   Z.update(Math.min(dt, 0.25), ear, r, f, ambientSees, S.mode === 'walk' ? { c: hullCenter(), h: hull() } : { c: ear, h: [1, 1, 1] });
+  M.hidden = ambientHidden;
   M.update([...Z.list(), ...S.ents.sounds.list(AMB.sounds, S.ents)], ear, r);
 }
 
@@ -3417,7 +3432,7 @@ async function breakSound(name) {
   if (!bufs.has(w)) bufs.set(w, u8 ? audioCtx.decodeAudioData(u8.slice().buffer).catch(() => null) : Promise.resolve(null));
   const buf = await bufs.get(w); if (!buf) return;
   const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
-  src.buffer = buf; src.playbackRate.value = Math.random() < 1 / 3 ? 1 : 0.95 + Math.random() * 0.34; gain.gain.value = fxVolume() * (0.6 + Math.random() * 0.2); // the game's 0.75 to 1, a little down with the wall hits
+  src.buffer = buf; src.playbackRate.value = Math.random() < 1 / 3 ? 1 : 0.95 + Math.random() * 0.34; const low = /[.](mat|computer)/.test(name) ? 0.75 : 0.85; gain.gain.value = fxVolume() * (low + Math.random() * (1 - low)); // hit 0.75 to 1, broken 0.85 to 1 (func_break.cpp)
   src.connect(gain).connect(audioCtx.destination); src.start();
 }
 function drawKnife(dt) {
@@ -3481,7 +3496,7 @@ function knifeSound(name) {
     if (KNIFE.src) try { KNIFE.src.stop(); } catch {} // one weapon sound at a time, like the game's channel
     const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
     src.buffer = buf; src.playbackRate.value = (s.pitch[0] + Math.random() * (s.pitch[1] - s.pitch[0])) / 100;
-    gain.gain.value = fxVolume() * (name === 'wall' ? 0.6 : 0.7); // a wall hit about twice a running step
+    gain.gain.value = fxVolume() * 0.7;
     src.connect(gain).connect(audioCtx.destination); src.start(); KNIFE.src = src;
   });
 }
