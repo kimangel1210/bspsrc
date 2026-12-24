@@ -3285,7 +3285,7 @@ function applySettingEffects() { applyMusic(); ambientLevel(); setFov(); setSpee
 // sv_airaccelerate: surf, bhop and kz servers run about 150, the games themselves 10
 // what servers for these maps run (the user's choice); anything else: the game's 10
 const airAccelAuto = () => ({ surf: 150, bhop: 1000, kz: 100, bkz: 100 })[modeOf()] || 10;
-const hopAuto = () => FINE_POINTER && /^(surf|bhop)$/.test(modeOf());
+const hopAuto = () => FINE_POINTER && /^(surf|bhop|bkz)$/.test(modeOf());
 function applyAir() { moveEnv.airAccel = SET.airAuto ? airAccelAuto() : SET.airAccel; }
 // how this map is played, by its name: bhop_ maps hop while jump is held (PC only), and CS:S's jump limits are off on
 // surf, bhop and kz maps, as on the servers that run them

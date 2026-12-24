@@ -4,8 +4,8 @@ export const CHANGELOG_EN = {
   '1.16.8': [
     "The crosshair is the game's own: in Team Fortress 2 each weapon has its shape, in Counter-Strike: Source it is four green lines. It can be turned off in the Video tab of the settings",
     'The weapon size (viewmodel_fov) goes up to 90, and starts at 70',
-    'Air acceleration follows the name of the map: 150 for surf_, 1000 for bhop_, 100 for kz_',
-    'Auto bunnyhop starts turned on for surf_ maps too',
+    'Air acceleration follows the name of the map: 150 for surf_, 1000 for bhop_, 100 for kz_ and bkz_',
+    'Auto bunnyhop starts turned on for surf_ and bkz_ maps too',
     'Fixed missing textures on some models, such as ladders, chimneys and stone stairs',
   ],
   '1.16.7': [
