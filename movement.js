@@ -34,7 +34,7 @@ export const CLASSES = [
 const GRAVITY = 800, FRICTION = 4, AIR_ACCEL = 10, MAX_VELOCITY = 3500;
 const STEP = 18, AIR_SPEED_CAP = 30, WALKABLE = 0.7;
 const BACK_SPEED = 0.9, BACK_SPEED_MIN = 100;           // tf_clamp_back_speed(_min): backpedalling is slower
-const INPUT_SPEED = 450;                                 // cl_forwardspeed / cl_sidespeed
+export const INPUT_SPEED = 450;                                 // cl_forwardspeed / cl_sidespeed
 const DIST_EPS = 0.03125;
 // ducking (TF2): 0.2 s down, 0.2 s up on the ground, instant in the air; 0.3 s before ducking again; 2 air ducks per jump
 const DUCK_RETRY = 0.3;
@@ -314,7 +314,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     if (inp.jump) { P.ladder = null; v = n.map((x) => x * LADDER_JUMP); return true; }
     const below = [o[0], o[1], o[2] - 1], onFloor = P.onGround || env.trace(below, below, [0, 0, 0]).startSolid;
     const climb = CLIMB_SPEED * (P.ducking ? R.duckSpeed : 1); // crouched: slower, and silent (stepSound)
-    const fs = inp.fwd * climb, ss = inp.side * climb; // the keys (a phone's stick by how far it is pushed)
+    const key = (x) => Math.max(-1, Math.min(1, x)), fs = key(inp.fwd) * climb, ss = key(inp.side) * climb; // the keys (a phone's stick by how far it is pushed)
     if (!fs && !ss) { v = [0, 0, 0]; return true; }
     const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     const w = mix(fs, ss), pl = Math.hypot(n[0], n[1]) || 1, perp = [-n[1] / pl, n[0] / pl, 0], up = cross(n, perp);
