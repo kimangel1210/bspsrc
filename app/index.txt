@@ -344,6 +344,15 @@
   .mix-line { display: flex; align-items: center; gap: 14px; margin: 4px 0 12px; }
   .mix-line .vg-note { flex: 1; margin: 0; }
   .mix-line button { flex: none; }
+  .vg .ib { position: relative; width: 16px; height: 16px; padding: 0; border: 1px solid var(--dimt); border-radius: 50%; background: none; color: var(--dimt); font: italic 700 11px/14px Georgia, serif; text-align: center; }
+  .vg .ib::after { content: ""; position: absolute; inset: -10px -6px; } /* easier to hit */
+  .vg .ib:hover, .vg .ib.on { color: var(--yel); border-color: var(--yel); }
+  .tipbox { display: none; position: fixed; z-index: 5; width: 318px; max-width: calc(100vw - 16px); padding: 10px 12px; background: #3a4234; border: 1px solid; border-color: var(--hi) var(--lo) var(--lo) var(--hi);
+    box-shadow: 0 0 0 1px #000, 3px 5px 14px rgba(0,0,0,.6); font-size: 12px; line-height: 1.5; word-break: keep-all; pointer-events: none; }
+  .tipbox.on { display: block; }
+  .tipbox p { margin: 0 0 7px; } .tipbox p:last-child { margin: 0; }
+  .tipbox b { color: var(--yel); font-weight: 400; }
+  .tipbox .f { padding: 5px 8px; background: var(--field); border: 1px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); text-align: center; }
   .vg { --bg: #4c5844; --hi: #8c9580; --lo: #292e23; --field: #3e4637; --txt: #d8ded3; --dimt: #a0aa95; --yel: #c4b550;
     width: 560px; max-width: 96vw; background: var(--bg); color: var(--txt); font: 13px/1.35 Tahoma, Verdana, "Malgun Gothic", "Noto Sans KR", sans-serif;
     border: 1px solid; border-color: var(--hi) var(--lo) var(--lo) var(--hi); box-shadow: 0 0 0 1px #000, 4px 6px 18px rgba(0,0,0,.55); }
@@ -631,7 +640,7 @@
     </div>
   </div></div>
 <div id="mixPop"><div class="vg" role="dialog" aria-label="소리 세부 설정" data-en-aria="Sound details">
-    <div class="vg-title"><span class="vg-icon"></span><span data-en="Sound details">소리 세부 설정</span><button class="vg-x" id="mixX" aria-label="닫기" data-en-aria="Close"></button></div>
+    <div class="vg-title"><span class="vg-icon"></span><span data-en="Sound details">소리 세부 설정</span><button id="mixTipBtn" class="ib" aria-label="세부 설정 쓰는 법" data-en-aria="How the details work" aria-describedby="mixTip">i</button><button class="vg-x" id="mixX" aria-label="닫기" data-en-aria="Close"></button></div>
     <div class="vg-page on">
       <h4 class="vg-sec" data-en="Effects">효과음</h4>
       <div class="vg-row"><label for="set_mixStepsN" data-en="Footsteps">발소리</label>
@@ -649,7 +658,13 @@
         <div class="vg-slide"><input type="range" id="set_mixMapR"><i class="ticks"></i></div><input type="number" id="set_mixMapN"></div>
       <div class="vg-row"><label for="set_mixMusicN" data-en="Map music">맵 음악</label>
         <div class="vg-slide"><input type="range" id="set_mixMusicR"><i class="ticks"></i></div><input type="number" id="set_mixMusicN"></div>
-      <p class="vg-note" data-en="1 is the game's own balance. Each is multiplied by the Effects or Ambient volume.">1이 원작 비율입니다. 효과음·환경음 볼륨에 곱해집니다.</p>
+      <p class="vg-note" data-en="1 is the game's own balance.">1이 원작 비율입니다.</p>
+    </div>
+    <div id="mixTip" class="tipbox" role="tooltip">
+      <p data-en="These are &lt;b&gt;multiplied by the Effects or Ambient volume.&lt;/b&gt;">세부 설정은 <b>효과음·환경음 볼륨에 곱해집니다.</b></p>
+      <p class="f" data-en="Effects 0.5 × Weapon hits 0.5 = &lt;b&gt;0.25&lt;/b&gt;">효과음 0.5 × 무기 타격 0.5 = <b>0.25</b></p>
+      <p data-en="· Everything: use the &lt;b&gt;Effects and Ambient volume&lt;/b&gt;&lt;br&gt;· One kind of sound: change &lt;b&gt;just that one here&lt;/b&gt;">· 전체 크기는 <b>효과음·환경음 볼륨</b>으로 조정<br>· 한 가지만 바꾸려면 <b>여기서 그 부분만</b> 조정</p>
+      <p data-en="1 is the game's own balance, 0 is off, 2 is twice as loud.">1이 원작 비율입니다. 0은 끄기, 2는 두 배입니다.</p>
     </div>
     <div class="vg-foot"><button id="mixReset" data-en="Game's balance">원작 비율로</button><span class="grow"></span><button id="mixOk" data-en="Close">닫기</button></div>
   </div></div>
