@@ -53,7 +53,7 @@ self.onmessage = async (e) => {
         };
         fs = !fs ? net : f.folderLast ? layeredFs(net, fs, net) : layeredFs(fs, net, net);
       }
-      map = await loadBsp(e.data.buffer, progress, { maxTex: e.data.maxTex, maxExtTex: e.data.maxExtTex, fs, name: e.data.name });
+      map = await loadBsp(e.data.buffer, progress, { maxTex: e.data.maxTex, maxExtTex: e.data.maxExtTex, packed: e.data.packed, fs, name: e.data.name });
       if (fs) map.stats.vpk = fs.sets;
       if (fs && fs.flush) await fs.flush(); // the downloaded files are kept before this worker goes
       const groups = map.groups.concat(...map.bodies.map((b) => b.groups));
@@ -62,7 +62,7 @@ self.onmessage = async (e) => {
         bufs.push(me.positions.buffer, me.normals.buffer, me.uvs.buffer, me.index.buffer);
         if (me.weights) bufs.push(me.weights.buffer, me.bones.buffer);
       }
-      for (const t of map.textures) bufs.push(t.data.buffer);
+      for (const t of map.textures) bufs.push((t.mips ? t.mips[0].data : t.data).buffer);
       for (const p of map.props) if (p.vlight) for (const c of p.vlight) bufs.push(c.buffer);
       bufs.push(map.lightmap.data.buffer);
       if (map.ambient) for (const u of Object.values(map.ambient.files)) if (!bufs.includes(u.buffer)) bufs.push(u.buffer);

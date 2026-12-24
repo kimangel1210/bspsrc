@@ -295,10 +295,10 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     if (e) {
       try {
         const bytes = await e.read();
-        const img = decodeVtf(bytes, inPak ? maxTex : extTex);
+        const most = inPak ? maxTex : extTex, img = (opts.packed && packedVtf(bytes, most)) || decodeVtf(bytes, most);
         if (img && !inPak) out.stats.extTextures++;
         // the size the map's texture coordinates were made for: hosted copies are shrunk and carry it in e.orig
-        if (img) { t.idx = out.textures.length; out.textures.push(img); [t.w, t.h] = e.orig || [bytes[16] | (bytes[17] << 8), bytes[18] | (bytes[19] << 8)]; t.cutout = img.alpha && cutoutAlpha(img); }
+        if (img) { t.idx = out.textures.length; out.textures.push(img); [t.w, t.h] = e.orig || [bytes[16] | (bytes[17] << 8), bytes[18] | (bytes[19] << 8)]; t.cutout = img.alpha && (img.mips ? img.cutout : cutoutAlpha(img)); }
       } catch (err) { /* unsupported format: fall back to colour */ }
     } else missing.textures.add(path);
     texIndex.set(path, t);
@@ -1740,6 +1740,48 @@ function cutoutAlpha(img) {
 }
 // cube maps before version 7.5 carry a seventh face, a sphere map, unless the first frame says they do not
 const facesOf = (dv, minor, flags) => (!(flags & 0x4000) ? 1 : minor < 5 && dv.getUint16(26, true) !== 0xffff ? 7 : 6);
+/**
+ * A picture the graphics card can take as it lies in the file (DXT1, 3, 5): its levels up to maxSize, still compressed, a quarter to an
+ * eighth of the size. { w, h, fmt, mips: [{ data, width, height }], alpha, cutout } or null when it has to be decoded: another format,
+ * no smaller levels in the file, or a size the card does not take compressed.
+ */
+export function packedVtf(bytes, maxSize = 1024) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.byteLength < 64 || dv.getUint32(0, true) !== 0x00465456) return null;
+  const minor = dv.getUint32(8, true), W = dv.getUint16(16, true), H = dv.getUint16(18, true), flags = dv.getUint32(20, true), frames = Math.max(1, dv.getUint16(24, true)), fmt = dv.getInt32(52, true), count = bytes[56];
+  if (![FMT.DXT1, FMT.DXT1A, FMT.DXT3, FMT.DXT5].includes(fmt) || facesOf(dv, minor, flags) > 1 || (minor >= 2 && dv.getUint16(63, true) > 1)) return null;
+  const lowFmt = dv.getInt32(57, true), lowW = bytes[61], lowH = bytes[62]; let start = -1;
+  if (minor >= 3) for (let i = 0, n = dv.getUint32(68, true); i < n; i++) { const o = 80 + i * 8; if (bytes[o] === 0x30 && !bytes[o + 1] && !bytes[o + 2]) start = dv.getUint32(o + 4, true); }
+  if (start < 0) start = dv.getUint32(12, true) + (lowFmt >= 0 && lowW ? imageSize(lowFmt, lowW, lowH) : 0);
+  const dim = (l) => [Math.max(1, W >> l), Math.max(1, H >> l)];
+  let first = 0; while (first < count - 1 && Math.max(W >> first, H >> first) > maxSize) first++;
+  const [w, h] = dim(first); if (w % 4 || h % 4 || (count - first < 2 && Math.max(w, h) > 4)) return null;
+  // smallest level first in the file; within a level its frames, of which the first is drawn
+  const at = []; let o = start; for (let l = count - 1; l >= first; l--) { const n = imageSize(fmt, ...dim(l)); at[l] = [o, n]; o += n * frames; }
+  if (o - (frames - 1) * at[first][1] > bytes.byteLength) return null;
+  const all = new Uint8Array(at.slice(first).reduce((s, x) => s + x[1], 0)), mips = []; let q = 0;
+  for (let l = first; l < count; l++) { const [a, n] = at[l], [width, height] = dim(l); all.set(bytes.subarray(a, a + n), q); mips.push({ data: all.subarray(q, q + n), width, height }); q += n; }
+  return { w, h, fmt: fmt === FMT.DXT5 ? 'dxt5' : fmt === FMT.DXT3 ? 'dxt3' : 'dxt1', mips, ...packedAlpha(mips[0].data, w, h, fmt), frames };
+}
+/** the same answers as decodeDxt and cutoutAlpha give, from the alpha parts of the blocks alone */
+function packedAlpha(src, w, h, fmt) {
+  const one = fmt === FMT.DXT1 || fmt === FMT.DXT1A, size = one ? 8 : 16, n = src.length / size, a = new Uint8Array(8); let low = false, mid = 0;
+  for (let b = 0; b < n; b++) {
+    const o = b * size;
+    if (one) { // see-through texels only in blocks of the three-colour kind
+      if ((src[o] | src[o + 1] << 8) > (src[o + 2] | src[o + 3] << 8)) continue;
+      if (!low) for (let i = 4; i < 8 && !low; i++) for (let k = 0; k < 8; k += 2) if ((src[o + i] >> k & 3) === 3) { low = true; break; }
+      if (low) break;
+    } else if (fmt === FMT.DXT3) for (let i = 0; i < 8; i++) for (const v of [(src[o + i] & 15) * 17, (src[o + i] >> 4) * 17]) { if (v < 250) low = true; if (v >= 16 && v < 240) mid++; }
+    else {
+      const x = src[o], y = src[o + 1]; if (x === 255 && y === 255) continue;
+      a[0] = x; a[1] = y;
+      if (x > y) for (let i = 1; i < 7; i++) a[i + 1] = ((7 - i) * x + i * y) / 7 | 0; else { for (let i = 1; i < 5; i++) a[i + 1] = ((5 - i) * x + i * y) / 5 | 0; a[6] = 0; a[7] = 255; }
+      for (let t = 0; t < 2; t++) { let bits = src[o + 2 + t * 3] | src[o + 3 + t * 3] << 8 | src[o + 4 + t * 3] << 16; for (let i = 0; i < 8; i++, bits >>= 3) { const v = a[bits & 7]; if (v < 250) low = true; if (v >= 16 && v < 240) mid++; } }
+    }
+  }
+  return { alpha: low, cutout: low && mid < w * h * 0.05 };
+}
 /** Decode the largest mip level not bigger than maxSize. Returns {w, h, data: RGBA Uint8Array, alpha} or null. */
 export function decodeVtf(bytes, maxSize = 1024, frame = 0, face = 0) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
