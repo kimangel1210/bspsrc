@@ -1,6 +1,11 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.17.1': [
+    'Team Fortress 2 maps have their ambient sounds. Wind, birds and room noise change from area to area, and waterfalls and machines get louder as you come closer',
+    'Sounds for things that happen on a map, like the cart exploding or a bell ringing, play too',
+    'The Sound tab of the settings has an ambient volume. At 0 the sound files are not downloaded',
+  ],
   '1.17.0': [
     'Health kits and ammo boxes placed in maps are there. Walk up and they go with a sound, and are back 10 seconds later. Halloween maps show their Halloween ones',
     'Power lines and ropes hang between their poles as in the game',

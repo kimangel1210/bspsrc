@@ -4,6 +4,7 @@ import { parseKeyValues, makeEntity, registerPointEntity, propFromEntity, fadeRa
 import { parseModel, modelMaterials } from './mdl.js';
 import { parsePhy } from './phy.js';
 import { lightTextures } from './lights.js';
+import { mapAmbient } from './ambient.js';
 import { lzmaDecode, isValveLzma, decodeValveLzma } from './lzma.js';
 
 const L = { ENT: 0, PLANES: 1, TEXDATA: 2, VERTS: 3, VIS: 4, NODES: 5, TEXINFO: 6, FACES: 7, LIGHT: 8, LEAFS: 10, AREAS: 20, AREAPORTALS: 21,
@@ -956,6 +957,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   // ---- prop lighting from the leaf ambient cubes
   try { lightProps(); } catch (err) { out.stats.warnings.push('prop lighting: ' + err.message); }
   onProgress(1);
+  // the sound scripts and ambient sounds the map brings itself (Counter-Strike maps have no ambient sounds here yet)
+  if (!out.entities.some((e) => /^info_player_(counter)?terrorist$/.test(e.cls))) out.ambient = await mapAmbient(pak, out.entities, (opts.name || '').toLowerCase().replace(/\.bsp$/, '')).catch((err) => { console.warn('map sounds', err); return null; });
   return out;
 
   // grid coords (s along start->previous corner, t along start->next) of world point q on a displacement

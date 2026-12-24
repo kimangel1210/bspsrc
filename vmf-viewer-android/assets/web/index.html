@@ -431,7 +431,7 @@
   </nav>
   <div id="tLoad"><div id="status"></div><div id="bar"><i></i></div><button id="dlCancel" style="display:none" data-en="Cancel">취소</button></div>
   <div id="tRecent"></div>
-  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel">v1.17.0</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div><div id="appUpd" role="status"></div></div>
+  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel">v1.17.1</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div><div id="appUpd" role="status"></div></div>
   <div id="tFoot"><div id="tCredit"></div><div id="tLegal" class="legalText"></div></div>
 
   <div class="tpop" id="mapsPop"><div class="tbox">
@@ -592,6 +592,9 @@
     <div class="vg-page" data-page="audio">
       <div class="vg-row"><label for="set_volumeN" data-en="Effects volume">효과음 볼륨</label>
         <div class="vg-slide"><input type="range" id="set_volumeR"><i class="ticks"></i></div><input type="number" id="set_volumeN"></div>
+      <div class="vg-row"><label for="set_ambientN" data-en="Ambient volume">환경음 볼륨</label>
+        <div class="vg-slide"><input type="range" id="set_ambientR"><i class="ticks"></i></div><input type="number" id="set_ambientN"></div>
+      <p class="vg-note" data-en="Wind, waterfalls, machines and other sounds Team Fortress 2 maps make. They download after the map opens; at 0 they are not downloaded.">바람, 폭포, 기계처럼 팀 포트리스 2 맵에서 나는 소리입니다. 맵이 열린 뒤에 받고, 0으로 두면 받지 않습니다.</p>
       <div class="vg-row"><label for="set_musicN" data-en="Title music volume">타이틀 음악 볼륨</label>
         <div class="vg-slide"><input type="range" id="set_musicR"><i class="ticks"></i></div><input type="number" id="set_musicN"></div>
       <p class="vg-note" data-en="Effects are footsteps and landing sounds. With the &quot;Team Fortress 2&quot; folder linked, each floor material gets its own sound from the game files. Without a folder, maps opened from &quot;Official maps&quot; download their footsteps from the server.">효과음은 발소리와 착지 소리입니다. "Team Fortress 2" 폴더를 연결하면 게임의 소리 파일에서 바닥 재질마다 다른 소리를 읽어 옵니다. 연결하지 않았을 때 "공식 맵"으로 연 맵에서는 서버에서 발소리를 받아 씁니다.</p>

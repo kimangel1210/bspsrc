@@ -3,6 +3,7 @@
 // logic_relay/auto/timer/case/compare/branch, math_counter, game_text and prop visibility.
 // Pure JavaScript; the app passes callbacks for anything that touches rendering or the player.
 import { boxInBrush } from './vmf.js';
+import { MapSounds } from './ambient.js';
 
 const DEG = Math.PI / 180;
 const sf = (e) => Number(e.kv.spawnflags) || 0;
@@ -43,6 +44,8 @@ export class EntitySystem {
     this.ents = map.entities.map((e) => ({ ...e, alive: true, outputs: e.outputs.map((o) => ({ ...o })), st: {} }));
     this.fog = new MapFog(this.ents, !!map.officialTf);
     this.lights = new MapLights(this.ents);
+    this.sounds = new MapSounds(this.ents);
+    for (const e of this.ents) if (/^env_soundscape/.test(e.cls)) e.st.scapeOff = e.kv.startdisabled === '1';
     this.byName = new Map();
     for (const e of this.ents) if (e.name) { if (!this.byName.has(e.name)) this.byName.set(e.name, []); this.byName.get(e.name).push(e); }
     this.bodies = map.bodies.map((b) => ({
@@ -274,6 +277,8 @@ export class EntitySystem {
     }
     if (e.prop >= 0 && this.props[e.prop].item) { if (/^(enable|disable|toggle)$/.test(input)) this._itemEnable(e, input === 'toggle' ? !st.enabled : input === 'enable'); return; }
     if (this.lights.of.has(e)) { this.lights.input(e, input, param); return; }
+    if (this.sounds.of.has(e)) { this.sounds.input(e, input, param, this.time); return; }
+    if (/^env_soundscape/.test(e.cls)) { if (/^(enable|disable|toggleenabled)$/.test(input)) st.scapeOff = input === 'toggleenabled' ? !st.scapeOff : input === 'disable'; return; }
     if (e.cls === 'env_fog_controller') { this.fog.input(e, input, param, this.time); return; }
     if (e.cls === 'trigger_capture_area') {
       if (input === 'setcontrolpoint') { e.kv.area_cap_point = param; return; }
@@ -898,6 +903,8 @@ export class EntitySystem {
     const d = [0, 1, 2].map((k) => p[k] - f.pivot[k]), R = f.rot;
     return [0, 1, 2].map((k) => R[k * 3] * d[0] + R[k * 3 + 1] * d[1] + R[k * 3 + 2] * d[2] + f.pivot[k] + f.offset[k]);
   }
+  /** where e is heard from: a brush entity's middle, else its origin, wherever it has moved to */
+  whereIs(e) { const b = e.body >= 0 ? this.bodies[e.body] : null; return b ? b.wmin.map((x, k) => (x + b.wmax[k]) / 2) : this.carried(e, e.origin); }
   /** e's own movement composed with its parent's, then the same for everything attached to e */
   _place(e) {
     const pf = e.parent ? this._frame(e.parent) : null;
@@ -1089,6 +1096,7 @@ export class EntitySystem {
       this.queue = this.queue.filter((q) => q.at > this.time + 1e-6);
       for (const q of due) for (const t of this._targets(q.target, q.caller, q.activator)) this.input(t, q.input, q.param, q.caller, q.activator);
     }
+    this.sounds.update(this.time);
     // animations that finish: OnAnimationDone, then the default animation (unless the prop holds its last frame)
     for (const e of this.ents) {
       if (e.prop < 0 || !e.alive) continue;
