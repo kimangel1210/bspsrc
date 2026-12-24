@@ -54,11 +54,15 @@ const RISING_FRICTION = 0.25; // m_surfaceFriction while rising through the air:
 
 // ---------------------------------------------------------------- swept box against convex brushes
 // trace = { fraction, normal, startSolid, allSolid }
-function brushPlanes(b) {
+// ray: a sweep of no size needs only the brush's own sides, and those of its bounds to turn it away early
+function brushPlanes(b, ray) {
   if (b._tp) return b._tp;
-  const tp = b.planes.map((p) => [p.n[0], p.n[1], p.n[2], p.d]);
+  if (ray && b._rp) return b._rp;
+  const tp = [];
   // its bounding box sides (a plain box brush is only its bounds), then the bevels
+  for (const p of b.planes) tp.push([p.n[0], p.n[1], p.n[2], p.d]);
   tp.push([1, 0, 0, b.max[0]], [-1, 0, 0, -b.min[0]], [0, 1, 0, b.max[1]], [0, -1, 0, -b.min[1]], [0, 0, 1, b.max[2]], [0, 0, -1, -b.min[2]]);
+  if (ray) { b._rp = tp; return tp; }
   addBevels(tp);
   b._tp = tp;
   return tp;
@@ -69,17 +73,37 @@ function brushPlanes(b) {
  * pushed-out sides meet in sharp corners that stick out past the real shape, and a box sliding over a seam
  * catches on them.
  */
-function addBevels(tp) {
+const CROSS_AT = new Float64Array(4096);
+export function addBevels(tp) {
   const E = 0.01, n0 = tp.length;
-  const verts = [];
-  for (let i = 0; i < n0; i++) for (let j = i + 1; j < n0; j++) for (let k = j + 1; k < n0; k++) {
-    const a = tp[i], b = tp[j], c = tp[k];
-    const bc = cross(b, c), det = a[0] * bc[0] + a[1] * bc[1] + a[2] * bc[2];
-    if (Math.abs(det) < 1e-9) continue;
-    const ca = cross(c, a), ab = cross(a, b);
-    const v = [0, 1, 2].map((q) => (a[3] * bc[q] + b[3] * ca[q] + c[3] * ab[q]) / det);
-    if (tp.every((p) => p[0] * v[0] + p[1] * v[1] + p[2] * v[2] <= p[3] + E) &&
-        !verts.some((w) => Math.abs(w[0] - v[0]) + Math.abs(w[1] - v[1]) + Math.abs(w[2] - v[2]) < E)) verts.push(v);
+  if (n0 > CROSS_AT.length) return;
+  // the brush's edges: the line two sides meet in, cut by all the others; its corners are their ends. (Trying every three
+  // sides against all of them took up to half a second for one prop's hull, in the middle of a frame.)
+  const verts = [], edges = [], order = Array.from({ length: n0 }, (_, i) => i);
+  const corner = (x, y, z) => { for (const w of verts) if (Math.abs(w[0] - x) + Math.abs(w[1] - y) + Math.abs(w[2] - z) < E) return w; const v = [x, y, z]; verts.push(v); return v; };
+  for (let i = 0; i < n0; i++) for (let j = i + 1; j < n0; j++) {
+    const a = tp[i], b = tp[j], dx = a[1] * b[2] - a[2] * b[1], dy = a[2] * b[0] - a[0] * b[2], dz = a[0] * b[1] - a[1] * b[0], l2 = dx * dx + dy * dy + dz * dz;
+    if (l2 < 1e-12) continue;
+    // the point of the line nearest the origin
+    const ox = (a[3] * (b[1] * dz - b[2] * dy) + b[3] * (dy * a[2] - dz * a[1])) / l2, oy = (a[3] * (b[2] * dx - b[0] * dz) + b[3] * (dz * a[0] - dx * a[2])) / l2, oz = (a[3] * (b[0] * dy - b[1] * dx) + b[3] * (dx * a[1] - dy * a[0])) / l2;
+    // how far along it every side is kept to, within E. Most pairs are no edge: the sides that showed it for the last ones are tried first
+    let lo = -Infinity, hi = Infinity, atLo = 0, atHi = 0;
+    const l = Math.sqrt(l2), ts = CROSS_AT;
+    for (let q = 0; q < n0; q++) {
+      const k = order[q];
+      if (k === i || k === j) continue;
+      const c = tp[k], run = (c[0] * dx + c[1] * dy + c[2] * dz) / l, over = c[0] * ox + c[1] * oy + c[2] * oz - c[3];
+      if (Math.abs(run) < 1e-9) { if (over > E) { hi = -Infinity; atLo = atHi = q; break; } continue; }
+      const t = (E - over) / run;
+      if (run > 0) { if (t < hi) { hi = t; atHi = q; } } else if (t > lo) { lo = t; atLo = q; }
+      if (hi < lo) break;
+    }
+    if (!(hi >= lo)) { for (const q of atLo < atHi ? [atLo, atHi] : [atHi, atLo]) if (q > 1) { const k = order[q], to = q >> 1; order[q] = order[to]; order[to] = k; } continue; }
+    // the crossings in that stretch are corners
+    for (let k = 0; k < n0; k++) { const c = tp[k], run = (c[0] * dx + c[1] * dy + c[2] * dz) / l; ts[k] = k === i || k === j || Math.abs(run) < 1e-9 ? NaN : (c[3] - c[0] * ox - c[1] * oy - c[2] * oz) / run; }
+    let p = null, two = false;
+    for (let k = 0; k < n0; k++) if (ts[k] >= lo && ts[k] <= hi) { const v = corner(ox + dx / l * ts[k], oy + dy / l * ts[k], oz + dz / l * ts[k]); if (!p) p = v; else if (v !== p) two = true; }
+    if (two) edges.push([i, j, p]);
   }
   if (verts.length < 4) return;
   const has = (n, d) => tp.some((p) => p[0] * n[0] + p[1] * n[1] + p[2] * n[2] > 1 - 1e-5 && Math.abs(p[3] - d) < E);
@@ -89,10 +113,7 @@ function addBevels(tp) {
     const d = support(n);
     if (!has(n, d)) tp.push([n[0], n[1], n[2], d]);
   }
-  for (let i = 0; i < n0; i++) for (let j = i + 1; j < n0; j++) {
-    const on = verts.filter((v) => Math.abs(tp[i][0] * v[0] + tp[i][1] * v[1] + tp[i][2] * v[2] - tp[i][3]) < E &&
-                                   Math.abs(tp[j][0] * v[0] + tp[j][1] * v[1] + tp[j][2] * v[2] - tp[j][3]) < E);
-    if (on.length < 2) continue; // the two sides only meet at a corner, not along an edge
+  for (const [i, j, p] of edges) {
     let e = cross(tp[i], tp[j]); const el = Math.hypot(e[0], e[1], e[2]);
     if (el < 1e-6) continue;
     e = [e[0] / el, e[1] / el, e[2] / el];
@@ -102,7 +123,7 @@ function addBevels(tp) {
       if (nl < 1e-3) continue; // edge runs along this axis: the axial bevels cover it
       n = [n[0] / nl, n[1] / nl, n[2] / nl];
       for (const s of [1, -1]) {
-        const m = [n[0] * s, n[1] * s, n[2] * s], p = on[0];
+        const m = [n[0] * s, n[1] * s, n[2] * s];
         const d = m[0] * p[0] + m[1] * p[1] + m[2] * p[2];
         if (support(m) > d + E) continue; // the plane through this edge would cut the brush
         if (!has(m, d)) tp.push([m[0], m[1], m[2], d]);
@@ -122,9 +143,11 @@ export function surfaceOf(tr) {
   b.planes.forEach((p, i) => { const d = p.n[0] * tr.normal[0] + p.n[1] * tr.normal[1] + p.n[2] * tr.normal[2]; if (d > best) { best = d; s = b.surfs[i]; } });
   return s;
 }
+/** the sides a player's sweep needs, worked out ahead of the first touch */
+export const readyBrush = (b) => { brushPlanes(b); };
 export function clipBoxToBrush(b, s, e, h, tr) {
   let enter = -1, leave = 1, clip = null, clipI = -1, startOut = false, getOut = false;
-  const tp = brushPlanes(b);
+  const tp = brushPlanes(b, h[0] === 0 && h[1] === 0 && h[2] === 0);
   for (let i = 0; i < tp.length; i++) {
     const p = tp[i];
     const dist = p[3] + Math.abs(p[0]) * h[0] + Math.abs(p[1]) * h[1] + Math.abs(p[2]) * h[2];

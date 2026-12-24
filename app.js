@@ -6,7 +6,7 @@ import { poseAt, skinMesh, seqDuration } from './anim.js';
 import { pointArea, pointLeaf, pvsRow } from './bsp.js';
 import { loadStepTable } from './footsteps.js';
 import { Soundscapes, AmbientMixer, ambientFiles, distGain } from './ambient.js';
-import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, baseVelocityTick, setPush, clipBoxToBrush, hullOf } from './movement.js';
+import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, baseVelocityTick, setPush, clipBoxToBrush, readyBrush, hullOf } from './movement.js';
 import { titleMusic } from './music.js';
 import { CHANGELOG } from './changelog.js';
 import { CHANGELOG_EN } from './changelog-en.js';
@@ -1822,6 +1822,8 @@ function enterMap(map, name) {
   setTimeout(prepareSteps, 0); // the floor materials of this map: decode their footsteps ahead
   S.world = new CollisionWorld(map.brushes);
   S.waterWorld = map.water && map.water.length ? new CollisionWorld(map.water) : null;
+  // hulls with many sides take a while to get ready: the slowest first, while the class is being picked, the rest between frames
+  S.toReady = map.brushes.concat(...map.bodies.map((b) => b.brushes)).filter((b) => b.planes.length > 12).sort((a, b) => a.planes.length - b.planes.length);
   S.group = new THREE.Group();
   WATER.meshes = [];
   const T = map.kind === 'bsp' ? bspTextures(map) : null;
@@ -1900,7 +1902,8 @@ function enterMap(map, name) {
     mk.userData.spawn = true;
     S.group.add(mk);
   }
-  scene.add(S.group);
+  scene.add(S.group); S.group.updateMatrixWorld(true);
+  S.toWarm = S.group.children.filter((o) => !o.userData.spawn && (o.isMesh || o.children.length)).reverse();
   if (map.sun) {
     const p = map.sun.pitch * DEG, y = map.sun.yaw * DEG;
     // light_environment pitch is negative when the sun points downwards
@@ -3716,12 +3719,33 @@ function armSound(name) {
 
 // ---------------------------------------------------------------- loop
 let last = performance.now(), fpsT = 0, frames = 0, fps = 0;
+// Everything of the map goes to the graphics card ahead of being seen, a little each frame: sent when it first comes into view, it
+// made every new room stutter. Drawn once into a few pixels nobody sees.
+const WARM = { cam: new THREE.PerspectiveCamera(90, 1, 1, 10), rt: null };
+WARM.cam.layers.enableAll();
+function warmUp(ms) {
+  const list = S.toWarm;
+  if (!list || !list.length) return;
+  const t = performance.now(), rt = WARM.rt || (WARM.rt = new THREE.WebGLRenderTarget(4, 4)), keep = renderer.getRenderTarget(), info = renderer.autoClear;
+  renderer.setRenderTarget(rt); renderer.autoClear = false;
+  do {
+    const o = list.pop(), hid = [];
+    if (!o.parent) continue;
+    // one triangle of each: its vertices, textures and shader are sent all the same, and a slow card has nothing to draw
+    o.traverse((x) => { const d = x.geometry && x.geometry.drawRange; hid.push([x, x.visible, x.frustumCulled, d && d.start, d && d.count]); x.visible = true; x.frustumCulled = false; if (d) x.geometry.setDrawRange(0, 3); });
+    renderer.render(o, WARM.cam);
+    for (const [x, v, f, from, n] of hid.reverse()) { x.visible = v; x.frustumCulled = f; if (n !== undefined) x.geometry.setDrawRange(from, n); }
+  } while (list.length && performance.now() - t < ms);
+  renderer.setRenderTarget(keep); renderer.autoClear = info;
+}
 function frame(now) {
   requestAnimationFrame(frame);
   const realDt = (now - last) / 1000, dt = Math.min(0.05, realDt); last = now;
   if (!S.map || $('hud').style.display === 'none') return;
   autoResolution(realDt);
   if (!S.picking) step(dt);
+  warmUp(S.picking ? 12 : 2);
+  if (S.toReady && S.toReady.length) { const t = performance.now(), most = S.picking ? 12 : 1.5; do readyBrush(S.toReady.pop()); while (S.toReady.length && performance.now() - t < most); }
   if (SET.speedo) updateSpeedo();
   for (const o of S.group.children) if (o.userData.spawn) o.visible = SET.markers && o.position.distanceToSquared(S.pos) > 140 * 140;
   if (S.sky) S.sky.position.copy(camera.position);
@@ -3740,7 +3764,10 @@ function frame(now) {
   if (KEYS.due && !S.picking) { KEYS.due = false; showKeys(true, now + 10000); }
   if (KEYS.till && now > KEYS.till) showKeys(false);
   if (fogKeep) { fogBack(fogKeep.fog); scene.background = fogKeep.bg; }
-  if (S.map && now - THUMB.t > 8000) grabThumb(now);
+  // the recent card's picture: reading the screen back stops everything for a moment, so only while nothing moves
+  { const c = camera.position, q = camera.quaternion, v = THUMB.view || (THUMB.view = { p: c.clone(), q: q.clone(), at: now });
+    if (v.p.distanceToSquared(c) > 0.01 || Math.abs(v.q.dot(q)) < 0.999999) { v.p.copy(c); v.q.copy(q); v.at = now; }
+    if (now - THUMB.t > 8000 && now - v.at > 1500 && !(THUMB.last && THUMB.last === v.at)) { THUMB.last = v.at; grabThumb(now); } }
   frames++; fpsT += realDt; // real time: dt is capped, which would hide frame rates under 20
   if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; }
   showPos();
