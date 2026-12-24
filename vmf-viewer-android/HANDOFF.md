@@ -48,6 +48,7 @@
   - **빛나는 재질.** `$selfillum`: 텍스처 알파(또는 `$selfillummask` 그림)만큼 조명 없이 `$selfillumtint`×텍스처. bsp.js `m.glow`, app.js `glowOf`. 마스크 파일이 없으면 안 빛나게 둔다. 마스크 53개는 사용자가 `tools/tf/glowmasks.html`로 뽑아 주기로 함(tf2_glow.zip) → R2에 넣고 목록에 추가할 것. `$selfillumfresnel`과 깜빡이는 프록시는 안 넣음.
   - **색 보정.** `colorcorrect.js`(`MapColors`, 규칙은 공개 SDK, 시험 `tools/colortest.mjs`), app.js `CC`·`ccBegin`·`ccEnd`(다 그린 화면을 텍스처에 받아 32³ 색 표로 바꿈, 무기 포함). 표는 맵 파일 안 것이 먼저(bsp.js `out.cc`), 없으면 R2 `cc/<이름>.raw`. 게임 자체 표 7개는 디포에서(`tfserver.mjs '\.raw$'`). **R2 `cc/`에는 아직 안 올렸다.** 비중 합이 1을 넘을 때 나누는 것은 엔진 쪽이라 추정.
 - **끝이 1~4바이트 모자란 맵 파일(2026-12-24, 배포 안 함).** tr_walkway_rc2가 그렇다(엔티티 목록 끝의 0이 없음). bsp.js `unpackLumps`가 그 덩어리를 통째로 버려 스폰·문·버튼이 하나도 없었다. 이제 있는 만큼 읽는다.
+- **문에 SetSpeed(2026-12-24, 배포 안 함).** 원작(doors.cpp)은 움직이는 중 속도를 바꿔도 다음 Open/Close부터 적용된다(`st.rate`). 전에는 바로 바꿔 tr_walkway 경사로가 안 기울었다. func_movelinear는 원작도 바로 바꾼다. 맵 버튼 시험은 `tools/buttontest.mjs`(tr_walkway 152개 중 29개가 맵을 바꿈). 아직 없는 입력: SetParent, 버튼 Color, TouchTest, point_teleport.
 - **다음 후보: 실내 울림.** 값(`scripts/dsp_presets.txt`)은 디포에 있다. 그 값으로 소리를 만드는 엔진 코드는 비공개라 비슷하게만 된다. 사용자가 "다음 작업으로" 미뤘다.
 
 **사용자 답을 기다리는 것**: 줄인 효과음 크기가 적당한지, 빛이 많은 맵이 폰에서 끊기는지, 폭포 그림이 흐르는 방향과 속도가 맞는지(정지 사진으로만 확인함).

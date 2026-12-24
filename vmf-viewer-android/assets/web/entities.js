@@ -782,6 +782,8 @@ export class EntitySystem {
     const st = e.st;
     if (st.target === target && st.pos === target) return;
     if (e.cls === 'func_door' || e.cls === 'func_door_rotating') {
+      // SetSpeed counts from the next order on (CBaseDoor): closing again takes the new speed, opening while it opens does not
+      if (target === 0 || st.target !== 1) st.rate = st.speed;
       if (target === 1 && st.target !== 1) this.fire(e, 'onopen', activator);
       if (target === 0 && st.target !== 0) this.fire(e, 'onclose', activator);
     }
@@ -1159,7 +1161,7 @@ export class EntitySystem {
       }
       if (st.pos === st.target) continue;
       const span = st.kind === 'rotate' ? st.dist : st.dist;
-      const step = span > 0 ? (st.speed * dt) / span : 1;
+      const step = span > 0 ? ((st.rate ?? st.speed) * dt) / span : 1;
       const prevPos = st.pos, prevOff = b.offset.slice();
       const riding = player && this.blocks(b) && player.onBody(e.body);
       st.pos = st.pos < st.target ? Math.min(st.target, st.pos + step) : Math.max(st.target, st.pos - step);
