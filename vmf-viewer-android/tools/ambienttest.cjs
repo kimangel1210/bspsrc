@@ -10,7 +10,7 @@ const srv = http.createServer((q, r) => {
   const u = decodeURIComponent(q.url.split('?')[0]), m = /^bytes=(\d+)-(\d+)$/.exec(q.headers.range || '');
   if (u.startsWith('/r2/')) {
     const k = u.slice(4), f = local !== '-' && path.join(local, k);
-    if (k.startsWith('ambient/') && m) ambientBytes += m[2] - m[1] + 1;
+    if (/(^|\/)ambient\//.test(k) && m) ambientBytes += m[2] - m[1] + 1;
     if (f && fs.existsSync(f)) {
       const size = fs.statSync(f).size; if (!m) { r.writeHead(200); return fs.createReadStream(f).pipe(r); }
       r.writeHead(206, { 'content-range': `bytes ${m[1]}-${m[2]}/${size}` }); return fs.createReadStream(f, { start: +m[1], end: Math.min(+m[2], size - 1) }).pipe(r);
@@ -28,7 +28,7 @@ srv.listen(0, async () => {
     await pg.goto(`${at}/index.html?hosted=${at}/r2/`); await pg.waitForFunction(() => /개/.test(document.getElementById('hostedLine').textContent), null, { timeout: 60000 });
     ambientBytes = 0; await pg.click(map.includes(':') ? '#communityItem' : '#hostedItem'); await pg.evaluate((m) => { const [n, g] = m.split(':'); document.querySelector(`#mapAll [data-map="${n}"]${g ? `[data-game="${g}"]` : ''}`).click(); }, map); // name:tf, a community map await pg.locator('#dlGo').click({ timeout: 1000 }).catch(() => {});
     await pg.waitForFunction('window.__viewer && window.__viewer.S.map && window.__viewer.S.ents', null, { timeout: 300000 });
-    if (await pg.evaluate(() => window.__viewer.S.picking)) await pg.evaluate(() => document.querySelector('#picker [data-cls="soldier"]').click());
+    if (await pg.evaluate(() => window.__viewer.S.picking)) await pg.evaluate(() => document.querySelector('#picker [data-cls]').click());
     if (phone) await pg.touchscreen.tap(500, 60); else await pg.keyboard.press('KeyX');
     if (!phone) await pg.setViewportSize({ width: 240, height: 136 }); // drawn in software: small is quick
     await pg.waitForFunction('!!window.__viewer.AMB.mixer', null, { timeout: 40000 }).catch(async () => { console.log(map, 'no sound:', await pg.evaluate(() => { const { AMB, S, SET, actx } = window.__viewer; return JSON.stringify({ map: AMB.map === S.map, data: !!AMB.data, vol: SET.ambient, ctx: actx && actx.state, hud: document.getElementById('hud').style.display, picking: S.picking }); }), bad.join(' | ')); process.exit(1); });

@@ -3,6 +3,10 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.16.9', date: '2026-12-24', items: [
+    '카운터 스트라이크: 소스 맵에서도 환경음이 납니다. 더스트 2의 음악, 이탈리아의 오페라, 아즈텍의 비와 천둥처럼 구역마다 소리가 바뀝니다',
+    '카운터 스트라이크: 소스로 연 커뮤니티 맵에서 맵에 들어 있는 음악과 소리도 재생됩니다',
+  ] },
   { v: '1.16.8', date: '2026-12-24', items: [
     '조준선이 게임의 것으로 바뀌었습니다. 팀 포트리스 2에서는 손에 든 무기마다 모양이 다르고, 카운터 스트라이크: 소스에서는 초록색 네 줄입니다. 설정의 화면 탭에서 끌 수 있습니다',
     '무기 크기(viewmodel_fov)를 90까지 늘릴 수 있고, 기본값이 70이 되었습니다',
