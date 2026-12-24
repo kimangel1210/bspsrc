@@ -1286,7 +1286,9 @@ export class EntitySystem {
           // like Source, every tick of touching, not only the first: maps often give the destination by I/O when
           // the player steps in (OnStartTouch -> logic_case PickRandom -> AddOutput "target X"), a tick later
           const d = this.map.destinations[(e.kv.target || '').toLowerCase()];
-          if (d) { this.hooks.teleport(d.origin, d.yaw); this.fire(e, 'ontrigger', this.player); now.delete(e.id); }
+          // CTriggerTeleport::Touch: the speed stays as it is. With a landmark the place relative to it is kept, and the view too
+          const mark = d && e.kv.landmark ? (this.byName.get(e.kv.landmark.toLowerCase()) || [])[0] : null;
+          if (d) { const f = mark ? player.feet() : null, m = mark && this.carried(mark, mark.origin); this.hooks.teleport(mark ? d.origin.map((x, k) => x + f[k] - m[k]) : d.origin, mark || sf(e) & 32 ? null : d.yaw, d.pitch || 0); this.fire(e, 'ontrigger', this.player); now.delete(e.id); }
           break;
         }
         case 'trigger_push': {

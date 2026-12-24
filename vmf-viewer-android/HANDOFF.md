@@ -64,7 +64,7 @@
 - **게임 고르기(v1.16.7).** 파일로 연 맵만. hosted.js `gamesOfBsp`(T·CT 시작 위치가 있으면 css, 없으면 tf), 이름이 surf_·bhop_·kz_·bkz_이거나 두 게임 시작 위치가 다 있으면 `#gamePop`으로 묻는다(app.js `gameForFile`). 마지막 선택은 `spawnpoint.games`에 기억. 맵 안 메뉴의 "게임"(`switchGame`)은 `FILE_MAP.now`가 있을 때만. 고르는 것은 플레이 규칙만이고, 게임 파일은 항상 맵을 만든 게임 것을 받는다(`fillFor`). 시험 `tools/gamechoice.cjs`.
 - **surf_kitsune(TF2·CS:S 양쪽, 2026-12-24, 사용자가 줌).** 제작자 Arblarg(맵 파일에는 없고 win.gg 기사에서 확인). 재배포 조건은 못 찾음.
 - **브러시 물체의 투명도(2026-12-24, 사용자 제보: surf_kitsune 배경이 무지개, v1.16.7-1).** `rendermode`가 0이 아니면 `renderamt`(0~255)만큼 비친다(vmf.js `fadeOf`, 공개 SDK ComputeFxBlend). 0이면 안 보이지만 막는 것은 그대로. `Alpha` 입력도 됨. 전에는 무시해서 숨김 판이 다 보였다. 공식 맵에서도 cp_holyhell·cp_canaveral_5cp·2koth_abbey 등에 있다. 안 넣은 것: `rendercolor`와 `Color` 입력, `renderfx` 깜빡임, 렌더 모드별 섞는 방식.
-- **1.16.8(2026-12-24, 배포 안 함, 합의는 grilling).**
+- **v1.16.8(2026-12-24 배포, 합의는 grilling).** R2의 이전 목록은 `index.before-tex.json.gz`.
   - **조준선.** `crosshair.js` + app.js `CROSS`·`updateCross`. TF2: 그림 한 장(`sprites/crosshairs`, R2 `cross/crosshairs.vtf`)에서 무기마다 칸이 다르다. 칸은 공개 서버 디포의 `scripts/tf_weapon_*.ctx`(암호 열쇠는 공개 SDK tf_shareddefs.cpp), 색 200 200 200과 그리는 크기는 공개 SDK. 새퍼·PDA는 빈칸을 가리켜 메디건 십자가 윗조각이 나오는데 **데이터 그대로라 고치지 말 것**. 노클립에서는 마지막 무기 것. 그림이 없으면 옛 십자.
   - CS:S는 초록 네 줄. 코드가 비공개라 간격·길이·굵기는 기억에 따른 값이고 게임과 비교 못 함(사용자가 게임이 없음). **움직이면 벌어지는 것은 보류.**
   - 설정은 게임대로 / 끄기 둘뿐(사용자 결정).

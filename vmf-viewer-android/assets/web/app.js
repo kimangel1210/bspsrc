@@ -1966,7 +1966,8 @@ function enterMap(map, name) {
   S.P = { ...newPlayer(), cls: classes.includes(S.P.cls) ? S.P.cls : classes === CS_CLASSES ? CS_CLASSES[0] : CLASSES[1] }; S.acc = 0;
   map.officialTf = !HOSTED.opening && !!HOSTED.games.some((g) => g.id === 'tf' && g.ix.maps[mapBase(name)]); // TF2 measures the fog of its own maps all round the eye
   S.ents = new EntitySystem(map, {
-    teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.prevPos.copy(S.pos); S.vel.set(0, 0, 0); S.P.base = [0, 0, 0]; S.P.pushed = false; S.eyeZ = null; S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
+    // the speed is kept, as in the game (triggers.cpp). yaw null: the view stays too
+    teleport: (o, yaw, pitch) => { S.pos.set(o[0], o[1], o[2]); S.prevPos.copy(S.pos); S.P.onGround = false; S.eyeZ = null; if (yaw !== null) { S.yaw = yaw; S.pitch = pitch; S.gyroOffset = null; } },
     // a trigger_push that kicks once; the others push in step()
     push: (dir, speed) => {
       if (S.mode !== 'walk') return;
