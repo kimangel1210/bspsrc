@@ -605,6 +605,8 @@
       <p class="vg-note" data-en="Shows pos, ang and vel at the top right, in the same format as TF2's cl_showpos.">오른쪽 위에 pos·ang·vel을 TF2의 cl_showpos와 같은 형식으로 보여 줍니다.</p>
     </div>
     <div class="vg-page" data-page="audio">
+      <div class="vg-row"><label data-en="Game">게임</label><div id="setSndGame" class="vg-seg"></div></div>
+      <p class="vg-note" data-en="Each game keeps its own sound settings. The title music is one for all.">소리 설정은 게임마다 따로 저장됩니다. 타이틀 음악은 함께 씁니다.</p>
       <div class="vg-row"><label for="set_volumeN" data-en="Effects volume">효과음 볼륨</label>
         <div class="vg-slide"><input type="range" id="set_volumeR"><i class="ticks"></i></div><input type="number" id="set_volumeN"></div>
       <div class="vg-row"><label for="set_ambientN" data-en="Ambient volume">환경음 볼륨</label>
@@ -665,6 +667,7 @@
 <div id="mixPop"><div class="vg" role="dialog" aria-label="소리 세부 설정" data-en-aria="Sound details">
     <div class="vg-title"><span class="vg-icon"></span><span data-en="Sound details">소리 세부 설정</span><button id="mixTipBtn" class="ib" aria-label="세부 설정 쓰는 법" data-en-aria="How the details work" aria-describedby="mixTip">i</button><button class="vg-x" id="mixX" aria-label="닫기" data-en-aria="Close"></button></div>
     <div class="vg-page on">
+      <p class="vg-note" id="mixGame" style="margin-top:0"></p>
       <h4 class="vg-sec" data-en="Effects">효과음</h4>
       <div class="vg-row"><label for="set_mixStepsN" data-en="Footsteps">발소리</label>
         <div class="vg-slide"><input type="range" id="set_mixStepsR"><i class="ticks"></i></div><input type="number" id="set_mixStepsN"></div>

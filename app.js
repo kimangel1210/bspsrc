@@ -65,6 +65,12 @@ const DEG = Math.PI / 180;
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
 const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, ambient: 0.5, mixSteps: 1, mixDraw: 1, mixHit: 1, mixThings: 1, mixZone: 1, mixMap: 1, mixMusic: 1, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 70, cross: 'game', keys: true, autoFull: true, cc: true, flySpeed: 900, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
+// The sound settings are kept for each game: TF2's under their plain names, the others' with the game in front ("css.volume").
+// A new game is one more line here; it starts with what is set for TF2.
+const SOUND_GAMES = [['tf', L('팀 포트리스 2', 'Team Fortress 2')], ['css', L('카운터 스트라이크: 소스', 'Counter-Strike: Source')]];
+const MIX_KEYS = ['mixSteps', 'mixDraw', 'mixHit', 'mixThings', 'mixZone', 'mixMap', 'mixMusic'], SOUND_KEYS = ['volume', 'ambient', ...MIX_KEYS];
+const soundKey = (k, game) => (game === 'tf' ? k : `${game}.${k}`);
+for (const [g] of SOUND_GAMES) for (const k of SOUND_KEYS) SETTINGS_DEFAULT[soundKey(k, g)] = SETTINGS_DEFAULT[k];
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -72,12 +78,15 @@ const SET = (() => {
   if (v.markers && !v.markersV2) v.markers = false;
   // the weapon size's default was the game's 54 until 1.16.8, and every save stored it: 70 for everyone who had not picked another
   if (v.vmFov === 54 && !v.vmFovV2) v.vmFov = 70;
+  for (const [g] of SOUND_GAMES) for (const k of SOUND_KEYS) v[soundKey(k, g)] ??= v[k] ?? SETTINGS_DEFAULT[k];
   return { ...SETTINGS_DEFAULT, ...v, markersV2: true, vmFovV2: true };
 })();
 // Every sound is at the game's own volume times this one (the ambient ones: ambientVolume, the same scale).
 // the effects setting as heard: 30% under the number shown, which was too loud even at its 0.5 (the user's ears)
 // kind: one of the sound details (소리 세부 설정), 1 being the game's own balance
-const fxVolume = (kind) => SET.volume * 0.7 * SET['mix' + kind];
+// The open map's game counts (soundGame)
+const soundGame = () => (S.map && S.map.csTeams ? 'css' : 'tf'), snd = (k) => SET[soundKey(k, soundGame())];
+const fxVolume = (kind) => snd('volume') * 0.7 * snd('mix' + kind);
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(SET)); } catch {} }
 
 
@@ -3111,12 +3120,12 @@ async function playWater(st, ev) {
 const ITEM_SOUNDS = { healthkit: 'sound/items/smallmedkit1.wav', ammopack: 'sound/items/gunpickup2.wav', back: 'sound/items/spawn_item.wav' };
 function itemSound(what, p) {
   (S.itemLog || (S.itemLog = [])).push(`${what} ${p.item}`); // for tests
-  if (!audioCtx || SET.volume <= 0) return;
+  if (!audioCtx || snd('volume') <= 0) return;
   const st = stepState(), file = ITEM_SOUNDS[what === 'back' ? 'back' : p.item];
   if (!st.fs) return;
   // SNDLVL_75dB
   const d = Math.hypot(p.origin[0] - S.pos.x, p.origin[1] - S.pos.y, p.origin[2] - S.pos.z), level = what === 'back' ? 0.25 * distGain(75, d) : 1;
-  if (level * SET.volume < 0.004) return;
+  if (level * snd('volume') < 0.004) return;
   Promise.resolve(stepBuffer(st, file)).then((buf) => {
     if (!buf) return;
     const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
@@ -3154,7 +3163,7 @@ addEventListener('pointerdown', unlockAudio, true);
 const WATER_SOUNDS = { swim: { waves: [1, 2, 3, 4].map((i) => `sound/player/footsteps/wade${i}.wav`), pitch: [95, 105] },
   splash: { waves: [1, 2, 3].map((i) => `sound/ambient_mp3/water/water_splash${i}.mp3`), pitch: [85, 115] } };
 function playStep(ev) {
-  if (!audioCtx || SET.volume <= 0) return;
+  if (!audioCtx || snd('volume') <= 0) return;
   const st = stepState();
   if (WATER_SOUNDS[ev.type]) { playWater(st, ev); return; }
   if (!st.table) return;
@@ -3183,8 +3192,8 @@ function playStep(ev) {
 // ---------------------------------------------------------------- ambient sounds (ambient.js)
 // Their files come down once the map is open (bucket ambient/ and css/ambient/: tools/tf/ambpack.mjs), none of them with the volume at 0.
 var AMB = { data: null, game: null, map: null, scapes: null, mixer: null, fs: null, trace: null }; // var: the title may run before this line
-const ambientOn = () => SET.ambient > 0 && !!S.map;
-const ambientVolume = () => 0.7 * SET.ambient; // the game's level, on the same scale as fxVolume
+const ambientOn = () => !!S.map && snd('ambient') > 0;
+const ambientVolume = () => 0.7 * snd('ambient'); // the game's level, on the same scale as fxVolume
 async function ambientData(game) {
   await HOSTED.ready;
   const g = HOSTED.games.find((x) => x.id === game), mod = HOSTED.mod;
@@ -3198,7 +3207,7 @@ async function ambientData(game) {
 // Got while the map is still being loaded: once it is drawn, a slow device leaves the network and the store so little time
 // that this alone took half a minute.
 function warmAmbient(game) {
-  if (AMB.data && AMB.game === game || !(SET.ambient > 0)) return;
+  if (AMB.data && AMB.game === game || !(SET[soundKey('ambient', game)] > 0)) return;
   AMB.game = game;
   const p = AMB.data = ambientData(game).catch((err) => { console.warn('ambient sounds', err); return null; });
   p.then((d) => { if (!d && AMB.data === p) AMB.data = null; });
@@ -3272,8 +3281,8 @@ function updateAmbient(dt) {
   Z.update(Math.min(dt, 0.25), ear, r, f, ambientSees, S.mode === 'walk' ? { c: hullCenter(), h: hull() } : { c: ear, h: [1, 1, 1] });
   M.hidden = ambientHidden;
   const list = [];
-  for (const s of Z.list()) { s.mul = SET.mixZone; list.push(s); }
-  for (const s of S.ents.sounds.list(AMB.sounds, S.ents)) { s.mul = SET[/\/music\//.test(s.wave) ? 'mixMusic' : 'mixMap']; list.push(s); }
+  for (const s of Z.list()) { s.mul = snd('mixZone'); list.push(s); }
+  for (const s of S.ents.sounds.list(AMB.sounds, S.ents)) { s.mul = snd(/\/music\//.test(s.wave) ? 'mixMusic' : 'mixMap'); list.push(s); }
   M.update(list, ear, r);
 }
 
@@ -3327,13 +3336,15 @@ $('setQuality').onclick = (e) => {
   SET.quality = b.dataset.q; RES.scale = 1; RES.good = 0;
   applyQuality(); showQuality();
 };
-function settingRow(key, min, max, step, onChange) {
-  const range = $('set_' + key + 'R'), numIn = $('set_' + key + 'N');
-  const show = () => { range.value = SET[key]; numIn.value = SET[key]; };
+var soundEdit = 'tf'; // the game whose sound settings the window shows
+function settingRow(name, min, max, step, onChange) {
+  const id = () => (SOUND_KEYS.includes(name) ? soundKey(name, soundEdit) : name);
+  const range = $('set_' + name + 'R'), numIn = $('set_' + name + 'N');
+  const show = () => { range.value = SET[id()]; numIn.value = SET[id()]; };
   const apply = (raw) => {
     const n = Number(raw);
     if (!Number.isFinite(n)) return show();
-    SET[key] = Number(Math.min(max, Math.max(min, Math.round(n / step) * step)).toFixed(4));
+    SET[id()] = Number(Math.min(max, Math.max(min, Math.round(n / step) * step)).toFixed(4));
     onChange && onChange(); show();
   };
   range.min = numIn.min = min; range.max = numIn.max = max; range.step = numIn.step = step;
@@ -3348,7 +3359,6 @@ function changeFlySpeed(dir) {
   SET.flySpeed = Math.min(max, Math.max(min, SET.flySpeed + dir * step)); saveSettings();
   toast(L(`노클립 속도 ${SET.flySpeed}`, `Noclip speed ${SET.flySpeed}`) + (SET.flySpeed === min ? L(' (최소)', ' (lowest)') : SET.flySpeed === max ? L(' (최대)', ' (highest)') : ''));
 }
-const MIX_KEYS = ['mixSteps', 'mixDraw', 'mixHit', 'mixThings', 'mixZone', 'mixMap', 'mixMusic'];
 const settingShows = [
   settingRow('sens', 0.1, 10, 0.01),
   settingRow('touch', 0.2, 3, 0.05),
@@ -3397,6 +3407,13 @@ $('setX').onclick = () => closeSettings(true, true);
 // the sound details, a small window over the settings: its changes are kept or dropped with theirs
 const mixOpen = (on) => { mixTip(false); $('mixPop').classList.toggle('on', on); (on ? $('mixOk') : $('mixBtn')).focus(); };
 $('mixBtn').onclick = () => mixOpen(true);
+$('setSndGame').innerHTML = SOUND_GAMES.map(([g, n]) => `<button data-g="${g}">${esc(n)}</button>`).join('');
+function showSoundGame() {
+  for (const b of document.querySelectorAll('#setSndGame [data-g]')) b.classList.toggle('on', b.dataset.g === soundEdit);
+  $('mixGame').textContent = SOUND_GAMES.find(([g]) => g === soundEdit)[1];
+}
+for (const b of document.querySelectorAll('#setSndGame [data-g]')) b.onclick = () => { soundEdit = b.dataset.g; settingShows.forEach((f) => f()); };
+settingShows.push(showSoundGame);
 // how the two volumes go together: the ⓘ shows it while the mouse is on it; a finger taps it open, and anywhere shuts it
 const mixTip = (on) => {
   const b = $('mixTipBtn'), t = $('mixTip');
@@ -3417,7 +3434,7 @@ addEventListener('pointerdown', (e) => { if (mixTipOn() && !e.target.closest('#m
 document.querySelector('#mixPop .vg-page').addEventListener('scroll', () => mixTip(false));
 $('mixOk').onclick = $('mixX').onclick = () => mixOpen(false);
 $('mixPop').onclick = (e) => { if (e.target === $('mixPop')) mixOpen(false); };
-$('mixReset').onclick = () => { for (const k of MIX_KEYS) SET[k] = 1; settingShows.forEach((f) => f()); };
+$('mixReset').onclick = () => { for (const k of MIX_KEYS) SET[soundKey(k, soundEdit)] = 1; settingShows.forEach((f) => f()); };
 // tabs, like the old Valve options dialog: 마우스 (PC) or 터치, 화면 (with the HUD), 소리, 저장, 기타 (이동 · 콘텐츠 · 정보)
 let setTab = FINE_POINTER ? 'mouse' : 'video';
 function showTab(t) {
@@ -3431,6 +3448,7 @@ function openSettings() {
   if (document.pointerLockElement) document.exitPointerLock();
   S.keys.clear(); S.settingsOpen = true;
   setSaved = { ...SET }; hopSaved = S.autoHop;
+  if (S.map) soundEdit = soundGame(); // the game being played comes first
   applySettingEffects();
   $('rawNote').style.display = FINE_POINTER && rawMouse === false ? '' : 'none';
   $('tabMouse').style.display = FINE_POINTER ? '' : 'none';
@@ -3650,7 +3668,7 @@ const loadBreaks = () => BREAKS.job = BREAKS.job || (async () => {
 })().catch((err) => { console.warn('break sounds', err); BREAKS.job = null; return null; });
 async function breakSound(name) {
   BREAKS.log.push(name); if (BREAKS.log.length > 50) BREAKS.log.shift(); // for tests
-  if (!audioCtx || SET.volume <= 0) return;
+  if (!audioCtx || snd('volume') <= 0) return;
   const b = await loadBreaks(), l = b && b.A.BREAKS[name]; if (!l) return;
   const w = l[Math.floor(Math.random() * l.length)], u8 = b.files.get(w), bufs = BREAKS.bufs;
   if (!bufs.has(w)) bufs.set(w, u8 ? audioCtx.decodeAudioData(u8.slice().buffer).catch(() => null) : Promise.resolve(null));
@@ -3711,7 +3729,7 @@ function showKeys(on, till = null) {
 }
 function knifeSound(name) {
   KNIFE.log.push(name); if (KNIFE.log.length > 50) KNIFE.log.shift(); // for tests
-  if (!audioCtx || SET.volume <= 0) return;
+  if (!audioCtx || snd('volume') <= 0) return;
   const { V, files, bufs } = KNIFE.data, s = V.KNIFE_SOUNDS[name], w = s.waves[Math.floor(Math.random() * s.waves.length)];
   if (!bufs.has(w)) bufs.set(w, files.has(w) ? audioCtx.decodeAudioData(files.get(w).slice().buffer).catch((err) => { console.warn('knife', w, err); return null; }) : Promise.resolve(null));
   const turn = KNIFE.turn = (KNIFE.turn || 0) + 1;
@@ -3875,7 +3893,7 @@ function drawArms(dt) {
 }
 function armSound(name) {
   ARMS.log.push(name); if (ARMS.log.length > 50) ARMS.log.shift(); // for tests
-  const s = ARMS.A.SOUNDS[name]; if (!s || !audioCtx || SET.volume <= 0) return;
+  const s = ARMS.A.SOUNDS[name]; if (!s || !audioCtx || snd('volume') <= 0) return;
   const w = s.waves[Math.floor(Math.random() * s.waves.length)], u8 = ARMS.set.files.get(w), bufs = ARMS.bufs;
   if (!bufs.has(w)) bufs.set(w, u8 ? audioCtx.decodeAudioData(u8.slice().buffer).catch((err) => { console.warn('weapon sound', w, err); return null; }) : Promise.resolve(null));
   const turn = s.channel ? ARMS.turn = (ARMS.turn || 0) + 1 : 0;
