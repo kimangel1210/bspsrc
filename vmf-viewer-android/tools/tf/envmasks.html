@@ -1,0 +1,274 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><title>반사용 그림 뽑기</title>
+<style>body{font:16px/1.6 sans-serif;max-width:640px;margin:40px auto;padding:0 16px;background:#1b1b1d;color:#eee}button{font:inherit;padding:10px 18px;margin:4px 8px 4px 0;background:#c8641e;color:#fff;border:0;cursor:pointer}#log{white-space:pre-wrap;margin-top:16px;padding:12px;background:#26262a}code{color:#ffb070}</style>
+<h2>반사용 그림 뽑기</h2>
+<p>아래 단추를 누르고 <code>Team Fortress 2</code> 폴더를 고르세요. <b>안쪽 tf 폴더가 아니라 Team Fortress 2 폴더 자체</b>를 골라야 합니다. 반사에 쓰는 작은 그림 167개만 꺼내 <code>tf2_env.zip</code>으로 저장합니다. 파일은 어디로도 전송되지 않고, 게임 파일은 바뀌지 않습니다.</p>
+<button id="a">폴더 고르기</button><button id="b" style="background:#555">위 단추가 안 되면 이걸로</button><input id="f" type="file" webkitdirectory hidden><div id="log">대기 중</div>
+<script>
+// archive -> the files wanted from it
+const WANT = { tf2_textures: `materials/ambulance/amb_spec.vtf
+materials/concrete/concretefloor004_normal.vtf
+materials/concrete/concretefloor008_normal.vtf
+materials/cp_manor/wood_floor01_mask.vtf
+materials/cubemaps/cubemap_gold001.hdr.vtf
+materials/cubemaps/cubemap_gold001.vtf
+materials/cubemaps/cubemap_shapes002.hdr.vtf
+materials/cubemaps/cubemap_shapes002.vtf
+materials/cubemaps/cubemap_sheen001.hdr.vtf
+materials/cubemaps/cubemap_sheen001.vtf
+materials/cubemaps/cubemap_sheen002.hdr.vtf
+materials/cubemaps/cubemap_sheen002.vtf
+materials/cubemaps/cubemap_specular001.hdr.vtf
+materials/cubemaps/cubemap_specular001.vtf
+materials/cubemaps/cubemap_specular002.hdr.vtf
+materials/cubemaps/cubemap_specular002.vtf
+materials/cubemaps/cubemap_sunset001.hdr.vtf
+materials/cubemaps/cubemap_sunset001.vtf
+materials/effects/cubemapper.hdr.vtf
+materials/effects/cubemapper.vtf
+materials/effects/invun_red.hdr.vtf
+materials/effects/invun_red.vtf
+materials/effects/saxxy/saxxy_gold.hdr.vtf
+materials/effects/saxxy/saxxy_gold.vtf
+materials/metal/wall_island_heavy01-ssbump.vtf
+materials/models/buildables/sapper/sapper_deployed_phongmask.vtf
+materials/models/effects/flat_normal.vtf
+materials/models/flag/ticket_case_normal.vtf
+materials/models/ol/bluspecular.vtf
+materials/models/passtime/ball/passtime_ball_normal_spec.vtf
+materials/models/pickups/emitter_n.vtf
+materials/models/player/items/all_class/sd_glasses_normal.vtf
+materials/models/player/items/all_class/summer_shades_normal.vtf
+materials/models/player/items/all_class/treasure_hat_normal.vtf
+materials/models/player/items/crafting/halloween2021_case_bits_normal.vtf
+materials/models/player/items/crafting/halloween2021_case_normal.vtf
+materials/models/player/items/engineer/engineer_pocketcat_normal.vtf
+materials/models/player/items/medic/medic_smokingpipe_normal.vtf
+materials/models/player/items/mvm_loot/all_class/fob_heavy_normal.vtf
+materials/models/props_2fort/chalkboard_spec01.vtf
+materials/models/props_2fort/coffeemaker_spec01.vtf
+materials/models/props_2fort/thermos_spec01.vtf
+materials/models/props_gameplay/ball001_normal.vtf
+materials/models/props_gameplay/ball001_smissmas_normal.vtf
+materials/models/props_gameplay/balloonicorn01_normal.vtf
+materials/models/props_gameplay/cap_point_base_normal.vtf
+materials/models/props_gameplay/sign_gameplay01_normal.vtf
+materials/models/props_hydro/cap_point_arrow_normal.vtf
+materials/models/props_hydro/wall_map_normal.vtf
+materials/models/props_island/crocodile_normal.vtf
+materials/models/props_island/island_helicopter_env.vtf
+materials/models/props_island/island_speedboat_env.vtf
+materials/models/props_manor/gargoyle_01_normal.vtf
+materials/models/props_manor/gate_statue_01_normal.vtf
+materials/models/props_manor/gravestone_sheet_01_normal.vtf
+materials/models/props_mining/ingot001_normal.vtf
+materials/models/props_moonbase/moon_gravel_crystal_n.vtf
+materials/models/props_moonbase/moon_gravel_crystal_small_n.vtf
+materials/models/props_moonbase/moon_interior_computer05_normal.vtf
+materials/models/props_moonbase/moon_interior_fan01_normal.vtf
+materials/models/props_moonbase/moon_interior_monitor01_normal.vtf
+materials/models/props_moonbase/moonbase_rocks001_normal.vtf
+materials/models/props_moonbase/moonbase_rocks002_normal.vtf
+materials/models/props_moonbase/moonbase_rocks003_normal.vtf
+materials/models/props_powerhouse/powerhouse_blast_doors_glass_normal.vtf
+materials/models/props_swamp/airboat_01_normal.vtf
+materials/models/props_swamp/airboat_03_normal.vtf
+materials/models/props_swamp/bug_zapper_01_normal.vtf
+materials/models/props_swamp/hanging_sign_normal.vtf
+materials/models/props_swamp/karst_cliff_01_normal.vtf
+materials/models/props_swamp/karst_cliff_02_normal.vtf
+materials/models/props_swamp/karst_cliff_03_normal.vtf
+materials/models/props_swamp/karst_rock_01_normal.vtf
+materials/models/props_swamp/karst_rock_02_normal.vtf
+materials/models/props_swamp/karst_rock_03_normal.vtf
+materials/models/props_swamp/karst_rock_04_normal.vtf
+materials/models/props_swamp/karst_rock_05_normal.vtf
+materials/models/props_swamp/karst_rock_06_normal.vtf
+materials/models/props_swamp/karst_rock_07_normal.vtf
+materials/models/props_swamp/landrover_normal.vtf
+materials/models/props_swamp/trophy_bass_01_normal.vtf
+materials/models/soldier_statue/soldier_statue_normal.vtf
+materials/models/weapons/c_items/c_hippocrates_bust_normal.vtf
+materials/models/weapons/c_items/c_urinejar_glass_phongmask.vtf
+materials/models/weapons/c_items/c_xms_urinejar_glass_phongmask.vtf
+materials/models/weapons/shells/all_shells_normal.vtf
+materials/models/weapons/v_sapper/v_sapper_glass_normal.vtf
+materials/models/weapons/w_sapper/w_sapper_glass_normal.vtf
+materials/models/weapons/w_stickybomb_launcher/w_stickybomb_launcher_gold_normal.vtf
+materials/models/workshop/player/items/all_class/72hr_summerjam_2018_s2/72hr_summerjam_2018_s2_normal.vtf
+materials/models/workshop/player/items/all_class/dec16_readers_choice/dec16_readers_choice_1_normal.vtf
+materials/models/workshop/player/items/all_class/dec16_readers_choice/dec16_readers_choice_normal.vtf
+materials/models/workshop/player/items/all_class/jul13_macho_mann_glasses/jul13_macho_mann_glasses_normal.vtf
+materials/models/workshop/player/items/sniper/killer_solo/killer_solo_normal.vtf
+materials/models/workshop/player/items/sniper/killer_solo/sax_normal.vtf
+materials/models/workshop/player/items/soldier/hwn2023_shortness_breath/hwn2023_shortness_breath_normal.vtf
+materials/models/workshop/weapons/c_models/c_invasion_pistol/c_invasion_pistol_spec.vtf
+materials/models/workshop/weapons/c_models/c_invasion_sniperrifle/c_invasion_sniperrifle_spec.vtf
+materials/models/workshop_partner/player/items/all_class/hm_disguisehat/hm_disguisehat_normal.vtf
+materials/moon/moon_floor_grate01_normal.vtf
+materials/moon/moon_glass01_normal.vtf
+materials/moon/moon_wallpanels03_normal.vtf
+materials/moon/space_rock_normal.vtf
+materials/nature/goldground001_height-ssbump.vtf
+materials/nature/snow_full001_normal.vtf
+materials/nature/snow_grass01_normal.vtf
+materials/pl_barnblitz/blendsnowtodirt001_normal.vtf
+materials/props/metalduct001a_normal.vtf
+materials/soho/window002_normal.vtf
+materials/soho/yellowtile001_normal.vtf
+materials/swamp/tile/floor_tile_worn_normal.vtf
+materials/tile/floor_tile_001a_normal.vtf
+materials/tile/floor_tile_004b_normal.vtf
+materials/tile/floor_tile_004c_normal.vtf
+materials/water/dx80_tfwater001_normal.vtf`.split('\n'),
+  hl2_textures: `materials/concrete/concretefloor033k_normal.vtf
+materials/concrete/concretefloor033o_normal.vtf
+materials/decals/bloodstain_201m.vtf
+materials/dev/water_normal.vtf
+materials/effects/flat_normal.vtf
+materials/environment maps/cs_office.hdr.vtf
+materials/environment maps/cs_office2.hdr.vtf
+materials/environment maps/klab_01.hdr.vtf
+materials/environment maps/klab_01.vtf
+materials/glass/glasswindow007a_mask.vtf
+materials/glass/glasswindow008a_normal.vtf
+materials/glass/glasswindow017a_mask.vtf
+materials/glass/glasswindow037a_mask.vtf
+materials/glass/glasswindowbreak070a_mask.vtf
+materials/metal/metalcombine001_normal.vtf
+materials/metal/metaldoor018a_normal.vtf
+materials/metal/metaldoor042a_normal.vtf
+materials/metal/metaldoor046a_normal.vtf
+materials/metal/metalfloor001b_normal.vtf
+materials/metal/metalpipe009a_normal.vtf
+materials/metal/metalroof004a_normal.vtf
+materials/metal/metalroof005a_normal.vtf
+materials/metal/metalroof006a_normal.vtf
+materials/metal/metalwall001a_normal.vtf
+materials/metal/metalwall001c_normal.vtf
+materials/metal/metalwall045a_normal.vtf
+materials/metal/metalwall047a_normal.vtf
+materials/models/crane_docks/crane_base_spec.vtf
+materials/models/items/car_battery01_normal.vtf
+materials/models/props_c17/cashregister01a_mask.vtf
+materials/models/props_c17/door01a_skin12_normal.vtf
+materials/models/props_c17/door01a_skin14_normal.vtf
+materials/models/props_c17/door01a_skin3_normal.vtf
+materials/models/props_c17/tv_monitor01_mask.vtf
+materials/models/props_combine/combine_emitter01_mask.vtf
+materials/models/props_junk/glass_objects01_m.vtf
+materials/models/props_junk/trash01a_mask.vtf
+materials/models/props_lab/lab_objects02_mask.vtf
+materials/models/props_lab/monitor02_mask.vtf
+materials/models/props_pipes/interiorpipe002a_normal.vtf
+materials/models/props_rooftop/rooftop_set01a_mask.vtf
+materials/models/props_trainstation/trainstation_clock_glass001_mask.vtf
+materials/models/props_vehicles/car001_envmapmask.vtf
+materials/models/props_vehicles/van001_envmapmask.vtf
+materials/models/props_vents/borealis_vent001_normal.vtf
+materials/models/props_wasteland/prison_objects004_mask.vtf
+materials/plaster/plasterwall042c_normal.vtf
+materials/tile/tilefloor009a_normal.vtf
+materials/tile/tilefloor010a_normal.vtf
+materials/tile/tilefloor018a_normal.vtf
+materials/tile/tilefloor019a_normal.vtf
+materials/tile/tilewall009b_normal.vtf`.split('\n') };
+const $ = (i) => document.getElementById(i), say = (t) => { $('log').textContent = t; };
+// VPK directory: path -> { archive, offset, length, preload }
+function dir(buf) {
+  const v = new DataView(buf), u = new Uint8Array(buf); if (v.getUint32(0, true) !== 0x55aa1234) throw new Error('VPK 목차가 아닙니다');
+  let o = v.getUint32(4, true) === 2 ? 28 : 12; const out = new Map(), td = new TextDecoder(), base = o + v.getUint32(8, true);
+  const str = () => { const s = o; while (u[o]) o++; return td.decode(u.subarray(s, o++)); };
+  for (let e; (e = str());) for (let p; (p = str());) for (let n; (n = str());) {
+    const pre = v.getUint16(o + 4, true), archive = v.getUint16(o + 6, true), offset = v.getUint32(o + 8, true), length = v.getUint32(o + 12, true); o += 18;
+    out.set(((p === ' ' ? '' : p + '/') + n + '.' + e).toLowerCase(), { archive, offset: archive === 0x7fff ? base + offset : offset, length, preload: u.slice(o, o + pre) }); o += pre;
+  }
+  return out;
+}
+const T = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+const crc = (u) => { let c = 0xffffffff; for (let i = 0; i < u.length; i++) c = T[(c ^ u[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+const FMT = { RGBA8888: 0, ABGR8888: 1, RGB888: 2, BGR888: 3, I8: 5, IA88: 6, A8: 8, ARGB8888: 11, BGRA8888: 12, DXT1: 13, DXT3: 14, DXT5: 15, BGRX8888: 16, DXT1A: 20 };
+function imageSize(fmt, w, h) {
+  const bw = Math.max(1, (w + 3) >> 2), bh = Math.max(1, (h + 3) >> 2);
+  switch (fmt) {
+    case FMT.DXT1: case FMT.DXT1A: return bw * bh * 8;
+    case FMT.DXT3: case FMT.DXT5: return bw * bh * 16;
+    case FMT.RGBA8888: case FMT.ABGR8888: case FMT.ARGB8888: case FMT.BGRA8888: case FMT.BGRX8888: return w * h * 4;
+    case FMT.RGB888: case FMT.BGR888: case 9: case 10: return w * h * 3;
+    case FMT.I8: case FMT.A8: return w * h;
+    case FMT.IA88: case 4: case 17: case 18: case 19: case 21: case 22: return w * h * 2;
+    case 24: case 25: return w * h * 8;
+    default: return -1;
+  }
+}
+const facesOf = (dv, minor, flags) => (!(flags & 0x4000) ? 1 : minor < 5 && dv.getUint16(26, true) !== 0xffff ? 7 : 6);
+function shrinkVtf(bytes, maxSize = 512) {
+  if (bytes.byteLength < 64) return bytes;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (dv.getUint32(0, true) !== 0x00465456) return bytes;
+  const minor = dv.getUint32(8, true), headerSize = dv.getUint32(12, true);
+  const W = dv.getUint16(16, true), H = dv.getUint16(18, true), flags = dv.getUint32(20, true);
+  const frames = Math.max(1, dv.getUint16(24, true)), fmt = dv.getInt32(52, true), mips = bytes[56];
+  const lowFmt = dv.getInt32(57, true), lowW = bytes[61], lowH = bytes[62];
+  const depth = minor >= 2 ? Math.max(1, dv.getUint16(63, true)) : 1, faces = facesOf(dv, minor, flags);
+  if (imageSize(fmt, 4, 4) < 0 || mips < 2) return bytes;
+  let dataStart = -1;
+  if (minor >= 3) {
+    const n = dv.getUint32(68, true);
+    for (let i = 0; i < n; i++) {
+      const o = 80 + i * 8;
+      if (bytes[o] === 0x30 && bytes[o + 1] === 0 && bytes[o + 2] === 0) dataStart = dv.getUint32(o + 4, true);
+    }
+    // another resource stored after the image data would be cut off: keep the file whole
+    for (let i = 0; i < n; i++) {
+      const o = 80 + i * 8;
+      if (!(bytes[o + 3] & 2) && dv.getUint32(o + 4, true) > dataStart && dataStart >= 0) return bytes;
+    }
+  }
+  if (dataStart < 0) dataStart = headerSize + (lowFmt >= 0 && lowW ? imageSize(lowFmt, lowW, lowH) : 0);
+  let level = 0;
+  while (level < mips - 1 && Math.max(W >> level, H >> level) > maxSize) level++;
+  if (!level) return bytes;
+  let end = dataStart;
+  for (let m = mips - 1; m >= level; m--) end += imageSize(fmt, Math.max(1, W >> m), Math.max(1, H >> m)) * frames * faces * Math.max(1, depth >> m);
+  if (end > bytes.byteLength) return bytes;
+  const out = bytes.slice(0, end), odv = new DataView(out.buffer);
+  odv.setUint16(16, Math.max(1, W >> level), true);
+  odv.setUint16(18, Math.max(1, H >> level), true);
+  out[56] = mips - level;
+  if (minor >= 2) odv.setUint16(63, Math.max(1, depth >> level), true);
+  return out;
+}
+async function run(files) { // files: lower-case name -> File
+  const trees = {};
+  for (const v in WANT) {
+    const d = files.get(v + '_dir.vpk'); if (!d) { say(`${v}_dir.vpk를 찾지 못했습니다. "Team Fortress 2" 폴더 자체를 골라 주세요.`); return; }
+    trees[v] = { n: v, d, tree: dir(await d.arrayBuffer()) };
+  }
+  const parts = [], cd = [], miss = [], all = Object.entries(WANT).flatMap(([v, l]) => l.map((p) => [v, p])); let at = 0, n = 0; const te = new TextEncoder();
+  for (const [v, p] of all) {
+    say(`꺼내는 중 ${++n} / ${all.length}\n${p}`);
+    const { d, tree, n: arc } = trees[[v, ...Object.keys(trees)].find((k) => trees[k].tree.has(p)) || v], e = tree.get(p), src = e && (e.archive === 0x7fff ? d : files.get(arc + '_' + String(e.archive).padStart(3, '0') + '.vpk'));
+    if (!e || !src) { miss.push(p); continue; }
+    const body = new Uint8Array(await src.slice(e.offset, e.offset + e.length).arrayBuffer()), full = new Uint8Array(e.preload.length + body.length);
+    if (body.length !== e.length) { miss.push(p); continue; }
+    full.set(e.preload); full.set(body, e.preload.length); const u = shrinkVtf(full, 512);
+    const z = new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()), name = te.encode(p), c = crc(u);
+    const mk = (central) => { const h = new DataView(new ArrayBuffer(central ? 46 : 30)); let q = 0; const w = (x) => { h.setUint16(q, x, true); q += 2; }, l = (x) => { h.setUint32(q, x, true); q += 4; };
+      l(central ? 0x02014b50 : 0x04034b50); if (central) w(20); w(20); w(0x800); w(8); w(0); w(33); l(c); l(z.length); l(u.length); w(name.length); w(0); if (central) { w(0); w(0); w(0); l(0); l(at); } return h.buffer; };
+    cd.push(mk(true), name); const h = mk(false); parts.push(h, name, z); at += h.byteLength + name.length + z.length;
+  }
+  const got = all.length - miss.length, size = cd.reduce((a, x) => a + x.byteLength, 0), end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, got, true); end.setUint16(10, got, true); end.setUint32(12, size, true); end.setUint32(16, at, true);
+  const blob = new Blob([...parts, ...cd, end.buffer], { type: 'application/zip' }), a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = 'tf2_env.zip'; a.click();
+  say(`끝났습니다. 다운로드 폴더의 tf2_env.zip (${(blob.size / 1e3).toFixed(0)} KB, ${got}개)을 올려 주세요.` + (miss.length ? `\n못 찾은 것 ${miss.length}개 (이 글도 같이 알려 주세요):\n${miss.join('\n')}` : ''));
+}
+const ours = (n) => /^(tf2_textures|hl2_textures)_(dir|\d{3})\.vpk$/i.test(n), fail = (e) => { if (e.name !== 'AbortError') say('오류: ' + e.message); };
+$('a').onclick = async () => { try {
+  const top = await showDirectoryPicker(), m = new Map(), dirs = [top]; for (const d of ['tf', 'hl2']) try { dirs.push(await top.getDirectoryHandle(d)); } catch {}
+  for (const h of dirs) for await (const [n, x] of h.entries()) if (x.kind === 'file' && ours(n)) m.set(n.toLowerCase(), await x.getFile());
+  await run(m);
+} catch (e) { fail(e); } };
+$('b').onclick = () => $('f').click();
+$('f').onchange = () => run(new Map([...$('f').files].filter((x) => ours(x.name)).map((x) => [x.name.toLowerCase(), x]))).catch(fail);
+</script></html>

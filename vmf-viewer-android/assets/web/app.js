@@ -9,6 +9,7 @@ import { ccPaths } from './colorcorrect.js';
 import { Soundscapes, AmbientMixer, ambientFiles, distGain } from './ambient.js';
 import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, baseVelocityTick, rideBelt, setPush, clipBoxToBrush, readyBrush, hullOf, INPUT_SPEED } from './movement.js';
 import { pushAway } from './pushaway.js';
+import { ENV_VERTEX, ENV_VERTEX_MAIN, ENV_FRAGMENT } from './envmap.js';
 import { titleMusic } from './music.js';
 import { CHANGELOG } from './changelog.js';
 import { CHANGELOG_EN } from './changelog-en.js';
@@ -190,6 +191,18 @@ function applyQuality() {
   uniforms.useDl.value = Q().dlights;
 }
 // fog in every shader: the share of the way from start to end, squared, mixed in linear light (the game's BlendPixelFog)
+// what a shiny material mirrors, on top of its own light and squeezed by the same curve as that
+const ENV_ADD = `vec3 shine = vec3(0.0);
+    #ifdef ENVMAP
+    { vec3 m = mirrored(vUv, t.a) * 1.6; shine = unlit ? m : (c + m) / (1.0 + (c + m) * 0.25) - c / (1.0 + c * 0.25); }
+    #endif`;
+// the uniforms of a material's reflection, or null; near: the cube map nearest to the model
+function envUniforms(m, T, near = -1) {
+  const e = m.env, i = e ? (e.near ? near : e.cube) : -1, cube = i >= 0 && T && T.cubes ? T.cubes[i] : null;
+  return NO_ENV || !cube ? null : { envCube: { value: cube }, envNormal: { value: e.bump ? T.texs[e.normal] : null }, envBump: { value: e.bump }, envMask: { value: e.mask }, envPicture: { value: e.picture >= 0 ? T.texs[e.picture] : null },
+    envTint: { value: new THREE.Vector3(...e.tint) }, envContrast: { value: e.contrast }, envSaturation: { value: e.saturation }, envFresnel: { value: e.fresnel }, envRanges: { value: new THREE.Vector4(...(e.ranges || [0, 0, 0, 0])) } };
+}
+const NO_ENV = /[?&]noenvmap\b/.test(location.search); // for comparing pictures in tests
 const FOG_GLSL = `
   uniform vec3 fogColor; uniform vec4 fogRange; varying vec3 vView;
   vec3 withFog(vec3 c) {
@@ -259,9 +272,9 @@ const bspVertex = `
   #ifdef VCOLOR
   attribute vec3 wcol; attribute float pkind; varying vec3 vCol; varying float vKind;
   #endif
-  varying vec2 vUv; varying vec2 vUv2; varying vec3 vView; varying float vBlend;
+  varying vec2 vUv; varying vec2 vUv2; varying vec3 vView; varying float vBlend; ${ENV_VERTEX}
   void main() {
-    vUv = uv; vUv2 = uv2; vBlend = blend;
+    vUv = uv; vUv2 = uv2; vBlend = blend; ${ENV_VERTEX_MAIN}
     #ifdef VCOLOR
     vCol = wcol; vKind = pkind;
     #endif
@@ -333,6 +346,7 @@ const bspFragment = `
   varying vec3 vCol; varying float vKind;
   #endif
   ${PATTERN_GLSL}
+  uniform bool opaque; ${ENV_FRAGMENT}
   void main() {
     vec4 t = hasMap ? texture2D(map, vUv + fract(scroll * time)) : vec4(1.0);
     if (hasMap2) t.rgb = mix(t.rgb, texture2D(map2, vUv).rgb, clamp(vBlend, 0.0, 1.0));
@@ -360,12 +374,13 @@ const bspFragment = `
     if (hasMap) albedo *= tint;
     vec3 light = pow(texture2D(lightmap, vUv2).rgb, vec3(2.2)) * 4.0;
     vec3 c = albedo * light * 1.6;
+    ${ENV_ADD}
     c = c / (1.0 + c * 0.25);
     if (unlit) c = albedo; // UnlitGeneric: the texture as it is
     if (glow > 0) c = mix(c, glowTint * albedo, glow == 2 ? texture2D(glowMask, vUv).rgb : vec3(t.a));
-    c = pow(c, vec3(1.0 / 2.2));
+    c = pow(c + shine, vec3(1.0 / 2.2));
     c = withFog(c);
-    gl_FragColor = vec4(c, alpha * (hasMap && glow == 0 && !solid ? t.a : 1.0));
+    gl_FragColor = vec4(c, alpha * (hasMap && glow == 0 && !solid && !opaque ? t.a : 1.0));
   }`;
 
 function bspTextures(map) {
@@ -388,7 +403,13 @@ function bspTextures(map) {
     t.generateMipmaps = true; t.anisotropy = aniso; t.needsUpdate = true;
     return { tex: t, n: w.n };
   });
-  return { lm, texs, water };
+  const cubes = (map.cubes || []).map((c) => {
+    const full = c.at(-1).size === 1, faces = c.map((l) => l.faces.map((d) => new THREE.DataTexture(d, l.size, l.size, THREE.RGBAFormat, THREE.HalfFloatType)));
+    const t = new THREE.CubeTexture(faces[0], THREE.CubeReflectionMapping, undefined, undefined, THREE.LinearFilter, full && c.length > 1 ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter, THREE.RGBAFormat, THREE.HalfFloatType);
+    t.generateMipmaps = false; if (full) t.mipmaps = faces.slice(1).map((image) => ({ image })); t.needsUpdate = true;
+    return t;
+  });
+  return { lm, texs, water, cubes };
 }
 // Untextured opaque surfaces (no texture found, as with official maps from Steam) differ only by their colour:
 // one mesh per area for all of them, the colour per vertex. Same picture, far fewer draw calls.
@@ -451,14 +472,15 @@ function makeBspMeshes(groups, T, fades = false) { // fades: an entity that can 
       if (m.tex >= 0) { const am = new THREE.Mesh(geo, additiveMaterial(T.texs[m.tex])); am.renderOrder = 3; am.userData.area = g.area || 0; meshes.push(am); }
       continue;
     }
-    const translucent = !!m.translucent;
+    const translucent = !!m.translucent, env = envUniforms(m, T);
     // Brush faces have one side, like in the game: drawing the back too made glass flush against a wall
     // flicker through it (its back face lies exactly on the wall). Fences and grates ($alphatest, often $nocull)
     // keep both sides.
     const mat = new THREE.ShaderMaterial({
       vertexShader: bspVertex, fragmentShader: bspFragment, side: m.alphatest ? THREE.DoubleSide : THREE.FrontSide,
-      transparent: translucent || fades, depthWrite: !translucent && !fades,
+      transparent: translucent || fades, depthWrite: !translucent && !fades, defines: env ? { ENVMAP: '' } : {},
       uniforms: {
+        ...env, opaque: { value: !!m.opaque },
         solid: { value: fades && !translucent && !m.alphatest }, map: { value: m.tex >= 0 ? T.texs[m.tex] : null }, hasMap: { value: m.tex >= 0 }, lightmap: { value: T.lm },
         color: { value: new THREE.Vector3(...m.color) }, alphaTest: { value: !!m.alphatest }, kind: { value: patternOn() ? m.kind || 0 : 0 },
         alpha: { value: m.tex < 0 ? (translucent ? 0.6 : 1) : m.alpha ?? 1 }, fogColor: uniforms.fogColor, fogRange: m.nofog ? NO_FOG : uniforms.fogRange,
@@ -862,8 +884,9 @@ function showTriggers() {
 const propVertex = `
   attribute vec3 vlight;
   uniform vec2 fadeR; uniform float fadeScale;  // fade start and end distance (end 0: never fades)
-  varying vec3 vN; varying vec2 vUv; varying vec3 vView; varying vec3 vL; varying float vFade;
+  varying vec3 vN; varying vec2 vUv; varying vec3 vView; varying vec3 vL; varying float vFade; ${ENV_VERTEX}
   void main() {
+    ${ENV_VERTEX_MAIN}
     vN = normalize(mat3(modelMatrix) * normal); vUv = uv; vL = vlight; vFade = 1.0;
     if (fadeR.y > 0.0) {
       float d = distance(cameraPosition, modelMatrix[3].xyz), e = fadeR.y * fadeScale, b = fadeR.x * fadeScale;
@@ -879,7 +902,7 @@ const propFragment = `
   uniform int glow; uniform vec3 glowTint; uniform sampler2D glowMask; // $selfillum: 0 none, 1 by the texture's alpha, 2 by its own picture
   uniform vec3 cube[6]; ${FOG_GLSL} uniform bool translucent; uniform bool baked;
   uniform vec3 dlDir[4]; uniform vec3 dlCol[4];  // world lights the model sees (direction toward the light, colour)
-  uniform bool useDl; uniform int kind;
+  uniform bool useDl; uniform int kind; uniform bool opaque; ${ENV_FRAGMENT}
   varying vec3 vN; varying vec2 vUv; varying vec3 vL; varying float vFade;
   ${FADE_DITHER}
   ${PATTERN_GLSL}
@@ -897,11 +920,12 @@ const propFragment = `
     // baked vertex light (static props): gamma-space bytes at half scale (overbright 2), like the game's shader
     if (baked) light = pow(vL * 2.0, vec3(2.2));
     vec3 c = albedo * light * 1.6;
+    ${ENV_ADD}
     c = c / (1.0 + c * 0.25);
     if (unlit) c = albedo;
     if (glow > 0) c = mix(c, glowTint * albedo, glow == 2 ? texture2D(glowMask, vUv).rgb : vec3(t.a));
-    c = pow(c, vec3(1.0 / 2.2));
-    gl_FragColor = vec4(withFog(c), translucent ? t.a : 1.0);
+    c = pow(c + shine, vec3(1.0 / 2.2));
+    gl_FragColor = vec4(withFog(c), translucent && !opaque ? t.a : 1.0);
   }`;
 // ---------------------------------------------------------------- ropes (rope.js): ribbons that face the eye, one mesh an area.
 // Their textures are not among the files we have, so they are plain colours; round by shading alone.
@@ -1164,12 +1188,13 @@ function makeProp(map, p, T, geoCache) {
       if (tex) { const m = new THREE.Mesh(geo, additiveMaterial(tex)); m.renderOrder = 3; obj.add(m); }
       return;
     }
-    const kind = tex ? 0 : modelKind(model, mat);
+    const kind = tex ? 0 : modelKind(model, mat), env = tex ? envUniforms(mat, T, p.cube ?? -1) : null;
     const sm = new THREE.ShaderMaterial({
+      defines: env ? { ENVMAP: '' } : {},
       // the game draws a model's back faces only for $nocull materials: two-sided sheets (awnings, flags) are two layers
       // back to back, and drawing both sides of both lets them fight
       vertexShader: propVertex, fragmentShader: propFragment, side: mat.nocull ? THREE.DoubleSide : THREE.FrontSide,
-      uniforms: { map: { value: tex }, hasMap: { value: !!tex }, kind: { value: kind }, color: { value: new THREE.Vector3(...(kind ? KIND_COLOR[kind] : mat.color || [0.4, 0.4, 0.4])) },
+      uniforms: { ...env, opaque: { value: !!mat.opaque }, map: { value: tex }, hasMap: { value: !!tex }, kind: { value: kind }, color: { value: new THREE.Vector3(...(kind ? KIND_COLOR[kind] : mat.color || [0.4, 0.4, 0.4])) },
         tint: { value: new THREE.Vector3(...modelTint(p, mat)) }, tintMask: { value: mat.tintMask ?? -1 }, unlit: { value: !!mat.unlit }, ...glowOf(tex ? mat : {}, T), alphaTest: { value: !!mat.alphatest },
         cube: { value: cube }, baked: { value: !!vl }, dlDir: { value: dlDir }, dlCol: { value: dlCol }, fogColor: uniforms.fogColor, fogRange: mat.nofog ? NO_FOG : uniforms.fogRange, translucent: { value: !!(mat.translucent && tex) },
         fadeR: { value: new THREE.Vector2(...(p.fade || [0, 0])) }, fadeScale: uniforms.fadeScale, useDl: uniforms.useDl },
@@ -1346,9 +1371,9 @@ const batchVertex = `
   attribute vec4 fadeC; attribute float fadeB; // centre + fade end, fade start
   uniform float fadeScale;
   #endif
-  varying vec2 vUv; varying vec3 vView; varying vec3 vL; varying float vFade;
+  varying vec2 vUv; varying vec3 vView; varying vec3 vL; varying float vFade; ${ENV_VERTEX}
   void main() {
-    vUv = uv; vL = vlight; vFade = 1.0;
+    vUv = uv; vL = vlight; vFade = 1.0; ${ENV_VERTEX_MAIN}
     #ifdef FADE
     float d = distance(cameraPosition, fadeC.xyz), e = fadeC.w * fadeScale, b = fadeB * fadeScale;
     if (d > e) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
@@ -1364,6 +1389,7 @@ const batchFragment = `
   varying vec2 vUv; varying vec3 vL; varying float vFade;
   ${FADE_DITHER}
   ${PATTERN_GLSL}
+  ${ENV_FRAGMENT}
   void main() {
     if (fadeKeep(vFade) < 0.5) discard;
     vec4 t = hasMap ? texture2D(map, vUv) : vec4(1.0);
@@ -1371,9 +1397,10 @@ const batchFragment = `
     vec3 albedo = hasMap ? pow(t.rgb, vec3(2.2)) : vec3(1.0);
     if (!hasMap && kind > 0) { vec2 fw = fwidth(vUv); albedo = mix(albedo, pattern(kind, vUv, albedo), 1.0 - smoothstep(0.004, 0.02, max(fw.x, fw.y))); }
     vec3 c = albedo * pow(vL * 2.0, vec3(2.2)) * 1.6; // light (tint and untextured colour included), as the prop shader
+    ${ENV_ADD}
     c = unlit ? c / 1.6 : c / (1.0 + c * 0.25);
     if (glow > 0) c = mix(c, glowTint * albedo * tint, glow == 2 ? texture2D(glowMask, vUv).rgb : vec3(t.a));
-    c = pow(c, vec3(1.0 / 2.2));
+    c = pow(c + shine, vec3(1.0 / 2.2));
     gl_FragColor = vec4(withFog(c), 1.0);
   }`;
 const NO_BATCH = /[?&]nobatch\b/.test(location.search); // for comparing pictures in tests
@@ -1395,11 +1422,11 @@ function buildStaticBatches(map, T, list) {
     const cell = `${Math.floor(p.origin[0] / BATCH_CELL)},${Math.floor(p.origin[1] / BATCH_CELL)}`;
     model.meshes.forEach((me, k) => {
       const mat = meshMaterial(model, skinRow, me), tex = mat.tex >= 0 && T ? T.texs[mat.tex] : null;
-      const kind = tex ? 0 : modelKind(model, mat);
-      const mkey = `${tex ? tex.id : '-' + kind}|${mat.alphatest ? 1 : 0}|${mat.nocull ? 1 : 0}|${fade}|${mat.unlit ? 1 : 0}|${mat.nofog ? 1 : 0}|${tex && mat.glow ? [mat.glow.mask, mat.glow.tint, modelTint(p, mat)].join() : ''}`;
+      const kind = tex ? 0 : modelKind(model, mat), env = tex && mat.env ? (mat.env.near ? p.cube ?? -1 : mat.env.cube) : -1;
+      const mkey = `${env < 0 ? '' : env + ':' + model.materials.indexOf(mat) + ':' + p.modelIndex}|${tex ? tex.id : '-' + kind}|${mat.alphatest ? 1 : 0}|${mat.nocull ? 1 : 0}|${fade}|${mat.unlit ? 1 : 0}|${mat.nofog ? 1 : 0}|${tex && mat.glow ? [mat.glow.mask, mat.glow.tint, modelTint(p, mat)].join() : ''}`;
       const key = `${mkey}|${p.area || 0}|${cell}`;
       let b = batches.get(key);
-      if (!b) batches.set(key, b = { mkey, tex, kind, alphaTest: !!mat.alphatest, nocull: !!mat.nocull, unlit: !!mat.unlit, nofog: !!mat.nofog, glow: tex && mat.glow ? mat : null, tint: modelTint(p, mat), fade, area: p.area || 0, parts: [], nv: 0, ni: 0 });
+      if (!b) batches.set(key, b = { mkey, tex, kind, alphaTest: !!mat.alphatest, nocull: !!mat.nocull, unlit: !!mat.unlit, nofog: !!mat.nofog, glow: tex && mat.glow ? mat : null, env: env < 0 ? null : envUniforms(mat, T, env), tint: modelTint(p, mat), fade, area: p.area || 0, parts: [], nv: 0, ni: 0 });
       b.parts.push({ p, me, k, mat, tex, kind });
       b.nv += me.positions.length / 3; b.ni += me.index.length;
     });
@@ -1408,6 +1435,7 @@ function buildStaticBatches(map, T, list) {
   for (const b of batches.values()) {
     const pos = new Float32Array(b.nv * 3), uv = new Float32Array(b.nv * 2), lit = new Uint8Array(b.nv * 3);
     const idx = b.nv > 65535 ? new Uint32Array(b.ni) : new Uint16Array(b.ni), tsig = new Int32Array(b.ni / 3);
+    const nrm = b.env ? new Float32Array(b.nv * 3) : null;
     const fc = b.fade ? new Float32Array(b.nv * 4) : null, fb = b.fade ? new Float32Array(b.nv) : null;
     let v0 = 0, i0 = 0;
     for (const { p, me, k, mat, tex, kind } of b.parts) {
@@ -1426,6 +1454,7 @@ function buildStaticBatches(map, T, list) {
         pos[w * 3 + 1] = e[1] * x + e[5] * y + e[9] * z + o[1];
         pos[w * 3 + 2] = e[2] * x + e[6] * y + e[10] * z + o[2];
         uv[w * 2] = me.uvs[v * 2]; uv[w * 2 + 1] = me.uvs[v * 2 + 1];
+        if (nrm) for (let c = 0; c < 3; c++) nrm[w * 3 + c] = e[c] * N[v * 3] + e[4 + c] * N[v * 3 + 1] + e[8 + c] * N[v * 3 + 2];
         for (let c = 0; c < 3; c++) {
           let L;
           if (b.unlit) L = 1;
@@ -1452,14 +1481,15 @@ function buildStaticBatches(map, T, list) {
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.setAttribute('vlight', new THREE.BufferAttribute(lit, 3, true));
+    if (nrm) geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
     if (fc) { geo.setAttribute('fadeC', new THREE.BufferAttribute(fc, 4)); geo.setAttribute('fadeB', new THREE.BufferAttribute(fb, 1)); }
     geo.setIndex(new THREE.BufferAttribute(idx, 1));
     geo.computeBoundingSphere();
     let sm = mats.get(b.mkey);
     if (!sm) {
       sm = new THREE.ShaderMaterial({
-        vertexShader: batchVertex, fragmentShader: batchFragment, side: b.nocull ? THREE.DoubleSide : THREE.FrontSide, defines: b.fade ? { FADE: '' } : {},
-        uniforms: { map: { value: b.tex }, hasMap: { value: !!b.tex }, kind: { value: b.kind || 0 }, alphaTest: { value: b.alphaTest }, unlit: { value: b.unlit }, ...glowOf(b.glow || {}, T), tint: { value: new THREE.Vector3(...b.tint) },
+        vertexShader: batchVertex, fragmentShader: batchFragment, side: b.nocull ? THREE.DoubleSide : THREE.FrontSide, defines: { ...(b.fade ? { FADE: '' } : {}), ...(b.env ? { ENVMAP: '' } : {}) },
+        uniforms: { ...b.env, map: { value: b.tex }, hasMap: { value: !!b.tex }, kind: { value: b.kind || 0 }, alphaTest: { value: b.alphaTest }, unlit: { value: b.unlit }, ...glowOf(b.glow || {}, T), tint: { value: new THREE.Vector3(...b.tint) },
           fogColor: uniforms.fogColor, fogRange: b.nofog ? NO_FOG : uniforms.fogRange, fadeScale: uniforms.fadeScale },
       });
       mats.set(b.mkey, sm);
@@ -2640,7 +2670,7 @@ function findPortalWindows() {
     const t = S.ents.ents.find((x) => x.body >= 0 && x.name && x.name === name), o = t && S.bodyObjs[t.body];
     if (!o) continue;
     const meshes = [];
-    o.traverse((m) => { if (m.isMesh && m.material.uniforms && m.material.uniforms.alpha) { const x = m.material; m.material = new THREE.ShaderMaterial({ vertexShader: x.vertexShader, fragmentShader: x.fragmentShader, side: x.side, uniforms: { ...x.uniforms, alpha: { value: 1 } } }); m.renderOrder = 1; meshes.push(m); } });
+    o.traverse((m) => { if (m.isMesh && m.material.uniforms && m.material.uniforms.alpha) { const x = m.material; m.material = new THREE.ShaderMaterial({ vertexShader: x.vertexShader, fragmentShader: x.fragmentShader, side: x.side, defines: x.defines, uniforms: { ...x.uniforms, alpha: { value: 1 } } }); m.renderOrder = 1; meshes.push(m); } });
     S.portalWindows.push({ o, meshes, b: S.ents.bodies[t.body], start: n(e.kv.fadestartdist, 128), end: n(e.kv.fadedist, 512), least: n(e.kv.translucencylimit, 0) });
   }
 }

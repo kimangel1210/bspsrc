@@ -1,6 +1,10 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.16.10': [
+    'Glass, metal, wet floors and other shiny materials mirror their surroundings, as in the game',
+    'The colour reflected by water is the one stored in the map',
+  ],
   '1.16.9': [
     'Counter-Strike: Source maps have their ambient sounds too: the music of Dust 2, the opera of Italy, the rain and thunder of Aztec change from area to area',
     'Community maps opened as Counter-Strike: Source play the music and sounds they bring',

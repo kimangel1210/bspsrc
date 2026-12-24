@@ -80,6 +80,11 @@
 - **떠 있는 물건 내려놓기(v1.16.9, 사용자 제보 de_dust 술병).** 물리 프롭은 게임에서 시작하자마자 떨어진다. 뷰어에는 물체 물리가 없어서 bsp.js `settleProps`가 맵을 열 때 바로 아래(맵, 프롭, 먼저 앉은 물건)까지 내린다. **원작과 다름: 넘어지거나 구르거나 깨지지 않고 선 채로 앉는다**(사용자 동의). 안 내리는 것: 잠든 채 시작(스폰플래그 1), 고정(8, 피해·힘으로만 풀림), 부모·phys_ 제약에 묶인 것, 물 위로 떨어질 것.
 - **드럼통·의자 판정(v1.16.9-1 잠수함, 사용자 제보 de_aztec).** `prop_physics_multiplayer`는 게임에서 벽이 아니다(COLLISION_GROUP_PUSHAWAY는 이동 충돌에서 빠짐). 상자 안에 들어온 사람을 걷기 입력에 더해지는 힘으로 밀어낸다: `pushaway.js`(공개 SDK obstacle_pushaway.cpp AvoidPushawayProps), bsp.js `pushers`, app.js `awayFromProps`. 위에 서 있으면 미끄러지는 것도 원작. 어느 모델이 미는지는 모델의 prop_data와 propdata.txt의 physicsmode(1만), 무게는 .phy. V 보기에서 보라색 상자. **안 넣음: 사람이 물체를 미는 것**(물체 물리 없음), 멀티플레이어가 아닌 `prop_physics`의 판정.
 - **소리 설정은 게임마다 따로(v1.16.9-2 잠수함, 2026-12-24, 사용자 결정).** 효과음·환경음·세부 7개. app.js `SOUND_GAMES`에 게임을 한 줄 더하면 된다(TF2는 옛 이름 그대로, 나머지는 `css.volume`처럼 앞에 붙임. 처음 값은 TF2에 설정된 값). 재생은 `snd(k)`(열린 맵의 게임), 설정창은 `soundEdit`. 타이틀 음악은 공통. 시험 `tools/soundgames.cjs`. **새 게임을 넣으면 `soundGame()`과 `csTeams`로 나누는 곳들도 고쳐야 한다.**
+- **재질 반사(v1.16.10, 2026-12-24, 배포 안 함).** `$envmap`. 규칙은 `envmap.js`(공개 SDK 셰이더 그대로: `$envmaptint/contrast/saturation/mask`, `$normalmapalphaenvmapmask`, `$basealphaenvmapmask`, `$fresnelreflection`, 퐁 재질은 skin 셰이더 규칙). 그림은 맵 파일 안 `c<x>_<y>_<z>(.hdr).vtf`(HDR 먼저, 작은 단계까지). 월드는 vbsp가 재질마다 정해 둔 것, 모델은 조명 지점에서 가장 가까운 것(엔진 쪽이라 추정).
+  - **7.5 이전 VTF 반사 그림은 면이 7개**(마지막은 구 모양). bsp.js `facesOf`. 전에는 6개로 읽어 물 반사색도 틀렸다.
+  - 방향 확인: 반사 그림 자리에 서서 화면과 비교하면 일치 0.91~0.99, 뒤집으면 떨어진다. 끄고 비교는 `?noenvmap`.
+  - "어디가 비치는지" 그림이 없으면 안 비치게 둔다. CS:S 397개는 디포(232330)에서 받아 `tools/tf/texpack.mjs`로 `css/packs/env-1.bin`(76MB, 맵당 보통 4MB, 최대 19MB). TF2와 HL2 그림 167개는 `tools/tf/envmasks.html`로 사용자가 뽑는다.
+  - 안 넣음: Refract 재질의 `$envmap`, 손에 든 무기, WindowImposter, `$phong` 자체의 하이라이트.
 - **다음 후보: 실내 울림.** 값(`scripts/dsp_presets.txt`)은 디포에 있다. 그 값으로 소리를 만드는 엔진 코드는 비공개라 비슷하게만 된다. 사용자가 "다음 작업으로" 미뤘다.
 
 **사용자 답을 기다리는 것**: 줄인 효과음 크기가 적당한지, 빛이 많은 맵이 폰에서 끊기는지, 폭포 그림이 흐르는 방향과 속도가 맞는지(정지 사진으로만 확인함).

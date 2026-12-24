@@ -7,6 +7,7 @@ import { lightTextures } from './lights.js';
 import { mapAmbient } from './ambient.js';
 import { ccPaths } from './colorcorrect.js';
 import { pushes } from './pushaway.js';
+import { envKeys, envOf, nearestCube, halfFace, MASK } from './envmap.js';
 import { lzmaDecode, isValveLzma, decodeValveLzma } from './lzma.js';
 
 const L = { ENT: 0, PLANES: 1, TEXDATA: 2, VERTS: 3, VIS: 4, NODES: 5, TEXINFO: 6, FACES: 7, LIGHT: 8, LEAFS: 10, AREAS: 20, AREAPORTALS: 21,
@@ -110,7 +111,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     kind: 'bsp', version, groups: [], textures: [], lightmap: null, brushes: [], bodies: [], entities: [], props: [], models: [],
     spawns: [], destinations: {}, sun: null,
     stats: { faces: 0, displacements: 0, entities: 0, textures: 0, brushes: 0, props: 0, models: 0, missingModels: 0, extTextures: 0, phyHulls: 0, nodrawFaces: 0, overlays: 0, decals: 0, warnings: [] },
-    missing: { models: [], materials: [], textures: [] }, sky: null, skyFaces: null, water: [], waterTex: [],
+    missing: { models: [], materials: [], textures: [] }, sky: null, skyFaces: null, water: [], waterTex: [], cubes: [],
   };
   const modelEnt = new Map();
   for (const node of parseKeyValues(entText).children) {
@@ -167,6 +168,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           if (kv.include) next.push(norm(kv.include).replace(/\.vmt$/, ''));
           if (kv.$bottommaterial) next.push(norm(kv.$bottommaterial).replace(/\.vmt$/, ''));
           for (const k of root.name === 'water' ? texKeys.concat(waterKeys) : root.name === 'refract' ? ['$normalmap', '$refracttinttexture'] : texKeys) if (kv[k]) tex.push(`materials/${norm(kv[k])}.vtf`);
+          if (kv.$envmap && root.name !== 'water') for (const k of ['$envmapmask', '$bumpmap']) if (kv[k]) tex.push(`materials/${norm(kv[k])}.vtf`);
         }
       }));
       ext.prefetch(tex.filter((p) => !pak.has(p)));
@@ -215,6 +217,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       if (tintOf(ins.$color2)) base.color2 = tintOf(ins.$color2);
       if (ins.$selfillum !== undefined || ins.$selfillumtint || ins.$selfillummask) { const on = ins.$selfillum === undefined ? !!base.glow : Number(ins.$selfillum) > 0, g = base.glow || { tint: [1, 1, 1], mask: null }; base.glow = on ? { tint: tintOf(ins.$selfillumtint) || g.tint, mask: ins.$selfillummask ? norm(ins.$selfillummask) : g.mask } : null; }
       if (ins.$nofog !== undefined) base.nofog = ins.$nofog === '1';
+      base.env = { ...base.env, ...envKeys(ins) };
       return base;
     }
     return { ...layers(kv, true), base: kv.$basetexture ? norm(kv.$basetexture) : null, translucent: kv.$translucent === '1' || shader === 'water',
@@ -224,7 +227,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       alpha: isFinite(parseFloat(kv.$alpha)) ? parseFloat(kv.$alpha) : 1,
       // light shafts, glows, sprites: added on top of what is behind, never solid black
       additive: kv.$additive === '1', unlit: /^(unlitgeneric|sprite|spritecard|unlittwotexture)$/.test(shader),
-      refract: shader === 'refract' ? refractParams(kv) : false, scroll: scrollOf(root), ...tints(kv, root), nofog: kv.$nofog === '1',
+      refract: shader === 'refract' ? refractParams(kv) : false, scroll: scrollOf(root), ...tints(kv, root), nofog: kv.$nofog === '1', env: envKeys(kv),
       // $selfillum: the texture's alpha, or a picture of its own, says where it shines without any light
       glow: Number(kv.$selfillum) > 0 ? { tint: tintOf(kv.$selfillumtint) || [1, 1, 1], mask: kv.$selfillummask ? norm(kv.$selfillummask) : null } : null };
   }
@@ -338,6 +341,43 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     waterTexCache.set('cube:' + path, r);
     return r;
   }
+  // the baked pictures of the surroundings, those of the high range first as the game takes them, in linear half floats
+  const cubeCache = new Map(), has = (t) => t && (pak.get(`materials/${t}.vtf`) || get(`materials/${t}.vtf`));
+  async function cubeTex(path) {
+    path = path.replace(/\.hdr$/, '');
+    if (cubeCache.has(path)) return cubeCache.get(path);
+    let r = -1;
+    for (const e of [has(path + '.hdr'), has(path)]) if (e && r < 0) {
+      try {
+        const bytes = await e.read(), levels = []; // every size down to one pixel: bumps mirror through the small ones, or they glitter
+        for (let max = 128; max >= 1; max = levels.length ? levels.at(-1).size >> 1 : 0) {
+          const faces = [];
+          for (let f = 0; f < 6; f++) { const img = decodeVtf(bytes, max, 0, f); if (img && img.faces >= 6 && img.w === img.h) faces.push(img); }
+          if (faces.length < 6 || (levels.length && faces[0].w !== max)) break;
+          levels.push({ size: faces[0].w, faces: faces.map((f) => (f.half ? f.data : halfFace(f.data))) });
+        }
+        if (levels.length) { r = out.cubes.length; out.cubes.push(levels); }
+      } catch (err) { /* the other one, or none */ }
+    }
+    cubeCache.set(path, r);
+    return r;
+  }
+  // where the map's cube maps stand; the default one is for maps (or models) without any
+  const cubeSpots = [], cubeAt = /^materials\/(maps\/.+\/c(-?\d+)_(-?\d+)_(-?\d+))(\.hdr)?\.vtf$/;
+  let cubeDefault = null;
+  for (const k of pak.keys()) {
+    const m = cubeAt.exec(k), d = /^materials\/(maps\/.+\/cubemapdefault)(\.hdr)?\.vtf$/.exec(k);
+    if (d) cubeDefault = d[1]; else if (m && !cubeSpots.some((c) => c.path === m[1])) cubeSpots.push({ path: m[1], at: [Number(m[2]), Number(m[3]), Number(m[4])] });
+  }
+  // a material's reflection with its pictures loaded; without one that says where it shines it stays dull
+  async function envMaterial(r) {
+    const e = r.env && envOf(r.env, r.shader, norm); if (!e) return null;
+    const near = e.cube === 'env_cubemap', cube = near ? -1 : await cubeTex(e.cube);
+    if (near ? !cubeSpots.length && !cubeDefault : cube < 0) return null;
+    const pic = async (t) => (has(t) ? (await loadTexture(t)).idx : -1), bump = e.bump ? await pic(e.bump) : -1, picture = e.picture ? await pic(e.picture) : -1;
+    if ((e.picture && picture < 0) || (bump < 0 && (e.mask === MASK.NORMAL || e.mask === MASK.NORMAL_INV))) return null;
+    return { near, cube, bump: bump < 0 ? 0 : e.ss ? 2 : 1, normal: bump, picture, mask: e.mask, tint: e.tint, contrast: e.contrast, saturation: e.saturation, fresnel: e.fresnel, ranges: e.ranges };
+  }
   async function waterMaterial(w) {
     const out2 = { ...w, normalTex: w.normal ? await waterFrames(w.normal) : -1, envTex: w.envmap ? await cubeFaces(w.envmap) : -1, under: null };
     if (w.bottom) {
@@ -378,6 +418,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           // $translucent leaves, wheat, fences whose alpha is really on/off (or that are $alphatest too): drawn as
           // cut-outs that write depth. Blended faces are drawn a whole mesh at a time, not sorted face by face like
           // the game, so these showed what lies behind them (water through wheat, far leaves over near ones).
+          const e = r.env && !r.water ? envOf(r.env, r.shader, norm) : null;
+          if (e && e.mask === MASK.BASE_INV && !e.phong) { m.opaque = true; if (!(m.alpha < 1)) m.translucent = false; } // its alpha says where it shines, not where it can be seen through
           if (m.translucent && !r.water && !(m.alpha < 1) && (m.alphatest || t.cutout)) { m.translucent = false; m.alphatest = true; }
         }
         if (m.tex >= 0 && r.glow && !m.unlit && !r.water) {
@@ -385,6 +427,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           if (!r.glow.mask || (t && t.idx >= 0)) { m.glow = { tint: r.glow.tint, mask: t ? t.idx : -1 }; m.translucent = false; } // its alpha is no opacity then
           else missing.textures.add(r.glow.mask);
         }
+        if (m.tex >= 0 && !r.water && !m.additive) { const e = await envMaterial(r); if (e) m.env = e; }
         // extra layers draw only on top of a real base texture
         if (m.tex >= 0 && r.detail && r.detailMode <= 2 && r.detailFactor > 0) {
           const t = await loadTexture(r.detail);
@@ -991,6 +1034,12 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
 
   // ---- prop lighting from the leaf ambient cubes
   try { lightProps(); } catch (err) { out.stats.warnings.push('prop lighting: ' + err.message); }
+  // the cube map nearest to each model that mirrors its surroundings (from where it takes its light)
+  for (const p of out.props) {
+    const m = p.modelIndex >= 0 ? out.models[p.modelIndex] : null;
+    if (m && m.materials.some((x) => x.env && x.env.near)) { const c = cubeSpots[nearestCube(cubeSpots, p.lit || p.origin)]; p.cube = c || cubeDefault ? await cubeTex(c ? c.path : cubeDefault) : -1; }
+    delete p.lit;
+  }
   onProgress(1);
   // colour correction tables: 32 x 32 x 32 RGB, red fastest. Those of the game itself come from the page (colorTable)
   out.cc = {};
@@ -1315,7 +1364,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   for (const p of out.props) {
     p.light = null;
     if (!ambIdx.len || !ambLight.len || !nodesL.len) continue;
-    const at = lightAt(p);
+    const at = p.lit = lightAt(p);
     const leaf = findLeaf(at);
     if (leaf < 0 || (leaf + 1) * 4 > ambIdx.len) continue;
     const cnt = dv.getUint16(ambIdx.ofs + leaf * 4, true), first = dv.getUint16(ambIdx.ofs + leaf * 4 + 2, true);
@@ -1681,6 +1730,8 @@ function cutoutAlpha(img) {
   for (let i = 3; i < d.length; i += 4) if (d[i] >= 16 && d[i] < 240) mid++;
   return mid < n * 0.05;
 }
+// cube maps before version 7.5 carry a seventh face, a sphere map, unless the first frame says they do not
+const facesOf = (dv, minor, flags) => (!(flags & 0x4000) ? 1 : minor < 5 && dv.getUint16(26, true) !== 0xffff ? 7 : 6);
 /** Decode the largest mip level not bigger than maxSize. Returns {w, h, data: RGBA Uint8Array, alpha} or null. */
 export function decodeVtf(bytes, maxSize = 1024, frame = 0, face = 0) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -1694,7 +1745,7 @@ export function decodeVtf(bytes, maxSize = 1024, frame = 0, face = 0) {
   const mips = bytes[56];
   const lowFmt = dv.getInt32(57, true), lowW = bytes[61], lowH = bytes[62];
   const depth = minor >= 2 ? Math.max(1, dv.getUint16(63, true)) : 1;
-  const faces = flags & 0x4000 ? 6 : 1;
+  const faces = facesOf(dv, minor, flags);
   let dataStart = -1;
   if (minor >= 3) {
     const n = dv.getUint32(68, true);
@@ -1716,6 +1767,7 @@ export function decodeVtf(bytes, maxSize = 1024, frame = 0, face = 0) {
   off += (Math.min(frame, frames - 1) * faces + Math.min(face, faces - 1)) * size * Math.max(1, depth >> level);
   if (off + size > bytes.byteLength) return null;
   const src = bytes.subarray(off, off + size);
+  if (fmt === 24) return { w, h, data: new Uint16Array(src.slice().buffer), alpha: false, frames, faces, half: true }; // RGBA16161616F: linear half floats, only cube maps
   const rgba = new Uint8Array(w * h * 4);
   let alpha = false;
   const px = (i, r, g, b, a) => { rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; rgba[i + 3] = a; if (a < 250) alpha = true; };
@@ -1749,7 +1801,7 @@ export function shrinkVtf(bytes, maxSize = 512) {
   const W = dv.getUint16(16, true), H = dv.getUint16(18, true), flags = dv.getUint32(20, true);
   const frames = Math.max(1, dv.getUint16(24, true)), fmt = dv.getInt32(52, true), mips = bytes[56];
   const lowFmt = dv.getInt32(57, true), lowW = bytes[61], lowH = bytes[62];
-  const depth = minor >= 2 ? Math.max(1, dv.getUint16(63, true)) : 1, faces = flags & 0x4000 ? 6 : 1;
+  const depth = minor >= 2 ? Math.max(1, dv.getUint16(63, true)) : 1, faces = facesOf(dv, minor, flags);
   if (imageSize(fmt, 4, 4) < 0 || mips < 2) return bytes;
   let dataStart = -1;
   if (minor >= 3) {

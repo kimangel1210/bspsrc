@@ -3,6 +3,10 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.16.10', date: '2026-12-24', items: [
+    '유리, 금속, 젖은 바닥처럼 반들반들한 재질에 게임처럼 주변 모습이 비칩니다',
+    '물에 비치는 색이 맵에 저장된 색과 맞게 나옵니다',
+  ] },
   { v: '1.16.9', date: '2026-12-24', items: [
     '카운터 스트라이크: 소스 맵에서도 환경음이 납니다. 더스트 2의 음악, 이탈리아의 오페라, 아즈텍의 비와 천둥처럼 구역마다 소리가 바뀝니다',
     '카운터 스트라이크: 소스로 연 커뮤니티 맵에서 맵에 들어 있는 음악과 소리도 재생됩니다',
