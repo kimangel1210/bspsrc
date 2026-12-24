@@ -1,6 +1,14 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.16.8': [
+    "The crosshair is the game's own: in Team Fortress 2 each weapon has its shape, in Counter-Strike: Source it is four green lines. It can be turned off in the Video tab of the settings",
+    'The weapon size (viewmodel_fov) goes up to 90, and starts at 70',
+    'Teleports keep your speed, as in the game: surf and bhop maps carry it on into the next stage',
+    'Air acceleration follows the name of the map: 150 for surf_, 1000 for bhop_, 100 for kz_ and bkz_',
+    'Auto bunnyhop starts turned on for surf_ and bkz_ maps too',
+    'Fixed missing textures on some models, such as ladders, chimneys and stone stairs',
+  ],
   '1.16.7': [
     'New community maps: surf_kitsune (Team Fortress 2 and Counter-Strike: Source), tr_walkway_rc2, mge_training_v8_beta4b and jump_sketchy2_rc1',
     'When a map file seems to be played in both games, you choose which one to open it as. The Game item in the in-map menu changes it later',

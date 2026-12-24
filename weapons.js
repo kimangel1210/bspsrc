@@ -23,7 +23,6 @@ export const HANDS = {
   spy: { arms: 'spy', slots: [gun(1, c('revolver'), ''), gun(2, c('sapper'), 'c_sapper_'), melee(c('knife'), 'knife_', 'knife', { smack: 0, damage: 40 }),
     { key: 4, whole: 'models/weapons/v_models/v_pda_spy', pre: '' }] }, // the disguise kit brings its own hands
 };
-export const FOV_MIN = 54, FOV_MAX = 70; // viewmodel_fov
 
 // Every volume here is the script's own (the user's wish: all sounds as loud as in the game).
 // game_sounds_weapons.txt: volume, waves, and whether it takes the weapon's one channel (a new sound there cuts the last)

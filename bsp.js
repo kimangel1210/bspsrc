@@ -279,7 +279,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       detailMode: num('$detailblendmode', 0), detailFactor: num('$detailblendfactor', 1),
       base2: kv.$basetexture2 ? norm(kv.$basetexture2) : full ? null : undefined };
   }
-  function norm(t) { return t.toLowerCase().replace(/\\/g, '/').replace(/^materials\//, '').replace(/\.vtf$/, ''); }
+  function norm(t) { return t.toLowerCase().replace(/\\/g, '/').replace(/^\/+/, '').replace(/^materials\//, '').replace(/\.vtf$/, ''); }
   const texIndex = new Map();
   const missing = { models: new Set(), materials: new Set(), textures: new Set() };
   // a texture by material path, decoded once: {idx (-1 when missing or unreadable), w, h}
