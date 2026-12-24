@@ -62,7 +62,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, ambient: 0.5, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 54, keys: true, autoFull: true, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, ambient: 0.5, mixSteps: 1, mixDraw: 1, mixHit: 1, mixThings: 1, mixZone: 1, mixMap: 1, mixMusic: 1, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 54, keys: true, autoFull: true, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -72,7 +72,8 @@ const SET = (() => {
 })();
 // Every sound is at the game's own volume times this one (the ambient ones: ambientVolume, the same scale).
 // the effects setting as heard: 30% under the number shown, which was too loud even at its 0.5 (the user's ears)
-const fxVolume = () => SET.volume * 0.7;
+// kind: one of the sound details (소리 세부 설정), 1 being the game's own balance
+const fxVolume = (kind) => SET.volume * 0.7 * SET['mix' + kind];
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(SET)); } catch {} }
 
 
@@ -1428,6 +1429,7 @@ async function bytesToText(buf, name) {
 function runWorker(msg, transfer, name, opts = {}) {
   status(L(`${name} 처리 중…`, `Processing ${name}…`));
   progress(0);
+  if (opts.game !== 'css') warmAmbient();
   const worker = new Worker('./worker.js', { type: 'module' });
   const end = (ok) => { worker.terminate(); if (opts.onEnd) opts.onEnd(ok); };
   worker.onmessage = (e) => {
@@ -2212,7 +2214,7 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (S.settingsOpen) {
-    if (e.code === 'Escape') { e.preventDefault(); closeSettings(false, true); }
+    if (e.code === 'Escape') { e.preventDefault(); if ($('mixPop').classList.contains('on')) mixOpen(false); else closeSettings(false, true); }
     return;
   }
   if (S.paused) { pauseKey(e); return; }
@@ -2959,7 +2961,7 @@ async function playWater(st, ev) {
   if (!buf) return;
   const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
   src.buffer = buf; src.playbackRate.value = (s.pitch[0] + Math.random() * (s.pitch[1] - s.pitch[0])) / 100;
-  gain.gain.value = ev.vol * fxVolume();
+  gain.gain.value = ev.vol * fxVolume('Steps');
   src.connect(gain).connect(audioCtx.destination); src.start();
   (S.stepLog || (S.stepLog = [])).push({ type: ev.type, wave: w.split('/').pop() }); // for tests
 }
@@ -2976,7 +2978,7 @@ function itemSound(what, p) {
   Promise.resolve(stepBuffer(st, file)).then((buf) => {
     if (!buf) return;
     const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
-    src.buffer = buf; gain.gain.value = level * fxVolume();
+    src.buffer = buf; gain.gain.value = level * fxVolume('Things');
     src.connect(gain).connect(audioCtx.destination); src.start();
   });
 }
@@ -3029,7 +3031,7 @@ function playStep(ev) {
   const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
   src.buffer = buf;
   src.playbackRate.value = (e.pitch[0] + Math.random() * (e.pitch[1] - e.pitch[0])) / 100;
-  gain.gain.value = ev.vol * fxVolume();
+  gain.gain.value = ev.vol * fxVolume('Steps');
   src.connect(gain).connect(audioCtx.destination);
   src.start();
   (S.stepLog || (S.stepLog = [])).push({ surf: ev.surf, type: ev.type, wave: w.split('/').pop() }); // for tests
@@ -3051,27 +3053,33 @@ async function ambientData() {
   const have = st ? await st.have(ix.files).catch(() => []) : [];
   return { ...ix, fs: mod.hostedFs(g.base, ix.files, ix.packs, null, 3, st, have, !!(st && hostedKeep()), true) };
 }
+// Got while the map is still being loaded: once it is drawn, a slow device leaves the network and the store so little time
+// that this alone took half a minute.
+function warmAmbient() {
+  if (AMB.data || !(SET.ambient > 0)) return;
+  const p = AMB.data = ambientData().catch((err) => { console.warn('ambient sounds', err); return null; });
+  p.then((d) => { if (!d && AMB.data === p) AMB.data = null; });
+}
 function resetAmbient() {
   if (AMB.mixer) AMB.mixer.close();
-  AMB.mixer = AMB.scapes = AMB.map = null; AMB.tried = 0;
+  AMB.mixer = AMB.scapes = AMB.map = null;
+  if (ambientOn()) openAmbient();
 }
 function openAmbient() {
   const map = S.map, own = map.ambient || { scapes: {}, sounds: {}, files: {} };
-  AMB.map = map;
-  if (!AMB.data) { const p = AMB.data = ambientData().catch((err) => { console.warn('ambient sounds', err); return null; }); p.then((d) => { if (!d && AMB.data === p) AMB.data = null; }); }
+  AMB.map = map; warmAmbient();
   AMB.data.then((d) => {
     if (S.map !== map) return;
     d = d || { scapes: {}, sounds: {}, loop: {}, fs: null };
     AMB.sounds = { ...d.sounds, ...own.sounds };
     const scapes = { ...d.scapes, ...own.scapes };
-    AMB.scapes = new Soundscapes(S.ents, scapes);
-    AMB.mixer = new AmbientMixer(audioCtx, async (p) => {
+    AMB.read = async (p) => {
       if (own.files[p]) return { u8: own.files[p] };
       const e = d.fs && d.fs.get(p);
       return e ? { u8: await e.read(), info: d.loop[p] } : null;
-    }, (FINE_POINTER ? 160 : 64) * 1048576);
+    };
     if (d.fs) d.fs.prefetch(ambientFiles(S.ents.ents, scapes, AMB.sounds).filter((p) => !own.files[p]));
-    ambientLevel();
+    AMB.scapes = new Soundscapes(S.ents, scapes);
   });
 }
 function ambientLevel() { if (AMB.mixer) { if (ambientOn()) AMB.mixer.level(ambientVolume()); else AMB.mixer.silence(); } }
@@ -3112,13 +3120,18 @@ function ambientHidden(ear, at) {
 function updateAmbient(dt) {
   if (!audioCtx || audioCtx.state !== 'running' || !ambientOn()) return;
   if (AMB.map !== S.map) openAmbient();
-  const M = AMB.mixer, Z = AMB.scapes;
-  if (!M) return;
+  const Z = AMB.scapes;
+  if (!Z) return;
+  if (!AMB.mixer) AMB.mixer = new AmbientMixer(audioCtx, AMB.read, (FINE_POINTER ? 160 : 64) * 1048576);
+  const M = AMB.mixer;
   if (M.voices.size === 0) ambientLevel(); // back from the title
   const c = camera.position, q = camera.quaternion, ear = [c.x, c.y, c.z], r = new THREE.Vector3(1, 0, 0).applyQuaternion(q).toArray(), f = new THREE.Vector3(0, 0, -1).applyQuaternion(q).toArray();
   Z.update(Math.min(dt, 0.25), ear, r, f, ambientSees, S.mode === 'walk' ? { c: hullCenter(), h: hull() } : { c: ear, h: [1, 1, 1] });
   M.hidden = ambientHidden;
-  M.update([...Z.list(), ...S.ents.sounds.list(AMB.sounds, S.ents)], ear, r);
+  const list = [];
+  for (const s of Z.list()) { s.mul = SET.mixZone; list.push(s); }
+  for (const s of S.ents.sounds.list(AMB.sounds, S.ents)) { s.mul = SET[/\/music\//.test(s.wave) ? 'mixMusic' : 'mixMap']; list.push(s); }
+  M.update(list, ear, r);
 }
 
 // ---------------------------------------------------------------- speedometer and settings window
@@ -3184,6 +3197,7 @@ function settingRow(key, min, max, step, onChange) {
   show();
   return show;
 }
+const MIX_KEYS = ['mixSteps', 'mixDraw', 'mixHit', 'mixThings', 'mixZone', 'mixMap', 'mixMusic'];
 const settingShows = [
   settingRow('sens', 0.1, 10, 0.01),
   settingRow('touch', 0.2, 3, 0.05),
@@ -3192,6 +3206,7 @@ const settingShows = [
   settingRow('volume', 0, 1, 0.05),
   settingRow('music', 0, 1, 0.05, () => applyMusic()),
   settingRow('ambient', 0, 1, 0.05, () => ambientLevel()),
+  ...MIX_KEYS.map((k) => settingRow(k, 0, 2, 0.05)),
 ];
 const airShow = settingRow('airAccel', 1, 1000, 1, applyAir);
 settingShows.push(airShow);
@@ -3222,6 +3237,12 @@ $('setApply').onclick = () => { saveSettings(); setSaved = { ...SET }; hopSaved 
 $('setOk').onclick = () => closeSettings(true, true);
 $('setCancel').onclick = () => closeSettings(true, false);
 $('setX').onclick = () => closeSettings(true, true);
+// the sound details, a small window over the settings: its changes are kept or dropped with theirs
+const mixOpen = (on) => { $('mixPop').classList.toggle('on', on); (on ? $('mixOk') : $('mixBtn')).focus(); };
+$('mixBtn').onclick = () => mixOpen(true);
+$('mixOk').onclick = $('mixX').onclick = () => mixOpen(false);
+$('mixPop').onclick = (e) => { if (e.target === $('mixPop')) mixOpen(false); };
+$('mixReset').onclick = () => { for (const k of MIX_KEYS) SET[k] = 1; settingShows.forEach((f) => f()); };
 // tabs, like the old Valve options dialog: 마우스 (PC) or 터치, 화면 (with the HUD), 소리, 저장, 기타 (이동 · 콘텐츠 · 정보)
 let setTab = FINE_POINTER ? 'mouse' : 'video';
 function showTab(t) {
@@ -3254,7 +3275,7 @@ function openSettings() {
 // 확인, ✕ and Esc keep the changes (saved in this browser, so they survive a restart); only 취소 puts them back
 function closeSettings(relock = false, keep = true) {
   if (!S.settingsOpen) return;
-  S.settingsOpen = false;
+  S.settingsOpen = false; $('mixPop').classList.remove('on');
   if (!keep) { Object.assign(SET, setSaved); S.autoHop = hopSaved; applyRules(); }
   saveSettings();
   applySettingEffects();
@@ -3432,7 +3453,7 @@ async function breakSound(name) {
   if (!bufs.has(w)) bufs.set(w, u8 ? audioCtx.decodeAudioData(u8.slice().buffer).catch(() => null) : Promise.resolve(null));
   const buf = await bufs.get(w); if (!buf) return;
   const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
-  src.buffer = buf; src.playbackRate.value = Math.random() < 1 / 3 ? 1 : 0.95 + Math.random() * 0.34; const low = /[.](mat|computer)/.test(name) ? 0.75 : 0.85; gain.gain.value = fxVolume() * (low + Math.random() * (1 - low)); // hit 0.75 to 1, broken 0.85 to 1 (func_break.cpp)
+  src.buffer = buf; src.playbackRate.value = Math.random() < 1 / 3 ? 1 : 0.95 + Math.random() * 0.34; const low = /[.](mat|computer)/.test(name) ? 0.75 : 0.85; gain.gain.value = fxVolume('Things') * (low + Math.random() * (1 - low)); // hit 0.75 to 1, broken 0.85 to 1 (func_break.cpp)
   src.connect(gain).connect(audioCtx.destination); src.start();
 }
 function drawKnife(dt) {
@@ -3496,7 +3517,7 @@ function knifeSound(name) {
     if (KNIFE.src) try { KNIFE.src.stop(); } catch {} // one weapon sound at a time, like the game's channel
     const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
     src.buffer = buf; src.playbackRate.value = (s.pitch[0] + Math.random() * (s.pitch[1] - s.pitch[0])) / 100;
-    gain.gain.value = fxVolume() * 0.7;
+    gain.gain.value = fxVolume(name === 'deploy' ? 'Draw' : 'Hit') * 0.7;
     src.connect(gain).connect(audioCtx.destination); src.start(); KNIFE.src = src;
   });
 }
@@ -3659,7 +3680,8 @@ function armSound(name) {
     if (!buf || (s.channel && turn !== ARMS.turn)) return;
     if (s.channel && ARMS.src) try { ARMS.src.stop(); } catch {}
     const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), p = s.pitch || [100, 100];
-    src.buffer = buf; src.playbackRate.value = (p[0] + Math.random() * (p[1] - p[0])) / 100; gain.gain.value = fxVolume() * s.vol;
+    src.buffer = buf; src.playbackRate.value = (p[0] + Math.random() * (p[1] - p[0])) / 100; gain.gain.value = fxVolume(/[.](miss|hitworld)$/.test(name) ? 'Hit' : 'Draw') * s.vol;
+    if (AMB.mixer && s.vol >= 0.15) AMB.mixer.duck(50, buf.duration / src.playbackRate.value);
     src.connect(gain).connect(audioCtx.destination); src.start(); if (s.channel) ARMS.src = src;
   });
 }
@@ -4146,6 +4168,7 @@ renderRecent(); pushIn(); selectTitle(0);
 // back to the ones before. Its back button asks __appBack: 1 when something was closed or opened, 0 on the bare title.
 if (IN_ANDROID_APP) {
   window.__appBack = () => {
+    if ($('mixPop').classList.contains('on')) { mixOpen(false); return 1; }
     if (S.settingsOpen) { closeSettings(false, false); return 1; }
     if (document.querySelector('.tpop.on')) { closePops(); if ($('pause').classList.contains('quick')) closePause(false); return 1; }
     if (S.paused) { closePause(false); return 1; }

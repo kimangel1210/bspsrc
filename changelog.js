@@ -3,6 +3,11 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.16.5', date: '2026-12-24', items: [
+    '설정의 소리 탭에 세부 설정이 생겼습니다. 발소리, 무기, 물건, 구역 배경음, 맵 소리, 맵 음악의 크기를 따로 조절합니다',
+    '맵 음악과 큰 폭발, MvM 소리의 크기를 게임의 사운드 믹서와 맞췄습니다',
+    '무기를 휘두르거나 큰 폭발이 나면 게임처럼 바람과 물소리가 잠깐 작아집니다',
+  ] },
   { v: '1.16.4', date: '2026-12-24', items: [
     '팀 포트리스 2 맵에서 환경음이 납니다. 바람과 새소리, 실내 소음이 구역마다 바뀌고, 폭포와 기계는 다가갈수록 커집니다',
     '수레 폭발이나 종소리처럼 맵에서 일이 생길 때 나는 소리도 들립니다',

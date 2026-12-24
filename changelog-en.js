@@ -1,6 +1,11 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.16.5': [
+    'The Sound tab of the settings has details: separate volumes for footsteps, weapons, objects, area ambience, map sounds and map music',
+    "Map music, big explosions and MvM sounds are as loud as in the game's sound mixer",
+    'Swinging a weapon or a big explosion lowers wind and water for a moment, as in the game',
+  ],
   '1.16.4': [
     'Team Fortress 2 maps have their ambient sounds. Wind, birds and room noise change from area to area, and waterfalls and machines get louder as you come closer',
     'Sounds for things that happen on a map, like the cart exploding or a bell ringing, play too',
