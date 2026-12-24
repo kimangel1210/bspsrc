@@ -7,7 +7,8 @@ import { pointArea, pointLeaf, pvsRow } from './bsp.js';
 import { loadStepTable } from './footsteps.js';
 import { ccPaths } from './colorcorrect.js';
 import { Soundscapes, AmbientMixer, ambientFiles, distGain } from './ambient.js';
-import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, baseVelocityTick, rideBelt, setPush, clipBoxToBrush, readyBrush, hullOf } from './movement.js';
+import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, baseVelocityTick, rideBelt, setPush, clipBoxToBrush, readyBrush, hullOf, INPUT_SPEED } from './movement.js';
+import { pushAway } from './pushaway.js';
 import { titleMusic } from './music.js';
 import { CHANGELOG } from './changelog.js';
 import { CHANGELOG_EN } from './changelog-en.js';
@@ -819,6 +820,8 @@ function setCollisionView(on) {
     S.collObjs = [];
     const world = collisionMesh(S.map.brushes, (br) => br.k || (br.prop ? 'prop' : 'world'));
     S.group.add(world); S.collObjs.push(world);
+    // loose props that push the player away: their boxes, in the colour of moving things
+    if (S.map.pushers && S.map.pushers.length) { const m = collisionMesh(S.map.pushers.map((p) => { const R = p.R, pl = []; for (let k = 0; k < 3; k++) { const n = [R[k], R[3 + k], R[6 + k]], d = n[0] * p.o[0] + n[1] * p.o[1] + n[2] * p.o[2]; pl.push({ n, d: d + p.max[k] }, { n: n.map((x) => -x), d: -(d + p.min[k]) }); } return { min: p.wmin, max: p.wmax, planes: pl }; }), () => 'body'); S.group.add(m); S.collObjs.push(m); }
     S.map.bodies.forEach((b, i) => {
       if (!b.solid || !S.bodyObjs[i]) return;
       const m = collisionMesh(b.brushes, () => 'body');
@@ -2517,6 +2520,13 @@ function lookQuat() {
   return anglesQuat(S.yaw, S.pitch);
 }
 // a camera turned to Source's angles
+// the walking keys with what barrels and other loose props add to them (AvoidPushawayProps)
+function awayFromProps(inp) {
+  const l = S.map.pushers; if (!l || !l.length || S.P.ladder) return inp;
+  const v = pushAway(l.filter((p) => S.ents.props[p.prop].visible !== false), hullCenter(), hull()); if (!v) return inp;
+  const y = inp.yaw * DEG, p = inp.pitch * DEG, c = Math.cos(p);
+  return { ...inp, fwd: inp.fwd + (v[0] * Math.cos(y) * c + v[1] * Math.sin(y) * c - v[2] * Math.sin(p)) / INPUT_SPEED, side: inp.side + (v[0] * Math.sin(y) - v[1] * Math.cos(y)) / INPUT_SPEED };
+}
 function anglesQuat(yaw, pitch) {
   const q = new THREE.Quaternion();
   const m = new THREE.Matrix4();
@@ -2563,7 +2573,7 @@ function step(dt) {
     if (S.P.onGround) rideBelt(S.P, S.ents.belt(S.P.ground));
     baseVelocityTick(S.P, S.vel);
     moveEnv.baseVel = S.P.base;
-    playerTick(S.P, S.pos, S.vel, inp, moveEnv);
+    playerTick(S.P, S.pos, S.vel, awayFromProps(inp), moveEnv);
     setPush(S.P, S.pos, S.ents.pushes(player));
     S.acc -= TICK; ticks++;
   }

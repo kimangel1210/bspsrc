@@ -132,7 +132,10 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0, only = null) {
       } else bakeBone(meshes, poseAt(sk, 0, 0));
     } catch (err) { /* keep bind pose */ }
   }
-  return { meshes, textures, cdtextures, skins, surfaceprop, hullMin: valid(hullMin) ? hullMin : viewMin, hullMax: valid(hullMax) ? hullMax : viewMax, illum: illum.every(Number.isFinite) ? illum : null, version, anim, checksum: m.getUint32(8, true) };
+  // the model's key values: "prop_data" says how it behaves as a loose object (pushaway.js)
+  let propData = null;
+  { const o = m.getInt32(312, true), n = m.getInt32(316, true); if (n > 0 && o > 0 && o + n <= m.byteLength) { const t = /prop_data"?\s*\{([^}]*)\}/i.exec(new TextDecoder('latin1').decode(new Uint8Array(m.buffer, m.byteOffset + o, n))); if (t) propData = Object.fromEntries([...t[1].matchAll(/"([^"]+)"\s+"([^"]*)"/g)].map((x) => [x[1].toLowerCase(), x[2]])); } }
+  return { meshes, textures, cdtextures, skins, surfaceprop, propData, hullMin: valid(hullMin) ? hullMin : viewMin, hullMax: valid(hullMax) ? hullMax : viewMax, illum: illum.every(Number.isFinite) ? illum : null, version, anim, checksum: m.getUint32(8, true) };
 }
 
 function bakeBone(meshes, M) {
