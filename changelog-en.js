@@ -5,6 +5,8 @@ export const CHANGELOG_EN = {
     'Things that shine by themselves, such as lamps, windows, signs and computer screens, are bright in dark places too',
     'The whole picture takes the colours a map asks for (ctf_2fort, cp_badlands, cp_well and more). It can be turned off in the Video tab of the settings, and is off at Low quality',
     'Three Team Fortress 2 maps joined the community maps: tr_walkway_rc2, mge_training_v8_beta4b and jump_sketchy2_rc1',
+    'The noclip speed can be changed in the Others tab of the settings',
+    'While playing, [ lowers the noclip speed by 100 and ] raises it by 100',
     'Moving doors and ramps change speed the way they do in the game',
     'Fixed maps whose file is slightly cut short losing their start positions, doors and buttons',
   ],
