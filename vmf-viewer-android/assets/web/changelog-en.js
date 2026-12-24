@@ -5,6 +5,7 @@ export const CHANGELOG_EN = {
     'The Sound tab of the settings has details: separate volumes for footsteps, weapons, objects, area ambience, map sounds and map music',
     "Map music, big explosions and MvM sounds are as loud as in the game's sound mixer",
     'Swinging a weapon or a big explosion lowers wind and water for a moment, as in the game',
+    'Fixed far-off forests showing up white. Cliffs, rocks, grass, railings and more have the colour and brightness they have in the game',
   ],
   '1.16.4': [
     'Team Fortress 2 maps have their ambient sounds. Wind, birds and room noise change from area to area, and waterfalls and machines get louder as you come closer',
