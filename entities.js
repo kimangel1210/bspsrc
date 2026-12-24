@@ -4,6 +4,7 @@
 // Pure JavaScript; the app passes callbacks for anything that touches rendering or the player.
 import { boxInBrush } from './vmf.js';
 import { MapSounds } from './ambient.js';
+import { MapColors } from './colorcorrect.js';
 
 const DEG = Math.PI / 180;
 const sf = (e) => Number(e.kv.spawnflags) || 0;
@@ -45,6 +46,7 @@ export class EntitySystem {
     this.fog = new MapFog(this.ents, !!map.officialTf);
     this.lights = new MapLights(this.ents);
     this.sounds = new MapSounds(this.ents);
+    this.colors = new MapColors(this.ents);
     for (const e of this.ents) if (/^env_soundscape/.test(e.cls)) e.st.scapeOff = e.kv.startdisabled === '1';
     this.byName = new Map();
     for (const e of this.ents) if (e.name) { if (!this.byName.has(e.name)) this.byName.set(e.name, []); this.byName.get(e.name).push(e); }
@@ -277,6 +279,7 @@ export class EntitySystem {
     }
     if (e.prop >= 0 && this.props[e.prop].item) { if (/^(enable|disable|toggle)$/.test(input)) this._itemEnable(e, input === 'toggle' ? !st.enabled : input === 'enable'); return; }
     if (this.lights.of.has(e)) { this.lights.input(e, input, param); return; }
+    if (this.colors.of.has(e)) { this.colors.input(e, input, param, this.time); return; }
     if (this.sounds.of.has(e)) { this.sounds.input(e, input, param, this.time); return; }
     if (/^env_soundscape/.test(e.cls)) { if (/^(enable|disable|toggleenabled)$/.test(input)) st.scapeOff = input === 'toggleenabled' ? !st.scapeOff : input === 'disable'; return; }
     if (e.cls === 'env_fog_controller') { this.fog.input(e, input, param, this.time); return; }
@@ -779,6 +782,8 @@ export class EntitySystem {
     const st = e.st;
     if (st.target === target && st.pos === target) return;
     if (e.cls === 'func_door' || e.cls === 'func_door_rotating') {
+      // SetSpeed counts from the next order on (CBaseDoor): closing again takes the new speed, opening while it opens does not
+      if (target === 0 || st.target !== 1) st.rate = st.speed;
       if (target === 1 && st.target !== 1) this.fire(e, 'onopen', activator);
       if (target === 0 && st.target !== 0) this.fire(e, 'onclose', activator);
     }
@@ -1156,7 +1161,7 @@ export class EntitySystem {
       }
       if (st.pos === st.target) continue;
       const span = st.kind === 'rotate' ? st.dist : st.dist;
-      const step = span > 0 ? (st.speed * dt) / span : 1;
+      const step = span > 0 ? ((st.rate ?? st.speed) * dt) / span : 1;
       const prevPos = st.pos, prevOff = b.offset.slice();
       const riding = player && this.blocks(b) && player.onBody(e.body);
       st.pos = st.pos < st.target ? Math.min(st.target, st.pos + step) : Math.max(st.target, st.pos - step);

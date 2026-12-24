@@ -5,6 +5,7 @@ import { parseModel, modelMaterials } from './mdl.js';
 import { parsePhy } from './phy.js';
 import { lightTextures } from './lights.js';
 import { mapAmbient } from './ambient.js';
+import { ccPaths } from './colorcorrect.js';
 import { lzmaDecode, isValveLzma, decodeValveLzma } from './lzma.js';
 
 const L = { ENT: 0, PLANES: 1, TEXDATA: 2, VERTS: 3, VIS: 4, NODES: 5, TEXINFO: 6, FACES: 7, LIGHT: 8, LEAFS: 10, AREAS: 20, AREAPORTALS: 21,
@@ -192,6 +193,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     if (!root) return null;
     const shader = root.name;
     const kv = root.kv;
+    // what a DirectX 9 card gets, which is every one the game still runs on. Its picture without alpha is the same one: only if it is here
+    for (const c of root.children) if (/^>=?dx[89]\d$/.test(c.name)) for (const [k, v] of Object.entries(c.kv)) { if (k !== '$basetexture' || pak.get(`materials/${norm(v)}.vtf`) || get(`materials/${norm(v)}.vtf`)) kv[k] = v; }
     if (shader === 'patch') {
       let inc = (kv.include || '').toLowerCase().replace(/\\/g, '/').replace(/^materials\//, '').replace(/\.vmt$/, '');
       const base = inc ? await resolveMaterial(inc, depth + 1) : null;
@@ -209,6 +212,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       if (isFinite(parseFloat(ins.$alpha))) base.alpha = parseFloat(ins.$alpha);
       if (tintOf(ins.$color)) base.color1 = tintOf(ins.$color);
       if (tintOf(ins.$color2)) base.color2 = tintOf(ins.$color2);
+      if (ins.$selfillum !== undefined || ins.$selfillumtint || ins.$selfillummask) { const on = ins.$selfillum === undefined ? !!base.glow : Number(ins.$selfillum) > 0, g = base.glow || { tint: [1, 1, 1], mask: null }; base.glow = on ? { tint: tintOf(ins.$selfillumtint) || g.tint, mask: ins.$selfillummask ? norm(ins.$selfillummask) : g.mask } : null; }
       if (ins.$nofog !== undefined) base.nofog = ins.$nofog === '1';
       return base;
     }
@@ -219,7 +223,9 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       alpha: isFinite(parseFloat(kv.$alpha)) ? parseFloat(kv.$alpha) : 1,
       // light shafts, glows, sprites: added on top of what is behind, never solid black
       additive: kv.$additive === '1', unlit: /^(unlitgeneric|sprite|spritecard|unlittwotexture)$/.test(shader),
-      refract: shader === 'refract' ? refractParams(kv) : false, scroll: scrollOf(root), ...tints(kv, root), nofog: kv.$nofog === '1' };
+      refract: shader === 'refract' ? refractParams(kv) : false, scroll: scrollOf(root), ...tints(kv, root), nofog: kv.$nofog === '1',
+      // $selfillum: the texture's alpha, or a picture of its own, says where it shines without any light
+      glow: Number(kv.$selfillum) > 0 ? { tint: tintOf(kv.$selfillumtint) || [1, 1, 1], mask: kv.$selfillummask ? norm(kv.$selfillummask) : null } : null };
   }
   // the colours a material is multiplied by ($color, $color2): "{r g b}" 0-255, "[r g b]" 0-1 or more, or one number
   function tintOf(v) {
@@ -372,6 +378,11 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           // cut-outs that write depth. Blended faces are drawn a whole mesh at a time, not sorted face by face like
           // the game, so these showed what lies behind them (water through wheat, far leaves over near ones).
           if (m.translucent && !r.water && !(m.alpha < 1) && (m.alphatest || t.cutout)) { m.translucent = false; m.alphatest = true; }
+        }
+        if (m.tex >= 0 && r.glow && !m.unlit && !r.water) {
+          const has = r.glow.mask && (pak.get(`materials/${r.glow.mask}.vtf`) || get(`materials/${r.glow.mask}.vtf`)), t = has ? await loadTexture(r.glow.mask) : null;
+          if (!r.glow.mask || (t && t.idx >= 0)) { m.glow = { tint: r.glow.tint, mask: t ? t.idx : -1 }; m.translucent = false; } // its alpha is no opacity then
+          else missing.textures.add(r.glow.mask);
         }
         // extra layers draw only on top of a real base texture
         if (m.tex >= 0 && r.detail && r.detailMode <= 2 && r.detailFactor > 0) {
@@ -978,6 +989,12 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   // ---- prop lighting from the leaf ambient cubes
   try { lightProps(); } catch (err) { out.stats.warnings.push('prop lighting: ' + err.message); }
   onProgress(1);
+  // colour correction tables: 32 x 32 x 32 RGB, red fastest. Those of the game itself come from the page (colorTable)
+  out.cc = {};
+  for (const e of out.entities) if (e.cls === 'color_correction') for (const p of ccPaths(e.kv.filename)) {
+    const f = get(p); if (!f) continue;
+    try { const u = await f.read(); if (u.length === 98304) { out.cc[e.kv.filename.trim().toLowerCase()] = u; break; } } catch (err) { console.warn('colour table', p, err); }
+  }
   // the sound scripts and ambient sounds the map brings itself
   out.ambient = await mapAmbient(pak, out.entities, (opts.name || '').toLowerCase().replace(/\.bsp$/, '')).catch((err) => { console.warn('map sounds', err); return null; });
   return out;
@@ -1456,7 +1473,9 @@ function unpackLumps(buffer) {
   const extra = [];
   let bad = false, end = (size + 3) & ~3;
   for (let i = 0; i < 64; i++) {
-    const h = 8 + i * 16, ofs = dv.getInt32(h, true), len = dv.getInt32(h + 4, true);
+    const h = 8 + i * 16, ofs = dv.getInt32(h, true); let len = dv.getInt32(h + 4, true);
+    // a file a few bytes short (tr_walkway_rc2: the zero that ends its entity list): what is there still counts
+    if (ofs >= 0 && ofs < size && ofs + len > size && ofs + len - size <= 4) { len = size - ofs; extra.push({ h, len }); }
     if (ofs < 0 || len < 0 || ofs + len > size) { bad = true; extra.push({ h, data: null }); continue; }
     if (i !== 40 && len > 17 && isValveLzma(u8, ofs)) {
       const data = decodeValveLzma(u8, ofs);
@@ -1469,6 +1488,7 @@ function unpackLumps(buffer) {
   nb.set(u8);
   const ndv = new DataView(nb.buffer);
   for (const e of extra) {
+    if (e.len) { ndv.setInt32(e.h + 4, e.len, true); continue; }
     if (!e.data) { ndv.setInt32(e.h, 0, true); ndv.setInt32(e.h + 4, 0, true); continue; }
     nb.set(e.data, e.at);
     ndv.setInt32(e.h, e.at, true); ndv.setInt32(e.h + 4, e.data.length, true); ndv.setInt32(e.h + 12, 0, true);

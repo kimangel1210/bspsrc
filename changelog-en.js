@@ -1,6 +1,13 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.16.6': [
+    'Things that shine by themselves, such as lamps, windows, signs and computer screens, are bright in dark places too',
+    'The whole picture takes the colours a map asks for (ctf_2fort, cp_badlands, cp_well and more). It can be turned off in the Display tab of the settings, and is off at Low quality',
+    'Three Team Fortress 2 maps joined the community maps: tr_walkway_rc2, mge_training_v8_beta4b and jump_sketchy2_rc1',
+    'Moving doors and ramps change speed the way they do in the game',
+    'Fixed maps whose file is slightly cut short losing their start positions, doors and buttons',
+  ],
   '1.16.5': [
     'The Sound tab of the settings has details: separate volumes for footsteps, weapons, objects, area ambience, map sounds and map music',
     "Map music, big explosions and MvM sounds are as loud as in the game's sound mixer",

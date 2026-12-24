@@ -66,6 +66,7 @@ self.onmessage = async (e) => {
       for (const p of map.props) if (p.vlight) for (const c of p.vlight) bufs.push(c.buffer);
       bufs.push(map.lightmap.data.buffer);
       if (map.ambient) for (const u of Object.values(map.ambient.files)) if (!bufs.includes(u.buffer)) bufs.push(u.buffer);
+      if (map.cc) for (const u of Object.values(map.cc)) if (!bufs.includes(u.buffer)) bufs.push(u.buffer);
       if (map.skyFaces) bufs.push(map.skyFaces.buffer);
       if (map.eyeLight) for (const k of ['index', 'box', 'samples']) bufs.push(map.eyeLight[k].buffer);
       for (const w of map.waterTex) for (const d of w.kind === 'cube' ? w.faces : [w.data]) bufs.push(d.buffer);
