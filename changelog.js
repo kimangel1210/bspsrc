@@ -3,7 +3,12 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
-  { v: '1.17.0', date: '2026-12-23', items: [
+  { v: '1.16.4', date: '2026-12-24', items: [
+    '팀 포트리스 2 맵에서 환경음이 납니다. 바람과 새소리, 실내 소음이 구역마다 바뀌고, 폭포와 기계는 다가갈수록 커집니다',
+    '수레 폭발이나 종소리처럼 맵에서 일이 생길 때 나는 소리도 들립니다',
+    '설정의 소리 탭에 환경음 볼륨이 생겼습니다. 0으로 두면 소리 파일을 받지 않습니다',
+  ] },
+  { v: '1.16.3', date: '2026-12-23', items: [
     '맵에 놓인 구급상자와 탄약 상자가 보입니다. 다가가면 소리와 함께 사라졌다가 10초 뒤 다시 생깁니다. 할로윈 맵에서는 할로윈 모양으로 나옵니다',
     '전봇대 전깃줄과 밧줄이 게임처럼 늘어져 걸립니다',
     '안개가 맵마다 정해진 색과 거리대로 보입니다. 먼 풍경의 색이 게임과 비슷해졌습니다',

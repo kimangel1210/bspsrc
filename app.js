@@ -5,6 +5,7 @@ import { loosePath, openVpks, VPK_NAME, vpkGame } from './vpk.js';
 import { poseAt, skinMesh, seqDuration } from './anim.js';
 import { pointArea, pointLeaf, pvsRow } from './bsp.js';
 import { loadStepTable } from './footsteps.js';
+import { Soundscapes, AmbientMixer, ambientFiles } from './ambient.js';
 import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, baseVelocityTick, setPush, clipBoxToBrush, hullOf } from './movement.js';
 import { titleMusic } from './music.js';
 import { CHANGELOG } from './changelog.js';
@@ -61,7 +62,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 54, keys: true, autoFull: true, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, ambient: 0.5, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 54, keys: true, autoFull: true, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -1440,7 +1441,7 @@ function runWorker(msg, transfer, name, opts = {}) {
     }
   };
   worker.onerror = (e) => { status(L('오류: ', 'Error: ') + e.message); progress(null); end(); };
-  worker.postMessage(msg, transfer);
+  worker.postMessage({ ...msg, name }, transfer);
   return worker;
 }
 function loadText(text, name) {
@@ -1877,6 +1878,7 @@ function enterMap(map, name) {
   });
   S.ents.bodies.forEach((_, i) => S.ents.hooks.bodyChanged(i, S.ents));
   S.ents.start();
+  resetAmbient();
   findPortalWindows();
   setupLights(map, T);
   for (const sp of map.spawns) {
@@ -3033,6 +3035,77 @@ function playStep(ev) {
   if (S.stepLog.length > 50) S.stepLog.shift();
 }
 
+// ---------------------------------------------------------------- ambient sounds (ambient.js): TF2 maps only
+// Their files come down once the map is open (bucket ambient/: tools/tf/ambpack.mjs), none of them with the volume at 0.
+var AMB = { data: null, map: null, scapes: null, mixer: null, fs: null, trace: null }; // var: the title may run before this line
+const ambientOn = () => SET.ambient > 0 && !!S.map && !S.map.csTeams;
+// twice the game's level, as the footsteps are
+const ambientVolume = () => 2 * 0.7 * SET.ambient;
+async function ambientData() {
+  await HOSTED.ready;
+  const g = HOSTED.games.find((x) => x.id === 'tf'), mod = HOSTED.mod;
+  if (!g) return null;
+  const st = HOSTED.store ? mod.hostedStore('ambient/') : null;
+  let ix;
+  try { ix = await mod.fetchIndex(g.base + 'ambient/'); if (st && hostedKeep()) st.putIndex(ix).catch(() => {}); } catch (err) { ix = st ? await st.getIndex().catch(() => null) : null; if (!ix) throw err; }
+  const have = st ? await st.have(ix.files).catch(() => []) : [];
+  return { ...ix, fs: mod.hostedFs(g.base, ix.files, ix.packs, null, 3, st, have, !!(st && hostedKeep()), true) };
+}
+function resetAmbient() {
+  if (AMB.mixer) AMB.mixer.close();
+  AMB.mixer = AMB.scapes = AMB.map = null; AMB.tried = 0;
+}
+function openAmbient() {
+  const map = S.map, own = map.ambient || { scapes: {}, sounds: {}, files: {} };
+  AMB.map = map;
+  if (!AMB.data) { const p = AMB.data = ambientData().catch((err) => { console.warn('ambient sounds', err); return null; }); p.then((d) => { if (!d && AMB.data === p) AMB.data = null; }); }
+  AMB.data.then((d) => {
+    if (S.map !== map) return;
+    d = d || { scapes: {}, sounds: {}, loop: {}, fs: null };
+    AMB.sounds = { ...d.sounds, ...own.sounds };
+    const scapes = { ...d.scapes, ...own.scapes };
+    AMB.scapes = new Soundscapes(S.ents, scapes);
+    AMB.mixer = new AmbientMixer(audioCtx, async (p) => {
+      if (own.files[p]) return { u8: own.files[p] };
+      const e = d.fs && d.fs.get(p);
+      return e ? { u8: await e.read(), info: d.loop[p] } : null;
+    }, (FINE_POINTER ? 160 : 64) * 1048576);
+    if (d.fs) d.fs.prefetch(ambientFiles(S.ents.ents, scapes, AMB.sounds).filter((p) => !own.files[p]));
+    ambientLevel();
+  });
+}
+function ambientLevel() { if (AMB.mixer) { if (ambientOn()) AMB.mixer.level(ambientVolume()); else AMB.mixer.silence(); } }
+// another tab or app in front: everything stops where it is
+function ambientAway() { if (audioCtx) { if (pageAway()) audioCtx.suspend().catch(() => {}); else if (S.map) audioCtx.resume().catch(() => {}); } }
+// whether a zone's middle can be seen from the ear: solid brushes, glass, grates, models and water are in the way, clips are not
+function ambientSees(a, b) {
+  const door = { fraction: 1, normal: [0, 0, 1], startSolid: false, allSolid: false }, h = [0, 0, 0];
+  S.ents.traceBodies(a, b, h, door);
+  if (door.startSolid || door.fraction < 1) return false;
+  const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / 256)), p = (t) => [0, 1, 2].map((k) => a[k] + (b[k] - a[k]) * t);
+  for (let i = 0; i < n; i++) {
+    const s = p(i / n), e = p((i + 1) / n), mn = [0, 1, 2].map((k) => Math.min(s[k], e[k])), mx = [0, 1, 2].map((k) => Math.max(s[k], e[k]));
+    let hit = false;
+    for (const w of [S.world, S.waterWorld]) if (w && !hit) w.query(mn, mx, (br) => {
+      if (hit || br.k === 'clip') return;
+      const tr = { fraction: 1, normal: null, startSolid: false, allSolid: false };
+      clipBoxToBrush(br, s, e, h, tr); hit = tr.startSolid || tr.fraction < 1;
+    });
+    if (hit) return false;
+  }
+  return true;
+}
+function updateAmbient(dt) {
+  if (!audioCtx || audioCtx.state !== 'running' || !ambientOn()) return;
+  if (AMB.map !== S.map) openAmbient();
+  const M = AMB.mixer, Z = AMB.scapes;
+  if (!M) return;
+  if (M.voices.size === 0) ambientLevel(); // back from the title
+  const c = camera.position, q = camera.quaternion, ear = [c.x, c.y, c.z], r = new THREE.Vector3(1, 0, 0).applyQuaternion(q).toArray(), f = new THREE.Vector3(0, 0, -1).applyQuaternion(q).toArray();
+  Z.update(Math.min(dt, 0.25), ear, r, f, ambientSees, S.mode === 'walk' ? { c: hullCenter(), h: hull() } : { c: ear, h: [1, 1, 1] });
+  M.update([...Z.list(), ...S.ents.sounds.list(AMB.sounds, S.ents)], ear, r);
+}
+
 // ---------------------------------------------------------------- speedometer and settings window
 function setSpeedo(on, save = true) {
   SET.speedo = on; if (save) saveSettings();
@@ -3049,7 +3122,7 @@ function updateSpeedo() {
 setSpeedo(SET.speedo);
 // Changes preview at once; 적용 saves, 확인 saves and closes, 취소 / X / Esc put back what was saved.
 let setSaved = { ...SET }, hopSaved = false;
-function applySettingEffects() { applyMusic(); setFov(); setSpeedo(SET.speedo, false); applyQuality(); showQuality(); for (const f of settingShows) f(); showAir(); }
+function applySettingEffects() { applyMusic(); ambientLevel(); setFov(); setSpeedo(SET.speedo, false); applyQuality(); showQuality(); for (const f of settingShows) f(); showAir(); }
 // sv_airaccelerate: surf, bhop and kz servers run about 150, the games themselves 10
 const airAccelAuto = () => (modeOf() ? 150 : 10);
 function applyAir() { moveEnv.airAccel = SET.airAuto ? airAccelAuto() : SET.airAccel; }
@@ -3103,6 +3176,7 @@ const settingShows = [
   settingRow('vmFov', 54, 70, 1),
   settingRow('volume', 0, 1, 0.05),
   settingRow('music', 0, 1, 0.05, () => applyMusic()),
+  settingRow('ambient', 0, 1, 0.05, () => ambientLevel()),
 ];
 const airShow = settingRow('airAccel', 1, 1000, 1, applyAir);
 settingShows.push(airShow);
@@ -3592,7 +3666,7 @@ function frame(now) {
   updateAnims();
   WATER.time.value = now / 1000;
   setFog(S.ents.fog.at(S.ents.time, viewForward()));
-  updateLights(dt);
+  updateLights(dt); updateAmbient(realDt);
   const fogKeep = waterFog();
   if (WATER.meshes.length) renderWithWater(); else renderView();
   if (S.collView) showTriggers();
@@ -3930,6 +4004,7 @@ function showTitle() {
   if (S.paused) closePause(false);
   showScore(false, false, true);
   if (S.map) { renderView(); grabThumb(performance.now()); } // the view as it was left
+  if (AMB.mixer) AMB.mixer.silence();
   $('hud').style.display = 'none';
   $('start').style.display = '';
   document.body.classList.remove('inmap');
@@ -4008,8 +4083,8 @@ const wakeMusic = () => {
   applyMusic();
 };
 addEventListener('pointerdown', wakeMusic, true);
-document.addEventListener('visibilitychange', applyMusic);
-addEventListener('blur', applyMusic); addEventListener('focus', applyMusic);
+document.addEventListener('visibilitychange', () => { applyMusic(); ambientAway(); });
+addEventListener('blur', () => { applyMusic(); ambientAway(); }); addEventListener('focus', () => { applyMusic(); ambientAway(); });
 // the app's file picker covers the page: fade out before it opens
 $('openBtn').addEventListener('click', () => { if (IN_ANDROID_APP && TITLE.music.playing) TITLE.music.stop(0.15); });
 $('file').addEventListener('cancel', applyMusic);
@@ -4084,4 +4159,4 @@ if (IN_ANDROID_APP) {
   look([6, 3, 4, 6, 10, 15, 30, 60, 120]);
 }
 
-window.__viewer = { S, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, BREAKS, KEYS, RES, updatePvs };
+window.__viewer = { S, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, BREAKS, KEYS, RES, updatePvs, AMB, SET, get actx() { return audioCtx; } };
