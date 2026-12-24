@@ -157,6 +157,8 @@ const TRIGGER_BODY = /^(trigger_teleport|trigger_multiple|trigger_once|trigger_p
 export { RENDER_SKIP_CLASS, NONSOLID_CLASS };
 const NONSOLID_ONLY = /^(func_areaportal|func_occluder|func_viscluster|func_nav_|func_ladder)/;
 
+/** C_BaseEntity::ComputeFxBlend: how much of a brush entity is seen, 0 to 1. renderamt counts in every render mode but the normal one */
+export const fadeOf = (kv) => { const m = Number(kv.rendermode) || 0, a = Number(kv.renderamt); return m === 0 || !Number.isFinite(a) ? 1 : Math.max(0, Math.min(255, a)) / 255; };
 export function bodyKind(cls, kv) {
   if (TRIGGER_BODY.test(cls)) return 'trigger';
   if (cls === 'func_respawnroomvisualizer') return 'teamwall'; // solid only for the other team
@@ -165,6 +167,7 @@ export function bodyKind(cls, kv) {
   if (kv.parentname && !NONSOLID_ONLY.test(cls)) return 'toggle'; // follows its parent (a train's walls, a door's handle)
   if (cls === 'func_breakable_surf' || (cls === 'func_breakable' && Number(kv.health) > 0 && !(Number(kv.spawnflags) & 1))) return 'toggle'; // a hit breaks it
   if (TOGGLE_CLASS.test(cls) && (kv.targetname || kv.startdisabled === '1' || (cls === 'func_wall_toggle' && (Number(kv.spawnflags) & 1)))) return 'toggle';
+  if (fadeOf(kv) < 1) return 'toggle'; // drawn on its own, partly or not at all
   return null;
 }
 export function isSolidEntity(cls, kv) {
