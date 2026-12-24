@@ -207,6 +207,9 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       if (ins.$nocull !== undefined) base.nocull = ins.$nocull === '1';
       if (isFinite(parseFloat(ins.$decalscale))) base.decalScale = parseFloat(ins.$decalscale);
       if (isFinite(parseFloat(ins.$alpha))) base.alpha = parseFloat(ins.$alpha);
+      if (tintOf(ins.$color)) base.color1 = tintOf(ins.$color);
+      if (tintOf(ins.$color2)) base.color2 = tintOf(ins.$color2);
+      if (ins.$nofog !== undefined) base.nofog = ins.$nofog === '1';
       return base;
     }
     return { ...layers(kv, true), base: kv.$basetexture ? norm(kv.$basetexture) : null, translucent: kv.$translucent === '1' || shader === 'water',
@@ -216,7 +219,19 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       alpha: isFinite(parseFloat(kv.$alpha)) ? parseFloat(kv.$alpha) : 1,
       // light shafts, glows, sprites: added on top of what is behind, never solid black
       additive: kv.$additive === '1', unlit: /^(unlitgeneric|sprite|spritecard|unlittwotexture)$/.test(shader),
-      refract: shader === 'refract' ? refractParams(kv) : false, scroll: scrollOf(root) };
+      refract: shader === 'refract' ? refractParams(kv) : false, scroll: scrollOf(root), ...tints(kv, root), nofog: kv.$nofog === '1' };
+  }
+  // the colours a material is multiplied by ($color, $color2): "{r g b}" 0-255, "[r g b]" 0-1 or more, or one number
+  function tintOf(v) {
+    const n = String(v ?? '').replace(/[{}[\]]/g, ' ').trim().split(/[\s,]+/).map(Number);
+    if (!Number.isFinite(n[0]) || v === undefined || v === '') return null;
+    const c = n.length < 3 ? [n[0], n[0], n[0]] : n.slice(0, 3);
+    return c.every(Number.isFinite) ? c.map((x) => (/\{/.test(v) ? x / 255 : x)) : null;
+  }
+  // an item nobody painted: its proxies set $color2 to $colortint_base. $blendtintbybasealpha: only where the texture's alpha says so
+  function tints(kv, root) {
+    const px = root.children.find((c) => c.name === 'proxies'), own = px && px.children.some((c) => c.name === 'selectfirstifnonzero' && /^\$color2$/i.test(c.kv.resultvar || '') && /^\$colortint_base$/i.test(c.kv.srcvar2 || ''));
+    return { color1: tintOf(kv.$color), color2: (own && tintOf(kv.$colortint_base)) || tintOf(kv.$color2), tintMask: Number(kv.$blendtintbybasealpha) > 0 ? Math.min(1, Math.max(0, Number(kv.$blendtintcoloroverbase) || 0)) : -1 };
   }
   // Refract shader: no colour of its own, it shows what lies behind it bent by a normal map (waterfalls, ice, some glass)
   function refractParams(kv) {
@@ -334,7 +349,13 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       // without the game's files, water materials (water/…) still draw as water, with the shader's defaults
       if (!r && /(^|\/)water(\/|_)/.test(name.replace(/\.vmt$/, ''))) r = { ...layers({}, true), base: null, translucent: true, alphatest: false, water: waterParams({}), shader: 'water' };
       if (r) {
-        m.translucent = r.translucent; m.alphatest = r.alphatest; m.additive = !!r.additive; m.unlit = !!r.unlit; m.nocull = !!r.nocull;
+        m.translucent = r.translucent; m.alphatest = r.alphatest; m.additive = !!r.additive; m.unlit = !!r.unlit; m.nocull = !!r.nocull; m.nofog = !!r.nofog;
+        // On brushes both colours count, taken as they are by the lightmapped shaders and as gamma ones by the others. On models
+        // $color is the entity's render colour instead, so only $color2 is the material's (app.js modelTint).
+        const both = [0, 1, 2].map((k) => (r.color1 ? r.color1[k] : 1) * (r.color2 ? r.color2[k] : 1));
+        if (both.some((x) => x !== 1)) m.tint = both.map((x) => (/^(lightmapped|worldvertex|worldtwotexture)/.test(r.shader) || x > 1 ? x : Math.max(0, x) ** 2.2));
+        if (r.color2) m.color2 = r.color2;
+        if (r.color2 && r.tintMask >= 0) m.tintMask = r.tintMask;
         m.decalScale = r.decalScale ?? 1; if (r.alpha !== undefined && r.alpha < 1) { m.alpha = r.alpha; m.translucent = true; }
         if (r.water) { m.color = [0.16, 0.32, 0.42]; m.translucent = true; m.water = await waterMaterial(r.water); }
         if (r.scroll) m.scroll = r.scroll;
