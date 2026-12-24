@@ -1471,7 +1471,9 @@ function unpackLumps(buffer) {
   const extra = [];
   let bad = false, end = (size + 3) & ~3;
   for (let i = 0; i < 64; i++) {
-    const h = 8 + i * 16, ofs = dv.getInt32(h, true), len = dv.getInt32(h + 4, true);
+    const h = 8 + i * 16, ofs = dv.getInt32(h, true); let len = dv.getInt32(h + 4, true);
+    // a file a few bytes short (tr_walkway_rc2: the zero that ends its entity list): what is there still counts
+    if (ofs >= 0 && ofs < size && ofs + len > size && ofs + len - size <= 4) { len = size - ofs; extra.push({ h, len }); }
     if (ofs < 0 || len < 0 || ofs + len > size) { bad = true; extra.push({ h, data: null }); continue; }
     if (i !== 40 && len > 17 && isValveLzma(u8, ofs)) {
       const data = decodeValveLzma(u8, ofs);
@@ -1484,6 +1486,7 @@ function unpackLumps(buffer) {
   nb.set(u8);
   const ndv = new DataView(nb.buffer);
   for (const e of extra) {
+    if (e.len) { ndv.setInt32(e.h + 4, e.len, true); continue; }
     if (!e.data) { ndv.setInt32(e.h, 0, true); ndv.setInt32(e.h + 4, 0, true); continue; }
     nb.set(e.data, e.at);
     ndv.setInt32(e.h, e.at, true); ndv.setInt32(e.h + 4, e.data.length, true); ndv.setInt32(e.h + 12, 0, true);
