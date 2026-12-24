@@ -107,7 +107,8 @@ const QUALITY = {
 };
 const qualityKey = () => (QUALITY[SET.quality] ? SET.quality : 'mid');
 const Q = () => (OPTIMIZE ? QUALITY[qualityKey()] : FULL);
-const texLimits = () => ({ maxTex: Math.min(IS_IOS ? 512 : 1024, Q().tex), maxExtTex: Math.min(IS_IOS ? 256 : 512, Q().extTex) });
+const texLimits = () => ({ maxTex: Math.min(IS_IOS ? 512 : 1024, Q().tex), maxExtTex: Math.min(IS_IOS ? 256 : 512, Q().extTex), packed: !NO_PACKED && renderer.extensions.has('WEBGL_compressed_texture_s3tc') });
+const NO_PACKED = /[?&]nopacked\b/.test(location.search); // for comparing pictures in tests
 
 // ---------------------------------------------------------------- renderer
 // low-latency canvas where the browser offers it: frames go to the screen without waiting for the page compositor
@@ -395,10 +396,11 @@ function bspTextures(map) {
   lm.minFilter = lm.magFilter = THREE.LinearFilter; lm.generateMipmaps = false; lm.needsUpdate = true;
   const aniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
   const texs = map.textures.map((t) => {
-    const tex = new THREE.DataTexture(t.data, t.w, t.h, THREE.RGBAFormat);
+    // compressed as in the game's file where the card takes that (bsp.js packedVtf), with the file's own smaller levels
+    const tex = t.mips ? new THREE.CompressedTexture(t.mips, t.w, t.h, { dxt1: THREE.RGBA_S3TC_DXT1_Format, dxt3: THREE.RGBA_S3TC_DXT3_Format, dxt5: THREE.RGBA_S3TC_DXT5_Format }[t.fmt]) : new THREE.DataTexture(t.data, t.w, t.h, THREE.RGBAFormat);
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.generateMipmaps = true; tex.anisotropy = aniso; tex.needsUpdate = true;
+    tex.generateMipmaps = !t.mips; tex.anisotropy = aniso; tex.needsUpdate = true;
     return tex;
   });
   // water: normal map frames as an array texture; a baked cube map only as its six average colours (they are tiny
