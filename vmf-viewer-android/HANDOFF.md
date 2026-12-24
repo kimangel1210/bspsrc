@@ -63,7 +63,7 @@
 - **버전 나눔(2026-12-24, 사용자 지시).** 패치 내역 1.16.6 = 빛나는 재질·색 보정만. 이 절에 v1.16.6, -1, -2로 적힌 나머지(커뮤니티 맵, 노클립 속도, 벨트, 카메라, 데칼, 문, 모자란 파일)는 **1.16.7**에 적었다.
 - **게임 고르기(v1.16.7).** 파일로 연 맵만. hosted.js `gamesOfBsp`(T·CT 시작 위치가 있으면 css, 없으면 tf), 이름이 surf_·bhop_·kz_·bkz_이거나 두 게임 시작 위치가 다 있으면 `#gamePop`으로 묻는다(app.js `gameForFile`). 마지막 선택은 `spawnpoint.games`에 기억. 맵 안 메뉴의 "게임"(`switchGame`)은 `FILE_MAP.now`가 있을 때만. 고르는 것은 플레이 규칙만이고, 게임 파일은 항상 맵을 만든 게임 것을 받는다(`fillFor`). 시험 `tools/gamechoice.cjs`.
 - **surf_kitsune(TF2·CS:S 양쪽, 2026-12-24, 사용자가 줌).** 제작자 Arblarg(맵 파일에는 없고 win.gg 기사에서 확인). 재배포 조건은 못 찾음.
-- **브러시 물체의 투명도(2026-12-24, 사용자 제보: surf_kitsune 배경이 무지개, 배포 안 함).** `rendermode`가 0이 아니면 `renderamt`(0~255)만큼 비친다(vmf.js `fadeOf`, 공개 SDK ComputeFxBlend). 0이면 안 보이지만 막는 것은 그대로. `Alpha` 입력도 됨. 전에는 무시해서 숨김 판이 다 보였다. 공식 맵에서도 cp_holyhell·cp_canaveral_5cp·2koth_abbey 등에 있다. 안 넣은 것: `rendercolor`와 `Color` 입력, `renderfx` 깜빡임, 렌더 모드별 섞는 방식.
+- **브러시 물체의 투명도(2026-12-24, 사용자 제보: surf_kitsune 배경이 무지개, v1.16.7-1).** `rendermode`가 0이 아니면 `renderamt`(0~255)만큼 비친다(vmf.js `fadeOf`, 공개 SDK ComputeFxBlend). 0이면 안 보이지만 막는 것은 그대로. `Alpha` 입력도 됨. 전에는 무시해서 숨김 판이 다 보였다. 공식 맵에서도 cp_holyhell·cp_canaveral_5cp·2koth_abbey 등에 있다. 안 넣은 것: `rendercolor`와 `Color` 입력, `renderfx` 깜빡임, 렌더 모드별 섞는 방식.
 - **다음 후보: 실내 울림.** 값(`scripts/dsp_presets.txt`)은 디포에 있다. 그 값으로 소리를 만드는 엔진 코드는 비공개라 비슷하게만 된다. 사용자가 "다음 작업으로" 미뤘다.
 
 **사용자 답을 기다리는 것**: 줄인 효과음 크기가 적당한지, 빛이 많은 맵이 폰에서 끊기는지, 폭포 그림이 흐르는 방향과 속도가 맞는지(정지 사진으로만 확인함).
