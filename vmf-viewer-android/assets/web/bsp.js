@@ -193,6 +193,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     if (!root) return null;
     const shader = root.name;
     const kv = root.kv;
+    // what a DirectX 9 card gets, which is every one the game still runs on. Its picture without alpha is the same one: only if it is here
+    for (const c of root.children) if (/^>=?dx[89]\d$/.test(c.name)) for (const [k, v] of Object.entries(c.kv)) { if (k !== '$basetexture' || pak.get(`materials/${norm(v)}.vtf`) || get(`materials/${norm(v)}.vtf`)) kv[k] = v; }
     if (shader === 'patch') {
       let inc = (kv.include || '').toLowerCase().replace(/\\/g, '/').replace(/^materials\//, '').replace(/\.vmt$/, '');
       const base = inc ? await resolveMaterial(inc, depth + 1) : null;
