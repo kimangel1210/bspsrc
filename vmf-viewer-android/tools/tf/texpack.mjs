@@ -23,7 +23,7 @@ for (const [p, [t]] of JSON.parse(fs.readFileSync(vmts, 'utf8'))) { // what a re
   const kv = { ...r.kv }; for (const c of r.children) if (/^>=?dx[89]\d$/.test(c.name)) Object.assign(kv, c.kv);
   const k = envKeys(kv); if (/^env_cubemap$/i.test(k.$envmap || '') && /^(lightmapped|worldvertex)/.test(r.name)) k.$envmap = 'maps/x/c'; // patched by the map
   const e = envOf(k, r.name, norm); if (!e) continue;
-  for (const x of [e.bump, e.picture, e.cube, e.cube.replace(/\.hdr$/, '') + '.hdr']) { const v = x && at.get(`materials/${x}.vtf`); if (fresh.has(v)) names.set(i, [...(names.get(i) || []), v]); }
+  for (const x of [e.bump, e.bump2, e.picture, e.cube, e.cube.replace(/\.hdr$/, '') + '.hdr']) { const v = x && at.get(`materials/${x}.vtf`); if (fresh.has(v)) names.set(i, [...(names.get(i) || []), v]); }
 }
 let maps = 0, more = []; const used = new Set();
 for (const m of Object.values(ix.maps)) { const f = new Set(m.f), was = f.size; let b = 0; for (const i of m.f) for (const v of names.get(i) || []) if (!f.has(v)) { f.add(v); used.add(v); b += ix.files[v][1]; } if (f.size > was) { m.f = [...f]; maps++; more.push(b); } }

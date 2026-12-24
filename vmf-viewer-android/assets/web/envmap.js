@@ -2,7 +2,7 @@
 // of the public SDK: lightmappedgeneric_ps2_3_x.h, vertexlit_and_unlit_generic(_bump)_ps2x.fxc, skin_ps20b.fxc and their helpers.
 const num = (v, d) => (v !== undefined && Number.isFinite(parseFloat(v)) ? parseFloat(v) : d), on = (v) => Number(v) > 0;
 const vec = (v, d) => { const n = String(v ?? '').replace(/[{}[\]"]/g, ' ').trim().split(/[\s,]+/).map(Number); if (v === undefined || !Number.isFinite(n[0])) return d; const c = n.length < 3 ? [n[0], n[0], n[0]] : n.slice(0, 3); return c.every(Number.isFinite) ? (/\{/.test(v) ? c.map((x) => x / 255) : c) : d; };
-const KEYS = /^\$(envmap|envmaptint|envmapmask|envmapcontrast|envmapsaturation|envmapfresnel|envmapsphere|fresnelreflection|normalmapalphaenvmapmask|basealphaenvmapmask|basetexturenoenvmap|bumpmap|ssbump|phong|basemapalphaphongmask|invertphongmask|phongfresnelranges|lightwarptexture|selfillum)$/;
+const KEYS = /^\$(envmap|envmaptint|envmapmask|envmapcontrast|envmapsaturation|envmapfresnel|envmapsphere|fresnelreflection|normalmapalphaenvmapmask|basealphaenvmapmask|basetexturenoenvmap|basetexture2noenvmap|bumpmap|bumpmap2|blendmodulatetexture|ssbump|phong|basemapalphaphongmask|invertphongmask|phongfresnelranges|lightwarptexture|selfillum)$/;
 export const envKeys = (kv) => Object.fromEntries(Object.entries(kv).filter(([k]) => KEYS.test(k)));
 // where the shine comes from: everywhere, a picture's colours, the normal map's alpha, one minus the texture's alpha, the texture's alpha, one minus the normal map's
 export const MASK = { NONE: 0, PICTURE: 1, NORMAL: 2, BASE_INV: 3, BASE: 4, NORMAL_INV: 5 };
@@ -12,7 +12,7 @@ export function envOf(kv, shader, norm) {
   if (!cube || (on(kv.$envmapsphere) && !lightmapped) || !(lightmapped || shader === 'vertexlitgeneric' || shader === 'unlitgeneric')) return null;
   if (lightmapped && cube === 'env_cubemap') return null; // the game ignores it on brushes too, until the map is built
   const bump = shader !== 'unlitgeneric' && kv.$bumpmap ? norm(kv.$bumpmap) : null, tint = vec(kv.$envmaptint, [1, 1, 1]);
-  const e = { cube, bump, ss: on(kv.$ssbump), picture: null, mask: MASK.NONE, tint, contrast: num(kv.$envmapcontrast, 0), saturation: num(kv.$envmapsaturation, 1), fresnel: 1, ranges: null };
+  const e = { cube, bump, bump2: bump && shader === 'worldvertextransition' && kv.$bumpmap2 ? norm(kv.$bumpmap2) : null, mixes: !!kv.$blendmodulatetexture && !on(kv.$basetexture2noenvmap), ss: on(kv.$ssbump), picture: null, mask: MASK.NONE, tint, contrast: num(kv.$envmapcontrast, 0), saturation: num(kv.$envmapsaturation, 1), fresnel: 1, ranges: null };
   if (shader === 'vertexlitgeneric' && on(kv.$phong) && (kv.$lightwarptexture || Number(kv.$basemapalphaphongmask) === 1 || bump)) { // the skin shader
     const own = on(kv.$normalmapalphaenvmapmask) && Number(kv.$basemapalphaphongmask) !== 1 && bump, inv = on(kv.$invertphongmask);
     e.mask = own ? (inv ? MASK.NORMAL_INV : MASK.NORMAL) : inv ? MASK.BASE_INV : MASK.BASE;
@@ -23,6 +23,7 @@ export function envOf(kv, shader, norm) {
   if (!lightmapped) e.tint = tint.map((x) => Math.max(0, x) ** 2.2);
   else e.fresnel = num(kv.$fresnelreflection, 1);
   if (bump && lightmapped && on(kv.$basetexturenoenvmap)) return null;
+  // two textures mixed: the bumps mix too, and with a $blendmodulatetexture also where they shine
   if (on(kv.$normalmapalphaenvmapmask) && bump) e.mask = MASK.NORMAL;
   else if (kv.$envmapmask && !bump) { e.mask = MASK.PICTURE; e.picture = norm(kv.$envmapmask); }
   else if (on(kv.$basealphaenvmapmask) && !bump && !on(kv.$selfillum)) e.mask = MASK.BASE_INV;
@@ -52,14 +53,16 @@ export const ENV_FRAGMENT = `
   #ifdef ENVMAP
   uniform samplerCube envCube; uniform sampler2D envNormal; uniform sampler2D envPicture;
   uniform int envBump; uniform int envMask; // envBump: 1 normal map, 2 self-shadowed one
+  uniform sampler2D envNormal2; uniform int envBump2; // the second texture's: 1 its bumps, 2 its shine as well
   uniform vec3 envTint; uniform float envContrast; uniform float envSaturation; uniform float envFresnel; uniform vec4 envRanges;
   varying vec3 vWorld; varying vec3 vWN;
-  vec3 mirrored(vec2 uv, float baseA) {
+  vec3 mirrored(vec2 uv, float baseA, float blend) {
     vec3 n = normalize(vWN), eye = normalize(cameraPosition - vWorld);
     if (!gl_FrontFacing) n = -n;
     vec4 b = vec4(0.5, 0.5, 1.0, 1.0);
     if (envBump > 0) {
       b = texture2D(envNormal, uv);
+      if (envBump2 > 0) { vec4 b2 = texture2D(envNormal2, uv); b = vec4(mix(b.rgb, b2.rgb, blend), envBump2 == 2 ? mix(b.a, b2.a, blend) : b.a); }
       vec3 t = envBump == 2 ? b.r * vec3(0.81649658, 0.0, 0.57735027) + b.g * vec3(-0.40824829, 0.70710678, 0.57735027) + b.b * vec3(-0.40824829, -0.70710678, 0.57735027) : b.rgb * 2.0 - 1.0;
       // the texture's directions on the surface, from how it and the place change from pixel to pixel
       vec3 px = dFdx(vWorld), py = dFdy(vWorld); vec2 ux = dFdx(uv), uy = dFdy(uv);

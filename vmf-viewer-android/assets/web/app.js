@@ -192,14 +192,14 @@ function applyQuality() {
 }
 // fog in every shader: the share of the way from start to end, squared, mixed in linear light (the game's BlendPixelFog)
 // what a shiny material mirrors, on top of its own light and squeezed by the same curve as that
-const ENV_ADD = `vec3 shine = vec3(0.0);
+const envAdd = (blend) => `vec3 shine = vec3(0.0);
     #ifdef ENVMAP
-    { vec3 m = mirrored(vUv, t.a) * 1.6; shine = unlit ? m : (c + m) / (1.0 + (c + m) * 0.25) - c / (1.0 + c * 0.25); }
+    { vec3 m = mirrored(vUv, t.a, ${blend}) * 1.6; shine = unlit ? m : (c + m) / (1.0 + (c + m) * 0.25) - c / (1.0 + c * 0.25); }
     #endif`;
 // the uniforms of a material's reflection, or null; near: the cube map nearest to the model
 function envUniforms(m, T, near = -1) {
   const e = m.env, i = e ? (e.near ? near : e.cube) : -1, cube = i >= 0 && T && T.cubes ? T.cubes[i] : null;
-  return NO_ENV || !cube ? null : { envCube: { value: cube }, envNormal: { value: e.bump ? T.texs[e.normal] : null }, envBump: { value: e.bump }, envMask: { value: e.mask }, envPicture: { value: e.picture >= 0 ? T.texs[e.picture] : null },
+  return NO_ENV || !cube ? null : { envCube: { value: cube }, envNormal: { value: e.bump ? T.texs[e.normal] : null }, envBump: { value: e.bump }, envNormal2: { value: e.normal2 >= 0 ? T.texs[e.normal2] : null }, envBump2: { value: e.normal2 >= 0 ? (e.mixes ? 2 : 1) : 0 }, envMask: { value: e.mask }, envPicture: { value: e.picture >= 0 ? T.texs[e.picture] : null },
     envTint: { value: new THREE.Vector3(...e.tint) }, envContrast: { value: e.contrast }, envSaturation: { value: e.saturation }, envFresnel: { value: e.fresnel }, envRanges: { value: new THREE.Vector4(...(e.ranges || [0, 0, 0, 0])) } };
 }
 const NO_ENV = /[?&]noenvmap\b/.test(location.search); // for comparing pictures in tests
@@ -374,7 +374,7 @@ const bspFragment = `
     if (hasMap) albedo *= tint;
     vec3 light = pow(texture2D(lightmap, vUv2).rgb, vec3(2.2)) * 4.0;
     vec3 c = albedo * light * 1.6;
-    ${ENV_ADD}
+    ${envAdd('clamp(vBlend, 0.0, 1.0)')}
     c = c / (1.0 + c * 0.25);
     if (unlit) c = albedo; // UnlitGeneric: the texture as it is
     if (glow > 0) c = mix(c, glowTint * albedo, glow == 2 ? texture2D(glowMask, vUv).rgb : vec3(t.a));
@@ -920,7 +920,7 @@ const propFragment = `
     // baked vertex light (static props): gamma-space bytes at half scale (overbright 2), like the game's shader
     if (baked) light = pow(vL * 2.0, vec3(2.2));
     vec3 c = albedo * light * 1.6;
-    ${ENV_ADD}
+    ${envAdd('0.0')}
     c = c / (1.0 + c * 0.25);
     if (unlit) c = albedo;
     if (glow > 0) c = mix(c, glowTint * albedo, glow == 2 ? texture2D(glowMask, vUv).rgb : vec3(t.a));
@@ -1397,7 +1397,7 @@ const batchFragment = `
     vec3 albedo = hasMap ? pow(t.rgb, vec3(2.2)) : vec3(1.0);
     if (!hasMap && kind > 0) { vec2 fw = fwidth(vUv); albedo = mix(albedo, pattern(kind, vUv, albedo), 1.0 - smoothstep(0.004, 0.02, max(fw.x, fw.y))); }
     vec3 c = albedo * pow(vL * 2.0, vec3(2.2)) * 1.6; // light (tint and untextured colour included), as the prop shader
-    ${ENV_ADD}
+    ${envAdd('0.0')}
     c = unlit ? c / 1.6 : c / (1.0 + c * 0.25);
     if (glow > 0) c = mix(c, glowTint * albedo * tint, glow == 2 ? texture2D(glowMask, vUv).rgb : vec3(t.a));
     c = pow(c + shine, vec3(1.0 / 2.2));

@@ -168,7 +168,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           if (kv.include) next.push(norm(kv.include).replace(/\.vmt$/, ''));
           if (kv.$bottommaterial) next.push(norm(kv.$bottommaterial).replace(/\.vmt$/, ''));
           for (const k of root.name === 'water' ? texKeys.concat(waterKeys) : root.name === 'refract' ? ['$normalmap', '$refracttinttexture'] : texKeys) if (kv[k]) tex.push(`materials/${norm(kv[k])}.vtf`);
-          if (kv.$envmap && root.name !== 'water') for (const k of ['$envmapmask', '$bumpmap']) if (kv[k]) tex.push(`materials/${norm(kv[k])}.vtf`);
+          if (kv.$envmap && root.name !== 'water') for (const k of ['$envmapmask', '$bumpmap', '$bumpmap2']) if (kv[k]) tex.push(`materials/${norm(kv[k])}.vtf`);
         }
       }));
       ext.prefetch(tex.filter((p) => !pak.has(p)));
@@ -374,9 +374,9 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     const e = r.env && envOf(r.env, r.shader, norm); if (!e) return null;
     const near = e.cube === 'env_cubemap', cube = near ? -1 : await cubeTex(e.cube);
     if (near ? !cubeSpots.length && !cubeDefault : cube < 0) return null;
-    const pic = async (t) => (has(t) ? (await loadTexture(t)).idx : -1), bump = e.bump ? await pic(e.bump) : -1, picture = e.picture ? await pic(e.picture) : -1;
+    const pic = async (t) => (has(t) ? (await loadTexture(t)).idx : -1), bump = e.bump ? await pic(e.bump) : -1, picture = e.picture ? await pic(e.picture) : -1, bump2 = e.bump2 && bump >= 0 ? await pic(e.bump2) : -1;
     if ((e.picture && picture < 0) || (bump < 0 && (e.mask === MASK.NORMAL || e.mask === MASK.NORMAL_INV))) return null;
-    return { near, cube, bump: bump < 0 ? 0 : e.ss ? 2 : 1, normal: bump, picture, mask: e.mask, tint: e.tint, contrast: e.contrast, saturation: e.saturation, fresnel: e.fresnel, ranges: e.ranges };
+    return { near, cube, bump: bump < 0 ? 0 : e.ss ? 2 : 1, normal: bump, normal2: bump2, mixes: e.mixes, picture, mask: e.mask, tint: e.tint, contrast: e.contrast, saturation: e.saturation, fresnel: e.fresnel, ranges: e.ranges };
   }
   async function waterMaterial(w) {
     const out2 = { ...w, normalTex: w.normal ? await waterFrames(w.normal) : -1, envTex: w.envmap ? await cubeFaces(w.envmap) : -1, under: null };
