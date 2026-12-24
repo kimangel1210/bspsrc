@@ -349,13 +349,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     let r = -1;
     for (const e of [has(path + '.hdr'), has(path)]) if (e && r < 0) {
       try {
-        const bytes = await e.read(), levels = []; // every size down to one pixel: bumps mirror through the small ones, or they glitter
-        for (let max = 128; max >= 1; max = levels.length ? levels.at(-1).size >> 1 : 0) {
-          const faces = [];
-          for (let f = 0; f < 6; f++) { const img = decodeVtf(bytes, max, 0, f); if (img && img.faces >= 6 && img.w === img.h) faces.push(img); }
-          if (faces.length < 6 || (levels.length && faces[0].w !== max)) break;
-          levels.push({ size: faces[0].w, faces: faces.map((f) => (f.half ? f.data : halfFace(f.data))) });
-        }
+        const levels = cubeLevels(await e.read());
         if (levels.length) { r = out.cubes.length; out.cubes.push(levels); }
       } catch (err) { /* the other one, or none */ }
     }
@@ -1040,6 +1034,11 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     if (m && m.materials.some((x) => x.env && x.env.near)) { const c = cubeSpots[nearestCube(cubeSpots, p.lit || p.origin)]; p.cube = c || cubeDefault ? await cubeTex(c ? c.path : cubeDefault) : -1; }
     delete p.lit;
   }
+  // all of them for what is in the player's hands: those no surface uses still packed (app.js unpacks the one that is near)
+  out.cubeSpots = (cubeSpots.length ? cubeSpots : cubeDefault ? [{ path: cubeDefault, at: [0, 0, 0] }] : []).map((c) => {
+    const cube = cubeCache.get(c.path) ?? -1, e = pak.get(`materials/${c.path}.hdr.vtf`) || pak.get(`materials/${c.path}.vtf`);
+    return { at: c.at, cube, raw: cube < 0 && e ? e.raw() : null };
+  });
   onProgress(1);
   // colour correction tables: 32 x 32 x 32 RGB, red fastest. Those of the game itself come from the page (colorTable)
   out.cc = {};
@@ -1667,6 +1666,24 @@ const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], 
 const lerp3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
 // ---------------------------------------------------------------- zip (pakfile)
+/** a file as it lies in the zip ({ method, size, data }) -> its bytes */
+export async function unpackZip({ method, size, data }) {
+  if (method === 0) return data;
+  if (method === 14) return lzmaDecode(data, 9, data[4], size); // LZMA: version(2) propSize(2) props(5) stream
+  if (method === 8) return new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+  throw new Error('unsupported zip method ' + method);
+}
+/** a cube map's file -> [{ size, faces: 6 of linear half floats }, ...], every size down to one pixel (bumps mirror through the small ones, or they glitter) */
+export function cubeLevels(bytes) {
+  const levels = [];
+  for (let max = 128; max >= 1; max = levels.length ? levels.at(-1).size >> 1 : 0) {
+    const faces = [];
+    for (let f = 0; f < 6; f++) { const img = decodeVtf(bytes, max, 0, f); if (img && img.faces >= 6 && img.w === img.h) faces.push(img); }
+    if (faces.length < 6 || (levels.length && faces[0].w !== max)) break;
+    levels.push({ size: faces[0].w, faces: faces.map((f) => (f.half ? f.data : halfFace(f.data))) });
+  }
+  return levels;
+}
 function readZip(buffer, l) {
   const files = new Map();
   if (!l.len) return files;
@@ -1688,20 +1705,11 @@ function readZip(buffer, l) {
     p += 46 + nlen + xlen + clen;
     files.set(name, {
       size: usize,
-      async read() {
-        const ln = dv.getUint16(local + 26, true), lx = dv.getUint16(local + 28, true);
-        const start = local + 30 + ln + lx;
-        const data = u8.slice(start, start + csize);
-        if (method === 0) return data;
-        if (method === 14) { // LZMA: version(2) propSize(2) props(5) stream
-          return lzmaDecode(data, 9, data[4], usize);
-        }
-        if (method === 8) {
-          const s = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-          return new Uint8Array(await new Response(s).arrayBuffer());
-        }
-        throw new Error('unsupported zip method ' + method);
+      raw() {
+        const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
+        return { method, size: usize, data: u8.slice(start, start + csize) };
       },
+      read() { return unpackZip(this.raw()); },
     });
   }
   return files;

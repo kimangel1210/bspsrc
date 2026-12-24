@@ -9,7 +9,7 @@ import { ccPaths } from './colorcorrect.js';
 import { Soundscapes, AmbientMixer, ambientFiles, distGain } from './ambient.js';
 import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, baseVelocityTick, rideBelt, setPush, clipBoxToBrush, readyBrush, hullOf, INPUT_SPEED } from './movement.js';
 import { pushAway } from './pushaway.js';
-import { ENV_VERTEX, ENV_VERTEX_MAIN, ENV_FRAGMENT } from './envmap.js';
+import { ENV_VERTEX, ENV_VERTEX_MAIN, ENV_FRAGMENT, nearestCube } from './envmap.js';
 import { titleMusic } from './music.js';
 import { CHANGELOG } from './changelog.js';
 import { CHANGELOG_EN } from './changelog-en.js';
@@ -383,6 +383,13 @@ const bspFragment = `
     gl_FragColor = vec4(c, alpha * (hasMap && glow == 0 && !solid && !opaque ? t.a : 1.0));
   }`;
 
+// a baked cube map (bsp.js cubeLevels) as a texture
+function cubeTexture(c) {
+  const full = c.at(-1).size === 1, faces = c.map((l) => l.faces.map((d) => new THREE.DataTexture(d, l.size, l.size, THREE.RGBAFormat, THREE.HalfFloatType)));
+  const t = new THREE.CubeTexture(faces[0], THREE.CubeReflectionMapping, undefined, undefined, THREE.LinearFilter, full && c.length > 1 ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter, THREE.RGBAFormat, THREE.HalfFloatType);
+  t.generateMipmaps = false; if (full) t.mipmaps = faces.slice(1).map((image) => ({ image })); t.needsUpdate = true;
+  return t;
+}
 function bspTextures(map) {
   const lm = new THREE.DataTexture(map.lightmap.data, map.lightmap.w, map.lightmap.h, THREE.RGBAFormat);
   lm.minFilter = lm.magFilter = THREE.LinearFilter; lm.generateMipmaps = false; lm.needsUpdate = true;
@@ -403,12 +410,7 @@ function bspTextures(map) {
     t.generateMipmaps = true; t.anisotropy = aniso; t.needsUpdate = true;
     return { tex: t, n: w.n };
   });
-  const cubes = (map.cubes || []).map((c) => {
-    const full = c.at(-1).size === 1, faces = c.map((l) => l.faces.map((d) => new THREE.DataTexture(d, l.size, l.size, THREE.RGBAFormat, THREE.HalfFloatType)));
-    const t = new THREE.CubeTexture(faces[0], THREE.CubeReflectionMapping, undefined, undefined, THREE.LinearFilter, full && c.length > 1 ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter, THREE.RGBAFormat, THREE.HalfFloatType);
-    t.generateMipmaps = false; if (full) t.mipmaps = faces.slice(1).map((image) => ({ image })); t.needsUpdate = true;
-    return t;
-  });
+  const cubes = (map.cubes || []).map(cubeTexture);
   return { lm, texs, water, cubes };
 }
 // Untextured opaque surfaces (no texture found, as with official maps from Steam) differ only by their colour:
@@ -1970,6 +1972,8 @@ function enterMap(map, name) {
   S.group = new THREE.Group();
   WATER.meshes = [];
   const T = map.kind === 'bsp' ? bspTextures(map) : null;
+  for (const t of S.cubeTex || []) t.dispose(); // the last map's: the hands may be the only ones to use some
+  S.cubeTex = T ? T.cubes : [];
   const vmfMeshes = (r) => [makeMesh(r.opaque, false), makeMesh(r.translucent, true)].filter(Boolean);
   for (const m of map.kind === 'bsp' ? makeBspMeshes(map.groups, T) : vmfMeshes(map)) S.group.add(m);
   // brush entities that move or toggle
@@ -3618,7 +3622,7 @@ function knifeObject() {
     tex.generateMipmaps = true; tex.needsUpdate = true;
     return tex;
   });
-  const obj = makeProp({ models: [K.model] }, { modelIndex: 0, origin: [0, 0, 0], angles: [0, 0, 0], light: new Array(18).fill(0.4), dlights: new Array(24).fill(0) }, { texs }, new Map());
+  const obj = makeProp({ models: [K.model] }, { modelIndex: 0, cube: 0, origin: [0, 0, 0], angles: [0, 0, 0], light: new Array(18).fill(0.4), dlights: new Array(24).fill(0) }, { texs, cubes: [new THREE.CubeTexture()] }, new Map());
   obj.traverse((o) => { o.frustumCulled = false; });
   knifeScene.add(obj);
   return obj;
@@ -3637,6 +3641,13 @@ function handLight(H, V, u, dt) {
     const vis = S.map.vis ? S.map.vis.tree : S.map.areas, l = S.map.kind === 'bsp' && V.eyeLight(S.map, vis, [p.x, p.y, p.z], lightTrace);
     if (l || first) H.light = l || { cube: DEFAULT_CUBE.flat(), dl: [] };
     if (first) H.snap = true;
+    const spots = S.map.cubeSpots || [], c = spots[nearestCube(spots, [p.x, p.y, p.z])];
+    H.near = c; if (!c || first) H.mirror = null;
+    if (c && c.cube >= 0) H.mirror = S.cubeTex[c.cube];
+    else if (c && c.raw) {
+      const raw = c.raw, into = S.cubeTex; c.raw = null; // the one seen last stays until this is unpacked
+      import('./bsp.js').then(async (B) => { const l = B.cubeLevels(await B.unpackZip(raw)); if (l.length && into === S.cubeTex) { c.cube = into.push(cubeTexture(l)) - 1; if (H.near === c) H.mirror = into[c.cube]; } }).catch((err) => console.warn('cube map', err));
+    }
   }
   // it fades over about a tenth of a second instead of jumping
   const L = H.light, a = H.snap ? 1 : 1 - Math.exp(-dt * 12); H.snap = false;
@@ -3646,6 +3657,15 @@ function handLight(H, V, u, dt) {
     if (d) u.dlDir.value[k].fromArray(d.dir);
     u.dlCol.value[k].lerp(d ? new THREE.Vector3(...d.col) : new THREE.Vector3(), a);
   }
+}
+// shiny weapons mirror the cube map nearest to the player, and nothing on a map without any
+function handMirror(H, scene) {
+  scene.traverse((o) => {
+    const u = o.material && o.material.uniforms; if (!u || !u.envCube) return;
+    u.envTint.own = u.envTint.own || u.envTint.value.clone();
+    u.envCube.value = H.mirror || null;
+    if (H.mirror) u.envTint.value.copy(u.envTint.own); else u.envTint.value.set(0, 0, 0);
+  });
 }
 // does a swing from the eye along f meet something solid within reach? (MASK_SOLID: player clips do not count)
 const swingHits = (f) => (reach, box) => {
@@ -3729,7 +3749,7 @@ function drawKnife(dt) {
   const m = new THREE.Matrix4().makeBasis(f, right.clone().negate(), upv).multiply(angleMatrix4([-b.v * 0.4, -b.l * 0.3, b.v * 0.5]));
   const at = camera.position.clone().addScaledVector(f, b.v * 0.1).addScaledVector(right, b.l * 0.8).add(new THREE.Vector3(...b.drag)); at.z += b.v * 0.1;
   KNIFE.obj.matrix.copy(m).setPosition(at); KNIFE.obj.matrixWorldNeedsUpdate = true;
-  handLight(KNIFE, V, KNIFE.obj.children[0].material.uniforms, dt);
+  handLight(KNIFE, V, KNIFE.obj.children[0].material.uniforms, dt); handMirror(KNIFE, knifeScene);
   renderHands(knifeScene, V.KNIFE_FOV);
 }
 // over the finished picture, with its own field of view (fov: horizontal on a 4:3 screen)
@@ -3786,13 +3806,14 @@ const armsOn = () => SET.knife !== false && !!S.map && !S.map.csTeams && !!S.P.c
 const armsReady = () => !!ARMS.state && armsOn() && S.mode === 'walk' && !S.picking && !S.paused && !S.settingsOpen;
 const armsScene = new THREE.Scene();
 const armVertex = `
-  varying vec3 vN; varying vec2 vUv; varying vec3 vP;
-  void main() { vN = normalize(mat3(modelMatrix) * normal); vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+  varying vec3 vN; varying vec2 vUv; varying vec3 vP; ${ENV_VERTEX}
+  void main() { ${ENV_VERTEX_MAIN}
+    vN = normalize(mat3(modelMatrix) * normal); vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
 const armFragment = `
   uniform sampler2D map, bumpMap, expMap, warpMap, pwarpMap; uniform bool hasMap, hasBump, hasExp, hasWarp, hasPwarp;
   uniform vec3 cube[6]; uniform vec3 dlDir[4]; uniform vec3 dlCol[4];
   uniform bool phong, halfLambert, maskInBase, invertMask, albedoTint, rim, rimMask, translucent, additive, alphaTest;
-  uniform float exponent, exponentFactor, boost, rimExponent, rimBoost; uniform vec3 fresnel;
+  uniform float exponent, exponentFactor, boost, rimExponent, rimBoost; uniform vec3 fresnel; ${ENV_FRAGMENT}
   varying vec3 vN; varying vec2 vUv; varying vec3 vP;
   vec3 amb(vec3 n) { vec3 q = n * n; return q.x * (n.x > 0.0 ? cube[0] : cube[1]) + q.y * (n.y > 0.0 ? cube[2] : cube[3]) + q.z * (n.z > 0.0 ? cube[4] : cube[5]); }
   void main() {
@@ -3834,6 +3855,9 @@ const armFragment = `
       }
       c += spec;
     }
+    #ifdef ENVMAP
+    c += mirrored(vUv, t.a, 0.0);
+    #endif
     c *= 1.6; c = pow(c / (1.0 + c * 0.25), vec3(1.0 / 2.2));
     gl_FragColor = vec4(c, translucent ? t.a : 1.0);
   }`;
@@ -3887,8 +3911,9 @@ function armObject(model) {
     const v = { ...T, hasMap: !!T.map, hasBump: !!T.bumpMap, hasExp: !!T.expMap, hasWarp: !!T.warpMap, hasPwarp: !!T.pwarpMap, phong: !!m.phong, halfLambert: !!m.halflambert, maskInBase: !!m.maskInBase, invertMask: !!m.invertMask,
       albedoTint: !!m.albedoTint, rim: !!m.rim, rimMask: !!m.rimMask, translucent: !!m.translucent, additive: !!m.additive, alphaTest: !!m.alphatest, exponent: m.exponent ?? 5, exponentFactor: m.exponentFactor || 0, boost: m.boost ?? 1,
       rimExponent: m.rimExponent ?? 4, rimBoost: m.rimBoost ?? 1, fresnel: new THREE.Vector3(...(m.fresnel || [0, 0.5, 1])) };
-    const clear = !!(m.translucent || m.additive), mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: armVertex, fragmentShader: armFragment, side: m.nocull ? THREE.DoubleSide : THREE.FrontSide,
-      transparent: clear, depthWrite: !clear, blending: m.additive ? THREE.AdditiveBlending : THREE.NormalBlending, uniforms: { ...Object.fromEntries(Object.entries(v).map(([k, x]) => [k, { value: x }])), ...u } }));
+    const clear = !!(m.translucent || m.additive), E = m.env && T.map ? envUniforms({ env: { ...m.env, near: true, cube: -1, bump: T.bumpMap ? 1 : 0, normal: m.bump, normal2: -1, picture: -1 } }, { texs: ARMS.texs, cubes: [new THREE.CubeTexture()] }, 0) : null;
+    const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ defines: E ? { ENVMAP: '' } : {}, vertexShader: armVertex, fragmentShader: armFragment, side: m.nocull ? THREE.DoubleSide : THREE.FrontSide,
+      transparent: clear, depthWrite: !clear, blending: m.additive ? THREE.AdditiveBlending : THREE.NormalBlending, uniforms: { ...Object.fromEntries(Object.entries(v).map(([k, x]) => [k, { value: x }])), ...E, ...u } }));
     mesh.frustumCulled = false; o.add(mesh); o.userData.skin.push({ me, geo });
   }
   armsScene.add(o); ARMS.objs.set(key, o);
@@ -3918,7 +3943,7 @@ function drawArms(dt) {
     }
     o.visible = true; o.matrix.copy(m); o.matrixWorldNeedsUpdate = true;
   }
-  handLight(ARMS, V, ARMS.u, dt);
+  handLight(ARMS, V, ARMS.u, dt); handMirror(ARMS, armsScene);
   renderHands(armsScene, SET.vmFov);
 }
 function armSound(name) {

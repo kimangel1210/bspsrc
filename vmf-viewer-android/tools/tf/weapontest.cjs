@@ -15,10 +15,10 @@ const [map, out, classes, team = 'red', dev] = process.argv.slice(2), ROOT = pat
   await p.goto('https://kimangel1210.github.io/bspsrc/');
   await p.waitForFunction(() => /\d+개/.test(document.getElementById('hostedLine').textContent), null, { timeout: 30000 });
   await p.click('#hostedItem'); await p.click(`#mapAll [data-map="${map}"]`); await p.locator('#dlGo').click({ timeout: 2000 }).catch(() => {});
-  await p.waitForFunction('window.__viewer && __viewer.S.map && __viewer.S.pickDone', null, { timeout: 60000 });
+  await p.waitForFunction(() => window.__viewer && __viewer.S.map && document.querySelector('#picker [data-cls]'), null, { timeout: 60000 });
   for (const cls of classes.split(',')) {
     if (!await p.evaluate(() => __viewer.S.picking)) { await p.keyboard.press('Comma'); await p.waitForTimeout(100); }
-    await p.click(`#picker [data-team="${team === 'blu' ? 3 : 2}"]`); await p.click(`#picker [data-cls="${cls}"]`);
+    await p.evaluate(([t, c]) => { const q = (x) => document.querySelector('#picker ' + x); (q(`[data-team="${t}"]`) || { click() {} }).click(); q(`[data-cls="${c}"]`).click(); }, [team === 'blu' ? 3 : 2, cls]);
     await p.waitForFunction((cls) => __viewer.ARMS.state && __viewer.ARMS.set.cls === cls, cls, { timeout: 20000 });
     const start = await p.evaluate(() => __viewer.ARMS.state.key), keys = await p.evaluate(() => __viewer.ARMS.set.slots.map((x) => x.key)), seen = [];
     // the state stands still at a chosen moment while the page draws it

@@ -4,6 +4,7 @@
 import { parseModel, parseAnimations, modelMaterials } from './mdl.js';
 import { decodeVtf } from './bsp.js';
 import { parseKeyValues } from './vmf.js';
+import { envKeys, envOf } from './envmap.js';
 import { localPose, blendPose, worldPose, skinPose, seqDuration } from './anim.js';
 
 const C = 'models/weapons/c_models/', c = (n) => `${C}c_${n}/c_${n}`;
@@ -75,6 +76,8 @@ const TEX_KEYS = ['$basetexture', '$bumpmap', '$phongexponenttexture', '$lightwa
 function readMaterial(bytes) {
   const root = parseKeyValues(new TextDecoder('latin1').decode(bytes)).children[0], kv = {};
   for (const [k, v] of root.pairs) kv[k.toLowerCase()] = v;
+  const all = { ...kv }; for (const c of root.children) if (/^>=?dx[89]\d$/.test(c.name)) Object.assign(all, c.kv);
+  kv.env = envOf(envKeys(all), root.name, (t) => slash(t).replace(/^\/+/, ''));
   return kv;
 }
 /** every file of a bundle, through read(path) -> bytes | null (the game's VPKs, or the bundle itself) */
@@ -110,7 +113,7 @@ function buildModel(path, files, tex) {
     if (!kv) return { tex: -1, name: t };
     const at = (k) => (kv[k] && /[\\/]/.test(kv[k]) ? tex(`materials/${slash(kv[k])}.vtf`) : -1);
     const flag = (k) => num(kv[k], 0) !== 0;
-    return { name: t, tex: at('$basetexture'), bump: at('$bumpmap'), exponentTex: at('$phongexponenttexture'), warp: at('$lightwarptexture'), phongWarp: at('$phongwarptexture'),
+    return { name: t, env: kv.env && kv.env.cube === 'env_cubemap' ? kv.env : null, tex: at('$basetexture'), bump: at('$bumpmap'), exponentTex: at('$phongexponenttexture'), warp: at('$lightwarptexture'), phongWarp: at('$phongwarptexture'),
       translucent: flag('$translucent'), alphatest: flag('$alphatest'), additive: flag('$additive'), nocull: flag('$nocull'),
       phong: flag('$phong'), halflambert: flag('$halflambert') || flag('$phong'), exponent: num(kv.$phongexponent, kv.$phongexponenttexture ? -1 : 5), exponentFactor: num(kv.$phongexponentfactor, 0), boost: num(kv.$phongboost, 1),
       fresnel: vec(kv.$phongfresnelranges, [0, 0.5, 1]), maskInBase: flag('$basemapalphaphongmask'), invertMask: flag('$invertphongmask'), albedoTint: flag('$phongalbedotint'),

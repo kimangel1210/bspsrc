@@ -4,11 +4,12 @@
 import { parseModel } from './mdl.js';
 import { decodeVtf, pointLeaf } from './bsp.js';
 import { findSeq, seqDuration } from './anim.js';
+import { MASK } from './envmap.js';
 
 export const KNIFE_FILE = 'knife.bin.gz'; // in the bucket's css/
 export const KNIFE_FOV = 74; // horizontal on a 4:3 screen, whatever the player's own FOV is
 const M = 'models/weapons/v_knife_t', T = 'materials/models/weapons/v_models/', W = 'sound/weapons/knife/';
-export const KNIFE_PATHS = [M + '.mdl', M + '.vvd', M + '.dx90.vtx', T + 'knife_t/knife_t.vtf', T + 'hands/v_hands.vtf',
+export const KNIFE_PATHS = [M + '.mdl', M + '.vvd', M + '.dx90.vtx', T + 'knife_t/knife_t.vtf', T + 'hands/v_hands.vtf', T + 'knife_t/knife_t_ref.vtf', T + 'hands/v_hands_normal.vtf',
   ...['knife_deploy1', 'knife_slash1', 'knife_slash2', 'knife_hitwall1'].map((n) => W + n + '.wav')];
 // the sound script's waves and pitches (game_sounds_weapons.txt)
 export const KNIFE_SOUNDS = { deploy: { waves: [W + 'knife_deploy1.wav'], pitch: [95, 105] },
@@ -35,7 +36,10 @@ export function buildKnife(files) {
   const m = parseModel(files.get(M + '.mdl'), files.get(M + '.vvd'), files.get(M + '.dx90.vtx'));
   if (!m.anim || findSeq(m.anim, 'idle') < 0) throw new Error('knife model without its animations');
   const textures = [T + 'knife_t/knife_t.vtf', T + 'hands/v_hands.vtf'].map((p) => decodeVtf(files.get(p), 512));
-  const materials = m.textures.map((n) => ({ color: [0.4, 0.4, 0.4], tex: /hands/.test(n) ? 1 : 0 }));
+  // what they mirror (knife_t.vmt: $envmapmask, v_hands.vmt: $normalmapalphaenvmapmask), when the pictures are there
+  const more = ['knife_t/knife_t_ref.vtf', 'hands/v_hands_normal.vtf'].map((p) => { const t = files.get(T + p) && decodeVtf(files.get(T + p), 512); return t ? textures.push(t) - 1 : -1; });
+  const env = more.map((i, hand) => (i < 0 ? null : { near: true, cube: -1, bump: hand, normal: hand ? i : -1, normal2: -1, picture: hand ? -1 : i, mask: hand ? MASK.NORMAL : MASK.PICTURE, tint: [1, 1, 1], contrast: 0, saturation: 1, fresnel: 1, ranges: null }));
+  const materials = m.textures.map((n) => ({ color: [0.4, 0.4, 0.4], tex: /hands/.test(n) ? 1 : 0, env: env[/hands/.test(n) ? 1 : 0] || undefined }));
   return { model: { name: 'v_knife_t', meshes: m.meshes, skins: m.skins, materials, surf: 'metal', anim: m.anim }, textures, files };
 }
 
