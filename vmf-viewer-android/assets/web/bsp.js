@@ -5,6 +5,7 @@ import { parseModel, modelMaterials } from './mdl.js';
 import { parsePhy } from './phy.js';
 import { lightTextures } from './lights.js';
 import { mapAmbient } from './ambient.js';
+import { ccPaths } from './colorcorrect.js';
 import { lzmaDecode, isValveLzma, decodeValveLzma } from './lzma.js';
 
 const L = { ENT: 0, PLANES: 1, TEXDATA: 2, VERTS: 3, VIS: 4, NODES: 5, TEXINFO: 6, FACES: 7, LIGHT: 8, LEAFS: 10, AREAS: 20, AREAPORTALS: 21,
@@ -209,6 +210,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       if (isFinite(parseFloat(ins.$alpha))) base.alpha = parseFloat(ins.$alpha);
       if (tintOf(ins.$color)) base.color1 = tintOf(ins.$color);
       if (tintOf(ins.$color2)) base.color2 = tintOf(ins.$color2);
+      if (ins.$selfillum !== undefined || ins.$selfillumtint || ins.$selfillummask) { const on = ins.$selfillum === undefined ? !!base.glow : Number(ins.$selfillum) > 0, g = base.glow || { tint: [1, 1, 1], mask: null }; base.glow = on ? { tint: tintOf(ins.$selfillumtint) || g.tint, mask: ins.$selfillummask ? norm(ins.$selfillummask) : g.mask } : null; }
       if (ins.$nofog !== undefined) base.nofog = ins.$nofog === '1';
       return base;
     }
@@ -219,7 +221,9 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       alpha: isFinite(parseFloat(kv.$alpha)) ? parseFloat(kv.$alpha) : 1,
       // light shafts, glows, sprites: added on top of what is behind, never solid black
       additive: kv.$additive === '1', unlit: /^(unlitgeneric|sprite|spritecard|unlittwotexture)$/.test(shader),
-      refract: shader === 'refract' ? refractParams(kv) : false, scroll: scrollOf(root), ...tints(kv, root), nofog: kv.$nofog === '1' };
+      refract: shader === 'refract' ? refractParams(kv) : false, scroll: scrollOf(root), ...tints(kv, root), nofog: kv.$nofog === '1',
+      // $selfillum: the texture's alpha, or a picture of its own, says where it shines without any light
+      glow: Number(kv.$selfillum) > 0 ? { tint: tintOf(kv.$selfillumtint) || [1, 1, 1], mask: kv.$selfillummask ? norm(kv.$selfillummask) : null } : null };
   }
   // the colours a material is multiplied by ($color, $color2): "{r g b}" 0-255, "[r g b]" 0-1 or more, or one number
   function tintOf(v) {
@@ -372,6 +376,11 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           // cut-outs that write depth. Blended faces are drawn a whole mesh at a time, not sorted face by face like
           // the game, so these showed what lies behind them (water through wheat, far leaves over near ones).
           if (m.translucent && !r.water && !(m.alpha < 1) && (m.alphatest || t.cutout)) { m.translucent = false; m.alphatest = true; }
+        }
+        if (m.tex >= 0 && r.glow && !m.unlit && !r.water) {
+          const has = r.glow.mask && (pak.get(`materials/${r.glow.mask}.vtf`) || get(`materials/${r.glow.mask}.vtf`)), t = has ? await loadTexture(r.glow.mask) : null;
+          if (!r.glow.mask || (t && t.idx >= 0)) { m.glow = { tint: r.glow.tint, mask: t ? t.idx : -1 }; m.translucent = false; } // its alpha is no opacity then
+          else missing.textures.add(r.glow.mask);
         }
         // extra layers draw only on top of a real base texture
         if (m.tex >= 0 && r.detail && r.detailMode <= 2 && r.detailFactor > 0) {
@@ -978,6 +987,12 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   // ---- prop lighting from the leaf ambient cubes
   try { lightProps(); } catch (err) { out.stats.warnings.push('prop lighting: ' + err.message); }
   onProgress(1);
+  // colour correction tables: 32 x 32 x 32 RGB, red fastest. Those of the game itself come from the page (colorTable)
+  out.cc = {};
+  for (const e of out.entities) if (e.cls === 'color_correction') for (const p of ccPaths(e.kv.filename)) {
+    const f = get(p); if (!f) continue;
+    try { const u = await f.read(); if (u.length === 98304) { out.cc[e.kv.filename.trim().toLowerCase()] = u; break; } } catch (err) { console.warn('colour table', p, err); }
+  }
   // the sound scripts and ambient sounds the map brings itself
   out.ambient = await mapAmbient(pak, out.entities, (opts.name || '').toLowerCase().replace(/\.bsp$/, '')).catch((err) => { console.warn('map sounds', err); return null; });
   return out;

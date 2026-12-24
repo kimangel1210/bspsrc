@@ -4,6 +4,7 @@
 // Pure JavaScript; the app passes callbacks for anything that touches rendering or the player.
 import { boxInBrush } from './vmf.js';
 import { MapSounds } from './ambient.js';
+import { MapColors } from './colorcorrect.js';
 
 const DEG = Math.PI / 180;
 const sf = (e) => Number(e.kv.spawnflags) || 0;
@@ -45,6 +46,7 @@ export class EntitySystem {
     this.fog = new MapFog(this.ents, !!map.officialTf);
     this.lights = new MapLights(this.ents);
     this.sounds = new MapSounds(this.ents);
+    this.colors = new MapColors(this.ents);
     for (const e of this.ents) if (/^env_soundscape/.test(e.cls)) e.st.scapeOff = e.kv.startdisabled === '1';
     this.byName = new Map();
     for (const e of this.ents) if (e.name) { if (!this.byName.has(e.name)) this.byName.set(e.name, []); this.byName.get(e.name).push(e); }
@@ -277,6 +279,7 @@ export class EntitySystem {
     }
     if (e.prop >= 0 && this.props[e.prop].item) { if (/^(enable|disable|toggle)$/.test(input)) this._itemEnable(e, input === 'toggle' ? !st.enabled : input === 'enable'); return; }
     if (this.lights.of.has(e)) { this.lights.input(e, input, param); return; }
+    if (this.colors.of.has(e)) { this.colors.input(e, input, param, this.time); return; }
     if (this.sounds.of.has(e)) { this.sounds.input(e, input, param, this.time); return; }
     if (/^env_soundscape/.test(e.cls)) { if (/^(enable|disable|toggleenabled)$/.test(input)) st.scapeOff = input === 'toggleenabled' ? !st.scapeOff : input === 'disable'; return; }
     if (e.cls === 'env_fog_controller') { this.fog.input(e, input, param, this.time); return; }

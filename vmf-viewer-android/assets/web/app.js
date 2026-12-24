@@ -5,6 +5,7 @@ import { loosePath, openVpks, VPK_NAME, vpkGame } from './vpk.js';
 import { poseAt, skinMesh, seqDuration } from './anim.js';
 import { pointArea, pointLeaf, pvsRow } from './bsp.js';
 import { loadStepTable } from './footsteps.js';
+import { ccPaths } from './colorcorrect.js';
 import { Soundscapes, AmbientMixer, ambientFiles, distGain } from './ambient.js';
 import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, baseVelocityTick, setPush, clipBoxToBrush, readyBrush, hullOf } from './movement.js';
 import { titleMusic } from './music.js';
@@ -62,7 +63,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, ambient: 0.5, mixSteps: 1, mixDraw: 1, mixHit: 1, mixThings: 1, mixZone: 1, mixMap: 1, mixMusic: 1, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 54, keys: true, autoFull: true, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, ambient: 0.5, mixSteps: 1, mixDraw: 1, mixHit: 1, mixThings: 1, mixZone: 1, mixMap: 1, mixMusic: 1, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 54, keys: true, autoFull: true, cc: true, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -313,6 +314,7 @@ const bspFragment = `
   uniform sampler2D map2; uniform bool hasMap2;  // WorldVertexTransition: second texture, mixed by vertex alpha
   uniform sampler2D detail; uniform int detailMode; uniform float detailScale; uniform float detailFactor;
   uniform int kind; uniform vec3 tint; uniform bool unlit;
+  uniform int glow; uniform vec3 glowTint; uniform sampler2D glowMask; // $selfillum: 0 none, 1 by the texture's alpha, 2 by its own picture
   varying vec2 vUv; varying vec2 vUv2; varying float vBlend;
   #ifdef VCOLOR
   varying vec3 vCol; varying float vKind;
@@ -347,9 +349,10 @@ const bspFragment = `
     vec3 c = albedo * light * 1.6;
     c = c / (1.0 + c * 0.25);
     if (unlit) c = albedo; // UnlitGeneric: the texture as it is
+    if (glow > 0) c = mix(c, glowTint * albedo, glow == 2 ? texture2D(glowMask, vUv).rgb : vec3(t.a));
     c = pow(c, vec3(1.0 / 2.2));
     c = withFog(c);
-    gl_FragColor = vec4(c, alpha * (hasMap ? t.a : 1.0));
+    gl_FragColor = vec4(c, alpha * (hasMap && glow == 0 ? t.a : 1.0));
   }`;
 
 function bspTextures(map) {
@@ -376,6 +379,7 @@ function bspTextures(map) {
 }
 // Untextured opaque surfaces (no texture found, as with official maps from Steam) differ only by their colour:
 // one mesh per area for all of them, the colour per vertex. Same picture, far fewer draw calls.
+const glowOf = (m, T) => ({ glow: { value: m.glow ? (m.glow.mask >= 0 ? 2 : 1) : 0 }, glowTint: { value: new THREE.Vector3(...(m.glow ? m.glow.tint : [1, 1, 1])) }, glowMask: { value: m.glow && m.glow.mask >= 0 ? T.texs[m.glow.mask] : null } });
 const plainGroup = (g) => { const m = g.mat; return m.tex < 0 && !m.unlit && !m.nofog && !m.refract && !m.additive && !m.translucent && !m.alphatest && !g.blends && !g.decal && !(m.detail >= 0) && g.positions.length; };
 function mergePlain(list, T) {
   let n = 0;
@@ -404,7 +408,7 @@ function mergePlain(list, T) {
     uniforms: {
       map: { value: null }, hasMap: { value: false }, lightmap: { value: T.lm }, color: { value: new THREE.Vector3() }, alphaTest: { value: false },
       alpha: { value: 1 }, fogColor: uniforms.fogColor, fogRange: uniforms.fogRange, map2: { value: null }, hasMap2: { value: false },
-      detail: { value: null }, detailMode: { value: -1 }, detailScale: { value: 4 }, detailFactor: { value: 1 }, scroll: { value: new THREE.Vector2() }, time: WATER.time, tint: { value: new THREE.Vector3(1, 1, 1) }, unlit: { value: false },
+      detail: { value: null }, detailMode: { value: -1 }, detailScale: { value: 4 }, detailFactor: { value: 1 }, scroll: { value: new THREE.Vector2() }, time: WATER.time, tint: { value: new THREE.Vector3(1, 1, 1) }, unlit: { value: false }, ...glowOf({}, T),
     },
   });
   const mesh = new THREE.Mesh(geo, mat);
@@ -445,7 +449,7 @@ function makeBspMeshes(groups, T) {
         map: { value: m.tex >= 0 ? T.texs[m.tex] : null }, hasMap: { value: m.tex >= 0 }, lightmap: { value: T.lm },
         color: { value: new THREE.Vector3(...m.color) }, alphaTest: { value: !!m.alphatest }, kind: { value: patternOn() ? m.kind || 0 : 0 },
         alpha: { value: m.tex < 0 ? (translucent ? 0.6 : 1) : m.alpha ?? 1 }, fogColor: uniforms.fogColor, fogRange: m.nofog ? NO_FOG : uniforms.fogRange,
-        tint: { value: new THREE.Vector3(...(m.tint || [1, 1, 1])) }, unlit: { value: !!m.unlit },
+        tint: { value: new THREE.Vector3(...(m.tint || [1, 1, 1])) }, unlit: { value: !!m.unlit }, ...glowOf(m, T),
         map2: { value: g.blends && m.tex2 >= 0 ? T.texs[m.tex2] : null }, hasMap2: { value: !!(g.blends && m.tex2 >= 0) },
         detail: { value: m.detail >= 0 ? T.texs[m.detail] : null }, detailMode: { value: m.detail >= 0 ? m.detailMode : -1 },
         detailScale: { value: m.detailScale || 4 }, detailFactor: { value: m.detailFactor ?? 1 },
@@ -602,6 +606,55 @@ function makeRefractMesh(geo, g, T) {
   WATER.meshes.push(mesh);
   return mesh;
 }
+// Colour correction (colorcorrect.js): the finished picture, weapon included, looked up in the map's 32 x 32 x 32 colour tables, as the
+// game's last step (Engine_Post). It is drawn into a texture first then; with nothing to correct it goes straight to the screen.
+const CC = { screen: null, rt: null, quad: null, tables: new Map(), map: null };
+const ccOn = () => SET.cc !== false && Q().name !== QUALITY.low.name; // not at the low quality (the user's choice): a whole screen more to draw
+async function colorTable(file) {
+  const g = HOSTED.games.find((x) => x.id === 'tf'), n = ccPaths(file)[0].split('/').pop(), key = 'cc/' + n, st = HOSTED.store;
+  try { const r = await fetch(g.base + key); if (r.ok) { const u = new Uint8Array(await r.arrayBuffer()); if (st && hostedKeep()) st.putKept(key, u).catch(() => {}); return u; } if (r.status === 404) return null; } catch {}
+  return st ? await st.getKept(key).catch(() => null) : null;
+}
+function ccTable(file) {
+  if (CC.map !== S.map) { for (const t of CC.tables.values()) if (t.tex) t.tex.dispose(); CC.tables.clear(); CC.map = S.map; }
+  let t = CC.tables.get(file);
+  if (!t) {
+    CC.tables.set(file, t = { tex: null });
+    Promise.resolve((S.map.cc && S.map.cc[file]) || colorTable(file)).then((u) => {
+      if (!u || u.length !== 98304) { console.warn('no colour table', file); return; }
+      const d = new Uint8Array(131072).fill(255); for (let i = 0; i < 32768; i++) { d[i * 4] = u[i * 3]; d[i * 4 + 1] = u[i * 3 + 1]; d[i * 4 + 2] = u[i * 3 + 2]; }
+      const x = new THREE.Data3DTexture(d, 32, 32, 32); x.minFilter = x.magFilter = THREE.LinearFilter; x.unpackAlignment = 1; x.needsUpdate = true; t.tex = x;
+    }).catch((err) => console.warn('colour table', file, err));
+  }
+  return t.tex;
+}
+function ccBegin() {
+  CC.screen = null;
+  if (!ccOn()) return null;
+  const a = S.ents.colors.at([S.pos.x, S.pos.y, S.pos.z], S.ents.time);
+  if (!a) return null;
+  let own = a.own; const use = [];
+  for (const [f, w] of a.list) { const t = ccTable(f); if (t) use.push([t, w]); else own += w; } // not here (yet): the picture as it is
+  if (!use.length) return null;
+  const z = renderer.getDrawingBufferSize(new THREE.Vector2()), n = renderer.userData.msaa ? 4 : 0;
+  if (!CC.rt || CC.rt.width !== z.x || CC.rt.height !== z.y || CC.rt.samples !== n || CC.of !== renderer) { if (CC.rt) CC.rt.dispose(); CC.rt = new THREE.WebGLRenderTarget(z.x, z.y, { samples: n, depthBuffer: true }); CC.of = renderer; }
+  CC.screen = CC.rt; renderer.setRenderTarget(CC.rt);
+  return { own, use };
+}
+function ccEnd(c) {
+  if (!c) return;
+  if (!CC.quad) {
+    const m = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false,
+      uniforms: { pic: { value: null }, own: { value: 1 }, w: { value: new THREE.Vector4() }, t0: { value: null }, t1: { value: null }, t2: { value: null }, t3: { value: null } },
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: `precision highp sampler3D; uniform sampler2D pic; uniform float own; uniform vec4 w; uniform sampler3D t0; uniform sampler3D t1; uniform sampler3D t2; uniform sampler3D t3; varying vec2 vUv;
+        void main() { vec3 c = texture2D(pic, vUv).rgb, a = c * (31.0 / 32.0) + 0.5 / 32.0, o = c * own; o += texture(t0, a).rgb * w.x;
+          if (w.y > 0.0) o += texture(t1, a).rgb * w.y; if (w.z > 0.0) o += texture(t2, a).rgb * w.z; if (w.w > 0.0) o += texture(t3, a).rgb * w.w; gl_FragColor = vec4(o, 1.0); }` });
+    const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m); q.frustumCulled = false; CC.quad = { scene: new THREE.Scene(), cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), m }; CC.quad.scene.add(q);
+  }
+  const u = CC.quad.m.uniforms; u.pic.value = CC.rt.texture; u.own.value = c.own; u.w.value.set(...[0, 1, 2, 3].map((i) => (c.use[i] ? c.use[i][1] : 0))); for (let i = 0; i < 4; i++) u['t' + i].value = (c.use[i] || c.use[0])[0];
+  CC.screen = null; renderer.setRenderTarget(null); renderer.render(CC.quad.scene, CC.quad.cam);
+}
 function renderWithWater() {
   const visible = WATER.meshes.some((m) => m.visible && m.parent && m.parent.visible !== false);
   const refract = visible && Q().name !== QUALITY.low.name;
@@ -636,7 +689,7 @@ function renderWithWater() {
   waterShared.cNear.value = camera.near; waterShared.cFar.value = camera.far;
   renderer.setRenderTarget(WATER.rt);
   renderView();
-  renderer.setRenderTarget(null);
+  renderer.setRenderTarget(CC.screen);
   if (msaa) renderView();
   else renderer.render(WATER.blit.scene, WATER.blit.cam);
   const bg = scene.background; scene.background = null;
@@ -807,6 +860,7 @@ const propVertex = `
   }`;
 const propFragment = `
   uniform sampler2D map; uniform bool hasMap; uniform vec3 color; uniform vec3 tint; uniform float tintMask; uniform bool unlit; uniform bool alphaTest;
+  uniform int glow; uniform vec3 glowTint; uniform sampler2D glowMask; // $selfillum: 0 none, 1 by the texture's alpha, 2 by its own picture
   uniform vec3 cube[6]; ${FOG_GLSL} uniform bool translucent; uniform bool baked;
   uniform vec3 dlDir[4]; uniform vec3 dlCol[4];  // world lights the model sees (direction toward the light, colour)
   uniform bool useDl; uniform int kind;
@@ -829,6 +883,7 @@ const propFragment = `
     vec3 c = albedo * light * 1.6;
     c = c / (1.0 + c * 0.25);
     if (unlit) c = albedo;
+    if (glow > 0) c = mix(c, glowTint * albedo, glow == 2 ? texture2D(glowMask, vUv).rgb : vec3(t.a));
     c = pow(c, vec3(1.0 / 2.2));
     gl_FragColor = vec4(withFog(c), translucent ? t.a : 1.0);
   }`;
@@ -1099,7 +1154,7 @@ function makeProp(map, p, T, geoCache) {
       // back to back, and drawing both sides of both lets them fight
       vertexShader: propVertex, fragmentShader: propFragment, side: mat.nocull ? THREE.DoubleSide : THREE.FrontSide,
       uniforms: { map: { value: tex }, hasMap: { value: !!tex }, kind: { value: kind }, color: { value: new THREE.Vector3(...(kind ? KIND_COLOR[kind] : mat.color || [0.4, 0.4, 0.4])) },
-        tint: { value: new THREE.Vector3(...modelTint(p, mat)) }, tintMask: { value: mat.tintMask ?? -1 }, unlit: { value: !!mat.unlit }, alphaTest: { value: !!mat.alphatest },
+        tint: { value: new THREE.Vector3(...modelTint(p, mat)) }, tintMask: { value: mat.tintMask ?? -1 }, unlit: { value: !!mat.unlit }, ...glowOf(tex ? mat : {}, T), alphaTest: { value: !!mat.alphatest },
         cube: { value: cube }, baked: { value: !!vl }, dlDir: { value: dlDir }, dlCol: { value: dlCol }, fogColor: uniforms.fogColor, fogRange: mat.nofog ? NO_FOG : uniforms.fogRange, translucent: { value: !!(mat.translucent && tex) },
         fadeR: { value: new THREE.Vector2(...(p.fade || [0, 0])) }, fadeScale: uniforms.fadeScale, useDl: uniforms.useDl },
       transparent: !!(mat.translucent && tex), depthWrite: !(mat.translucent && tex),
@@ -1288,7 +1343,8 @@ const batchVertex = `
     gl_Position = projectionMatrix * mv;
   }`;
 const batchFragment = `
-  uniform sampler2D map; uniform bool hasMap; uniform bool alphaTest; ${FOG_GLSL} uniform int kind; uniform bool unlit;
+  uniform sampler2D map; uniform bool hasMap; uniform bool alphaTest; ${FOG_GLSL} uniform int kind; uniform bool unlit; uniform vec3 tint;
+  uniform int glow; uniform vec3 glowTint; uniform sampler2D glowMask; // $selfillum: 0 none, 1 by the texture's alpha, 2 by its own picture
   varying vec2 vUv; varying vec3 vL; varying float vFade;
   ${FADE_DITHER}
   ${PATTERN_GLSL}
@@ -1300,6 +1356,7 @@ const batchFragment = `
     if (!hasMap && kind > 0) { vec2 fw = fwidth(vUv); albedo = mix(albedo, pattern(kind, vUv, albedo), 1.0 - smoothstep(0.004, 0.02, max(fw.x, fw.y))); }
     vec3 c = albedo * pow(vL * 2.0, vec3(2.2)) * 1.6; // light (tint and untextured colour included), as the prop shader
     c = unlit ? c / 1.6 : c / (1.0 + c * 0.25);
+    if (glow > 0) c = mix(c, glowTint * albedo * tint, glow == 2 ? texture2D(glowMask, vUv).rgb : vec3(t.a));
     c = pow(c, vec3(1.0 / 2.2));
     gl_FragColor = vec4(withFog(c), 1.0);
   }`;
@@ -1323,10 +1380,10 @@ function buildStaticBatches(map, T, list) {
     model.meshes.forEach((me, k) => {
       const mat = meshMaterial(model, skinRow, me), tex = mat.tex >= 0 && T ? T.texs[mat.tex] : null;
       const kind = tex ? 0 : modelKind(model, mat);
-      const mkey = `${tex ? tex.id : '-' + kind}|${mat.alphatest ? 1 : 0}|${mat.nocull ? 1 : 0}|${fade}|${mat.unlit ? 1 : 0}|${mat.nofog ? 1 : 0}`;
+      const mkey = `${tex ? tex.id : '-' + kind}|${mat.alphatest ? 1 : 0}|${mat.nocull ? 1 : 0}|${fade}|${mat.unlit ? 1 : 0}|${mat.nofog ? 1 : 0}|${tex && mat.glow ? [mat.glow.mask, mat.glow.tint, modelTint(p, mat)].join() : ''}`;
       const key = `${mkey}|${p.area || 0}|${cell}`;
       let b = batches.get(key);
-      if (!b) batches.set(key, b = { mkey, tex, kind, alphaTest: !!mat.alphatest, nocull: !!mat.nocull, unlit: !!mat.unlit, nofog: !!mat.nofog, fade, area: p.area || 0, parts: [], nv: 0, ni: 0 });
+      if (!b) batches.set(key, b = { mkey, tex, kind, alphaTest: !!mat.alphatest, nocull: !!mat.nocull, unlit: !!mat.unlit, nofog: !!mat.nofog, glow: tex && mat.glow ? mat : null, tint: modelTint(p, mat), fade, area: p.area || 0, parts: [], nv: 0, ni: 0 });
       b.parts.push({ p, me, k, mat, tex, kind });
       b.nv += me.positions.length / 3; b.ni += me.index.length;
     });
@@ -1386,7 +1443,7 @@ function buildStaticBatches(map, T, list) {
     if (!sm) {
       sm = new THREE.ShaderMaterial({
         vertexShader: batchVertex, fragmentShader: batchFragment, side: b.nocull ? THREE.DoubleSide : THREE.FrontSide, defines: b.fade ? { FADE: '' } : {},
-        uniforms: { map: { value: b.tex }, hasMap: { value: !!b.tex }, kind: { value: b.kind || 0 }, alphaTest: { value: b.alphaTest }, unlit: { value: b.unlit },
+        uniforms: { map: { value: b.tex }, hasMap: { value: !!b.tex }, kind: { value: b.kind || 0 }, alphaTest: { value: b.alphaTest }, unlit: { value: b.unlit }, ...glowOf(b.glow || {}, T), tint: { value: new THREE.Vector3(...b.tint) },
           fogColor: uniforms.fogColor, fogRange: b.nofog ? NO_FOG : uniforms.fogRange, fadeScale: uniforms.fadeScale },
       });
       mats.set(b.mkey, sm);
@@ -3242,6 +3299,8 @@ settingShows.push(() => { $('setFill').checked = SET.fill !== false; });
 $('setHop').onchange = (e) => { S.autoHop = e.target.checked; applyRules(); };
 settingShows.push(() => { if ($('setHop')) { $('setHop').checked = S.autoHop; $('setHop').disabled = !S.map; } }); // the row is gone on phones
 if (!FINE_POINTER) for (const el of document.querySelectorAll('.hopOnly')) el.remove();
+$('setCc').onchange = (e) => { SET.cc = e.target.checked; };
+settingShows.push(() => { $('setCc').checked = SET.cc !== false; });
 $('setTitleMotion').onchange = (e) => { SET.titleMotion = e.target.checked; applyTitleMotion(); };
 settingShows.push(() => { $('setTitleMotion').checked = titleMotionOn(); });
 settingShows.push(() => { $('setPattern').checked = SET.patterns !== false; $('setFps').checked = SET.showFps; $('setPos').checked = SET.showPos; });
@@ -3756,10 +3815,10 @@ function frame(now) {
   WATER.time.value = now / 1000;
   setFog(S.ents.fog.at(S.ents.time, viewForward()));
   updateLights(dt); updateAmbient(realDt);
-  const fogKeep = waterFog();
+  const fogKeep = waterFog(), colors = ccBegin();
   if (WATER.meshes.length) renderWithWater(); else renderView();
   if (S.collView) showTriggers();
-  drawKnife(dt); drawArms(dt); attackUi();
+  drawKnife(dt); drawArms(dt); ccEnd(colors); attackUi();
   if (S.note && S.note.length && !S.picking) showMapNote();
   if (KEYS.due && !S.picking) { KEYS.due = false; showKeys(true, now + 10000); }
   if (KEYS.till && now > KEYS.till) showKeys(false);
