@@ -90,9 +90,16 @@ for f in sorted(os.listdir(S+'ents')):
 tot=C.Counter();cnt=C.Counter();top=C.Counter()
 for x in need:v,z=size['sound/'+x];tot[v,x[-3:]]+=z;cnt[v,x[-3:]]+=1;top[x.split('/')[0]]+=z
 print('packed scripts',pscr,'bad',bad);print('NEED from install',len(need),{k:(cnt[k],round(tot[k]/1e6,1)) for k in tot},'MB',round(sum(tot.values())/1e6,1));print('by folder MB',[(a,round(b/1e6,1)) for a,b in top.most_common(14)])
+stock=set() # and what the game's own soundscapes name, for maps that are not on our list
+for v in scapes.values():
+    for k,b in v:
+        for a,c in b if isinstance(b,list) else []:
+            if a=='wave' and isinstance(c,str):stock.add(wn(c))
+            if a=='rndwave' and isinstance(c,list):stock|={wn(y) for x,y in c if x=='wave' and isinstance(y,str)}
+stock={x for x in stock if 'sound/'+x in size}-set(need);print('more for other maps',len(stock),round(sum(size['sound/'+x][1] for x in stock)/1e6,1),'MB')
 print('packed in maps',sum(map(len,packed.values())),'on',len(packed),'maps')
 off=lambda d:{k:v for k,v in d.items() if any(not x.startswith(('css_','community_')) for x in v)}
 for t,d in(('missing files',missing),('undefined soundscapes',unsc),('undefined sounds',unsnd)):
     o=off(d);print(t,len(d),'official',len(o),list((k,len(v)) for k,v in o.items())[:14])
 pm=sorted(((sum(size['sound/'+x][1] for x in need if m in need[x]),m) for m in {m for v in need.values() for m in v}));print('per map MB median',round(pm[len(pm)//2][0]/1e6,1),'max',[(round(a/1e6),b) for a,b in pm[-4:]])
-open(S+'ambfiles.txt','w').write('\n'.join(sorted(size['sound/'+x][0]+'_sound_misc sound/'+x for x in need)))
+open(S+'ambfiles.txt','w').write('\n'.join(sorted(size['sound/'+x][0]+'_sound_misc sound/'+x for x in set(need)|stock)))

@@ -1,0 +1,145 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><title>환경음 뽑기</title>
+<style>body{font:16px/1.6 sans-serif;max-width:640px;margin:40px auto;padding:0 16px;background:#1b1b1d;color:#eee}button{font:inherit;padding:10px 18px;margin:4px 8px 4px 0;background:#c8641e;color:#fff;border:0;cursor:pointer}button:disabled{opacity:.4;cursor:default}#log{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:16px;padding:12px;background:#26262a}code{color:#ffb070}progress{width:100%;margin-top:12px}#out button{background:#3d7a3d}#out button.got{background:#555}</style>
+<h2>환경음 뽑기</h2>
+<p>아래 단추를 누르고 <code>Team Fortress 2</code> 폴더를 고르세요. <b>안쪽 tf 폴더가 아니라 Team Fortress 2 폴더 자체</b>를 골라야 합니다. 맵에서 나는 소리 <span id="cnt"></span>개를 꺼내 이 컴퓨터 안에서 작게 압축하고, zip 여러 개로 나눠 저장합니다. 파일은 어디로도 전송되지 않고, 게임 파일은 바뀌지 않습니다.</p>
+<p>끝날 때까지 이 탭을 열어 두세요. 다른 탭으로 가면 느려질 수 있습니다.</p>
+<button id="a">폴더 고르기</button><button id="b" style="background:#555">위 단추가 안 되면 이걸로</button><input id="f" type="file" webkitdirectory hidden>
+<progress id="bar" value="0" max="1" hidden></progress><div id="log">대기 중</div><div id="out"></div>
+<script>/*LAME (LGPL) as WebAssembly, from the npm package wasm-media-encoders (MIT)*/
+/*ENCODER*/</script>
+<script>
+const WASM = '/*WASM*/';
+// "archive path" a line, made by tools/scan/amblist.py and tools/tf/ambpage.mjs
+const LIST = `/*LIST*/`.split('\n').map((l) => l.split(' '));
+const PART = 20e6; // a zip is closed before it grows past this, so each can be uploaded by itself
+const $ = (i) => document.getElementById(i), say = (t) => { $('log').textContent = t; };
+$('cnt').textContent = LIST.length.toLocaleString();
+// VPK directory: path -> { archive, offset, length, preload }
+function dir(buf) {
+  const v = new DataView(buf), u = new Uint8Array(buf); if (v.getUint32(0, true) !== 0x55aa1234) throw new Error('VPK 목차가 아닙니다');
+  let o = v.getUint32(4, true) === 2 ? 28 : 12; const out = new Map(), td = new TextDecoder(), base = o + v.getUint32(8, true);
+  const str = () => { const s = o; while (u[o]) o++; return td.decode(u.subarray(s, o++)); };
+  for (let e; (e = str());) for (let p; (p = str());) for (let n; (n = str());) {
+    const pre = v.getUint16(o + 4, true), archive = v.getUint16(o + 6, true), offset = v.getUint32(o + 8, true), length = v.getUint32(o + 12, true); o += 18;
+    out.set(((p === ' ' ? '' : p + '/') + n + '.' + e).toLowerCase(), { archive, offset: archive === 0x7fff ? base + offset : offset, length, preload: u.slice(o, o + pre) }); o += pre;
+  }
+  return out;
+}
+// WAV (PCM 8/16/24, float, MS ADPCM) -> { rate, ch: [Float32Array], cue, smpl, extra }
+function wav(u) {
+  const v = new DataView(u.buffer, u.byteOffset, u.byteLength), id = (o) => String.fromCharCode(...u.subarray(o, o + 4));
+  if (id(0) !== 'RIFF' || id(8) !== 'WAVE') throw new Error('WAV가 아님');
+  let f = null, data = null, fact = null, cue = null, smpl = null; const extra = {};
+  for (let o = 12; o + 8 <= u.length;) {
+    const t = id(o), n = v.getUint32(o + 4, true), b = o + 8, end = Math.min(u.length, b + n);
+    if (t === 'fmt ') f = { tag: v.getUint16(b, true), ch: v.getUint16(b + 2, true), rate: v.getUint32(b + 4, true), align: v.getUint16(b + 12, true), bits: v.getUint16(b + 14, true), at: b, n };
+    else if (t === 'data') data = data || u.subarray(b, end);
+    else {
+      if (t === 'fact' && n >= 4) fact = v.getUint32(b, true);
+      if (t === 'cue ' && n >= 28 && v.getUint32(b, true)) cue = v.getUint32(b + 24, true); // dwSampleOffset of the first point
+      if (t === 'smpl' && n >= 60 && v.getUint32(b + 28, true)) smpl = [v.getUint32(b + 44, true), v.getUint32(b + 48, true)]; // first loop: start, end
+      if (n <= 2048) extra[t] = btoa(String.fromCharCode(...u.subarray(b, end))); // kept as it was, in case the loop rules need more
+    }
+    o = b + n + (n & 1);
+  }
+  if (!f || !data) throw new Error('fmt나 data가 없음');
+  if (f.tag === 0xfffe && f.n >= 26) f.tag = v.getUint16(f.at + 24, true);
+  let ch;
+  if (f.tag === 2) ch = adpcm(data, f, v);
+  else {
+    const by = f.bits >> 3, d = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const get = f.tag === 3 && by === 4 ? (o) => d.getFloat32(o, true) : f.tag !== 1 ? null : by === 1 ? (o) => (data[o] - 128) / 128 : by === 2 ? (o) => d.getInt16(o, true) / 32768
+      : by === 3 ? (o) => ((data[o] | data[o + 1] << 8 | data[o + 2] << 16) << 8 >> 8) / 8388608 : null;
+    if (!get) throw new Error(`모르는 형식 ${f.tag}/${f.bits}`);
+    const n = Math.floor(data.length / (by * f.ch));
+    ch = Array.from({ length: f.ch }, (_, c) => { const a = new Float32Array(n); for (let i = 0; i < n; i++) a[i] = get((i * f.ch + c) * by); return a; });
+  }
+  if (f.tag === 2 && fact && fact < ch[0].length) ch = ch.map((a) => a.slice(0, fact));
+  if (!ch[0].length) throw new Error('빈 소리');
+  return { rate: f.rate, ch, cue, smpl, extra, tag: f.tag, bits: f.bits };
+}
+function adpcm(data, f, v) {
+  const per = v.getUint16(f.at + 18, true), nc = v.getUint16(f.at + 20, true), co = Array.from({ length: nc }, (_, i) => [v.getInt16(f.at + 22 + i * 4, true), v.getInt16(f.at + 24 + i * 4, true)]);
+  const AD = [230, 230, 230, 230, 307, 409, 512, 614, 768, 614, 512, 409, 307, 230, 230, 230], C = f.ch, out = Array.from({ length: C }, () => new Float32Array(Math.ceil(data.length / f.align) * per));
+  let at = 0;
+  for (let o = 0; o + 7 * C <= data.length; o += f.align) {
+    const d = new DataView(data.buffer, data.byteOffset + o, Math.min(f.align, data.length - o)), st = [];
+    for (let c = 0; c < C; c++) st.push({ k: co[d.getUint8(c)] || co[0], de: d.getInt16(C + c * 2, true), a: d.getInt16(3 * C + c * 2, true), b: d.getInt16(5 * C + c * 2, true) });
+    for (let c = 0; c < C; c++) { out[c][at] = st[c].b / 32768; out[c][at + 1] = st[c].a / 32768; }
+    let i = 0; const max = Math.min((d.byteLength - 7 * C) * 2, (per - 2) * C);
+    for (; i < max; i++) {
+      const by = d.getUint8(7 * C + (i >> 1)), nib = i & 1 ? by & 15 : by >> 4, s = st[i % C];
+      const p = Math.trunc((s.a * s.k[0] + s.b * s.k[1]) / 256) + (nib > 7 ? nib - 16 : nib) * s.de, x = Math.max(-32768, Math.min(32767, p));
+      s.b = s.a; s.a = x; s.de = Math.max(16, (AD[nib] * s.de) >> 8); out[i % C][at + 2 + Math.floor(i / C)] = x / 32768;
+    }
+    at += 2 + Math.floor(max / C);
+  }
+  return out.map((a) => a.slice(0, at));
+}
+// An MP3 starts late by an amount that differs between decoders. A looping sound therefore gets LAP more samples of its own loop at the end:
+// playing from (start + LAP/2) for one loop length is then seamless whatever that delay is.
+const LAP = 8192, RATES = [8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000];
+let enc = null;
+async function convert(u) {
+  if (!enc) enc = await WasmMediaEncoder.createEncoder('audio/mpeg', Uint8Array.from(atob(WASM), (c) => c.charCodeAt(0)).buffer);
+  const w = wav(u), n = w.ch[0].length, start = w.cue ?? (w.smpl ? w.smpl[0] : null), loop = start !== null && start < n - 1;
+  if (!RATES.includes(w.rate)) throw new Error('모르는 샘플레이트 ' + w.rate);
+  let ch = w.ch.slice(0, 2);
+  if (loop) ch = ch.map((a) => { const b = new Float32Array(n + LAP); b.set(a); for (let i = 0; i < LAP; i++) b[n + i] = a[start + i % (n - start)]; return b; });
+  const bitrate = (w.rate >= 32000 ? 64 : w.rate >= 22050 ? 48 : 32) * ch.length;
+  enc.configure({ sampleRate: w.rate, channels: ch.length, bitrate });
+  const out = []; for (let i = 0; i < ch[0].length; i += 65536) out.push(enc.encode(ch.map((a) => a.subarray(i, i + 65536))).slice());
+  out.push(enc.finalize().slice());
+  return { mp3: new Uint8Array(await new Blob(out).arrayBuffer()), info: { rate: w.rate, ch: w.ch.length, n, cue: w.cue, smpl: w.smpl, lap: loop ? LAP : 0, tag: w.tag, bits: w.bits, extra: w.extra } };
+}
+const T = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+const crc = (u) => { let c = 0xffffffff; for (let i = 0; i < u.length; i++) c = T[(c ^ u[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+function zip(files) { // [name, bytes], stored as they are
+  const parts = [], cd = [], te = new TextEncoder(); let at = 0;
+  for (const [p, u] of files) {
+    const name = te.encode(p), c = crc(u);
+    const mk = (central) => { const h = new DataView(new ArrayBuffer(central ? 46 : 30)); let q = 0; const w = (x) => { h.setUint16(q, x, true); q += 2; }, l = (x) => { h.setUint32(q, x, true); q += 4; };
+      l(central ? 0x02014b50 : 0x04034b50); if (central) w(20); w(20); w(0x800); w(0); w(0); w(33); l(c); l(u.length); l(u.length); w(name.length); w(0); if (central) { w(0); w(0); w(0); l(0); l(at); } return h.buffer; };
+    cd.push(mk(true), name); parts.push(mk(false), name, u); at += 30 + name.length + u.length;
+  }
+  const size = cd.reduce((a, x) => a + x.byteLength, 0), end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, size, true); end.setUint32(16, at, true);
+  return new Blob([...parts, ...cd, end.buffer], { type: 'application/zip' });
+}
+async function run(files) { // files: lower-case name -> File
+  $('out').textContent = ''; const trees = {};
+  for (const v of ['tf2_sound_misc', 'hl2_sound_misc']) {
+    const d = files.get(v + '_dir.vpk'); if (!d) { say(`${v}_dir.vpk를 찾지 못했습니다. "Team Fortress 2" 폴더 자체를 골라 주세요. 설치가 아직 끝나지 않았을 수도 있습니다.`); return; }
+    trees[v] = { d, tree: dir(await d.arrayBuffer()) };
+  }
+  $('a').disabled = $('b').disabled = true; $('bar').hidden = false;
+  const miss = [], raw = [], zips = []; let part = [], info = {}, size = 0, n = 0, got = 0, total = 0;
+  const close = () => { if (!part.length) return; part.push([`info${zips.length + 1}.json`, new TextEncoder().encode(JSON.stringify(info))]); zips.push(zip(part)); part = []; info = {}; size = 0; };
+  try {
+    for (const [v, p] of LIST) {
+      $('bar').value = ++n / LIST.length; if (n % 5 === 1) { say(`꺼내서 압축하는 중 ${n} / ${LIST.length}\n${p}`); await new Promise((r) => setTimeout(r)); }
+      const { d, tree } = trees[v], e = tree.get(p), src = e && (e.archive === 0x7fff ? d : files.get(v + '_' + String(e.archive).padStart(3, '0') + '.vpk'));
+      if (!e || !src) { miss.push(p); continue; }
+      const body = new Uint8Array(await src.slice(e.offset, e.offset + e.length).arrayBuffer()), u = new Uint8Array(e.preload.length + body.length);
+      if (body.length !== e.length) { miss.push(p); continue; }
+      u.set(e.preload); u.set(body, e.preload.length);
+      let name = p, out = u;
+      if (p.endsWith('.wav')) try { const c = await convert(u); out = c.mp3; name = p + '.mp3'; info[p] = c.info; } catch (err) { raw.push(`${p}: ${err.message}`); enc = null; info[p] = { raw: err.message }; }
+      if (size && size + out.length > PART) close();
+      part.push([name, out]); size += out.length; total += out.length; got++;
+    }
+    close();
+  } finally { $('a').disabled = $('b').disabled = false; $('bar').hidden = true; }
+  zips.forEach((b, i) => { const x = document.createElement('button'); x.textContent = `${i + 1}번 zip 저장 (${(b.size / 1e6).toFixed(0)} MB)`; x.onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `tf2_ambient_${i + 1}of${zips.length}.zip`; a.click(); x.className = 'got'; }; $('out').append(x); });
+  say(`끝났습니다. 소리 ${got}개, 모두 ${(total / 1e6).toFixed(0)} MB입니다.\n아래 초록 단추를 하나씩 눌러 zip ${zips.length}개를 저장한 뒤, 전부 올려 주세요.`
+    + (miss.length ? `\n\n못 찾은 것 ${miss.length}개 (이 글도 같이 알려 주세요):\n${miss.join('\n')}` : '') + (raw.length ? `\n\n압축하지 못해 원본으로 넣은 것 ${raw.length}개 (이 글도 같이 알려 주세요):\n${raw.join('\n')}` : ''));
+}
+const ours = (n) => /^(tf2|hl2)_sound_misc_(dir|\d{3})\.vpk$/i.test(n), fail = (e) => { if (e.name !== 'AbortError') say('오류: ' + e.message); };
+$('a').onclick = async () => { try {
+  const top = await showDirectoryPicker(), m = new Map(), dirs = [top]; for (const d of ['tf', 'hl2']) try { dirs.push(await top.getDirectoryHandle(d)); } catch {}
+  for (const h of dirs) for await (const [n, x] of h.entries()) if (x.kind === 'file' && ours(n)) m.set(n.toLowerCase(), await x.getFile());
+  await run(m);
+} catch (e) { fail(e); } };
+$('b').onclick = () => $('f').click();
+$('f').onchange = () => run(new Map([...$('f').files].filter((x) => ours(x.name)).map((x) => [x.name.toLowerCase(), x]))).catch(fail);
+</script></html>
