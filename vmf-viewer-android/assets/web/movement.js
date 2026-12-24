@@ -9,7 +9,7 @@ export const DUCK_EYE = 45;
 // (32 x 32 x 72, ducked 54; sv_accelerate 5, sv_stopspeed 75, jump 57 units high, ducked walk 0.34 x speed;
 // no TF2 back-pedal limit or air-duck limit; a jump cuts the speed to 1.1 x the top speed (sv_enablebunnyhopping 0)
 // and leaves the player tired: stamina, which lowers the next jump and slows walking until it recovers.
-// env.free lifts both, as surf, bhop and kz servers do)
+// env.free lifts both, as surf, bhop and kz servers do). env.uncapped: TF2's jumps cut nothing either (its own limit is 1.2 x)
 export const RULES = {
   tf: { tf: true, hull: HULL, duckEye: DUCK_EYE, accel: 10, stopSpeed: 100, jump: 289, airJump: 268.3281573, bunnyCap: 1.2, backClamp: true, airDucks: 2,
     duckSpeed: 1 / 3, nonJump: 250, duckTime: 0.2, unduckTime: 0.2, waterJumpUp: 300, waterJumpReach: 30, floors: { gravel: 0.4 } },
@@ -378,7 +378,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
       return;
     }
     const spd = Math.hypot(v[0], v[1], v[2]), cap = R.bunnyCap * maxSpeed;
-    if ((TF || !env.free) && spd > cap) for (let k = 0; k < 3; k++) v[k] *= cap / spd;
+    if (!(TF ? env.uncapped : env.free) && spd > cap) for (let k = 0; k < 3; k++) v[k] *= cap / spd;
     P.onGround = false;
     // on top of the half tick of gravity already taken (while ducking it is set instead); then the other half:
     // TF2 50 units standing, 52.2 for a crouch jump; CS:S 54.7 standing, not the 57 its formula is named after

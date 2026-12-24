@@ -3291,7 +3291,7 @@ function applyAir() { moveEnv.airAccel = SET.airAuto ? airAccelAuto() : SET.airA
 // how this map is played, by its name: bhop_ maps hop while jump is held (PC only), and CS:S's jump limits are off on
 // surf, bhop and kz maps, as on the servers that run them
 const modeOf = () => (/^(surf|bhop|b?kz)_/.exec(mapBase(S.mapName || '')) || [])[1] || '';
-function applyRules() { moveEnv.autoHop = S.autoHop; moveEnv.free = !!modeOf(); }
+function applyRules() { moveEnv.autoHop = S.autoHop; moveEnv.free = !!modeOf(); moveEnv.uncapped = /^(surf|bhop|bkz)$/.test(modeOf()); }
 function showAir() {
   applyAir();
   for (const b of document.querySelectorAll('#setAirMode [data-a]')) b.classList.toggle('on', (b.dataset.a === 'auto') === SET.airAuto);
