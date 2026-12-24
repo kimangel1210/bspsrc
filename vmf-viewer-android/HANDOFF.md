@@ -29,6 +29,13 @@
    - 폴더만 연결하고 인터넷이 없으면 맵에 든 소리만 난다(기본 소리는 서버에서만 받음).
 3. 조사 자료(맵 엔티티, 대본, 뽑을 목록)는 비공개 `vpkindex`의 `ambient/survey-2026-12-24.tar.xz`. 풀어서 `python3 -I tools/scan/amblist.py <푼 폴더 안의 amb>`를 돌리면 목록이 다시 나온다. 규칙은 공개 SDK의 `client/c_soundscape.cpp`(소리 바꾸기 3초), `server/soundscape.cpp`, `server/sound.cpp`에 있다.
 
+**v1.16.5 (2026-12-24): 사운드 믹서, 소리 세부 설정** (grilling으로 합의. 배포 여부는 맨 위 "지금 상태"를 볼 것).
+- **믹서.** 근거는 게임의 `scripts/soundmixers.txt`(전용 서버 디포에서 `tfserver.mjs '^scripts/soundmixers'`). Default_Mix에서 우리가 내는 소리는 거의 다 All(0.72)이라 비율이 이미 맞았고, 다른 것만 All의 배수로 넣었다(`ambient.js mixOf`: music/ 1.125, explo이면서 120dB 이상 1.25, mvm/ 1.39).
+- **눌림.** `DUCKED`: ambient/의 alarms·atmos·wind·water·fire·gas·levels·creatures는 60%, vehicles/ 68%, music/ 75%. 무기 소리(armSound → `mixer.duck(50, 초)`)와 큰 폭발, 음악이 누른다. 문턱 0.15, 들어가기 0.5초, 나오기 2.5초(공개 cvar 목록).
+- **세부 설정(원작과 다름, 사용자 결정).** 원작에는 종류별 볼륨이 없다. 7개 칸(`MIX_KEYS`, 0~2, 1이 원작), "원작 비율로" 단추, 설정 창 위에 뜨는 작은 창(`#mixPop`). 타이틀 음악은 게임 속 소리가 아니라서 넣지 않는다. 시험 `tools/mixtest.cjs`.
+- **소리가 늦게 나던 문제.** 맵을 그리기 시작하면 느린 기기는 네트워크와 저장소에 시간을 거의 못 준다. 목록 받기와 저장소 확인을 맵 불러오는 동안 하도록 바꿨다(`warmAmbient`). 1.16.4 시험 때 "소리가 시작 안 됨"은 시험 탓이 아니라 이것이었다.
+- **다음 후보: 실내 울림.** 값(`scripts/dsp_presets.txt`)은 디포에 있다. 그 값으로 소리를 만드는 엔진 코드는 비공개라 비슷하게만 된다. 사용자가 "다음 작업으로" 미뤘다.
+
 **사용자 답을 기다리는 것**: 줄인 효과음 크기가 적당한지, 빛이 많은 맵이 폰에서 끊기는지, 폭포 그림이 흐르는 방향과 속도가 맞는지(정지 사진으로만 확인함).
 
 ## 이전 기록 (2026-12-23 ~ 24)

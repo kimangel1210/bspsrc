@@ -80,6 +80,16 @@ export function distGain(level, dist) {
   return g;
 }
 
+// ---------------------------------------------------------------- the game's mixer (scripts/soundmixers.txt, Default_Mix)
+// Every sound here is in "All" (0.72) but these; as multiples of it, so what is not named stays at 1.
+const has = (p, x) => p.includes(x);
+export const mixOf = (p, level) => (has(p, '/mvm/') ? 1 : has(p, 'explo') && level >= 120 ? 0.9 : has(p, 'weapon') && level >= 120 ? 0.79 : has(p, 'music/') ? 0.81 : 0.72) / 0.72;
+// while something louder in rank plays, these sink to a share of their volume: [rank, share]
+const DUCKED = [[/ambient\/(alarms|atmos|wind|water|fire|gas|levels|creatures)/, 20, 0.6], [/vehicles\//, 20, 0.68], [/music\//, 25, 0.75]];
+const duckOf = (p) => { const d = DUCKED.find((x) => x[0].test(p)); return d ? [d[1], d[2]] : null; };
+const ducks = (p, level) => (has(p, 'explo') && level >= 120 ? 50 : has(p, 'music/') ? 25 : 0); // the rank it sinks others with
+const DUCK_AT = 0.15, DUCK_IN = 0.5, DUCK_OUT = 2.5; // snd_duckerthreshold, attacktime, releasetime
+
 // ---------------------------------------------------------------- map sounds
 // ambient_generic's presets: pitch, pitchstart, spinup, spindown, volume, volstart, fadein, fadeout, lfotype, lforate, lfomodpitch, lfomodvol
 const PRESETS = [[255, 75, 95, 95, 10, 1, 50, 95, 0, 0, 0, 0], [255, 85, 70, 88, 10, 1, 20, 88, 0, 0, 0, 0], [255, 100, 50, 75, 10, 1, 10, 75, 0, 0, 0, 0], [100, 100, 0, 0, 10, 1, 90, 90, 0, 0, 0, 0], [100, 100, 0, 0, 10, 1, 80, 80, 0, 0, 0, 0], [100, 100, 0, 0, 10, 1, 50, 70, 0, 0, 0, 0], [100, 100, 0, 0, 5, 1, 40, 50, 1, 50, 0, 10], [100, 100, 0, 0, 5, 1, 40, 50, 1, 150, 0, 10], [100, 100, 0, 0, 5, 1, 40, 50, 1, 750, 0, 10], [128, 100, 50, 75, 10, 1, 30, 40, 2, 8, 20, 0], [128, 100, 50, 75, 10, 1, 30, 40, 2, 25, 20, 0], [128, 100, 50, 75, 10, 1, 30, 40, 2, 70, 20, 0]];
@@ -342,6 +352,8 @@ export class AmbientMixer {
     lim.threshold.value = -3; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.003; lim.release.value = 0.25; after.gain.value = 0.82;
     this.out.connect(lim).connect(after).connect(ctx.destination); this.after = after;
   }
+  /** a sound outside this mixer that sinks the ones under its rank for so many seconds (a weapon: 50) */
+  duck(rank, sec) { this.other = { rank, until: this.ctx.currentTime + sec }; }
   level(v) { this.out.gain.setTargetAtTime(v, this.ctx.currentTime, 0.1); }
   _buffer(p) {
     let b = this.bufs.get(p);
@@ -361,12 +373,14 @@ export class AmbientMixer {
   }
   /** list: [{ key, wave, vol, pitch, pos, level, age, scale }]; a voice missing from it stops */
   update(list, ear, right) {
-    const t = this.ctx.currentTime, seen = new Set();
+    const t = this.ctx.currentTime, seen = new Set(), dt = Math.min(0.25, t - (this.last ?? t)); this.last = t;
+    let rank = this.other && t < this.other.until ? this.other.rank : 0;
+    for (const v of this.voices.values()) if (v.node && v.g >= DUCK_AT) rank = Math.max(rank, v.rank);
     for (const s of list) {
       seen.add(s.key);
       let v = this.voices.get(s.key);
       if (v && (v.wave !== s.wave || s.age < v.age - 0.05)) { this._end(v); v = null; } // started over
-      if (!v) { v = { wave: s.wave, node: null, done: false, fresh: true }; this.voices.set(s.key, v); }
+      if (!v) { v = { wave: s.wave, node: null, done: false, fresh: true, rank: ducks(s.wave, s.level), under: duckOf(s.wave), down: 0 }; this.voices.set(s.key, v); }
       v.age = s.age;
       if (v.done) { s.key.done = true; continue; }
       let g = s.vol, pan = 0;
@@ -375,6 +389,8 @@ export class AmbientMixer {
         if (this.hidden && g * distGain(s.level, n) >= QUIET && !(t < v.look)) { v.look = t + 0.25 + Math.random() * 0.1; v.wall = this.hidden(ear, s.pos); }
         g *= distGain(s.level, n) * (v.wall ? HIDDEN : 1); pan = n > 1 ? (d[0] * right[0] + d[1] * right[1] + d[2] * right[2]) / n : 0;
       }
+      g *= (s.mul ?? 1) * mixOf(s.wave, s.level);
+      if (v.under) { v.down = v.under[0] < rank ? Math.min(1, v.down + dt / DUCK_IN) : Math.max(0, v.down - dt / DUCK_OUT); g *= 1 - (1 - v.under[1]) * v.down; }
       if (g < QUIET && !v.node) { const b = this.bufs.get(s.wave); if (b && b.buf && !b.loop && s.age * s.pitch / 100 > b.buf.duration) v.done = true; if (!b && s.age > 120) v.done = v.done || !!s.shot; continue; }
       const b = this._buffer(s.wave); b.used = t;
       if (b.buf === null) { v.done = true; continue; }

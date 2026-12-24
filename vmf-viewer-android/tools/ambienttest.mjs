@@ -1,5 +1,5 @@
 // ambient.js on made-up entities and scripts. usage: node ambienttest.mjs
-import assert from 'assert'; import { MapSounds, Soundscapes, parseSoundscapes, parseSounds, distGain, wavePath, readWav, ambientFiles } from '../assets/web/ambient.js';
+import assert from 'assert'; import { MapSounds, Soundscapes, parseSoundscapes, parseSounds, distGain, wavePath, readWav, ambientFiles, mixOf } from '../assets/web/ambient.js';
 const near = (a, b, e = 1e-3) => assert(Math.abs(a - b) < e, `${a} != ${b}`);
 const E = (cls, kv, origin = [0, 0, 0], name = '') => ({ cls, kv, origin, name, alive: true, body: -1, st: {}, outputs: [] });
 const ES = (ents) => ({ ents, bodies: [], time: 0, byName: ents.reduce((m, e) => (e.name ? m.set(e.name, [...(m.get(e.name) || []), e]) : m), new Map()), whereIs: (e) => e.origin });
@@ -31,4 +31,5 @@ near(distGain(0, 9999), 1); near(distGain(75, 1200), 0.1688 * 10 ** (-4 / 20), 0
   assert.deepEqual(ambientFiles(ents, defs, {}).sort(), ['b1', 'b2', 'far', 'hum', 'none', 'wind'].map((x) => `sound/${x}.wav`));
 }
 assert.deepEqual(parseSounds('"A.B" { "channel" "CHAN_STATIC" "volume" "VOL_NORM" "soundlevel" "SNDLVL_NORM" "rndwave" { "wave" "^c.wav" } }')['a.b'], { w: ['sound/c.wav'], v: [1, 1], pi: [100, 100], l: [75, 75] });
+near(mixOf('sound/ambient/rain.wav', 0), 1); near(mixOf('sound/music/x.wav', 0), 1.125); near(mixOf('sound/items/cart_explode_trigger.wav', 150), 1.25); near(mixOf('sound/items/cart_explode_falling.wav', 110), 1); near(mixOf('sound/mvm/x.wav', 0), 1.389);
 console.log('ambient rules ok');
