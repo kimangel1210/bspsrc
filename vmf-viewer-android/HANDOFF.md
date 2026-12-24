@@ -78,7 +78,7 @@
   - 만들기: `tools/css/ambencode.mjs`(MP3로) → `tools/tf/ambpack.mjs … ambient/pack-1.bin "<팀포 ambient/index.json.gz>,<hl2_sound_misc 목록>,../"`. 하프라이프 2와 같이 쓰는 소리 650개는 팀포 묶음(`../ambient/pack-1.bin`)을 그대로 가리킨다. 새 용량 8.5MB. **팀포 묶음을 새로 만들면 CS:S 목록도 다시 만들어야 한다**(위치가 바뀜).
   - 사운드 믹서 값은 TF2와 같다. 공식 맵 18개가 쓰는 348개 중 비둘기 4개·outdoor2는 사용자가 `tools/tf/birdsounds.html`로 뽑아 줌. 없는 것은 de_cbble의 가축 4개와 문 소리 1개는 게임에도 없는 이름이라 원작도 안 난다.
 - **떠 있는 물건 내려놓기(v1.16.9, 사용자 제보 de_dust 술병).** 물리 프롭은 게임에서 시작하자마자 떨어진다. 뷰어에는 물체 물리가 없어서 bsp.js `settleProps`가 맵을 열 때 바로 아래(맵, 프롭, 먼저 앉은 물건)까지 내린다. **원작과 다름: 넘어지거나 구르거나 깨지지 않고 선 채로 앉는다**(사용자 동의). 안 내리는 것: 잠든 채 시작(스폰플래그 1), 고정(8, 피해·힘으로만 풀림), 부모·phys_ 제약에 묶인 것, 물 위로 떨어질 것.
-- **드럼통·의자 판정과 움직임(판정 v1.16.9-1, 움직임 2026-12-24 배포 안 함, 사용자 제보 de_aztec "젤리 같다", "원작 그대로 고쳐").** `prop_physics_multiplayer`는 CS:S에서 벽이 아니다(COLLISION_GROUP_PUSHAWAY). 서로 민다.
+- **드럼통·의자 판정과 움직임(판정 v1.16.9-1, 움직임 v1.16.10-2 잠수함, 사용자 제보 de_aztec "젤리 같다", "원작 그대로 고쳐").** `prop_physics_multiplayer`는 CS:S에서 벽이 아니다(COLLISION_GROUP_PUSHAWAY). 서로 민다.
   - 사람이 밀림: 상자 안에 들어오면 걷기 입력에 힘이 더해진다. `pushaway.js`(공개 SDK obstacle_pushaway.cpp AvoidPushawayProps), app.js `awayFromProps`.
   - 물체가 밀림: `propphysics.js`(PerformObstaclePushaway: 0.05초마다, 최대 1000 kg·in/s, 속도 75 미만이면 안 밈, 사람 몸 가운데 높이에서). 무게와 모양은 .phy, 마찰·반발은 surfaceproperties. **원작 물리 엔진은 비공개라 `cannon.min.js`(cannon-es 0.20.0, MIT)로 대신한다: 구르는 모양은 똑같지 않다.** 마찰 0.8×0.8과 물속 처리는 단순화. 움직이는 물체만 계산하고 0.5초 동안 거의 안 움직이면 재운다.
   - **TF2에는 없다**: 공개된 TF2 코드(source-sdk-2013)에 AvoidPhysicsProps와 PerformObstaclePushaway를 부르는 곳이 없다. v1.16.9-1에서 TF2에도 넣었던 것은 잘못이라 뺐다(`S.map.csTeams`일 때만).
