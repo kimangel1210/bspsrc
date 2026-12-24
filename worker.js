@@ -69,6 +69,7 @@ self.onmessage = async (e) => {
       if (map.cc) for (const u of Object.values(map.cc)) if (!bufs.includes(u.buffer)) bufs.push(u.buffer);
       if (map.skyFaces) bufs.push(map.skyFaces.buffer);
       if (map.eyeLight) for (const k of ['index', 'box', 'samples']) bufs.push(map.eyeLight[k].buffer);
+      for (const c of map.cubes) for (const l of c) for (const f of l.faces) bufs.push(f.buffer);
       for (const w of map.waterTex) for (const d of w.kind === 'cube' ? w.faces : [w.data]) bufs.push(d.buffer);
     } else {
       map = buildMap(e.data.text, progress);
