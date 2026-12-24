@@ -28,7 +28,6 @@ export function missingFeatures(map) {
   if (has(/^trigger_gravity$/)) out.push(L('중력 구역', 'gravity zones'));
   if (has(/^trigger_(catapult|apply_impulse)$/)) out.push(L('날려 보내는 구역', 'launch zones'));
   if (has(/^trigger_(add_tf_player_condition|add_or_remove_tf_player_attributes|stun)$/)) out.push(L('상태 효과를 주는 구역', 'zones that give you an effect'));
-  if (has(/^func_conveyor$/)) out.push(L('컨베이어 벨트', 'conveyor belts'));
   if (has(/^(func_train|func_plat|func_platrot|func_tanktrain|func_trackchange|func_trackautochange)$/)) out.push(L('일부 움직이는 발판', 'some moving platforms'));
   if (has(/^momentary_rot_button$/)) out.push(L('돌리는 손잡이', 'turning wheels and levers'));
   if (has(/^func_pushable$/)) out.push(L('미는 상자', 'boxes you push'));

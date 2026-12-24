@@ -7,7 +7,7 @@ import { pointArea, pointLeaf, pvsRow } from './bsp.js';
 import { loadStepTable } from './footsteps.js';
 import { ccPaths } from './colorcorrect.js';
 import { Soundscapes, AmbientMixer, ambientFiles, distGain } from './ambient.js';
-import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, baseVelocityTick, setPush, clipBoxToBrush, readyBrush, hullOf } from './movement.js';
+import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, baseVelocityTick, rideBelt, setPush, clipBoxToBrush, readyBrush, hullOf } from './movement.js';
 import { titleMusic } from './music.js';
 import { CHANGELOG } from './changelog.js';
 import { CHANGELOG_EN } from './changelog-en.js';
@@ -143,9 +143,10 @@ scene.background = SKY;
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 2, 80000);
 camera.up.set(0, 0, 1);
 
+var welcomeFov = 0; // while the welcome camera shows the map (showWelcome): its own field of view, if it has one
 function setFov() {
   // TF2 fov_desired: horizontal degrees on a 4:3 reference, kept on any aspect ratio (wider screens see more)
-  const hfov43 = SET.fov * DEG;
+  const hfov43 = (welcomeFov > 0 ? welcomeFov : SET.fov) * DEG;
   const vfov = 2 * Math.atan(Math.tan(hfov43 / 2) * 3 / 4);
   camera.fov = vfov / DEG;
   camera.aspect = innerWidth / innerHeight;
@@ -2038,6 +2039,13 @@ const teamOf = (n) => (n === 2 ? 'RED' : n === 3 ? 'BLU' : '');
 const classList = () => (S.map && S.map.csTeams ? CS_CLASSES : CLASSES);
 // what a team is called on screen: RED/BLU, or T/CT on a CS:S map (the same team slots inside)
 const teamLabel = (t) => (S.map && S.map.csTeams ? { RED: 'T', BLU: 'CT' }[t] || t : t);
+// TF2: the map is seen from its welcome camera until a team and class are chosen
+function showWelcome() {
+  const w = S.map.csTeams ? null : S.ents.welcomeView();
+  welcomeFov = w ? w.fov : 0; setFov();
+  if (!w) return;
+  camera.position.set(...w.pos); camera.quaternion.copy(anglesQuat(w.yaw, w.pitch));
+}
 function openPicker(onOpen) {
   const el = $('picker'), last = savedPick();
   const hasTeams = S.map.spawns.some((sp) => sp.team);
@@ -2058,6 +2066,7 @@ function openPicker(onOpen) {
   };
   const done = () => {
     el.style.display = 'none'; S.picking = false; S.pickDone = null;
+    if (welcomeFov) { welcomeFov = 0; setFov(); }
     autoFullscreen();
     const c = classes.find((x) => x.id === cls);
     const teamChanged = team !== S.team;
@@ -2078,6 +2087,7 @@ function openPicker(onOpen) {
   mark();
   if (document.pointerLockElement) document.exitPointerLock();
   S.keys.clear(); S.picking = true;
+  if (onOpen) showWelcome();
   el.style.display = 'flex';
 }
 
@@ -2458,9 +2468,13 @@ function lookQuat() {
     const off = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), (S.yaw - S.gyroOffset) * DEG);
     return off.multiply(gyroQ.clone());
   }
+  return anglesQuat(S.yaw, S.pitch);
+}
+// a camera turned to Source's angles
+function anglesQuat(yaw, pitch) {
   const q = new THREE.Quaternion();
   const m = new THREE.Matrix4();
-  const y = S.yaw * DEG, p = S.pitch * DEG;
+  const y = yaw * DEG, p = pitch * DEG;
   const fwd = new THREE.Vector3(Math.cos(y) * Math.cos(p), Math.sin(y) * Math.cos(p), -Math.sin(p));
   m.lookAt(new THREE.Vector3(), fwd, new THREE.Vector3(0, 0, 1));
   return q.setFromRotationMatrix(m);
@@ -2500,6 +2514,7 @@ function step(dt) {
   let ticks = 0;
   while (S.acc >= TICK && ticks < 10) {
     S.prevPos.copy(S.pos);
+    if (S.P.onGround) rideBelt(S.P, S.ents.belt(S.P.ground));
     baseVelocityTick(S.P, S.vel);
     moveEnv.baseVel = S.P.base;
     playerTick(S.P, S.pos, S.vel, inp, moveEnv);
