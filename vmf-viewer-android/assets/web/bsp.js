@@ -965,6 +965,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       { n: [1, 0, 0], d: mx[0] }, { n: [-1, 0, 0], d: -mn[0] }, { n: [0, 1, 0], d: mx[1] },
       { n: [0, -1, 0], d: -mn[1] }, { n: [0, 0, 1], d: mx[2] }, { n: [0, 0, -1], d: -mn[2] }] });
   }
+  try { out.stats.settled = settleProps(out, phyOf); } catch (err) { out.stats.warnings.push('settle props: ' + err.message); }
   if (out.areas) for (const p of out.props) p.area = areaAt(p.origin, [0, 0, 1]);
   // static props: clusters of the leaves the lump lists for them
   if (out.vis) for (const p of out.props) if (p.leaves) { p.sig = sigFor(p.leaves.map((l) => out.vis.leafCluster[l] ?? -1)); delete p.leaves; }
@@ -1523,6 +1524,58 @@ function placeTrains(ents, props) {
       if (p && p.origin !== e.origin) p.origin = [p.origin[0] + d[0], p.origin[1] + d[1], p.origin[2] + d[2]];
     }
   }
+}
+
+/**
+ * Loose props (prop_physics*) fall when the map starts; there is no object physics here, so they are put straight down onto what is
+ * below them: the map, solid props, others that fell before. Not those that start asleep (spawnflag 1: they hang where they are until
+ * touched), cannot move (8, or only after damage or force), or are held (parent, constraint). Unlike the game they do not tip or roll.
+ */
+function settleProps(out, phyOf) {
+  const held = new Set(), low = (v) => (v || '').toLowerCase();
+  for (const e of out.entities) if (/^phys_/.test(e.cls)) for (const k of ['attach1', 'attach2']) if (e.kv[k]) held.add(low(e.kv[k]));
+  const loose = [];
+  for (const p of out.props) {
+    const e = p.ent >= 0 ? out.entities[p.ent] : null;
+    if (!e || !/^prop_physics/.test(e.cls) || p.hidden || p.modelIndex < 0) continue;
+    const kv = e.kv, hulls = phyOf.get(p.modelIndex);
+    if (!hulls || (Number(kv.spawnflags) & 9) || kv.parentname || Number(kv.damagetoenablemotion) > 0 || Number(kv.forcetoenablemotion) > 0 || (e.name && held.has(low(e.name)))) continue;
+    const R = angleMatrix(p.angles), at = (q) => [0, 1, 2].map((k) => R[k * 3] * q[0] + R[k * 3 + 1] * q[1] + R[k * 3 + 2] * q[2] + p.origin[k]);
+    const shape = hulls.map((h) => {
+      const pts = h.points.map(at), min = [0, 1, 2].map((k) => Math.min(...pts.map((q) => q[k]))), max = [0, 1, 2].map((k) => Math.max(...pts.map((q) => q[k])));
+      return { pts, min, max, planes: h.planes.map(({ n, d }) => { const m = [0, 1, 2].map((k) => R[k * 3] * n[0] + R[k * 3 + 1] * n[1] + R[k * 3 + 2] * n[2]); return { n: m, d: d + dot3(m, p.origin) }; }) };
+    });
+    loose.push({ p, e, shape, bottom: Math.min(...shape.map((h) => h.min[2])) });
+  }
+  loose.sort((a, b) => a.bottom - b.bottom);
+  // how far a box can go straight down before it meets a convex solid: 0 when already in it, Infinity when it passes
+  const down = (br, c, h) => {
+    let enter = -Infinity, leave = Infinity;
+    for (const { n, d } of br.planes) {
+      const o = dot3(n, c) - d - Math.abs(n[0]) * h[0] - Math.abs(n[1]) * h[1] - Math.abs(n[2]) * h[2];
+      if (Math.abs(n[2]) < 1e-6) { if (o > -0.05) return Infinity; continue; }
+      if (n[2] > 0) enter = Math.max(enter, o / n[2]); else leave = Math.min(leave, o / n[2]);
+    }
+    return enter < leave && leave > 0 ? Math.max(0, enter) : Infinity;
+  };
+  const solid = [...out.brushes.filter((b) => b.k !== 'clip'), ...out.bodies.filter((b) => b.solid).flatMap((b) => b.brushes)], MOST = 1024; let n = 0;
+  for (const l of loose) {
+    const mn = [0, 1].map((k) => Math.min(...l.shape.map((h) => h.min[k]))), mx = [0, 1].map((k) => Math.max(...l.shape.map((h) => h.max[k]))), top = Math.max(...l.shape.map((h) => h.max[2]));
+    const under = (b) => b.min[0] < mx[0] && b.max[0] > mn[0] && b.min[1] < mx[1] && b.max[1] > mn[1] && b.min[2] < top && b.max[2] > l.bottom - MOST;
+    const near = solid.filter(under); let d = Infinity;
+    for (const h of l.shape) {
+      // its corners, and a slimmer box for what is too narrow for them to meet
+      const c = [0, 1].map((k) => (h.min[k] + h.max[k]) / 2), half = [0, 1].map((k) => (h.max[k] - h.min[k]) * 0.35), t = Math.min(1, (h.max[2] - h.min[2]) / 2);
+      for (const b of near) { for (const q of h.pts) d = Math.min(d, down(b, q, [0, 0, 0])); d = Math.min(d, down(b, [c[0], c[1], h.min[2] + t], [half[0], half[1], t])); if (!d) break; }
+      if (!d) break;
+    }
+    if (d > 1 && d < MOST && !(out.water || []).some((w) => under(w) && w.max[2] > l.bottom - d)) {
+      n++; l.e.origin = [l.e.origin[0], l.e.origin[1], l.e.origin[2] - d]; l.p.origin = [l.p.origin[0], l.p.origin[1], l.p.origin[2] - d]; l.p.fell = d;
+      for (const h of l.shape) { h.min[2] -= d; h.max[2] -= d; for (const q of h.pts) q[2] -= d; for (const q of h.planes) q.d -= q.n[2] * d; }
+    }
+    solid.push(...l.shape); // the next ones may land on it
+  }
+  return n;
 }
 
 /** solid slab under a triangle (front = its winding's normal), thickness t; null for slivers */

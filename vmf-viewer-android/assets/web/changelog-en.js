@@ -4,6 +4,7 @@ export const CHANGELOG_EN = {
   '1.16.9': [
     'Counter-Strike: Source maps have their ambient sounds too: the music of Dust 2, the opera of Italy, the rain and thunder of Aztec change from area to area',
     'Community maps opened as Counter-Strike: Source play the music and sounds they bring',
+    'Loose things such as bottles and cans no longer hang in the air: they lie on what is below them, as in the game',
   ],
   '1.16.8': [
     "The crosshair is the game's own: in Team Fortress 2 each weapon has its shape, in Counter-Strike: Source it is four green lines. It can be turned off in the Video tab of the settings",

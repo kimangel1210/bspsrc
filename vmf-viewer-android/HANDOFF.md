@@ -73,10 +73,11 @@
   - **텔레포트는 속도를 유지한다(원작, 사용자 요청).** 공개 SDK triggers.cpp CTriggerTeleport::Touch: 속도를 안 건드린다. 속도 방향은 맵 기준 그대로라 도착해서 보는 방향이 달라도 돌지 않는다. `landmark`(상대 위치·시선 유지)와 스폰플래그 32(시선 유지)도 넣음.
   - **원작과 다름(사용자 결정, v1.16.8-1 잠수함): TF2로 연 surf_·bhop_·bkz_ 맵은 점프 속도 제한이 없다**(`env.uncapped`). 원작은 점프할 때 병과 최고 속도의 1.2배로 자른다(PreventBunnyJumping). kz_와 나머지 맵은 원작대로.
   - **빠진 텍스처.** 재질이 텍스처 이름 앞에 `/`를 붙이면 못 찾았고(bsp.js `norm`), 그래서 export 때도 빠져 R2에 없었다. 36개를 `tools/tf/crossfiles.html`로 받아 `tools/tf/texpack.mjs`가 `packs/tex-1.bin`(6MB)으로 묶음: 맵 112개에 붙음.
-- **CS:S 환경음(2026-12-24, 배포 안 함).** 팀포와 같은 `ambient.js`를 쓰고, 파일만 다르다(app.js `ambientData(game)`, R2 `css/ambient/`).
+- **CS:S 환경음(v1.16.9, 2026-12-24).** 팀포와 같은 `ambient.js`를 쓰고, 파일만 다르다(app.js `ambientData(game)`, R2 `css/ambient/`).
   - **소리는 CS:S 공개 서버 디포(앱 232330)의 `cstrike/cstrike_pak`에 다 있다**(텍스처도). `tfserver.mjs <폴더> '<정규식>' 232330 cstrike/cstrike_pak`. 같은 방법으로 DoD:S(232290, `dod/dod_pak`)도 맵 9개·텍스처·소리가 전부 공개. HL2DM(232370)은 맵 8개와 모델만(텍스처·소리는 팀포 설치본의 hl2 묶음). CS 1.6·L4D는 막혀 있음.
   - 만들기: `tools/css/ambencode.mjs`(MP3로) → `tools/tf/ambpack.mjs … ambient/pack-1.bin "<팀포 ambient/index.json.gz>,<hl2_sound_misc 목록>,../"`. 하프라이프 2와 같이 쓰는 소리 650개는 팀포 묶음(`../ambient/pack-1.bin`)을 그대로 가리킨다. 새 용량 8.5MB. **팀포 묶음을 새로 만들면 CS:S 목록도 다시 만들어야 한다**(위치가 바뀜).
-  - 사운드 믹서 값은 TF2와 같다. 공식 맵 18개가 쓰는 348개 중 없는 것: 비둘기 4개·outdoor2(팀포 설치본 hl2_sound_misc에 있음), de_cbble의 가축 4개와 문 소리 1개는 게임에도 없는 이름이라 원작도 안 난다.
+  - 사운드 믹서 값은 TF2와 같다. 공식 맵 18개가 쓰는 348개 중 비둘기 4개·outdoor2는 사용자가 `tools/tf/birdsounds.html`로 뽑아 줌. 없는 것은 de_cbble의 가축 4개와 문 소리 1개는 게임에도 없는 이름이라 원작도 안 난다.
+- **떠 있는 물건 내려놓기(v1.16.9, 사용자 제보 de_dust 술병).** 물리 프롭은 게임에서 시작하자마자 떨어진다. 뷰어에는 물체 물리가 없어서 bsp.js `settleProps`가 맵을 열 때 바로 아래(맵, 프롭, 먼저 앉은 물건)까지 내린다. **원작과 다름: 넘어지거나 구르거나 깨지지 않고 선 채로 앉는다**(사용자 동의). 안 내리는 것: 잠든 채 시작(스폰플래그 1), 고정(8, 피해·힘으로만 풀림), 부모·phys_ 제약에 묶인 것, 물 위로 떨어질 것.
 - **다음 후보: 실내 울림.** 값(`scripts/dsp_presets.txt`)은 디포에 있다. 그 값으로 소리를 만드는 엔진 코드는 비공개라 비슷하게만 된다. 사용자가 "다음 작업으로" 미뤘다.
 
 **사용자 답을 기다리는 것**: 줄인 효과음 크기가 적당한지, 빛이 많은 맵이 폰에서 끊기는지, 폭포 그림이 흐르는 방향과 속도가 맞는지(정지 사진으로만 확인함).
