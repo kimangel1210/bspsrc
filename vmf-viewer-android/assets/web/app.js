@@ -4064,13 +4064,24 @@ if (IN_ANDROID_APP) {
     return 0;
   };
   const ask = async (p) => { const r = await fetch(p); return r.ok ? (await r.text()).split(' ') : []; };
-  setTimeout(() => ask('/app/ok').catch(() => {}), 500);
-  // new files that need a newer app than this one: say so on the title
-  setTimeout(() => ask('/app/info').then((x) => {
-    if (x[3] !== 'shell') return;
-    const a = $('appPromo'); a.classList.remove('web-only'); a.style.display = ''; a.removeAttribute('download'); a.href = 'https://kimangel1210.github.io/bspsrc/VmfViewer.apk';
-    a.querySelector('.k').textContent = L('새 앱 받기', 'Get the new app'); a.querySelector('.tl').textContent = L('이번 업데이트는 앱을 새로 설치해야 합니다', 'This update needs the app installed again');
-  }).catch(() => {}), 20000);
+  const say = (t, ms) => { $('appUpd').textContent = t; $('appUpd').classList.add('on'); if (ms) setTimeout(() => $('appUpd').classList.remove('on'), ms); };
+  const RAN_KEY = 'spawnpoint.appFiles'; // the number of the files that ran last time
+  setTimeout(() => ask('/app/ok').then(([n]) => {
+    if (!(Number(n) > 0)) return;
+    const was = Number(localStorage.getItem(RAN_KEY));
+    if (was && Number(n) > was) say(L('업데이트됨', 'Updated'), 8000);
+    localStorage.setItem(RAN_KEY, n);
+  }).catch(() => {}), 500);
+  // newer files come down in the background from a few seconds after the start (Updater.java): say when they are ready,
+  // or that they need a newer app than this one
+  const look = (waits) => setTimeout(() => ask('/app/info').then((x) => {
+    if (x[3] === 'ready') say(L('업데이트 준비됨 · 앱을 껐다 켜면 적용돼요', 'Update ready · restart the app to apply it'));
+    else if (x[3] === 'shell') {
+      const a = $('appPromo'); a.classList.remove('web-only'); a.style.display = ''; a.removeAttribute('download'); a.href = 'https://kimangel1210.github.io/bspsrc/VmfViewer.apk';
+      a.querySelector('.k').textContent = L('새 앱 받기', 'Get the new app'); a.querySelector('.tl').textContent = L('이번 업데이트는 앱을 새로 설치해야 합니다', 'This update needs the app installed again');
+    } else if (waits.length > 1) look(waits.slice(1));
+  }).catch(() => {}), waits[0] * 1000);
+  look([6, 3, 4, 6, 10, 15, 30, 60, 120]);
 }
 
 window.__viewer = { S, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, BREAKS, KEYS, RES, updatePvs };
