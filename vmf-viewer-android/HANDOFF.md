@@ -36,6 +36,8 @@
 - **소리가 늦게 나던 문제.** 맵을 그리기 시작하면 느린 기기는 네트워크와 저장소에 시간을 거의 못 준다. 목록 받기와 저장소 확인을 맵 불러오는 동안 하도록 바꿨다(`warmAmbient`). 1.16.4 시험 때 "소리가 시작 안 됨"은 시험 탓이 아니라 이것이었다.
 - **재질 색 입히기(2026-12-24, 사용자 제보: koth_sawmill 먼 배경이 흰색).** 하늘 그림은 멀쩡했고, 앞에 선 숲 그림(`models/props_skybox/skycards_forest*`)이 하얬다. `$color`·`$color2`를 아예 안 읽고 있었다(쓰는 재질이 있는 TF2 맵 223개). 같이 고친 것: `UnlitGeneric`은 조명 없이 텍스처 그대로, `$nofog`는 안개 없음, 엔티티 색(rendercolor)도 감마 → 선형, 칠하는 물건(`$blendtintbybasealpha`, `$colortint_base`).
   - 규칙(공개 SDK `lightmappedgeneric_dx9_helper.cpp`, `BaseVSShader.cpp`): 월드의 LightmappedGeneric 쪽은 `$color`×`$color2`를 그대로 곱하고, 모델·UnlitGeneric은 감마 → 선형으로 바꿔 곱한다(1보다 크면 그대로). **모델에서는 `$color` 자리에 엔티티 색이 들어가므로 재질의 `$color`는 안 쓴다**(엔진 쪽이라 공개 코드로는 확인 못 함). 코드: bsp.js `tints`·`m.tint`·`m.color2`, app.js `modelTint`.
+- **폰 점검(2026-12-24, 배포된 1.16.5).** `tools/mobiletest.cjs <사이트 폴더> <사진 폴더> <pixel|iphone|app> [맵,맵]`: 설정 → 맵 → 조이스틱·둘러보기·버튼 → 메뉴 → 타이틀 → 다른 맵까지 눌러 보고 오류를 모은다. koth_sawmill·pl_upward·koth_viaduct·cp_badlands·cs_office에서 오류 0. 크로미움으로 흉내 낸 것이라 진짜 사파리와 실제 폰은 아니다. 배포 전에 돌릴 것(한 번에 2개까지, `CACHE=폴더`면 맵을 다시 안 받는다).
+  - 남은 것: 영어 설정 창은 폭 320px 폰(아이폰 SE 1세대)에서 Apply 단추가 창 밖으로 조금 나간다. 폰에서 무기가 "사용"·"앉기" 버튼과 겹치는 것은 사용자 답을 기다린다.
 - **다음 후보: 실내 울림.** 값(`scripts/dsp_presets.txt`)은 디포에 있다. 그 값으로 소리를 만드는 엔진 코드는 비공개라 비슷하게만 된다. 사용자가 "다음 작업으로" 미뤘다.
 
 **사용자 답을 기다리는 것**: 줄인 효과음 크기가 적당한지, 빛이 많은 맵이 폰에서 끊기는지, 폭포 그림이 흐르는 방향과 속도가 맞는지(정지 사진으로만 확인함).
