@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CollisionWorld } from './vmf.js';
+import { CollisionWorld, fadeOf } from './vmf.js';
 import { EntitySystem } from './entities.js';
 import { loosePath, openVpks, VPK_NAME, vpkGame } from './vpk.js';
 import { poseAt, skinMesh, seqDuration } from './anim.js';
@@ -311,7 +311,7 @@ function modelKind(model, mat) {
 }
 const bspFragment = `
   uniform sampler2D map; uniform sampler2D lightmap; uniform bool hasMap; uniform vec3 color; uniform vec2 scroll; uniform float time;
-  uniform bool alphaTest; uniform float alpha; ${FOG_GLSL}
+  uniform bool alphaTest; uniform float alpha; uniform bool solid; ${FOG_GLSL}
   uniform sampler2D map2; uniform bool hasMap2;  // WorldVertexTransition: second texture, mixed by vertex alpha
   uniform sampler2D detail; uniform int detailMode; uniform float detailScale; uniform float detailFactor;
   uniform int kind; uniform vec3 tint; uniform bool unlit;
@@ -353,7 +353,7 @@ const bspFragment = `
     if (glow > 0) c = mix(c, glowTint * albedo, glow == 2 ? texture2D(glowMask, vUv).rgb : vec3(t.a));
     c = pow(c, vec3(1.0 / 2.2));
     c = withFog(c);
-    gl_FragColor = vec4(c, alpha * (hasMap && glow == 0 ? t.a : 1.0));
+    gl_FragColor = vec4(c, alpha * (hasMap && glow == 0 && !solid ? t.a : 1.0));
   }`;
 
 function bspTextures(map) {
@@ -417,14 +417,14 @@ function mergePlain(list, T) {
   if (sigs) mesh.userData.pvs = pvsIndex(geo, sigs);
   return mesh;
 }
-function makeBspMeshes(groups, T) {
+function makeBspMeshes(groups, T, fades = false) { // fades: an entity that can be seen through (fadeOf)
   const meshes = [], plain = new Map();
   for (const g of groups) if (plainGroup(g)) { const a = g.area || 0; if (!plain.has(a)) plain.set(a, []); plain.get(a).push(g); }
-  if (!CULL) plain.clear();
+  if (!CULL || fades) plain.clear();
   for (const list of plain.values()) if (list.length > 1) meshes.push(mergePlain(list, T));
   for (const g of groups) {
     if (!g.positions.length) continue;
-    if (CULL && plainGroup(g) && plain.get(g.area || 0).length > 1) continue;
+    if (CULL && !fades && plainGroup(g) && plain.get(g.area || 0).length > 1) continue;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(g.positions, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(g.normals, 3));
@@ -445,9 +445,9 @@ function makeBspMeshes(groups, T) {
     // keep both sides.
     const mat = new THREE.ShaderMaterial({
       vertexShader: bspVertex, fragmentShader: bspFragment, side: m.alphatest ? THREE.DoubleSide : THREE.FrontSide,
-      transparent: translucent, depthWrite: !translucent,
+      transparent: translucent || fades, depthWrite: !translucent && !fades,
       uniforms: {
-        map: { value: m.tex >= 0 ? T.texs[m.tex] : null }, hasMap: { value: m.tex >= 0 }, lightmap: { value: T.lm },
+        solid: { value: fades && !translucent && !m.alphatest }, map: { value: m.tex >= 0 ? T.texs[m.tex] : null }, hasMap: { value: m.tex >= 0 }, lightmap: { value: T.lm },
         color: { value: new THREE.Vector3(...m.color) }, alphaTest: { value: !!m.alphatest }, kind: { value: patternOn() ? m.kind || 0 : 0 },
         alpha: { value: m.tex < 0 ? (translucent ? 0.6 : 1) : m.alpha ?? 1 }, fogColor: uniforms.fogColor, fogRange: m.nofog ? NO_FOG : uniforms.fogRange,
         tint: { value: new THREE.Vector3(...(m.tint || [1, 1, 1])) }, unlit: { value: !!m.unlit }, ...glowOf(m, T),
@@ -460,7 +460,8 @@ function makeBspMeshes(groups, T) {
     if (g.decal) { mat.polygonOffset = true; mat.polygonOffsetFactor = -1; mat.polygonOffsetUnits = -4; }
     const mesh = new THREE.Mesh(geo, mat);
     if (g.sigs && CULL) mesh.userData.pvs = pvsIndex(geo, g.sigs);
-    if (translucent) mesh.renderOrder = g.decal ? 2 : 1;
+    if (translucent || fades) mesh.renderOrder = g.decal ? 2 : 1;
+    if (fades) mesh.userData.alpha = mat.uniforms.alpha.value;
     mesh.userData.area = g.area || 0;
     meshes.push(mesh);
   }
@@ -1932,7 +1933,7 @@ function enterMap(map, name) {
     if (b.kind === 'trigger') return null;
     const g = new THREE.Group();
     g.matrixAutoUpdate = false;
-    for (const m of map.kind === 'bsp' ? makeBspMeshes(b.groups, T) : (b.render ? vmfMeshes(b.render) : [])) g.add(m);
+    for (const m of map.kind === 'bsp' ? makeBspMeshes(b.groups, T, Number(map.entities[b.ent].kv.rendermode) > 0) : (b.render ? vmfMeshes(b.render) : [])) g.add(m);
     S.group.add(g);
     return g;
   });
@@ -1979,7 +1980,9 @@ function enterMap(map, name) {
     bodyChanged: (i, es) => {
       const o = S.bodyObjs[i]; if (!o) return;
       const b = es.bodies[i];
-      o.visible = b.visible;
+      const fade = fadeOf(es.ents[b.ent].kv);
+      o.visible = b.visible && fade > 0;
+      for (const m of o.children) if (m.userData.alpha !== undefined) m.material.uniforms.alpha.value = m.userData.alpha * fade;
       o.matrix.copy(moverMatrix(b));
       o.matrixWorldNeedsUpdate = true;
     },

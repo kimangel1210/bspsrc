@@ -9,6 +9,7 @@ export const CHANGELOG_EN = {
     'While playing, [ lowers the noclip speed by 100 and ] raises it by 100',
     'Conveyor belts move. Step on the launch pad of tr_walkway and it throws you',
     'Turning doors and plates push whoever is in the way, as in the game',
+    'Fixed panels that maps hide by making them see-through showing up. The background of surf_kitsune is black, as it should be',
     'Fixed pictures and text on some walls showing up mirrored',
     'Moving doors and ramps change speed the way they do in the game',
     'Fixed maps whose file is slightly cut short losing their start positions, doors and buttons',

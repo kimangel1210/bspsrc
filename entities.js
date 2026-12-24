@@ -279,6 +279,7 @@ export class EntitySystem {
         this.fire(e, 'onuser' + input.slice(-1), activator); return;
       case 'addoutput': this._addOutput(e, param); return;
       case 'clearparent': this._unparent(e); return;
+      case 'alpha': e.kv.renderamt = String(Math.max(0, Math.min(255, Math.trunc(num(param, 0))))); if (body) this.hooks.bodyChanged(e.body, this); if (body) return; break;
     }
     if (e.prop >= 0 && this.props[e.prop].item) { if (/^(enable|disable|toggle)$/.test(input)) this._itemEnable(e, input === 'toggle' ? !st.enabled : input === 'enable'); return; }
     if (this.lights.of.has(e)) { this.lights.input(e, input, param); return; }
