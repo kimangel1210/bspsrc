@@ -48,7 +48,7 @@ export function parseVpkDir(buf) {
 }
 
 /** Where a loose file lives, from its path inside the picked folder (null: not game content we read). */
-const LOOSE_EXT = /\.(mdl|vvd|vtx|phy|vmt|vtf)$/;
+const LOOSE_EXT = /\.(mdl|vvd|vtx|phy|vmt|vtf|raw)$/;
 const LOOSE_SOUND = /^sound\/player\/footsteps\/[^/]+\.wav$/; // the only sounds the viewer plays so far
 export function loosePath(relPath) {
   const parts = relPath.toLowerCase().replace(/\\/g, '/').split('/');

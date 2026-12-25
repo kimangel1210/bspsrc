@@ -31,3 +31,5 @@
 - `leaktest.cjs`: 한 페이지에서 맵을 차례로 바꿀 때 이전 맵의 텍스처가 남는지 본다. `CACHE=<폴더> node tools/leaktest.cjs assets/web koth_viaduct,cp_badlands,koth_viaduct,cp_badlands` → `fromEarlierMaps`가 3 이하이고 늘지 않으면 정상(약 40초).
 
 - `marktest.cjs`: 스폰 둘레의 벽(또는 모델 이름의 일부, `@func_breakable`처럼 엔티티 종류)을 근접 무기로 때리고 자국·소리·밀린 거리를 적는다. `OVER=<폴더>`면 아직 안 올린 `marks.bin.gz`를 쓴다.
+
+- `csgo/gomove.mjs`, `csgo/exposuretest.mjs`: 글옵의 걷기와 자동 노출 규칙을 숫자로 확인한다(인자 없음).
