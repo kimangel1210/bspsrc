@@ -15,9 +15,9 @@ for (const w of Object.keys(G.WEAR)) {
 const run = (btn, met, sec) => { const h = new G.Hands(swingSet), out = []; let t = h.next + 0.001, last = -1; const t0 = t; h.events = [];
   for (; t < t0 + sec; t += 1 / 64) { h.update(t, btn === 1, btn === 2, () => met); if (h.events.length) { out.push([+(t - t0).toFixed(2), h.set.anims.seqs[h.seq].name, h.events.splice(0).join()]); } } return out; };
 const wall = { hit: true };
-for (const [n, b, m, gap, re] of [['slash in the air', 1, null, 0.5, /^light_miss/], ['slash at a wall', 1, wall, 0.5, /^light_hit/], ['stab in the air', 2, null, 1, /^heavy_miss/], ['stab at a wall', 2, wall, 1.1, /^heavy_hit/]]) {
+for (const [n, b, m, gap, re] of [['slash in the air', 1, null, 0.4, /^light_miss/], ['slash at a wall', 1, wall, 0.5, /^light_hit/], ['stab in the air', 2, null, 1, /^heavy_miss/], ['stab at a wall', 2, wall, 1.1, /^heavy_hit/]]) {
   const r = run(b, m, 3), gaps = r.slice(1).map((x, i) => x[0] - r[i][0]);
   ok(n, r.length > 1 && r.every((x) => re.test(x[1]) && x[2] === (m ? 'wall' : 'slash')) && gaps.every((g) => Math.abs(g - gap) < 0.035), JSON.stringify(r.slice(0, 3)));
 }
-for (const [b, lo, hi] of [[1, 20, 21], [2, 10, 11]]) { const n = run(b, null, 10).length; ok(`button ${b} held 10 s (the game: ${b === 1 ? '20-21' : '10'})`, n >= lo && n <= hi, n); }
+for (const [b, lo, hi] of [[1, 20, 21], [2, 10, 10]]) { const n = run(b, wall, 10).length; ok(`button ${b} held 10 s at a wall (the game: ${b === 1 ? '20-21' : '10'})`, n >= lo && n <= hi, n); }
 process.exit(bad ? 1 : 0);
