@@ -29,7 +29,7 @@ export const GAMES = {
     bucket: { dir: 'css/', ns: 'css/', more: 'more/' }, // more: a second list, of the game's files that no official map reads but a community map may
     dir: 'cstrike', paks: ['cstrike_pak'], need: 'cstrike_pak',
   },
-  csgo: { // being made: its own movement, knife, crosshair and sounds are still to come (HANDOFF.md)
+  csgo: { // still to come: ambient sounds, the knocks of loose things (HANDOFF.md)
     id: 'csgo', title: 'Counter-Strike: Global Offensive', label: L('카운터 스트라이크: 글로벌 오펜시브', 'Counter-Strike: Global Offensive'),
     classes: CSGO_CLASSES, firstClass: 0, teams: { RED: 'T', BLU: 'CT' },
     hands: 'go', cross: 'go', push: true, welcome: false,

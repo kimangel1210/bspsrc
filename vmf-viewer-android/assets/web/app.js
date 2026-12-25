@@ -2849,7 +2849,7 @@ $('maps').addEventListener('click', (e) => {
   if (!b) return;
   closePops();
   const { map, game } = b.dataset;
-  if (MAPS.mode === 'hosted') askDownload(map, map, () => openHosted(map), true);
+  if (MAPS.mode === 'hosted') askDownload(map, keptName(hostedGame(map, game), map), () => openHosted(map, game), true);
   else if (MAPS.mode === 'community') askDownload(map, COMMUNITY + map, () => openCommunity(map, game), true);
   else if (IN_ANDROID_APP) askDownload(map, null, () => openOfficial(map), true);
   else openMapByName(map);
@@ -2965,7 +2965,10 @@ if (IN_ANDROID_APP) {
 const HOSTED = { games: [], err: '', job: null, mod: null, store: null, kept: new Set(), ready: null, community: [] };
 var COMMUNITY = 'community/'; // where the example maps are in the bucket, and their prefix in the store
 const mapBase = (name) => mapKey(name).replace(/\.(bsp|vmf)$/, '');
-const hostedGame = (map) => HOSTED.games.find((g) => g.ix.maps[map]); // the bundle a map is in
+// the bundle a map is in. Two games can have a map of the same name (de_dust2): game says which one
+const hostedGame = (map, game = null) => HOSTED.games.find((g) => (!game || g.id === game) && g.ix.maps[map]);
+// a map's name in the browser's store and on the recent cards: TF2's and CS:S's plain, as they have always been
+const keptName = (g, map) => (['tf', 'css'].includes(g.id) ? map : g.ns + map);
 async function initHosted() {
   const mod = HOSTED.mod = await import('./hosted.js');
   let base = new URLSearchParams(location.search).get('hosted') || mod.HOSTED_DEFAULT;
@@ -3087,7 +3090,7 @@ function renderHosted() {
     const all = Object.keys(g.ix.maps).sort(), shown = all.filter((n) => !q || n.includes(q));
     if (q && !shown.length) return '';
     return `<h3>${esc(g.name)} · ${L(`공식 맵 ${shown.length}${q ? ` / ${all.length}` : ''}개`, `${shown.length}${q ? ` / ${all.length}` : ''} official maps`)}</h3>` +
-      shown.map((n) => `<button data-map="${esc(n)}">${esc(n)}<small class="size">${HOSTED.kept.has(n) ? L('저장됨', 'saved') : mbStr(g.ix.maps[n].z)}</small></button>`).join('');
+      shown.map((n) => `<button data-map="${esc(n)}" data-game="${esc(g.id)}">${esc(n)}<small class="size">${HOSTED.kept.has(keptName(g, n)) ? L('저장됨', 'saved') : mbStr(g.ix.maps[n].z)}</small></button>`).join('');
   };
   $('mapAll').innerHTML = names.length
     ? HOSTED.games.map(section).join('') || `<h3>${L('찾는 맵이 없습니다', 'No maps found')}</h3>`
@@ -3103,8 +3106,8 @@ function touchHosted(touch, max) {
   w.onerror = (e) => end('hosted trim: ' + e.message);
   w.postMessage({ touch, max });
 }
-async function openHosted(name) {
-  const g = hostedGame(name), ix = g && g.ix, m = ix && ix.maps[name], mod = HOSTED.mod;
+async function openHosted(name, game = null) {
+  const g = hostedGame(name, game), ix = g && g.ix, m = ix && ix.maps[name], mod = HOSTED.mod;
   if (!m || HOSTED.job) return;
   const ac = new AbortController();
   let worker = null;
@@ -3116,20 +3119,21 @@ async function openHosted(name) {
     const st = g.store, save = hostedKeep();
     // ask once that the browser not clear kept maps when space runs low (it may decline; harmless)
     if (save && !IN_ANDROID_APP && !HOSTED.persistAsked && navigator.storage && navigator.storage.persist) { HOSTED.persistAsked = true; navigator.storage.persist().catch(() => false); }
-    let bytes = st ? await st.getMap(name, m.z).catch(() => null) : null;
+    let bytes = st ? await st.getMap(keptName(g, name), m.z).catch(() => null) : null;
     if (!bytes) {
       status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` 0 / ${mbStr(m.z)}`); progress(0);
-      bytes = await mod.fetchMap(g.base, name, m.z, (d, t) => { progress(d / t); status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal, (gz) => { if (st && save) st.putMap(name, m.z, gz).catch((err) => console.warn('hosted keep map', err)); });
+      bytes = await mod.fetchMap(g.base, name, m.z, (d, t) => { progress(d / t); status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal, (gz) => { if (st && save) st.putMap(keptName(g, name), m.z, gz).catch((err) => console.warn('hosted keep map', err)); });
       if (ac.signal.aborted) return;
     }
     const files = mod.mapFiles(ix, name);
     const have = st ? await st.have(files).catch(() => []) : [];
     const haveSet = new Set(have), total = files.reduce((a, f) => a + (haveSet.has(f[0]) ? 0 : mod.netSize(f)), 0);
     worker = runWorker({ buffer: bytes.buffer, hosted: { base: g.base, ns: g.ns, files, packs: ix.packs || [], have, save: !!(st && save) }, ...texLimits(), vpks: [] }, [bytes.buffer], name + '.bsp', {
+      game: g.id,
       onNet: (d) => status(L(`${name}: 텍스처·모델 받는 중… ${d.n} / ${d.total}개`, `${name}: downloading textures and models… ${d.n} / ${d.total}`) + ` · ${mbStr(d.bytes)} / ${mbStr(total)}`),
       onDone: () => {
         if (!st || !save) return;
-        touchHosted(['m:' + name, ...files.concat(mod.stepFiles(ix)).map((f) => st.fileKey(f[0]))], mod.HOSTED_KEEP_MAX);
+        touchHosted(['m:' + keptName(g, name), ...files.concat(mod.stepFiles(ix)).map((f) => st.fileKey(f[0]))], mod.HOSTED_KEEP_MAX);
       },
       onEnd: () => { worker = null; done(); },
     });
@@ -4465,13 +4469,13 @@ const RECENT_KEY = 'spawnpoint.recent', THUMB_KEY = 'spawnpoint.thumb:';
 // the bundled sample map is gone (1.12.3): its old cards are dropped
 const readRecent = () => { try { return (JSON.parse(localStorage.getItem(RECENT_KEY)) || []).filter((r) => r.src !== 'demo'); } catch { return []; } };
 function noteRecent(name) {
-  const key = mapKey(name), base = key.replace(/\.(bsp|vmf)$/, '');
-  const hosted = hostedGame(base) && !MAPS.folder.has(key);
+  const file = mapKey(name), base = file.replace(/\.(bsp|vmf)$/, ''), from = hostedGame(base, S.map.game), hosted = from && !MAPS.folder.has(file);
+  const key = hosted ? keptName(from, file) : file;
   const official = IN_ANDROID_APP && OFFICIAL.sc && OFFICIAL.sc.maps().some((m) => m.name === base);
   const community = HOSTED.opening && HOSTED.opening.name === base && HOSTED.opening;
   HOSTED.opening = null;
   const src = community ? 'community' : hosted ? 'hosted' : official ? 'official' : 'file';
-  const list = [{ key, label: base, src, ...(community ? { game: community.game } : {}) }, ...readRecent().filter((r) => r.key !== key)];
+  const list = [{ key, label: base, src, ...(community ? { game: community.game } : hosted ? { game: from.id } : {}) }, ...readRecent().filter((r) => r.key !== key)];
   for (const r of list.slice(6)) localStorage.removeItem(THUMB_KEY + r.key);
   try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 6))); } catch {}
   THUMB.key = key;
@@ -4491,7 +4495,7 @@ function grabThumb(now) {
 function renderRecent() {
   if (!TITLE) return; // called from the map list before this section ran
   const list = readRecent();
-  const avail = (r) => r.src === 'community' ? !!communityMap(r.label) : r.src === 'official' ? !!(OFFICIAL.sc || hostedGame(r.label)) : r.src === 'hosted' ? !!hostedGame(r.label) || MAPS.folder.has(r.key) : IN_ANDROID_APP ? false : MAPS.folder.has(r.key) || !!MAPS.index.cache[r.key];
+  const avail = (r) => r.src === 'community' ? !!communityMap(r.label) : r.src === 'official' ? !!(OFFICIAL.sc || hostedGame(r.label)) : r.src === 'hosted' ? !!hostedGame(r.label, r.game) || MAPS.folder.has(r.key) : IN_ANDROID_APP ? false : MAPS.folder.has(r.key) || !!MAPS.index.cache[r.key];
   $('tRecent').innerHTML = list.length ? '<span class="rl">Recent</span>' + list.map((r) => {
     const th = localStorage.getItem(THUMB_KEY + r.key);
     return `<div class="rc${avail(r) ? '' : ' off'}" data-key="${esc(r.key)}" title="${avail(r) ? '' : esc(IN_ANDROID_APP ? L('파일로 연 맵은 맵 파일 열기로 다시 고르세요', 'Maps opened from a file: pick it again with Open map file') : L('게임 폴더를 다시 연결하면 열 수 있습니다', 'Link the game folder again to open it'))}">` +
@@ -4502,7 +4506,7 @@ $('tRecent').addEventListener('click', (e) => {
   const c = e.target.closest('.rc'); if (!c) return;
   const r = readRecent().find((x) => x.key === c.dataset.key); if (!r) return;
   if (r.src === 'community') askDownload(r.label, COMMUNITY + r.label, () => openCommunity(r.label, r.game));
-  else if ((r.src === 'official' || r.src === 'hosted') && hostedGame(r.label) && !MAPS.folder.has(r.key)) askDownload(r.label, r.label, () => openHosted(r.label));
+  else if ((r.src === 'official' || r.src === 'hosted') && hostedGame(r.label, r.game) && !MAPS.folder.has(r.key)) askDownload(r.label, keptName(hostedGame(r.label, r.game), r.label), () => openHosted(r.label, r.game));
   else if (r.src === 'official') askDownload(r.label, null, () => openOfficial(r.label));
   else if (IN_ANDROID_APP) status(L(`${r.label}: 파일로 연 맵입니다. 맵 파일 열기로 다시 골라 주세요.`, `${r.label} was opened from a file. Pick it again with Open map file.`));
   else openMapByName(r.key);
