@@ -3702,8 +3702,10 @@ function handMirror(H, scene) {
   });
 }
 // does a swing from the eye along f meet something solid within reach? (MASK_SOLID: player clips do not count, loose props do)
+// the other team's spawn walls stop only players (func_respawnroom.cpp ShouldCollide)
+const swingPast = () => new Set(S.ents.bodies.flatMap((b, i) => (b.teamBlock && !b.solid ? [i] : [])));
 function swingTrace(from, to, h) {
-  const tr = moveEnv.trace([from[0], from[1], from[2] - h[2]], [to[0], to[1], to[2] - h[2]], h, null, true);
+  const tr = moveEnv.trace([from[0], from[1], from[2] - h[2]], [to[0], to[1], to[2] - h[2]], h, swingPast(), true);
   const mn = [0, 1, 2].map((k) => Math.min(from[k], to[k]) - h[k]), mx = [0, 1, 2].map((k) => Math.max(from[k], to[k]) + h[k]);
   for (const it of S.phys ? S.phys.items : S.map.loose || []) { // these are no walls (moveEnv does not know them)
     if (!it.push || it.dead || S.ents.props[it.prop].visible === false) continue;
@@ -3717,12 +3719,24 @@ function swingTrace(from, to, h) {
   return tr;
 }
 const swingHits = (f) => (reach, box) => {
-  const p = [camera.position.x, camera.position.y, camera.position.z], d = [f.x, f.y, f.z], on = (l) => p.map((x, i) => x + d[i] * l), tr = swingTrace(p, on(reach), box || [0, 0, 0]);
-  if (tr.fraction >= 1) return null;
-  // the mark is where the line of sight meets the same thing, a little further on when only the box did (fx_impact.cpp Impact: 8 units, a tenth more)
-  const line = box ? swingTrace(p, on((reach * tr.fraction + 8) * 1.1), [0, 0, 0]) : tr, far = (box ? (reach * tr.fraction + 8) * 1.1 : reach) * line.fraction;
-  const same = line.fraction < 1 && line.brush && line.body === tr.body && line.item === tr.item;
-  return { body: tr.body, item: tr.item, dir: d, at: on(reach * tr.fraction), surf: surfaceOf(tr), mark: same ? { at: on(far), n: line.normal, surf: surfaceOf(line), model: !!line.item || line.brush.k === 'prop' } : null };
+  // from the eye itself: the camera may still be gliding up a stair
+  const p = [S.pos.x, S.pos.y, S.pos.z + S.P.eye], d = [f.x, f.y, f.z], on = (l) => p.map((x, i) => x + d[i] * l), none = [0, 0, 0], end = (tr, to) => p.map((x, i) => x + (to[i] - x) * tr.fraction);
+  let tr = swingTrace(p, on(reach), box || none); if (tr.fraction >= 1) return null;
+  let at = on(reach * tr.fraction), met = box ? null : tr;
+  if (box && !tr.item && !(tr.brush && tr.brush.k === 'prop')) {
+    // only the box touched the map: the nearest point of it, sought straight on and towards the corners of a crouching player's box
+    // (tf_weaponbase.cpp FindHullIntersection). Counter-Strike: Source's own is not public; taken to be the same
+    const far = on(reach * tr.fraction * 2), h = hullOf({ ...S.P, ducking: true }); let best = 1e6;
+    for (const c of [null, ...[-1, 1].flatMap((x) => [-1, 1].flatMap((y) => [0, 2].map((z) => [x * h[0], y * h[1], z * h[2]])))]) {
+      const to = c ? far.map((x, k) => x + c[k]) : far, t = swingTrace(p, to, none); if (t.fraction >= 1) continue;
+      const q = end(t, to), away = Math.hypot(...q.map((x, k) => x - p[k])); if (away < best) { best = away; met = tr = t; at = q; }
+      if (!c) break;
+    }
+  } else if (box) {
+    // a model: its mark is where the line of sight meets it a little further on (fx_impact.cpp Impact: 8 units, a tenth more)
+    const to = on((reach * tr.fraction + 8) * 1.1), t = swingTrace(p, to, none); if (t.fraction < 1 && t.item === tr.item && t.body === tr.body) { met = t; at = end(t, to); }
+  }
+  return { body: tr.body, item: tr.item, dir: d, at, surf: surfaceOf(tr), mark: met && met.brush ? { at, n: met.normal, surf: surfaceOf(met), model: !!met.item || met.brush.k === 'prop' } : null };
 };
 // what a swing met takes its damage: glass, crates and walls made to break do, buttons made to be hit are pressed
 function strike(hands) {
