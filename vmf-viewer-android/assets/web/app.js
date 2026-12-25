@@ -8,7 +8,7 @@ import { pointArea, pointLeaf, pvsRow } from './bsp.js';
 import { loadStepTable } from './footsteps.js';
 import { ccPaths } from './colorcorrect.js';
 import { Soundscapes, AmbientMixer, ambientFiles, distGain } from './ambient.js';
-import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, baseVelocityTick, rideBelt, setPush, clipBoxToBrush, readyBrush, hullOf, INPUT_SPEED } from './movement.js';
+import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, baseVelocityTick, rideBelt, setPush, clipBoxToBrush, readyBrush, hullOf, INPUT_SPEED, surfaceOf } from './movement.js';
 import { pushAway } from './pushaway.js';
 import { ENV_VERTEX, ENV_VERTEX_MAIN, ENV_FRAGMENT, nearestCube } from './envmap.js';
 import { titleMusic } from './music.js';
@@ -1951,7 +1951,7 @@ function enterMap(map, name) {
   applyAir();
   S.autoHop = hopAuto(); S.checkpoints = [];
   applyRules();
-  KNIFE.state = null; ARMS.state = null; ARMS.key = 0; loadKnife(); loadPhysics(map);
+  KNIFE.state = null; ARMS.state = null; ARMS.key = 0; loadKnife(); loadMarks(); loadPhysics(map); S.marks = [];
   setTimeout(prepareSteps, 0); // the floor materials of this map: decode their footsteps ahead
   S.world = new CollisionWorld(map.brushes);
   S.waterWorld = map.water && map.water.length ? new CollisionWorld(map.water) : null;
@@ -2013,7 +2013,7 @@ function enterMap(map, name) {
     gravity: (g) => { S.P.gravity = g; },
     sound: (name) => breakSound(name),
     item: (what, p) => itemSound(what, p),
-    panes: (i, g) => cutPanes(S.bodyObjs[i], g),
+    panes: (i, g) => { for (const m of (S.marks || []).filter((x) => x.userData.mark.body === i)) dropMark(m); cutPanes(S.bodyObjs[i], g); },
     kill: () => { goSpawn(S.spawnIdx); toast(L('죽었어요! 스폰으로 돌아갑니다', 'You died! Back to spawn')); },
     message: (t) => toast(t, 4000),
     bodyChanged: (i, es) => {
@@ -3573,6 +3573,7 @@ function updateAnims() {
     const key = p.seq.index + ':' + (s.frames > 1 ? t.toFixed(3) : 0);
     if (o.userData.animKey === key) continue;
     o.userData.animKey = key;
+    for (const m of (S.marks || []).filter((x) => x.parent && x.parent.parent === o)) dropMark(m); // marks do not bend with a model that starts to move
     const pose = poseAt(a, p.seq.index, t, o.userData.pose);
     o.userData.pose = pose;
     for (const { me, geo } of o.userData.skin) {
@@ -3700,16 +3701,133 @@ function handMirror(H, scene) {
     if (H.mirror) u.envTint.value.copy(u.envTint.own); else u.envTint.value.set(0, 0, 0);
   });
 }
-// does a swing from the eye along f meet something solid within reach? (MASK_SOLID: player clips do not count)
+// does a swing from the eye along f meet something solid within reach? (MASK_SOLID: player clips do not count, loose props do)
+function swingTrace(from, to, h) {
+  const tr = moveEnv.trace([from[0], from[1], from[2] - h[2]], [to[0], to[1], to[2] - h[2]], h, null, true);
+  const mn = [0, 1, 2].map((k) => Math.min(from[k], to[k]) - h[k]), mx = [0, 1, 2].map((k) => Math.max(from[k], to[k]) + h[k]);
+  for (const it of S.phys ? S.phys.items : S.map.loose || []) { // these are no walls (moveEnv does not know them)
+    if (!it.push || it.dead || S.ents.props[it.prop].visible === false) continue;
+    const R = it.R, local = (p) => { const d = p.map((x, k) => x - it.o[k]); return [0, 1, 2].map((k) => R[k] * d[0] + R[3 + k] * d[1] + R[6 + k] * d[2]); };
+    it.solid = it.solid || it.hulls.map((q) => ({ planes: q.planes, min: [0, 1, 2].map((k) => Math.min(...q.points.map((x) => x[k]))), max: [0, 1, 2].map((k) => Math.max(...q.points.map((x) => x[k]))), surf: it.surf }));
+    if (it.wmin && [0, 1, 2].some((k) => mx[k] < it.wmin[k] || mn[k] > it.wmax[k])) continue;
+    const was = tr.normal, a = local(from), b = local(to);
+    for (const br of it.solid) clipBoxToBrush(br, a, b, h, tr, R);
+    if (tr.normal !== was) { const n = tr.normal; tr.normal = [0, 1, 2].map((k) => R[k * 3] * n[0] + R[k * 3 + 1] * n[1] + R[k * 3 + 2] * n[2]); tr.item = it; tr.body = undefined; }
+  }
+  return tr;
+}
 const swingHits = (f) => (reach, box) => {
-  const h = box || [0, 0, 0], p = camera.position, low = [p.x, p.y, p.z - h[2]]; // moveEnv traces from the feet
-  const d = [f.x, f.y, f.z], tr = moveEnv.trace(low, low.map((x, i) => x + d[i] * reach), h, null, true);
-  return tr.fraction < 1 ? { body: tr.body, at: [p.x, p.y, p.z].map((x, i) => x + d[i] * reach * tr.fraction) } : null;
+  const p = [camera.position.x, camera.position.y, camera.position.z], d = [f.x, f.y, f.z], on = (l) => p.map((x, i) => x + d[i] * l), tr = swingTrace(p, on(reach), box || [0, 0, 0]);
+  if (tr.fraction >= 1) return null;
+  // the mark is where the line of sight meets the same thing, a little further on when only the box did (fx_impact.cpp Impact: 8 units, a tenth more)
+  const line = box ? swingTrace(p, on((reach * tr.fraction + 8) * 1.1), [0, 0, 0]) : tr, far = (box ? (reach * tr.fraction + 8) * 1.1 : reach) * line.fraction;
+  const same = line.fraction < 1 && line.brush && line.body === tr.body && line.item === tr.item;
+  return { body: tr.body, item: tr.item, dir: d, at: on(reach * tr.fraction), surf: surfaceOf(tr), mark: same ? { at: on(far), n: line.normal, surf: surfaceOf(line), model: !!line.item || line.brush.k === 'prop' } : null };
 };
 // what a swing met takes its damage: glass, crates and walls made to break do, buttons made to be hit are pressed
 function strike(hands) {
-  const s = hands.struck; hands.struck = null;
-  if (s && s.hit.body !== undefined) S.ents.hurt(s.hit.body, s.damage, s.type, s.hit.at);
+  const s = hands.struck; hands.struck = null; if (!s) return;
+  impact(s.hit, s.type === 'club' ? 'club' : 'slash');
+  if (s.hit.body !== undefined) S.ents.hurt(s.hit.body, s.damage, s.type, s.hit.at);
+  // Counter-Strike's knife: not public. As the public Half-Life 2: Deathmatch has it (takedamageinfo.cpp CalculateMeleeDamageForce): 75 kg pushed
+  // 4 inches a second for each point of damage. Nothing moves in TF2 maps here (loadPhysics)
+  if (s.hit.item && S.phys) S.phys.hit(s.hit.item, s.hit.at, s.hit.dir.map((x) => x * s.damage * 75 * 4));
+}
+
+// ---------------------------------------------------------------- the marks hits leave (marks.js)
+var MARKS = { mod: null, data: {}, job: null, bufs: new Map(), log: [] };
+function loadMarks() {
+  const id = playing().id; if (MARKS.data[id] || MARKS.job || !['weapons', 'knife'].includes(playing().hands)) return;
+  MARKS.job = (async () => {
+    const [M, V] = await Promise.all([import('./marks.js'), import('./viewmodel.js')]); await HOSTED.ready;
+    const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === id); if (!g) return;
+    const files = V.readBundle(await fetchKept(g, M.MARK_FILE)); MARKS.mod = M; MARKS.data[id] = { files, texs: new Map(), table: new M.MarkTable(JSON.parse(new TextDecoder().decode(files.get('marks.json')))) };
+  })().catch((err) => console.warn('marks', err)).finally(() => { MARKS.job = null; });
+}
+function impact(hit, type) {
+  const D = MARKS.data[playing().id]; if (!D) return;
+  const e = hit.body !== undefined ? S.map.entities[S.map.bodies[hit.body].ent] : null;
+  if (type === 'club') {
+    if (e && Number(e.kv.teamnum) >= 2 && Number(e.kv.teamnum) === S.team) return; // nothing on one's own team's things (tf_weaponbase_melee.cpp)
+    const s = D.table.sound(hit.surf); if (s) playMaterial({ ...s, at: hit.at }, D.files, MARKS.bufs, 'Hit', MARKS.log);
+  }
+  MARKS.last = { surf: hit.surf, mark: hit.mark && hit.mark.surf, body: hit.body, item: hit.item && hit.item.prop }; // for tests
+  const t = performance.now(); if (hit.mark) addMark(hit.mark, type, e ? Number(e.kv.rendermode) || 0 : 0, hit, D); MARKS.ms = +(performance.now() - t).toFixed(1);
+}
+const markVertex = `
+  attribute vec3 lit; varying vec2 vUv; varying vec3 vLit; varying vec3 vView; varying float vGone; uniform vec4 fade; uniform float fadeScale;
+  void main() { vUv = uv; vLit = lit; vec4 w = modelMatrix * vec4(position, 1.0), mv = viewMatrix * w; vView = mv.xyz; vGone = fade.w > 0.0 && distance(cameraPosition, fade.xyz) > fade.w * fadeScale ? 1.0 : 0.0; gl_Position = projectionMatrix * mv; }`;
+// DecalModulate: the picture times two over what is there, in fog towards the grey that changes nothing (decalmodulate_ps2x.fxc). The others are
+// lit like the surface they are on: by the lightmap (lit.xy) or by the model's light
+const markFragment = `
+  uniform sampler2D map; uniform sampler2D lightmap; uniform int how; ${FOG_GLSL} varying vec2 vUv; varying vec3 vLit; varying float vGone;
+  void main() {
+    if (vGone > 0.5) discard;
+    vec4 t = texture2D(map, vUv);
+    if (how == 0) {
+      float f = fogRange.z <= 0.0 ? 0.0 : clamp(min(fogRange.z, ((fogRange.w > 0.5 ? length(vView) : -vView.z) - fogRange.x) * fogRange.y), 0.0, 1.0);
+      gl_FragColor = vec4(mix(t.rgb, vec3(0.5), pow(f, 0.8)), 1.0); return;
+    }
+    vec3 light = how == 1 ? pow(texture2D(lightmap, vLit.xy).rgb, vec3(2.2)) * 4.0 : pow(vLit * 2.0, vec3(2.2)), c = pow(t.rgb, vec3(2.2)) * light * 1.6;
+    gl_FragColor = vec4(withFog(pow(c / (1.0 + c * 0.25), vec3(1.0 / 2.2))), t.a);
+  }`;
+const markM = new THREE.Matrix4(), markV = new THREE.Vector3();
+function addMark(m, type, see, hit, D) {
+  const M = MARKS.mod, R = 13; // the largest picture's reach
+  // what is drawn there: the closest surface facing the same way
+  const own = hit.item ? [S.propObjs[hit.item.prop]] : S.group.children; let best = null, of = m.model ? 16 : 1.5; // a model's collision is only roughly its shape: the mark goes on what is drawn behind it
+  const parts = []; // [owner (what it stays on), mesh, kind, its triangles near]
+  for (const top of own) {
+    if (!top.visible || top.userData.spawn || top.userData.mark || top === S.sky) continue;
+    if (hit.body !== undefined && S.bodyObjs[hit.body] !== top && S.bodyObjs.includes(top)) continue;
+    top.updateWorldMatrix(true, true);
+    top.traverse((o) => {
+      const u = o.isMesh && o.visible && !o.userData.mark && o.material.uniforms, G = o.geometry; if (!u || o.userData.sky3d || !G.attributes.position || o.material.polygonOffset) return;
+      const kind = u.lightmap && G.attributes.uv2 ? 'world' : u.cube && G.attributes.normal ? 'prop' : G.attributes.vlight ? 'batch' : null; if (!kind || (m.model && kind === 'world')) return;
+      markM.copy(o.matrixWorld).invert(); const p = markV.set(...m.at).applyMatrix4(markM).toArray(), n = markV.set(...m.n).transformDirection(markM).toArray(), b = G.boundingSphere;
+      if (b && Math.hypot(p[0] - b.center.x, p[1] - b.center.y, p[2] - b.center.z) > b.radius + R) return;
+      const part = { top: top.isMesh ? kind : top, holder: top.isMesh ? S.group : o, o, kind, p, n, tris: [] };
+      M.near(G.attributes.position.array, o.userData.pvs ? o.userData.pvs.all : G.index && G.index.array, p, R, (ix, tn, at) => {
+        const face = tn[0] * n[0] + tn[1] * n[1] + tn[2] * n[2]; if (face < 0.3) return;
+        part.tris.push([ix, tn, at]); const off = m.model ? M.through(p, n, tn, at) : face > 0.7 ? M.offBy(p, tn, at) : Infinity; if (off < of) { of = off; best = { part, n: tn, p: m.model ? p.map((x, k) => x - n[k] * off) : p }; }
+      });
+      if (part.tris.length) parts.push(part);
+    });
+  }
+  if (!best) return;
+  const { part, n, p } = best, world = part.kind === 'world', pic = D.table.pick(type, m.surf, see, !world); if (!pic) return;
+  if (!D.texs.has(pic.file)) {
+    const t = new THREE.DataTexture(D.files.get(pic.file), pic.pw, pic.ph, THREE.RGBAFormat); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; D.texs.set(pic.file, t);
+  }
+  const lights = [], fade = new THREE.Vector4();
+  for (const q of parts) {
+    if (q.top !== part.top || q.kind !== part.kind) continue;
+    const A = q.o.geometry.attributes, u = q.o.material.uniforms;
+    if (q === part && u.fadeR && u.fadeR.value.y > 0) fade.set(...new THREE.Vector3().setFromMatrixPosition(q.o.matrixWorld).toArray(), u.fadeR.value.y);
+    if (q === part && A.fadeC) { const i = q.tris[0][0][0] * 4; fade.fromArray(A.fadeC.array, i); }
+    for (const [ix, tn, at] of q.tris) lights.push(at.map((x, k) => [...x, ...(world ? [A.uv2.array[ix[k] * 2], A.uv2.array[ix[k] * 2 + 1], 0] : A.vlight ? [0, 1, 2].map((c) => A.vlight.array[ix[k] * 3 + c] / 255) : lightAlong(u, tn, q.o))]));
+  }
+  const { v, uv } = M.lay(lights, p, n, pic.w, pic.h); if (!v.length) return;
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(v.flatMap((c) => c.slice(0, 3)), 3)); geo.setAttribute('lit', new THREE.Float32BufferAttribute(v.flatMap((c) => c.slice(3)), 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.computeBoundingSphere();
+  const mat = new THREE.ShaderMaterial({ vertexShader: markVertex, fragmentShader: markFragment, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8,
+    uniforms: { map: { value: D.texs.get(pic.file) }, lightmap: { value: world ? part.o.material.uniforms.lightmap.value : null }, how: { value: !pic.lit ? 0 : world ? 1 : 2 }, fogColor: uniforms.fogColor, fogRange: uniforms.fogRange, fade: { value: fade }, fadeScale: uniforms.fadeScale } });
+  if (!pic.lit) Object.assign(mat, { blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
+  const mesh = new THREE.Mesh(geo, mat); mesh.renderOrder = 2.5; mesh.userData.mark = { file: pic.file, holder: part.holder, p, n, r: Math.max(pic.w, pic.h) / 2, body: hit.body };
+  mesh.layers.mask = part.o.layers.mask; part.holder.add(mesh);
+  // culled with what it lies on: by itself on the map (an object's go with the object)
+  if (part.holder === S.group) { mesh.userData.area = part.o.userData.area || 0; if (S.areaObjs) S.areaObjs.push(mesh); if (S.pvsObjs) S.pvsObjs.push(mesh); }
+  const list = S.marks = (S.marks || []).filter((x) => x.parent);
+  // one over another: past the fourth the oldest goes, as the engine's r_decal_overlap_count has it (how it measures that is not public)
+  const over = list.filter(({ userData: { mark: x } }) => x.holder === part.holder && Math.hypot(...x.p.map((c, k) => c - p[k])) < Math.min(x.r, mesh.userData.mark.r) * 0.6);
+  if (over.length > 3) dropMark(over[0]); else if (list.length >= M.MOST) dropMark(list[0]);
+  S.marks.push(mesh);
+}
+function dropMark(m) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); for (const l of [S.marks, S.areaObjs, S.pvsObjs]) { const i = l ? l.indexOf(m) : -1; if (i >= 0) l.splice(i, 1); } }
+// a model's light on a side facing n (its own space), as the prop shader has it, kept as its square-root-like byte value
+function lightAlong(u, n, o) {
+  const w = markV.set(...n).transformDirection(o.matrixWorld).toArray(), q = w.map((x) => x * x), C = u.cube.value, l = ['x', 'y', 'z'].map((c) => q[0] * C[w[0] > 0 ? 0 : 1][c] + q[1] * C[w[1] > 0 ? 2 : 3][c] + q[2] * C[w[2] > 0 ? 4 : 5][c]);
+  if (u.useDl.value) u.dlCol.value.forEach((c, i) => { const d = u.dlDir.value[i], k = Math.max(0, d.x * w[0] + d.y * w[1] + d.z * w[2]); l[0] += c.x * k; l[1] += c.y * k; l[2] += c.z * k; });
+  return l.map((x) => Math.pow(Math.max(0, x), 1 / 2.2) / 2);
 }
 // glass broken pane by pane (entities.js _crack): the window's own triangles, cut to the panes still there
 function cutPanes(obj, g) {
@@ -3773,20 +3891,24 @@ function loadHits() {
 function knockSounds(list, now) {
   if (!HITS.data) return;
   for (const s of HITS.data.hits.step(list, now)) {
-    HITS.log.push(`${s.wave.split('/').pop()} ${s.volume.toFixed(2)}`); if (HITS.log.length > 80) HITS.log.shift(); // for tests
-    const d = s.at.map((x, k) => x - camera.position.getComponent(k)), far = Math.hypot(...d), g = s.volume * distGain(s.level, far);
-    if (!audioCtx || g * snd('volume') < 0.004) continue;
-    const { files } = HITS.data, bufs = HITS.bufs, u8 = files.get(s.wave);
-    if (!bufs.has(s.wave)) bufs.set(s.wave, u8 ? audioCtx.decodeAudioData(u8.slice().buffer).catch(() => null) : Promise.resolve(null));
-    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), pan = far > 1 ? (d[0] * right.x + d[1] * right.y + d[2] * right.z) / far : 0;
-    bufs.get(s.wave).then((buf) => {
-      if (!buf) return;
-      const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), p = audioCtx.createStereoPanner ? audioCtx.createStereoPanner() : null;
-      src.buffer = buf; src.playbackRate.value = Math.max(0.1, s.pitch / 100); gain.gain.value = g * fxVolume('Things');
-      if (p) { p.pan.value = pan * 0.8; src.connect(gain).connect(p).connect(audioCtx.destination); } else src.connect(gain).connect(audioCtx.destination);
-      src.start();
-    });
+    playMaterial(s, HITS.data.files, HITS.bufs, 'Things', HITS.log);
   }
+}
+// a material's sound { wave, volume, pitch, level, at } where it is made
+function playMaterial(s, files, bufs, kind, log) {
+  log.push(`${s.wave.split('/').pop()} ${s.volume.toFixed(2)}`); if (log.length > 80) log.shift(); // for tests
+  const d = s.at.map((x, k) => x - camera.position.getComponent(k)), far = Math.hypot(...d), g = s.volume * distGain(s.level, far);
+  if (!audioCtx || g * snd('volume') < 0.004) return;
+  const u8 = files.get(s.wave);
+  if (!bufs.has(s.wave)) bufs.set(s.wave, u8 ? audioCtx.decodeAudioData(u8.slice().buffer).catch(() => null) : Promise.resolve(null));
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), pan = far > 1 ? (d[0] * right.x + d[1] * right.y + d[2] * right.z) / far : 0;
+  bufs.get(s.wave).then((buf) => {
+    if (!buf) return;
+    const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), p = audioCtx.createStereoPanner ? audioCtx.createStereoPanner() : null;
+    src.buffer = buf; src.playbackRate.value = Math.max(0.1, s.pitch / 100); gain.gain.value = g * fxVolume(kind);
+    if (p) { p.pan.value = pan * 0.8; src.connect(gain).connect(p).connect(audioCtx.destination); } else src.connect(gain).connect(audioCtx.destination);
+    src.start();
+  });
 }
 function drawKnife(dt) {
   if (!KNIFE.data || !knifeOn() || S.mode !== 'walk' || S.picking) { if (KNIFE.state && S.mode !== 'walk') KNIFE.state = null; return; }
@@ -4565,4 +4687,4 @@ if (IN_ANDROID_APP) {
   look([6, 3, 4, 6, 10, 15, 30, 60, 120]);
 }
 
-window.__viewer = { S, get HITS() { return HITS; }, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, BREAKS, KEYS, RES, updatePvs, AMB, SET, get actx() { return audioCtx; } };
+window.__viewer = { S, get HITS() { return HITS; }, get MARKS() { return MARKS; }, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, BREAKS, KEYS, RES, updatePvs, AMB, SET, get actx() { return audioCtx; } };

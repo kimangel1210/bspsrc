@@ -13,6 +13,13 @@
 
 **부딪히는 소리: 배포함(v1.16.12, 2026-12-25).** 사용자가 준 hl2_hits.zip으로 만든 `css/hits.bin.gz`(753KB, 소리 215개)를 R2에 올렸다. 다시 만들기: `tfserver.mjs`로 스크립트를 받고(`'^scripts/(game_sounds_physics|surfaceprop.*)\.txt$|hl2/scripts/(surfaceproperties|game_sounds_physics).*\.txt$' 232330 cstrike/cstrike_pak,hl2/hl2_misc`, `NODE_PATH`에 ws와 https-proxy-agent) `tools/css/hitpack.mjs`. 시험 `tools/css/hittest.cjs`. 끌리는 소리는 안 넣기로(세기 값이 물리 엔진 안쪽). 소리가 자연스러운지는 사용자가 들어 보고 알려 줄 것.
 
+**근접 무기로 때린 뒤(코드 완료, R2와 사이트 배포 전, 2026-12-25).** 사용자 결정: "카스는 카스대로, 팀포는 팀포대로", 원작 코드가 비공개면 묻는다.
+- **자국.** `marks.js`(규칙) + app.js `MARKS`·`impact`·`addMark`. 팀포: 재질별 총알 자국(공개 SDK DamageDecal, decals_subrect.txt)과 맞은 재질의 bulletimpact 소리. 카스: 칼자국 `ManhackCut`(**추정, 사용자가 고름**: 카스 칼 코드는 비공개). 그 게임의 묶음 `marks.bin.gz`(팀포 639KB, 맨 위)와 `css/marks.bin.gz`(9KB). 최대 200개, 네 개 넘게 겹치면 오래된 것부터 지움(겹침을 재는 방법은 추정). 움직이는 물체와 문에 붙어 같이 움직이고, 애니메이션하는 모델은 움직이기 시작하면 지운다(원작은 남는다).
+- **물건 밀기.** `propphysics.js hit`. 카스 칼은 피해량 × 75 × 4(kg·in/s). **추정, 사용자가 고름**: 하프라이프 2 데스매치의 공개 코드 방식. 팀포식(피해량과 상관없음)은 거의 안 움직여서 고르지 않았다. 이제 칼이 물건(벽이 아닌 프롭)에도 맞는다. 전에는 통과했다.
+- 팀포 모래 자국은 게임 그림 자체가 거의 비어 있다. 고치지 말 것.
+- 묶음 만들기: 사용자가 `tools/tf/marks.html`로 뽑아 준 tf2_marks.zip(먼지·불꽃 그림도 들어 있음) + `tfserver.mjs`로 받은 스크립트와 decals 재질 → `tools/tf/markpack.mjs`. 시험 `tools/marktest.cjs`.
+- 다음: 먼지·불꽃(공개 SDK fx_impact.cpp, 그림은 받아 둠. zip은 저장소에 없으니 없으면 다시 부탁), 부서지는 소품.
+
 **글옵 이야기(2026-12-25).** 사용자가 스팀에 깔 수 있는 게임: TF2, L4D2, 포탈 1·2, 하프라이프 1, 스벤코옵, CS2. 글옵은 카스2의 베타 `csgo_legacy`로 받을 수 있다고 알리고, 글옵 → 하프라이프 1 순서를 추천했다. 답은 아직 없다. 하기로 하면 맵 하나부터 받기.
 
 **그다음 후보:** 글옵(맵을 구하면, 아래 "글옵" 항목), 실내 울림, 폰 텍스처(ETC2/ASTC). `materials/moon/space_craters_normal.vtf`가 빠져 있어 다음에 TF2 파일을 뽑을 때 같이 부탁한다. 카스 조준선 벌어짐은 보류.
