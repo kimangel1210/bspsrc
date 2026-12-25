@@ -1521,7 +1521,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
 
 /** Unpack LZMA-compressed lumps (and drop lumps that point outside the file) into a new buffer. */
 // The lumps loadBsp reads. Of what a map has twice, for the plain and the high range light, it takes one: [read, instead of]
-const READ_LUMPS = new Set([...Object.values(L), 15, 35, 51, 52, 54, 55, 56]), INSTEAD = [[L.LIGHT, L.LIGHT_HDR], [L.LIGHT, L.FACES_HDR], [52, 51], [56, 55], [15, 54]];
+export const READ_LUMPS = new Set([...Object.values(L), 15, 35, 51, 52, 54, 55, 56]);
+export const INSTEAD = [[L.LIGHT, L.LIGHT_HDR], [L.LIGHT, L.FACES_HDR], [52, 51], [56, 55], [15, 54]];
 function unpackLumps(buffer, old = null) { // old: everything, by the older decoder (?old)
   const size = buffer.byteLength, u8 = new Uint8Array(buffer), dv = new DataView(buffer);
   const extra = [];

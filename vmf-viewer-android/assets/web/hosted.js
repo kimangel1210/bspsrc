@@ -41,6 +41,8 @@ export async function fetchIndex(base, signal, plain = false) {
   if (!r.ok) throw new Error(L('목록을 받지 못했습니다', 'Could not get the list') + ` (HTTP ${r.status})`);
   const j = JSON.parse(new TextDecoder().decode(await gunzipBytes(new Uint8Array(await r.arrayBuffer()))));
   if (![1, 2, 3].includes(j.v)) throw new Error(L('목록 형식이 맞지 않습니다', 'The list is in an unknown format'));
+  // a map with q is there as .bsp.zst too, that many bytes (tools/slimmap.mjs); z is the .gz, which older apps go on reading
+  for (const m of Object.values(j.maps || {})) if (m.q) { m.z = m.q; m.zst = true; }
   return j;
 }
 
@@ -51,9 +53,10 @@ export const stepFiles = (ix) => (ix.steps || []).map((i) => ix.files[i]);
 
 const fileUrl = (base, path) => base + 'c/' + path.split('/').map(encodeURIComponent).join('/');
 
-/** the map itself, with download progress (done, total bytes); onRaw gets it as it came, gzipped, to keep */
-export async function fetchMap(base, name, total, onProgress, signal, onRaw) {
-  const r = await fetch(base + 'maps/' + encodeURIComponent(name) + '.bsp.gz', { signal });
+/** the map itself, with download progress (done, total bytes); onRaw gets it as it came, to keep. One packed with zstd is handed on packed:
+ *  the worker unpacks it (worker.js), as that would hold up the page */
+export async function fetchMap(base, name, total, onProgress, signal, onRaw, zst = false) {
+  const r = await fetch(base + 'maps/' + encodeURIComponent(name) + (zst ? '.bsp.zst' : '.bsp.gz'), { signal });
   if (!r.ok) throw new Error(L('맵을 받지 못했습니다', 'Could not download the map') + ` (HTTP ${r.status})`);
   const parts = [];
   let done = 0;
@@ -252,7 +255,7 @@ export function hostedStore(ns = '') {
   };
   const get = (store, k) => tx([store], 'readonly', (s) => s.get(k));
   return {
-    // maps are kept gzipped as they came (earlier ones unpacked: gunzipBytes passes those through)
+    // maps are kept packed as they came (earlier ones unpacked: gunzipBytes passes those through, and zstd ones)
     async getMap(name, z) { const m = await get('meta', 'm:' + name), u8 = m && m.z === z ? await get('data', 'm:' + name) : null; return u8 ? gunzipBytes(u8) : null; },
     // the bytes are copied when this is called, so the caller may hand the buffer on right after
     putMap: (name, z, u8) => tx(['data', 'meta'], 'readwrite', (d, m) => { d.put(u8, 'm:' + name); m.put({ s: u8.length, t: Date.now(), z }, 'm:' + name); }),

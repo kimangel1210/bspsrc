@@ -14,6 +14,8 @@ self.onmessage = async (e) => {
     const bufs = [], used = new Set(), touched = new Set(), filled = new Set(); // touched: Steam chunks the map read; filled: files from our bucket
     let map;
     if (e.data.buffer) {
+      // a map that came packed with zstd (hosted.js fetchMap)
+      if (new DataView(e.data.buffer).getUint32(0, true) === 0xfd2fb528) { const { decompress } = await import('./fzstd.js'); const u8 = decompress(new Uint8Array(e.data.buffer)); e.data.buffer = u8.byteLength === u8.buffer.byteLength ? u8.buffer : u8.slice().buffer; }
       let fs = null;
       if (e.data.steam) {
         // official map from Steam (Android app): content is read chunk by chunk, downloading what is missing
