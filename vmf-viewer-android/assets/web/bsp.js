@@ -955,7 +955,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   // the ambient cube when it matches the model (checksum) and its meshes
   for (const p of out.props) {
     if (!p.isStatic || p.modelIndex < 0) continue;
-    const e = pak.get(`sp_${p.spIndex}.vhv`);
+    const e = pak.get(`sp_${p.spIndex}.vhv`) || pak.get(`sp_hdr_${p.spIndex}.vhv`); // CS:GO only has the HDR one
     if (!e) continue;
     try { p.vlight = vertexLighting(await e.read(), out.models[p.modelIndex]); } catch (err) { p.vlight = null; }
     if (p.vlight) out.stats.bakedProps = (out.stats.bakedProps || 0) + 1;
@@ -1972,6 +1972,7 @@ function readStaticProps(dv, u8, ofs, len, ver, out) {
  * (lod, vertex count, offset). Colours are BGRA bytes per LOD 0 vertex. Returns one RGB Uint8Array per
  * mesh of the loaded model (in its vertex order), or null if the file does not fit the model.
  */
+const LIN = Float32Array.from({ length: 256 }, (_, i) => Math.pow(i / 255, 2.2));
 function vertexLighting(bytes, model) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const version = dv.getInt32(0, true), checksum = dv.getUint32(4, true), vsize = dv.getUint32(12, true), nMesh = dv.getInt32(20, true);
@@ -1989,7 +1990,9 @@ function vertexLighting(bytes, model) {
     const rgb = new Uint8Array(n * 3);
     for (let i = 0; i < n; i++) {
       const o = h.offset + i * vsize;
-      rgb[i * 3] = bytes[o + 2]; rgb[i * 3 + 1] = bytes[o + 1]; rgb[i * 3 + 2] = bytes[o];
+      if (vsize < 12) { rgb[i * 3] = bytes[o + 2]; rgb[i * 3 + 1] = bytes[o + 1]; rgb[i * 3 + 2] = bytes[o]; continue; }
+      // CS:GO: three colours, the light from the three directions of a bump map's basis. Their mean is the light on the plain surface
+      for (let c = 0; c < 3; c++) rgb[i * 3 + c] = Math.round(255 * Math.pow((LIN[bytes[o + 2 - c]] + LIN[bytes[o + 6 - c]] + LIN[bytes[o + 10 - c]]) / 3, 1 / 2.2));
     }
     out.push(rgb);
   }
