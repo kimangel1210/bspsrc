@@ -85,6 +85,9 @@
   - 어느 모델이 미는지는 모델의 prop_data와 propdata.txt의 physicsmode(1 서로, 2 물체만, 3은 화면용이라 안 밀림). bsp.js `looseProps` → `map.loose`. V 보기에서 보라색 상자.
   - 안 넣음: 부딪히는 소리, 칼로 쳐서 밀기, 깨지는 것, `prop_physics`(멀티플레이어가 아닌 것)의 사람 막기.
 - **소리 설정은 게임마다 따로(v1.16.9-2 잠수함, 2026-12-24, 사용자 결정).** 효과음·환경음·세부 7개. app.js `SOUND_GAMES`에 게임을 한 줄 더하면 된다(TF2는 옛 이름 그대로, 나머지는 `css.volume`처럼 앞에 붙임. 처음 값은 TF2에 설정된 값). 재생은 `snd(k)`(열린 맵의 게임), 설정창은 `soundEdit`. 타이틀 음악은 공통. 시험 `tools/soundgames.cjs`. **새 게임을 넣으면 `soundGame()`과 `csTeams`로 나누는 곳들도 고쳐야 한다.**
+- **압축한 게임 파일 묶음(v1.16.10-4 잠수함, 2026-12-25).** R2에 `index3.json.gz`와 `packs/202612250030/`가 맨 위, `css/`, `css/more/`에 하나씩 있다. 파일마다 zlib으로 따로 압축, 목록의 7번째 값이 묶음 안 크기. hosted.js `fetchIndex`는 index3을 먼저 찾고 없으면(404) 옛 `index.json.gz`를 읽는다. **옛 앱(APK에 든 웹)은 옛 목록을 읽으므로 옛 묶음을 지우지 말 것.**
+  - **게임 파일을 더할 때(texpack, glowpack, itempack, export): 옛 방식대로 `index.json.gz`를 만들어 올린 다음, `tools/repack.mjs`를 새 stamp로 돌려 index3도 올린다.** 안 그러면 사이트에는 새 파일이 안 보인다.
+  - 되돌리려면 R2의 `index3.json.gz`만 치우면 된다.
 - **최적화(v1.16.10-3 잠수함).** 텍스처를 DXT 압축인 채로 올림(bsp.js `packedVtf`). 전후 숫자, 다음 후보, 사용자에게 물을 것은 `OPTIMIZE.md`.
 - **재질 반사(v1.16.10, 2026-12-24).** `$envmap`. 규칙은 `envmap.js`(공개 SDK 셰이더 그대로: `$envmaptint/contrast/saturation/mask`, `$normalmapalphaenvmapmask`, `$basealphaenvmapmask`, `$fresnelreflection`, 퐁 재질은 skin 셰이더 규칙). 그림은 맵 파일 안 `c<x>_<y>_<z>(.hdr).vtf`(HDR 먼저, 작은 단계까지). 월드는 vbsp가 재질마다 정해 둔 것, 모델은 조명 지점에서 가장 가까운 것(엔진 쪽이라 추정).
   - **7.5 이전 VTF 반사 그림은 면이 7개**(마지막은 구 모양). bsp.js `facesOf`. 전에는 6개로 읽어 물 반사색도 틀렸다.

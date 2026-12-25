@@ -1,12 +1,14 @@
 // What opening an official map costs: megabytes of game files, seconds in the worker and on the page, texture bytes, and the memory
 // the browser's page and graphics processes really hold (the graphics are drawn by the processor here, so textures count as memory).
-// usage: CACHE=<folder kept between runs> node loadbench.cjs <assets/web> <map,map,...> [quality: high]    S3TC=0: as on a phone without it
+// usage: CACHE=<folder kept between runs> node loadbench.cjs <assets/web> <map,map,...> [quality: high]    S3TC=0: as on a phone without it    BUCKET=<folder>: read first
 const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path'), { execFile, execSync } = require('child_process');
 const [root, maps, quality = 'high'] = process.argv.slice(2), C = (process.env.CACHE || '/tmp') + '/', R2 = 'https://pub-d6aafcb9e8fb403f9cadba48f9bc9d1b.r2.dev/', types = { '.js': 'text/javascript', '.html': 'text/html' };
 let net = 0;
 const srv = http.createServer((q, r) => {
   const u = q.url.split('?')[0], cf = C + (u + '_' + (q.headers.range || 'all')).replace(/[^\w.-]/g, '_');
   if (u.startsWith('/r2/')) {
+    const own = process.env.BUCKET && path.join(process.env.BUCKET, u.slice(4)); // files not uploaded yet
+    if (own && fs.existsSync(own)) { const m = /(\d+)-(\d+)/.exec(q.headers.range || ''), a = m ? +m[1] : 0, n = m ? +m[2] - a + 1 : fs.statSync(own).size, d = Buffer.alloc(n), h = fs.openSync(own, 'r'); fs.readSync(h, d, 0, n, a); fs.closeSync(h); net += n; r.writeHead(m ? 206 : 200); return void r.end(d); }
     const send = () => { const d = fs.readFileSync(cf); net += d.length; r.writeHead(q.headers.range ? 206 : 200); r.end(d); };
     if (fs.existsSync(cf)) return send();
     return void execFile('curl', ['-sS', '-w', '%{stderr}%{http_code}', ...(q.headers.range ? ['-r', q.headers.range.slice(6)] : []), R2 + u.slice(4)], { encoding: 'buffer', maxBuffer: 1 << 30 }, (e, o, x) => { const c = +String(x).slice(-3) || 502; if (c < 300) { fs.writeFileSync(cf, o); send(); } else { r.writeHead(c); r.end(); } });

@@ -4,7 +4,7 @@
 // instead, so any placeholder will do there.
 // usage: CF_API_TOKEN=... node r2upload.mjs <export folder> <account id> <bucket> [--only maps|packs|c|index] [--prefix css/] [--dry]
 // --prefix css/ puts everything under css/ in the bucket (CS:S; TF2 is at the top).
-// index.json.gz goes last, so the site never lists a map whose files are not all up yet.
+// index.json.gz (index3.json.gz of repack.mjs) goes last, so the site never lists a map whose files are not all up yet.
 import fs from 'fs'; import path from 'path';
 const [dir, account, bucket, ...rest] = process.argv.slice(2);
 if (!dir || !account || !bucket) { console.error('usage: node r2upload.mjs <export folder> <account id> <bucket> [--only maps|packs|c|index] [--prefix css/] [--dry]'); process.exit(2); }
@@ -13,8 +13,8 @@ const prefix = rest.includes('--prefix') ? rest[rest.indexOf('--prefix') + 1].re
 const token = process.env.CF_API_TOKEN || 'placeholder';
 const list = (d, pre = '') => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? list(path.join(d, e.name), pre + e.name + '/') : [pre + e.name]));
 const keys = list(path.resolve(dir)).filter((k) => !k.startsWith('work/'));
-const order = (k) => (k === 'index.json.gz' ? 2 : k.startsWith('maps/') ? 1 : 0);
-const todo = keys.filter((k) => !only || (only === 'index' ? k === 'index.json.gz' : k.startsWith(only + '/'))).sort((a, b) => order(a) - order(b));
+const order = (k) => (/^index3?\.json\.gz$/.test(k) ? 2 : k.startsWith('maps/') ? 1 : 0);
+const todo = keys.filter((k) => !only || (only === 'index' ? order(k) === 2 : k.startsWith(only + '/'))).sort((a, b) => order(a) - order(b));
 const type = (k) => (/\.gz$/.test(k) ? 'application/gzip' : 'application/octet-stream');
 let done = 0, bytes = 0, failed = [];
 const t0 = Date.now();

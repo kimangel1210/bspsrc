@@ -3,6 +3,7 @@
 //   <base>maps/<name>.bsp.gz
 //   <base>packs/pNNN.bin  the game files maps read, end to end (textures shrunk to 512 px; the index keeps the
 //                         original size); read with HTTP range requests, neighbouring files in one
+//   <base>index3.json.gz  v3 (tools/repack.mjs): the same with every file deflated on its own, [6] its size in the pack (none: as it is)
 //   (v1 had each file at <base>c/<path>; still read the same way)
 // Shared by the page (list, map download) and the map worker (content). No DOM here.
 import { L } from './i18n.js';
@@ -23,15 +24,18 @@ export async function gunzipBytes(u8) {
   return new Uint8Array(await new Response(s).arrayBuffer());
 }
 
-export async function fetchIndex(base, signal) {
-  const r = await fetch(base + 'index.json.gz', { signal });
+/** plain: a list that only comes in the older form (the ambient sounds) */
+export async function fetchIndex(base, signal, plain = false) {
+  // the list of the deflated packs; without one (another bucket, a copy for tests) the older list
+  let r = plain ? null : await fetch(base + 'index3.json.gz', { signal });
+  if (!r || r.status === 404) r = await fetch(base + 'index.json.gz', { signal });
   if (!r.ok) throw new Error(L('목록을 받지 못했습니다', 'Could not get the list') + ` (HTTP ${r.status})`);
   const j = JSON.parse(new TextDecoder().decode(await gunzipBytes(new Uint8Array(await r.arrayBuffer()))));
-  if (j.v !== 1 && j.v !== 2) throw new Error(L('목록 형식이 맞지 않습니다', 'The list is in an unknown format'));
+  if (![1, 2, 3].includes(j.v)) throw new Error(L('목록 형식이 맞지 않습니다', 'The list is in an unknown format'));
   return j;
 }
 
-/** the files a map reads, as [path, size, origW, origH, pack?, offset?] */
+/** the files a map reads, as [path, size, origW, origH, pack?, offset?, deflated size?] */
 // ix.items: the health kits and ammo boxes, which any map may have
 export const mapFiles = (ix, name) => (ix.maps[name] ? [...new Set(ix.maps[name].f.concat(ix.items || []))].map((i) => ix.files[i]) : []);
 export const stepFiles = (ix) => (ix.steps || []).map((i) => ix.files[i]);
@@ -65,13 +69,15 @@ export async function fetchMap(base, name, total, onProgress, signal) {
  * in turn would take minutes. With packs (index v2), files that sit close together in a pack come in one range
  * request. onNet(n files, bytes) as they arrive.
  */
+/** how much of the network a file takes */
+export const netSize = (f) => f[6] || f[1];
 export const RANGE_GAP = 64 * 1024, RANGE_MAX = 8 * 1048576;
 export function planRanges(list) {
   const ranges = [];
   const sorted = list.filter((f) => f[4] !== undefined).slice().sort((a, b) => a[4] - b[4] || a[5] - b[5]);
   let r = null;
   for (const f of sorted) {
-    const [p, s, , , k, at] = f;
+    const [p, , , , k, at] = f, s = netSize(f);
     if (!r || r.k !== k || at - r.end > RANGE_GAP || at + s - r.start > RANGE_MAX) { r = { k, start: at, end: at + s, files: [] }; ranges.push(r); }
     r.files.push(p); r.end = Math.max(r.end, at + s);
   }
@@ -92,7 +98,7 @@ async function retry(what, fn, tries = () => 3) {
 // Once the network is found down, the rest fails at once instead of trying file by file (the map opens without them);
 // a short break is waited out: longer once something has come down, and down is only down for 5 s.
 export function hostedFs(base, list, packs, onNet, lanes = 6, store = null, have = [], save = false, lazy = false) {
-  const meta = new Map(list.map(([p, s, w, h, k, at]) => [p, { s, orig: w ? [w, h] : undefined, k, at }]));
+  const meta = new Map(list.map(([p, s, w, h, k, at, c]) => [p, { s, orig: w ? [w, h] : undefined, k, at, c }]));
   const haveSet = new Set(store ? have : []);
   let n = 0, bytes = 0, named = 0, downAt = -Infinity, okAt = -Infinity;
   const count = (files, b) => { n += files; bytes += b; if (onNet) onNet(n, bytes, named); };
@@ -101,6 +107,16 @@ export function hostedFs(base, list, packs, onNet, lanes = 6, store = null, have
   const keep = (entries) => { if (store && save) writes.push(store.putFiles(entries).catch((err) => console.warn('hosted store', err))); };
   // a stored file: from the store; gone meanwhile (cleared, trimmed): from the network after all
   const fromStore = (p, net) => store.getFile(p, meta.get(p).s).then((u8) => u8 || net()).catch(() => net());
+  // a file out of the bytes of its range
+  const cut = async (u8, r, p) => {
+    const m = meta.get(p), b = u8.slice(m.at - r.start, m.at - r.start + (m.c || m.s)); if (!m.c) return b;
+    // written and read by hand: twice as fast as through a Blob and a Response, with two thousand small files a map
+    const d = new DecompressionStream('deflate'), w = d.writable.getWriter(), rd = d.readable.getReader(), out = new Uint8Array(m.s); let n = 0;
+    w.write(b).catch(() => {}); w.close().catch(() => {}); // what is wrong with it the reader says too
+    for (;;) { const { done, value } = await rd.read(); if (done) break; if (n + value.length > m.s) throw new Error(`${p}: longer than ${m.s} bytes`); out.set(value, n); n += value.length; }
+    if (n !== m.s) throw new Error(`${p}: ${n} of ${m.s} bytes`);
+    return out;
+  };
   let queue, fetchOne, prefetch = async () => {};
   if (packs && packs.length && list.some((f) => f[4] !== undefined)) {
     const ranges = lazy ? [] : planRanges(list.filter((f) => !haveSet.has(f[0]))), rangeOf = new Map();
@@ -115,23 +131,25 @@ export function hostedFs(base, list, packs, onNet, lanes = 6, store = null, have
           okAt = performance.now();
           if (res.status === 200) u8 = u8.subarray(r.start, r.end); // a host that ignored the range: whole pack
           count(r.files.length, u8.length);
+          // the store gets copies of its own: a reader may hand the bytes it was given on to someone else.
           // slice, not subarray: IndexedDB stores a view's whole buffer, so every file would take the whole range
           // with it (a range of hundreds of small files then grew too big to write, and those files were never kept)
-          keep(r.files.map((p) => { const m = meta.get(p); return [p, u8.slice(m.at - r.start, m.at - r.start + m.s)]; }));
+          if (store && save) writes.push(Promise.all(r.files.map(async (p) => [p, await cut(u8, r, p)])).then((l) => store.putFiles(l)).catch((err) => console.warn('hosted store', err)));
           return u8;
         }, () => (lazy && okAt > 0 ? 6 : 3));
         if (lazy) r.pr.catch((err) => { if (!/HTTP \d/.test(err.message) && performance.now() - okAt > 5000) downAt = performance.now(); }); // no answer at all, and nothing else came in the last 5 s
       }
-      if (!r.shared) {
-        r.shared = true; r.pr.catch(() => {});
-        for (const p of r.files) { const m = meta.get(p); got.set(p, r.pr.then((u8) => u8.slice(m.at - r.start, m.at - r.start + m.s))); got.get(p).catch(() => {}); }
+      if (!r.shared) { // its files are unpacked as soon as it is in, side by side; then its own bytes can go
+        r.shared = true;
+        for (const p of r.files) if (!got.has(p)) { got.set(p, r.pr.then((u8) => cut(u8, r, p))); got.get(p).catch(() => {}); }
+        r.pr.then(() => Promise.all(r.files.map((p) => got.get(p)))).then(() => { r.pr = Promise.resolve(null); }).catch(() => {});
       }
       return r.pr;
     };
-    const rangeFor = (p) => { let r = rangeOf.get(p); if (!r) { const m = meta.get(p); r = { k: m.k, start: m.at, end: m.at + m.s, files: [p] }; rangeOf.set(p, r); } return r; };
+    const rangeFor = (p) => { let r = rangeOf.get(p); if (!r) { const m = meta.get(p); r = { k: m.k, start: m.at, end: m.at + (m.c || m.s), files: [p] }; rangeOf.set(p, r); } return r; };
     const net = (p) => { load(rangeFor(p)); return got.get(p); };
     fetchOne = (p) => {
-      if (!got.has(p)) { if (haveSet.has(p)) got.set(p, fromStore(p, () => { got.delete(p); return net(p); })); else load(rangeFor(p)); }
+      if (!got.has(p)) { if (haveSet.has(p)) got.set(p, fromStore(p, () => { got.delete(p); return net(p); })); else net(p); }
       return got.get(p);
     };
     queue = ranges.slice();
@@ -142,7 +160,7 @@ export function hostedFs(base, list, packs, onNet, lanes = 6, store = null, have
     prefetch = (paths) => {
       const want = [...new Set(paths)].filter((p) => meta.has(p) && !haveSet.has(p) && !got.has(p) && !rangeOf.has(p));
       if (!want.length) return Promise.resolve();
-      const plan = planRanges(want.map((p) => { const m = meta.get(p); return [p, m.s, 0, 0, m.k, m.at]; }));
+      const plan = planRanges(want.map((p) => { const m = meta.get(p); return [p, m.s, 0, 0, m.k, m.at, m.c]; }));
       for (const r of plan) for (const p of r.files) rangeOf.set(p, r);
       named += want.length; queue.push(...plan);
       while (running < lanes && queue.length) lane();
@@ -193,7 +211,7 @@ export function gamesOfBsp(buffer) {
 export function allFiles(ix, more, dir) {
   if (!more) return { files: ix.files, packs: ix.packs || [] };
   const n = (ix.packs || []).length;
-  return { files: ix.files.concat(more.files.map((f) => [f[0], f[1], f[2], f[3], f[4] + n, f[5]])), packs: (ix.packs || []).concat(more.packs.map((p) => dir + p)) };
+  return { files: ix.files.concat(more.files.map((f) => [f[0], f[1], f[2], f[3], f[4] + n, f[5], f[6]])), packs: (ix.packs || []).concat(more.packs.map((p) => dir + p)) };
 }
 /** Two file systems as one: the first that has a file gives it. prefetch asks the hosted one for what comes from it. */
 export function layeredFs(first, second, hosted) {

@@ -1,10 +1,10 @@
 // App keeping (hosted.js): files from a pack are kept in IndexedDB and read back with the network cut. Local, no R2.
-// usage: [N=3000] node keeptest.cjs <assets/web>
+// V3=1: each file deflated, as in index3. usage: [N=3000] [V3=1] node keeptest.cjs <assets/web>
 const { chromium } = require('playwright'); const http = require('http'), fs = require('fs'), path = require('path');
 const root = process.argv[2];
 // synthetic pack: N files, sizes 2..60 KB, next to each other
 const N = +(process.env.N || 400); const files = []; let at = 0; const parts = [];
-for (let i = 0; i < N; i++) { const s = 2048 + ((i * 7919) % 58000); const b = Buffer.alloc(s, i & 255); b.writeUInt32LE(i, 0); parts.push(b); files.push([`materials/x/f${i}.vtf`, s, 0, 0, 0, at]); at += s; }
+for (let i = 0; i < N; i++) { const s = 2048 + ((i * 7919) % 58000); const b = Buffer.alloc(s, i & 255); b.writeUInt32LE(i, 0); const z = process.env.V3 && i % 5 ? require('zlib').deflateSync(b, { level: 9 }) : b; parts.push(z); files.push([`materials/x/f${i}.vtf`, s, 0, 0, 0, at, ...(z === b ? [] : [z.length])]); at += z.length; }
 const pack = Buffer.concat(parts);
 let reqs = 0, cut = false;
 const srv = http.createServer((q, r) => {
