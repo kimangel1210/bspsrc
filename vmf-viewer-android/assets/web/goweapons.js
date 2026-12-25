@@ -1,7 +1,7 @@
 // CS:GO's hands and knife, for the same drawing as TF2's weapons (app.js ARMS). The knife's motions are a file of their own; gloves and sleeves
 // are two models that follow it bone by bone. What a map's teams wear is the game's (gamemodes.txt: arms); which glove goes with which sleeve is
-// read off the older arms models, that had both in one. When a swing may follow and how far it reaches is not public: Counter-Strike: Source's
-// numbers (viewmodel.js), as they are known. Pure JavaScript; built into bundles by tools/csgo/handpack.mjs.
+// read off the older arms models, that had both in one. When a swing may follow and how far it reaches is not public. Counted in the game,
+// holding a button for 10 s: 20-21 slashes, 10 stabs (0.5 s and 1 s). The rest is presumed to be Counter-Strike: Source's (viewmodel.js). Pure JavaScript; built into bundles by tools/csgo/handpack.mjs.
 import { parseAnimations, modelMaterials } from './mdl.js';
 import { localPose, blendPose, worldPose, skinPose, seqDuration } from './anim.js';
 import { buildModel, readMaterial, TEX_KEYS, texturePath, texturesOf } from './weapons.js';
@@ -51,7 +51,7 @@ export function build(who, part, files, set) {
   return set;
 }
 
-const SLASH = { reach: 48, miss: 0.4, hit: 0.5, damage: 20 }, STAB = { reach: 32, miss: 1.0, hit: 1.1, damage: 65 }, BOX = [16, 16, 18], FADE = 0.2;
+const SLASH = { reach: 48, miss: 0.5, hit: 0.5, damage: 20 }, STAB = { reach: 32, miss: 1.0, hit: 1.1, damage: 65 }, BOX = [16, 16, 18], FADE = 0.2;
 export class Hands {
   constructor(set) { this.set = set; this.key = 3; this.weapon = set.slots[0]; this.events = []; this.fades = []; this.next = 0; this.t = 0; this.side = 0; this.draw(3, 0); }
   play(name, now) {
