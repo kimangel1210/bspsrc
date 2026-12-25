@@ -20,7 +20,8 @@ export const RULES = {
   // duck takes are taken to be CS:S's; how tiredness is counted (below) is what its cvars suggest, and gives the 185 the game showed after a running jump
   csgo: { ladders: true, hull: { stand: [16, 16, 36], duck: [16, 16, 27] }, duckEye: 46, accel: 5.5, friction: 5.2, stopSpeed: 80, airAccel: 12, jump: 301.993377,
     bunnyCap: 1.1, tired: { max: 80, jump: 0.08, land: 0.05, recover: 60 }, backClamp: false, airDucks: Infinity, duckSpeed: 0.34, nonJump: 140, duckTime: 0.4, unduckTime: 0.2, duckWait: 0.4,
-    ladder: 0.78, waterJumpUp: 256, waterJumpReach: 24, floors: {} },
+    ladder: 0.78, waterJumpUp: 256, waterJumpReach: 24, floors: {},
+    steps: { every: 0.3, quiet: 0.52 } }, // counted in the game: 16 in 5 s with the knife (the SDK's 0.3 s), none when walking (0.52 of the speed) or crouched; that all below the walk is silent is presumed
 };
 // CS:S maps: one player, knife out (250; guns are 210-250)
 export const CS_CLASSES = [{ id: 'cs', name: '칼', speed: 250, eye: 64, rules: RULES.cs }];
@@ -727,10 +728,11 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     const walkV = maxSpeed * (P.ducking ? 0.25 : 0.3), runV = maxSpeed * (P.ducking ? 0.3 : 0.8);
     if (speed < walkV || ground2 <= 0.0001) return;
     const walking = speed < runV;
+    const own = R.steps; if (own && (P.ducking || speed <= maxSpeed * own.quiet + 1)) return;
     const wet = wetness();
     if (wet === 'wade') { P.stepTime = 0.6; stepEvent('step', 0.65, 'wade'); return; }
     if (wet === 'water') { P.stepTime = walking ? 0.4 : 0.3; stepEvent('step', walking ? 0.2 : 0.5, 'water'); return; }
-    P.stepTime = (400 - 200 * Math.min(1, Math.max(0, (maxSpeed - 200) / 250))) / 1000 + (walking ? 0.1 : 0) + (P.ducking ? 0.1 : 0);
+    P.stepTime = own ? own.every : (400 - 200 * Math.min(1, Math.max(0, (maxSpeed - 200) / 250))) / 1000 + (own ? 0 : walking ? 0.1 : 0) + (P.ducking ? 0.1 : 0);
     stepEvent('step', walking ? 0.25 : 0.55);
   }
   function wetness() {

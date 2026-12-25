@@ -9,4 +9,9 @@ for (const [name, c] of [['CS:GO', CSGO_CLASSES[0]], ['CS:S', CS_CLASSES[0]]]) {
   console.log(`${name}: to 95% speed ${go.find((x) => x.v > 237).t.toFixed(2)} s, to a stop ${(stop.find((x) => x.t > 1.55 && x.v < 1).t - 1.5).toFixed(2)} s, jump ${Math.max(...jump.map((x) => x.z)).toFixed(1)} high, slowest after landing ${Math.min(...after.map((x) => x.v)).toFixed(0)}, back to 95% ${(after.find((x, i) => i > 3 && x.v > 237).t - after[0].t).toFixed(2)} s, crouched ${duck.at(-1).v.toFixed(0)}`);
   if (name === 'CS:GO') { near('top speed', go.at(-1).v, 250, 0.5); near('crouched', duck.at(-1).v, 85, 0.5); near('slowest after landing (the game showed 185)', Math.min(...after.map((x) => x.v)), 185, 1.5); near('jump height', Math.max(...jump.map((x) => x.z)), 54.7, 0.4); }
 }
+{ // footsteps on the ground at full speed, and at the speeds that are silent
+  const steps = (speed, duck) => { const P = { ...newPlayer(), cls: { ...CSGO_CLASSES[0], speed: CSGO_CLASSES[0].speed }, onGround: true }, pos = { x: 0, y: 0, z: 0.03125 }, vel = { x: 0, y: 0, z: 0 }; let n = 0;
+    for (let i = 0; i * TICK < 6; i++) { P.events.length = 0; playerTick(P, pos, vel, { fwd: speed, side: 0, jump: false, duck, yaw: 0, pitch: 0 }, env, TICK); if (i * TICK >= 1) n += P.events.filter((e) => e.type === 'step').length; } return n; };
+  near('steps in 5 s, running (counted in the game: 16)', steps(1, false), 16, 1); near('steps crouched (none in the game)', steps(1, true), 0, 0);
+}
 process.exit(bad ? 1 : 0);
