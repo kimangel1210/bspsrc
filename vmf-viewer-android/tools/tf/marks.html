@@ -1,0 +1,206 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><title>때린 자국 뽑기</title>
+<style>body{font:16px/1.6 sans-serif;max-width:640px;margin:40px auto;padding:0 16px;background:#1b1b1d;color:#eee}button{font:inherit;padding:10px 18px;margin:4px 8px 4px 0;background:#c8641e;color:#fff;border:0;cursor:pointer}#log{white-space:pre-wrap;margin-top:16px;padding:12px;background:#26262a}code{color:#ffb070}</style>
+<h2>때린 자국 뽑기</h2>
+<p>아래 단추를 누르고 <code>Team Fortress 2</code> 폴더를 고르세요. <b>안쪽 tf 폴더가 아니라 Team Fortress 2 폴더 자체</b>를 골라야 합니다. 때린 자국 그림과 소리 154개만 꺼내 <code>tf2_marks.zip</code>으로 저장합니다. 파일은 어디로도 전송되지 않고, 게임 파일은 바뀌지 않습니다.</p>
+<button id="a">폴더 고르기</button><button id="b" style="background:#555">위 단추가 안 되면 이걸로</button><input id="f" type="file" webkitdirectory hidden><div id="log">대기 중</div>
+<script>
+// archive -> the files wanted from it
+const WANT = { hl2_sound_misc: `sound/doors/heavy_metal_stop1.wav
+sound/physics/cardboard/cardboard_box_impact_bullet1.wav
+sound/physics/cardboard/cardboard_box_impact_bullet2.wav
+sound/physics/cardboard/cardboard_box_impact_bullet3.wav
+sound/physics/cardboard/cardboard_box_impact_bullet4.wav
+sound/physics/cardboard/cardboard_box_impact_bullet5.wav
+sound/physics/concrete/concrete_impact_bullet1.wav
+sound/physics/concrete/concrete_impact_bullet2.wav
+sound/physics/concrete/concrete_impact_bullet3.wav
+sound/physics/concrete/concrete_impact_bullet4.wav
+sound/physics/flesh/flesh_impact_bullet1.wav
+sound/physics/flesh/flesh_impact_bullet2.wav
+sound/physics/flesh/flesh_impact_bullet3.wav
+sound/physics/flesh/flesh_impact_bullet4.wav
+sound/physics/flesh/flesh_impact_bullet5.wav
+sound/physics/flesh/flesh_squishy_impact_hard1.wav
+sound/physics/flesh/flesh_squishy_impact_hard2.wav
+sound/physics/flesh/flesh_squishy_impact_hard3.wav
+sound/physics/flesh/flesh_squishy_impact_hard4.wav
+sound/physics/glass/glass_bottle_break1.wav
+sound/physics/glass/glass_bottle_break2.wav
+sound/physics/glass/glass_impact_bullet1.wav
+sound/physics/glass/glass_impact_bullet2.wav
+sound/physics/glass/glass_impact_bullet3.wav
+sound/physics/glass/glass_impact_bullet4.wav
+sound/physics/glass/glass_pottery_break1.wav
+sound/physics/glass/glass_pottery_break2.wav
+sound/physics/glass/glass_pottery_break3.wav
+sound/physics/metal/metal_box_impact_bullet1.wav
+sound/physics/metal/metal_box_impact_bullet2.wav
+sound/physics/metal/metal_box_impact_bullet3.wav
+sound/physics/metal/metal_chainlink_impact_hard2.wav
+sound/physics/metal/metal_chainlink_impact_hard3.wav
+sound/physics/metal/metal_computer_impact_bullet1.wav
+sound/physics/metal/metal_computer_impact_bullet2.wav
+sound/physics/metal/metal_computer_impact_bullet3.wav
+sound/physics/metal/metal_grenade_impact_hard1.wav
+sound/physics/metal/metal_grenade_impact_hard2.wav
+sound/physics/metal/metal_grenade_impact_hard3.wav
+sound/physics/metal/metal_sheet_impact_bullet1.wav
+sound/physics/metal/metal_sheet_impact_bullet2.wav
+sound/physics/metal/metal_solid_impact_bullet1.wav
+sound/physics/metal/metal_solid_impact_bullet2.wav
+sound/physics/metal/metal_solid_impact_bullet3.wav
+sound/physics/metal/metal_solid_impact_bullet4.wav
+sound/physics/metal/soda_can_impact_hard1.wav
+sound/physics/metal/soda_can_impact_hard2.wav
+sound/physics/metal/soda_can_impact_hard3.wav
+sound/physics/plaster/ceiling_tile_impact_bullet1.wav
+sound/physics/plaster/ceiling_tile_impact_bullet2.wav
+sound/physics/plaster/ceiling_tile_impact_bullet3.wav
+sound/physics/plaster/drywall_impact_hard1.wav
+sound/physics/plaster/drywall_impact_hard2.wav
+sound/physics/plaster/drywall_impact_hard3.wav
+sound/physics/plastic/plastic_barrel_impact_bullet1.wav
+sound/physics/plastic/plastic_barrel_impact_bullet2.wav
+sound/physics/plastic/plastic_barrel_impact_bullet3.wav
+sound/physics/plastic/plastic_box_impact_bullet1.wav
+sound/physics/plastic/plastic_box_impact_bullet2.wav
+sound/physics/plastic/plastic_box_impact_bullet3.wav
+sound/physics/plastic/plastic_box_impact_bullet4.wav
+sound/physics/plastic/plastic_box_impact_bullet5.wav
+sound/physics/plastic/plastic_box_impact_hard1.wav
+sound/physics/plastic/plastic_box_impact_hard2.wav
+sound/physics/plastic/plastic_box_impact_hard3.wav
+sound/physics/plastic/plastic_box_impact_hard4.wav
+sound/physics/rubber/rubber_tire_impact_bullet1.wav
+sound/physics/rubber/rubber_tire_impact_bullet2.wav
+sound/physics/rubber/rubber_tire_impact_bullet3.wav
+sound/physics/surfaces/sand_impact_bullet1.wav
+sound/physics/surfaces/sand_impact_bullet2.wav
+sound/physics/surfaces/sand_impact_bullet3.wav
+sound/physics/surfaces/sand_impact_bullet4.wav
+sound/physics/surfaces/tile_impact_bullet1.wav
+sound/physics/surfaces/tile_impact_bullet2.wav
+sound/physics/surfaces/tile_impact_bullet3.wav
+sound/physics/surfaces/tile_impact_bullet4.wav
+sound/physics/wood/wood_box_impact_bullet1.wav
+sound/physics/wood/wood_box_impact_bullet2.wav
+sound/physics/wood/wood_box_impact_bullet3.wav
+sound/physics/wood/wood_box_impact_bullet4.wav
+sound/physics/wood/wood_solid_impact_bullet1.wav
+sound/physics/wood/wood_solid_impact_bullet2.wav
+sound/physics/wood/wood_solid_impact_bullet3.wav
+sound/physics/wood/wood_solid_impact_bullet4.wav
+sound/physics/wood/wood_solid_impact_bullet5.wav
+sound/player/footsteps/chainlink1.wav
+sound/player/footsteps/chainlink3.wav
+sound/player/footsteps/slosh1.wav
+sound/player/footsteps/slosh2.wav
+sound/player/footsteps/slosh3.wav
+sound/player/footsteps/slosh4.wav`.split('\n'), tf2_sound_misc: `sound/player/footsteps/chainlink1.wav
+sound/player/footsteps/chainlink3.wav
+sound/player/footsteps/slosh1.wav
+sound/player/footsteps/slosh2.wav
+sound/player/footsteps/slosh3.wav
+sound/player/footsteps/slosh4.wav
+sound/player/footsteps/slosh5.wav
+sound/player/footsteps/slosh6.wav
+sound/weapons/grenade_impact.wav
+sound/weapons/grenade_impact2.wav
+sound/weapons/grenade_impact3.wav`.split('\n'), tf2_textures: `materials/decals/concrete/shot1.vtf
+materials/decals/concrete/shot2.vtf
+materials/decals/concrete/shot3.vtf
+materials/decals/concrete/shot4.vtf
+materials/decals/concrete/shot5.vtf
+materials/decals/decals_lit.vtf
+materials/decals/decals_mod2x.vtf
+materials/decals/dirtshot1.vtf
+materials/decals/dirtshot2.vtf
+materials/decals/dirtshot3.vtf
+materials/decals/dirtshot4.vtf
+materials/particle/particle_noisesphere.vtf`.split('\n'), hl2_textures: `materials/decals/bproof1.vtf
+materials/decals/concrete/shot1.vtf
+materials/decals/concrete/shot2.vtf
+materials/decals/concrete/shot3.vtf
+materials/decals/concrete/shot4.vtf
+materials/decals/concrete/shot5.vtf
+materials/decals/decals_lit.vtf
+materials/decals/decals_mod2x.vtf
+materials/decals/glass/shot1.vtf
+materials/decals/glass/shot2.vtf
+materials/decals/glass/shot3.vtf
+materials/decals/glass/shot4.vtf
+materials/decals/glass/shot5.vtf
+materials/decals/manhackcut.vtf
+materials/decals/manhackcut2.vtf
+materials/decals/manhackcut3.vtf
+materials/decals/metal/shot1.vtf
+materials/decals/metal/shot2.vtf
+materials/decals/metal/shot3.vtf
+materials/decals/metal/shot4.vtf
+materials/decals/metal/shot5.vtf
+materials/decals/wood/shot1.vtf
+materials/decals/wood/shot2.vtf
+materials/decals/wood/shot3.vtf
+materials/decals/wood/shot4.vtf
+materials/decals/wood/shot5.vtf
+materials/effects/fleck_cement1.vtf
+materials/effects/fleck_cement2.vtf
+materials/effects/fleck_glass1.vtf
+materials/effects/fleck_glass2.vtf
+materials/effects/fleck_glass3.vtf
+materials/effects/fleck_tile1.vtf
+materials/effects/fleck_tile2.vtf
+materials/effects/fleck_wood1.vtf
+materials/effects/fleck_wood2.vtf
+materials/effects/spark.vtf
+materials/effects/yellowflare.vtf
+materials/particle/particle_noisesphere.vtf
+materials/particle/particle_smokegrenade.vtf`.split('\n') };
+const $ = (i) => document.getElementById(i), say = (t) => { $('log').textContent = t; };
+// VPK directory: path -> { archive, offset, length, preload }
+function dir(buf) {
+  const v = new DataView(buf), u = new Uint8Array(buf); if (v.getUint32(0, true) !== 0x55aa1234) throw new Error('VPK 목차가 아닙니다');
+  let o = v.getUint32(4, true) === 2 ? 28 : 12; const out = new Map(), td = new TextDecoder(), base = o + v.getUint32(8, true);
+  const str = () => { const s = o; while (u[o]) o++; return td.decode(u.subarray(s, o++)); };
+  for (let e; (e = str());) for (let p; (p = str());) for (let n; (n = str());) {
+    const pre = v.getUint16(o + 4, true), archive = v.getUint16(o + 6, true), offset = v.getUint32(o + 8, true), length = v.getUint32(o + 12, true); o += 18;
+    out.set(((p === ' ' ? '' : p + '/') + n + '.' + e).toLowerCase(), { archive, offset: archive === 0x7fff ? base + offset : offset, length, preload: u.slice(o, o + pre) }); o += pre;
+  }
+  return out;
+}
+const T = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+const crc = (u) => { let c = 0xffffffff; for (let i = 0; i < u.length; i++) c = T[(c ^ u[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+async function run(files) { // files: lower-case name -> File
+  const trees = {};
+  for (const v in WANT) {
+    const d = files.get(v + '_dir.vpk'); if (!d) { say(`${v}_dir.vpk를 찾지 못했습니다. "Team Fortress 2" 폴더 자체를 골라 주세요.`); return; }
+    trees[v] = { d, tree: dir(await d.arrayBuffer()) };
+  }
+  const parts = [], cd = [], miss = [], all = Object.entries(WANT).flatMap(([v, l]) => l.map((p) => [v, p])); let at = 0, n = 0; const te = new TextEncoder();
+  for (const [v, p] of all) {
+    say(`꺼내는 중 ${++n} / ${all.length}\n${p}`);
+    const { d, tree } = trees[v], e = tree.get(p), src = e && (e.archive === 0x7fff ? d : files.get(v + '_' + String(e.archive).padStart(3, '0') + '.vpk'));
+    if (!e || !src) { miss.push(p); continue; }
+    const body = new Uint8Array(await src.slice(e.offset, e.offset + e.length).arrayBuffer()), u = new Uint8Array(e.preload.length + body.length);
+    if (body.length !== e.length) { miss.push(p); continue; }
+    u.set(e.preload); u.set(body, e.preload.length);
+    const z = new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()), name = te.encode(v + '/' + p), c = crc(u);
+    const mk = (central) => { const h = new DataView(new ArrayBuffer(central ? 46 : 30)); let q = 0; const w = (x) => { h.setUint16(q, x, true); q += 2; }, l = (x) => { h.setUint32(q, x, true); q += 4; };
+      l(central ? 0x02014b50 : 0x04034b50); if (central) w(20); w(20); w(0x800); w(8); w(0); w(33); l(c); l(z.length); l(u.length); w(name.length); w(0); if (central) { w(0); w(0); w(0); l(0); l(at); } return h.buffer; };
+    cd.push(mk(true), name); const h = mk(false); parts.push(h, name, z); at += h.byteLength + name.length + z.length;
+  }
+  const got = all.length - miss.length, size = cd.reduce((a, x) => a + x.byteLength, 0), end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, got, true); end.setUint16(10, got, true); end.setUint32(12, size, true); end.setUint32(16, at, true);
+  const blob = new Blob([...parts, ...cd, end.buffer], { type: 'application/zip' }), a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = 'tf2_marks.zip'; a.click();
+  say(`끝났습니다. 다운로드 폴더의 tf2_marks.zip (${(blob.size / 1e3).toFixed(0)} KB, ${got}개)을 올려 주세요.` + (miss.length ? `\n못 찾은 것 ${miss.length}개 (이 글도 같이 알려 주세요):\n${miss.join('\n')}` : ''));
+}
+const ours = (n) => /^(hl2_sound_misc|tf2_sound_misc|tf2_textures|hl2_textures)_(dir|\d{3})\.vpk$/i.test(n), fail = (e) => { if (e.name !== 'AbortError') say('오류: ' + e.message); };
+$('a').onclick = async () => { try {
+  const top = await showDirectoryPicker(), m = new Map(), dirs = [top]; for (const d of ['tf', 'hl2']) try { dirs.push(await top.getDirectoryHandle(d)); } catch {}
+  for (const h of dirs) for await (const [n, x] of h.entries()) if (x.kind === 'file' && ours(n)) m.set(n.toLowerCase(), await x.getFile());
+  await run(m);
+} catch (e) { fail(e); } };
+$('b').onclick = () => $('f').click();
+$('f').onchange = () => run(new Map([...$('f').files].filter((x) => ours(x.name)).map((x) => [x.name.toLowerCase(), x]))).catch(fail);
+</script></html>
