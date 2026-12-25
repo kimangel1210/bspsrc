@@ -481,7 +481,7 @@
     <div class="vg-page on">
       <h4 class="vg-sec" id="gameName"></h4>
       <p class="dl-msg" data-en="This map seems to be played in both games. Which one should it open as?">팀포와 카스에서 모두 쓰이는 맵 같습니다. 어느 게임으로 열까요?</p>
-      <div id="gameSeg" class="vg-seg"><button data-g="tf" data-en="Team Fortress 2">팀 포트리스 2</button><button data-g="css" data-en="Counter-Strike: Source">카운터 스트라이크: 소스</button></div>
+      <div id="gameSeg" class="vg-seg"></div>
       <p class="vg-note" data-en="Classes, speed, jumps and weapons follow the game you pick. You can change it later in the menu.">병과와 속도, 점프, 무기가 고른 게임의 것으로 바뀝니다. 나중에 메뉴에서 바꿀 수 있습니다.</p>
     </div>
     <div class="vg-foot"><span class="grow"></span><button id="gameGo" data-en="Open">열기</button><button data-close data-en="Cancel">취소</button></div>

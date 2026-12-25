@@ -354,7 +354,7 @@ export function registerPointEntity(out, e) {
   if (/^info_player_(teamspawn|start|deathmatch|terrorist|counterterrorist)$/.test(cls)) {
     // CS:S spawns have no teamnum: the class says the team, and its number is the same slot (2 T, 3 CT) as RED and BLU
     const tn = cls === 'info_player_terrorist' ? '2' : cls === 'info_player_counterterrorist' ? '3' : kv.teamnum;
-    if (tn && cls.endsWith('terrorist')) out.csTeams = true;
+    if (tn && cls.endsWith('terrorist')) out.game = 'css'; // played as it unless told otherwise (games.js)
     out.spawns.push({ origin: e.origin, yaw: e.angles[1] || 0, team: tn === '2' ? 'RED' : tn === '3' ? 'BLU' : '', name: kv.targetname || '',
       off: kv.startdisabled === '1', rounds: { RED: (kv.round_redspawn || '').toLowerCase(), BLU: (kv.round_bluespawn || '').toLowerCase() } }); // the round each team spawns here in
   } else if ((cls === 'info_teleport_destination' || cls === 'info_target' || cls === 'info_landmark') && kv.targetname) {
