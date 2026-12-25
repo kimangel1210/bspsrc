@@ -64,6 +64,11 @@ class Need {
       for (let o = 0; o + 46 <= d.length && v.getUint32(o, true) === 0x02014b50;) { const n = v.getUint16(o + 28, true); if (!v.getUint16(o + 10, true)) at.set(norm(lat.decode(d.subarray(o + 46, o + 46 + n))), [v.getUint32(o + 42, true), v.getUint32(o + 24, true)]); o += 46 + n + v.getUint16(o + 30, true) + v.getUint16(o + 32, true); } }
     return { names: [...at.keys()], has: (p) => at.has(p), get: async (p) => { const [o, n] = at.get(p), l = new DataView((await rd(ofs + o, 30)).buffer); return rd(ofs + o + 30 + l.getUint16(26, true) + l.getUint16(28, true), n); } };
   }
+  /** the hands the knife is held in: gloves and sleeves are models of their own, and which player wears which is told by these scripts */
+  async hands() {
+    for (const p of this.all) if (/^models\/weapons\/v_models\/arms\/(?!.*_icon)[^.]*\.mdl$/.test(p) || /^models\/weapons\/(ct|t)_arms[a-z0-9_]*\.mdl$/.test(p) || /^models\/weapons\/v_knife_default_(ct|t)\.mdl$/.test(p)) await this.model(p);
+    for (const p of this.all) if (/^scripts\/items\/|^scripts\/[^/]*(viewmodel|playermodel|arms)[^/]*$/.test(p)) this.want.add(p);
+  }
   /** what every map shares: the scripts, footsteps, knocks, the knife and hands, marks, dust */
   async common() {
     const all = this.all;

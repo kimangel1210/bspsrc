@@ -3630,8 +3630,8 @@ const knifeOn = () => SET.knife !== false && !!S.map && playing().hands === 'kni
 // Without the picture (offline, not there): the plain cross
 var CROSS = { mod: null, pic: undefined, now: '' };
 function updateCross() {
-  const el = $('cross'), off = SET.cross === 'off', cs = playing().cross === 'lines', key = ARMS.state ? ARMS.state.key : ARMS.key || (FINE_POINTER ? 1 : 3), dpr = window.devicePixelRatio || 1;
-  const want = off ? 'off' : cs ? `cs ${innerWidth} ${innerHeight} ${dpr}` : `tf ${S.P.cls.id} ${key} ${dpr} ${CROSS.pic ? 1 : 0}`;
+  const el = $('cross'), off = SET.cross === 'off', cs = playing().cross !== 'weapon', key = ARMS.state ? ARMS.state.key : ARMS.key || (FINE_POINTER ? 1 : 3), dpr = window.devicePixelRatio || 1;
+  const want = off ? 'off' : cs ? `${playing().cross} ${innerWidth} ${innerHeight} ${dpr}` : `tf ${S.P.cls.id} ${key} ${dpr} ${CROSS.pic ? 1 : 0}`;
   if (want === CROSS.now) return;
   if (!CROSS.mod) { if (!CROSS.job) CROSS.job = import('./crosshair.js').then((m) => { CROSS.mod = m; }).catch((err) => console.warn('crosshair', err)); return; }
   CROSS.now = want; el.style.display = off ? 'none' : '';
@@ -3639,7 +3639,7 @@ function updateCross() {
   if (!cs && CROSS.pic === undefined) { CROSS.pic = null; loadCross().catch((err) => console.warn('crosshair', err)); }
   el.classList.toggle('plain', !cs && !CROSS.pic);
   const c = el.firstElementChild;
-  if (cs) CROSS.mod.drawCs(c, innerWidth, innerHeight, dpr); else if (CROSS.pic) CROSS.mod.drawTf(c, CROSS.pic, CROSS.mod.crossOf(S.P.cls.id, key), dpr);
+  if (cs) CROSS.mod.drawCs(c, innerWidth, innerHeight, dpr, playing().cross === 'go'); else if (CROSS.pic) CROSS.mod.drawTf(c, CROSS.pic, CROSS.mod.crossOf(S.P.cls.id, key), dpr);
 }
 async function loadCross() {
   const file = CROSS.mod.CROSS_FILE; let u = null;

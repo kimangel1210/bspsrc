@@ -30,7 +30,9 @@
 - games.js에 글옵 칸을 넣었다: 테러·대테러 스폰이고 BSP v21이면 글옵(`gamesOf`). 지금은 칼이 안 보임(`hands: none`), R2 `csgo/`가 아직 없어 목록 받기 경고가 한 줄 난다. **다 되기 전에 배포하지 말 것**(게임 고르는 창에 글옵이 보임).
 - HDR만 있는 하늘(`$hdrcompressedTexture`)을 읽는다(cs_office, 공개 셰이더 규칙: 8×$color×rgb×a). **자동 노출**(`exposure.js`, app.js `EXPO`, 글옵만): 공개 코드 viewpostprocess.cpp의 새 방식 + 게임이 준 cvar. 맵의 env_tonemap_controller 설정(최소·최대·목표·속도)을 따른다. 화면을 64×36으로 줄여 0.1초마다 잰다. 눌러 주는 곡선(c/(1+c/4))은 글옵에서 끔(`uniforms.expo`). 사용자의 이탈리아 사진과 맞춰 보니 노출 2.06 + 색 보정 표로 9곳이 오차 2% 안. 그 사진은 적응 중(맵 속도 0.1)에 찍힌 것이라 **다 적응한 뒤 사진(1분)**으로 목표값도 확인할 것. 엔진이 목표로 다가가는 식은 비공개라 추정. 비네트(postprocess_controller)도 아직 없음.
 - **이동(movement.js `RULES.csgo`, 2026-12-25).** 값은 사용자가 게임 콘솔에서 뽑아 준 것(sv_accelerate 5.5, sv_friction 5.2, sv_stopspeed 80, sv_airaccelerate 12, sv_jump_impulse 301.993377, 피로 80·0.08·0.05·60, 사다리 0.78, sv_timebetweenducks 0.4). **아직 추정:** 피로가 속도와 점프를 줄이는 방법(속도 × (1−피로/100)², 점프 × (1−피로/100)), 점프 때 1.1배 제한, 앉는 시간, 상자와 눈높이(카스: 소스 것). `tools/csgo/gomove.mjs`의 숫자를 게임의 cl_showpos 1과 비교할 것. 게임 서버는 64틱, 우리는 66.67틱.
-- 조준선 기본값(cl_crosshairstyle 2, size 5, thickness 0.5, gap 1, dot 1, outline 1, color 1)도 받았다. 화면 크기에 따라 몇 픽셀이 되는지는 캡처가 필요하다. 다시 뽑을 때: 값 이름만 적은 cfg를 `exec`(cvarlist는 소수점을 자른다).
+- **조준선**: crosshair.js `goLines`. 게임 기본값(style 2, size 5, thickness 0.5, gap 1, dot, outline)을 1440p 캡처에서 잰 크기로 그린다. 다른 해상도는 같은 비율로 추정. 값을 다시 뽑을 때: 값 이름만 적은 cfg를 `exec`(cvarlist는 소수점을 자른다).
+- **칼자국은 ManhackCut이 맞다**(사용자의 글옵 캡처로 확인. 카스: 소스도 같다고 봐도 됨).
+- 손: 장갑과 소매가 따로인 모델(`models/weapons/v_models/arms/`). 뽑는 페이지에 "손과 칼만"을 더해 부탁함. 이탈리아 대테러는 hardknuckle 장갑 + 파란 소매, 칼은 v_knife_default_ct, viewmodel_fov 54로 보임(기본 68이 아니라 54로 나온 값).
 - 남은 것: 칼·조준선·소리, R2에 올리기(크기 알리고 허락), VScript.
 
 **그다음 후보:** 실내 울림, 폰 텍스처(ETC2/ASTC). `materials/moon/space_craters_normal.vtf`가 빠져 있어 다음에 TF2 파일을 뽑을 때 같이 부탁한다. 카스 조준선 벌어짐은 보류.

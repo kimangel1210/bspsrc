@@ -2,7 +2,7 @@
 <style>body{font:16px/1.6 sans-serif;max-width:680px;margin:40px auto;padding:0 16px;background:#1b1b1d;color:#eee}button{font:inherit;padding:10px 18px;margin:4px 8px 4px 0;background:#c8641e;color:#fff;border:0;cursor:pointer}button:disabled{background:#555}#log{white-space:pre-wrap;margin-top:16px;padding:12px;background:#26262a}code{color:#ffb070}label{display:block}</style>
 <h2>글옵(CS:GO) 파일 뽑기</h2>
 <p>맵이 쓰는 그림, 모델, 소리만 꺼내 <code>csgo_1.zip</code>, <code>csgo_2.zip</code>…으로 저장합니다(하나에 최대 250MB쯤). 파일은 어디로도 전송되지 않고, 게임 파일은 바뀌지 않습니다.</p>
-<label><input type="radio" name="w" value="3" checked> 맵 3개만 (더스트2, 이탈리아, 사무실)</label><label><input type="radio" name="w" value="all"> 폴더에 있는 모든 맵</label>
+<label><input type="radio" name="w" value="3" checked> 맵 3개만 (더스트2, 이탈리아, 사무실)</label><label><input type="radio" name="w" value="all"> 폴더에 있는 모든 맵</label><label><input type="radio" name="w" value="hands"> 손과 칼만 (장갑, 소매)</label>
 <p>아래 단추를 누르고 <code>csgo legacy</code> 폴더를 고르세요. 여러 파일을 받아도 되냐고 물으면 <b>허용</b>을 누르세요.</p>
 <button id="a">폴더 고르기</button><button id="b" style="background:#555">위 단추가 안 되면 이걸로</button><input id="f" type="file" webkitdirectory hidden><div id="log">대기 중</div>
 <script>
@@ -140,6 +140,11 @@ class Need {
       for (let o = 0; o + 46 <= d.length && v.getUint32(o, true) === 0x02014b50;) { const n = v.getUint16(o + 28, true); if (!v.getUint16(o + 10, true)) at.set(norm(lat.decode(d.subarray(o + 46, o + 46 + n))), [v.getUint32(o + 42, true), v.getUint32(o + 24, true)]); o += 46 + n + v.getUint16(o + 30, true) + v.getUint16(o + 32, true); } }
     return { names: [...at.keys()], has: (p) => at.has(p), get: async (p) => { const [o, n] = at.get(p), l = new DataView((await rd(ofs + o, 30)).buffer); return rd(ofs + o + 30 + l.getUint16(26, true) + l.getUint16(28, true), n); } };
   }
+  /** the hands the knife is held in: gloves and sleeves are models of their own, and which player wears which is told by these scripts */
+  async hands() {
+    for (const p of this.all) if (/^models\/weapons\/v_models\/arms\/(?!.*_icon)[^.]*\.mdl$/.test(p) || /^models\/weapons\/(ct|t)_arms[a-z0-9_]*\.mdl$/.test(p) || /^models\/weapons\/v_knife_default_(ct|t)\.mdl$/.test(p)) await this.model(p);
+    for (const p of this.all) if (/^scripts\/items\/|^scripts\/[^/]*(viewmodel|playermodel|arms)[^/]*$/.test(p)) this.want.add(p);
+  }
   /** what every map shares: the scripts, footsteps, knocks, the knife and hands, marks, dust */
   async common() {
     const all = this.all;
@@ -157,8 +162,8 @@ async function run(files) { // files: path inside the csgo folder, lower case ->
   say('목차 읽는 중'); const tree = dir(await d.arrayBuffer()), all = [...tree.keys()], broken = new Set();
   const get = async (p) => { const e = tree.get(p), src = e.archive === 0x7fff ? d : files.get(`pak01_${String(e.archive).padStart(3, '0')}.vpk`); if (!e.length) return e.preload; if (!src) { broken.add(p); return new Uint8Array(0); }
     const b = new Uint8Array(await src.slice(e.offset, e.offset + e.length).arrayBuffer()), u = new Uint8Array(e.preload.length + b.length); if (b.length !== e.length) broken.add(p); u.set(e.preload); u.set(b, e.preload.length); return u; };
-  const N = new Need((p) => tree.has(p), get, all), every = document.querySelector('[name=w]:checked').value === 'all', maps = [...files].filter(([p]) => /^maps\/[^/]+\.bsp$/.test(p)).map(([p, f]) => [p.slice(5, -4), f]).sort((x, y) => (FIRST.includes(y[0]) - FIRST.includes(x[0])) || (x[0] < y[0] ? -1 : 1));
-  say('공용 파일 찾는 중'); await N.common(); const bad = []; let k = 0; const list = maps.filter(([n]) => every || FIRST.includes(n));
+  const N = new Need((p) => tree.has(p), get, all), what = document.querySelector('[name=w]:checked').value, every = what === 'all', maps = [...files].filter(([p]) => /^maps\/[^/]+\.bsp$/.test(p)).map(([p, f]) => [p.slice(5, -4), f]).sort((x, y) => (FIRST.includes(y[0]) - FIRST.includes(x[0])) || (x[0] < y[0] ? -1 : 1));
+  say('공용 파일 찾는 중'); await (what === 'hands' ? N.hands() : N.common()); const bad = []; let k = 0; const list = what === 'hands' ? [] : maps.filter(([n]) => every || FIRST.includes(n));
   for (const [n, f] of list) { say(`맵이 쓰는 파일 찾는 중 ${++k} / ${list.length}\n${n}`); try { await N.map(f); } catch (e) { bad.push(`${n}: ${e.message}`); } }
   const want = [...N.want], te = new TextEncoder(), info = { maps: maps.map(([n, f]) => [n, f.size]), read: list.map(([n]) => n), bad, lost: [...N.lost], shut: N.shut, files: want.length };
   const loose = [...files].filter(([p, f]) => f.size < 4e6 && /^(gamemodes[^/]*\.txt|gameinfo\.txt|cfg\/[^/]*\.cfg|scripts\/[^/]*\.(txt|vsc)|maps\/[^/]*\.(txt|nav\.txt|kv))$/.test(p));
@@ -166,7 +171,7 @@ async function run(files) { // files: path inside the csgo folder, lower case ->
   let parts = [], cd = [], at = 0, got = 0, no = 0, total = 0; const names = [];
   const save = async () => {
     const size = cd.reduce((a, x) => a + x.byteLength, 0), n = cd.length / 2, end = new DataView(new ArrayBuffer(22)); end.setUint32(0, 0x06054b50, true); end.setUint16(8, n, true); end.setUint16(10, n, true); end.setUint32(12, size, true); end.setUint32(16, at, true);
-    const blob = new Blob([...parts, ...cd, end.buffer], { type: 'application/zip' }), a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `csgo_${++no}.zip`; a.click(); names.push(`${a.download} (${(blob.size / 1e6).toFixed(0)} MB)`); total += blob.size; parts = []; cd = []; at = 0; await new Promise((r) => setTimeout(r, 1500));
+    const blob = new Blob([...parts, ...cd, end.buffer], { type: 'application/zip' }), a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `csgo_${what === 'hands' ? 'hands_' : ''}${++no}.zip`; a.click(); names.push(`${a.download} (${(blob.size / 1e6).toFixed(0)} MB)`); total += blob.size; parts = []; cd = []; at = 0; await new Promise((r) => setTimeout(r, 1500));
   };
   for (const [p, read] of items) {
     if (got % 25 === 0) say(`꺼내는 중 ${got} / ${items.length}\n${p}`);
