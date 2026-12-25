@@ -17,7 +17,7 @@ export const RULES = {
     bunnyCap: 1.1, stamina: { max: 100, jump: 25, recover: 19 }, backClamp: false, airDucks: Infinity, duckSpeed: 0.34, nonJump: 140, duckTime: 0.4, unduckTime: 0.2,
     waterJumpUp: 256, waterJumpReach: 24, floors: {} },
   // CS:GO: its cvars, printed by the game itself (2026-12). What is not a cvar is not public: the box, the eye, the 1.1 x speed cut and the time a
-  // duck takes are taken to be CS:S's; how tiredness is counted (below) is what its cvars suggest, still to be measured in the game
+  // duck takes are taken to be CS:S's; how tiredness is counted (below) is what its cvars suggest, and gives the 185 the game showed after a running jump
   csgo: { ladders: true, hull: { stand: [16, 16, 36], duck: [16, 16, 27] }, duckEye: 46, accel: 5.5, friction: 5.2, stopSpeed: 80, airAccel: 12, jump: 301.993377,
     bunnyCap: 1.1, tired: { max: 80, jump: 0.08, land: 0.05, recover: 60 }, backClamp: false, airDucks: Infinity, duckSpeed: 0.34, nonJump: 140, duckTime: 0.4, unduckTime: 0.2, duckWait: 0.4,
     ladder: 0.78, waterJumpUp: 256, waterJumpReach: 24, floors: {} },
@@ -263,8 +263,8 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   const tired = R.stamina && !env.free ? R.stamina : null, weary = R.tired && !env.free ? R.tired : null; // CS:S, CS:GO
   P.oldJump = inp.jump;
   const TF = !!R.tf;
-  if (weary) P.stamina = Math.max(0, (P.stamina || 0) - weary.recover * dt);
-  const maxNow = () => (weary ? maxSpeed * (1 - P.stamina / 100) ** 2 : maxSpeed); // tiredness is in hundredths
+  const worn = P.stamina || 0; if (weary) P.stamina = Math.max(0, worn - weary.recover * dt);
+  const maxNow = () => (weary ? maxSpeed * (1 - worn / 100) ** 2 : maxSpeed); // in hundredths, as it was before this tick's rest: that is what gives 185 (64 ticks)
   let crop = 1; // ducked on the ground when the tick began: slower (HandleDuckingSpeedCrop, before the duck itself)
 
   // ---- stuck inside something: just placed at a spawn, a wide search (the viewer's own); otherwise the engine's
@@ -607,6 +607,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     accelerate(dir, speed, accel);
     v[2] = 0;
     if (TF) capSpeed(); // CS:S only lets friction slow a player who lands fast
+    if (weary) { const sp = Math.hypot(v[0], v[1]), top = maxNow() * crop; if (sp > top) { v[0] *= top / sp; v[1] *= top / sp; } } // CS:GO cuts at once: measured, a running jump lands at 185
     // TF2: moving backwards is limited to 90% of max speed (not below 100, so slow classes keep theirs)
     if (R.backClamp && Math.hypot(v[0], v[1]) > BACK_SPEED_MIN) {
       const back = v[0] * fwd[0] + v[1] * fwd[1];

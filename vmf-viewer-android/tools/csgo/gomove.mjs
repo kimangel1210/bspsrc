@@ -7,6 +7,6 @@ for (const [name, c] of [['CS:GO', CSGO_CLASSES[0]], ['CS:S', CS_CLASSES[0]]]) {
   const go = run(c, () => ({ fwd: 1 }), 2), stop = run(c, (t) => ({ fwd: t < 1.5 ? 1 : 0 }), 3), jump = run(c, (t) => ({ fwd: 1, jump: t > 1.5 && t < 1.6 }), 4), duck = run(c, () => ({ fwd: 1, duck: true }), 2);
   const land = jump.findIndex((x, i) => x.g && i > 0 && !jump[i - 1].g), after = jump.slice(land);
   console.log(`${name}: to 95% speed ${go.find((x) => x.v > 237).t.toFixed(2)} s, to a stop ${(stop.find((x) => x.t > 1.55 && x.v < 1).t - 1.5).toFixed(2)} s, jump ${Math.max(...jump.map((x) => x.z)).toFixed(1)} high, slowest after landing ${Math.min(...after.map((x) => x.v)).toFixed(0)}, back to 95% ${(after.find((x, i) => i > 3 && x.v > 237).t - after[0].t).toFixed(2)} s, crouched ${duck.at(-1).v.toFixed(0)}`);
-  if (name === 'CS:GO') { near('top speed', go.at(-1).v, 250, 0.5); near('crouched', duck.at(-1).v, 85, 0.5); near('jump height', Math.max(...jump.map((x) => x.z)), 54.7, 0.4); }
+  if (name === 'CS:GO') { near('top speed', go.at(-1).v, 250, 0.5); near('crouched', duck.at(-1).v, 85, 0.5); near('slowest after landing (the game showed 185)', Math.min(...after.map((x) => x.v)), 185, 1.5); near('jump height', Math.max(...jump.map((x) => x.z)), 54.7, 0.4); }
 }
 process.exit(bad ? 1 : 0);
