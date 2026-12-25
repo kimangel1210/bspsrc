@@ -1,0 +1,192 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><title>글옵 파일 뽑기</title>
+<style>body{font:16px/1.6 sans-serif;max-width:680px;margin:40px auto;padding:0 16px;background:#1b1b1d;color:#eee}button{font:inherit;padding:10px 18px;margin:4px 8px 4px 0;background:#c8641e;color:#fff;border:0;cursor:pointer}button:disabled{background:#555}#log{white-space:pre-wrap;margin-top:16px;padding:12px;background:#26262a}code{color:#ffb070}label{display:block}</style>
+<h2>글옵(CS:GO) 파일 뽑기</h2>
+<p>맵이 쓰는 그림, 모델, 소리만 꺼내 <code>csgo_1.zip</code>, <code>csgo_2.zip</code>…으로 저장합니다(하나에 최대 250MB쯤). 파일은 어디로도 전송되지 않고, 게임 파일은 바뀌지 않습니다.</p>
+<label><input type="radio" name="w" value="3" checked> 맵 3개만 (더스트2, 이탈리아, 사무실)</label><label><input type="radio" name="w" value="all"> 폴더에 있는 모든 맵</label>
+<p>아래 단추를 누르고 <code>csgo legacy</code> 폴더를 고르세요. 여러 파일을 받아도 되냐고 물으면 <b>허용</b>을 누르세요.</p>
+<button id="a">폴더 고르기</button><button id="b" style="background:#555">위 단추가 안 되면 이걸로</button><input id="f" type="file" webkitdirectory hidden><div id="log">대기 중</div>
+<script>
+const $ = (i) => document.getElementById(i), say = (t) => { $('log').textContent = t; }, PART = 250e6, FIRST = ['de_dust2', 'cs_italy', 'cs_office'];
+const FMT = { RGBA8888: 0, ABGR8888: 1, RGB888: 2, BGR888: 3, I8: 5, IA88: 6, A8: 8, ARGB8888: 11, BGRA8888: 12, DXT1: 13, DXT3: 14, DXT5: 15, BGRX8888: 16, DXT1A: 20 };
+const facesOf = (dv, minor, flags) => (!(flags & 0x4000) ? 1 : minor < 5 && dv.getUint16(26, true) !== 0xffff ? 7 : 6);
+function imageSize(fmt, w, h) {
+  const bw = Math.max(1, (w + 3) >> 2), bh = Math.max(1, (h + 3) >> 2);
+  switch (fmt) {
+    case FMT.DXT1: case FMT.DXT1A: return bw * bh * 8;
+    case FMT.DXT3: case FMT.DXT5: return bw * bh * 16;
+    case FMT.RGBA8888: case FMT.ABGR8888: case FMT.ARGB8888: case FMT.BGRA8888: case FMT.BGRX8888: return w * h * 4;
+    case FMT.RGB888: case FMT.BGR888: case 9: case 10: return w * h * 3;
+    case FMT.I8: case FMT.A8: return w * h;
+    case FMT.IA88: case 4: case 17: case 18: case 19: case 21: case 22: return w * h * 2;
+    case 24: case 25: return w * h * 8;
+    default: return -1;
+  }
+}
+function shrinkVtf(bytes, maxSize = 512) {
+  if (bytes.byteLength < 64) return bytes;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (dv.getUint32(0, true) !== 0x00465456) return bytes;
+  const minor = dv.getUint32(8, true), headerSize = dv.getUint32(12, true);
+  const W = dv.getUint16(16, true), H = dv.getUint16(18, true), flags = dv.getUint32(20, true);
+  const frames = Math.max(1, dv.getUint16(24, true)), fmt = dv.getInt32(52, true), mips = bytes[56];
+  const lowFmt = dv.getInt32(57, true), lowW = bytes[61], lowH = bytes[62];
+  const depth = minor >= 2 ? Math.max(1, dv.getUint16(63, true)) : 1, faces = facesOf(dv, minor, flags);
+  if (imageSize(fmt, 4, 4) < 0 || mips < 2) return bytes;
+  let dataStart = -1;
+  if (minor >= 3) {
+    const n = dv.getUint32(68, true);
+    for (let i = 0; i < n; i++) {
+      const o = 80 + i * 8;
+      if (bytes[o] === 0x30 && bytes[o + 1] === 0 && bytes[o + 2] === 0) dataStart = dv.getUint32(o + 4, true);
+    }
+    // another resource stored after the image data would be cut off: keep the file whole
+    for (let i = 0; i < n; i++) {
+      const o = 80 + i * 8;
+      if (!(bytes[o + 3] & 2) && dv.getUint32(o + 4, true) > dataStart && dataStart >= 0) return bytes;
+    }
+  }
+  if (dataStart < 0) dataStart = headerSize + (lowFmt >= 0 && lowW ? imageSize(lowFmt, lowW, lowH) : 0);
+  let level = 0;
+  while (level < mips - 1 && Math.max(W >> level, H >> level) > maxSize) level++;
+  if (!level) return bytes;
+  let end = dataStart;
+  for (let m = mips - 1; m >= level; m--) end += imageSize(fmt, Math.max(1, W >> m), Math.max(1, H >> m)) * frames * faces * Math.max(1, depth >> m);
+  if (end > bytes.byteLength) return bytes;
+  const out = bytes.slice(0, end), odv = new DataView(out.buffer);
+  odv.setUint16(16, Math.max(1, W >> level), true);
+  odv.setUint16(18, Math.max(1, H >> level), true);
+  out[56] = mips - level;
+  if (minor >= 2) odv.setUint16(63, Math.max(1, depth >> level), true);
+  return out;
+}
+
+// VPK directory: path -> { archive, offset, length, preload }
+function dir(buf) {
+  const v = new DataView(buf), u = new Uint8Array(buf); if (v.getUint32(0, true) !== 0x55aa1234) throw new Error('VPK 목차가 아닙니다');
+  let o = v.getUint32(4, true) === 2 ? 28 : 12; const out = new Map(), td = new TextDecoder(), base = o + v.getUint32(8, true);
+  const str = () => { const s = o; while (u[o]) o++; return td.decode(u.subarray(s, o++)); };
+  for (let e; (e = str());) for (let p; (p = str());) for (let n; (n = str());) {
+    const pre = v.getUint16(o + 4, true), archive = v.getUint16(o + 6, true), offset = v.getUint32(o + 8, true), length = v.getUint32(o + 12, true); o += 18;
+    out.set(((p === ' ' ? '' : p + '/') + n + '.' + e).toLowerCase(), { archive, offset: archive === 0x7fff ? base + offset : offset, length, preload: u.slice(o, o + pre) }); o += pre;
+  }
+  return out;
+}
+const T = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+const crc = (u) => { let c = 0xffffffff; for (let i = 0; i < u.length; i++) c = T[(c ^ u[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+
+// Which of CS:GO's files a map reads, followed through its materials and models. In the page csgofiles.html (pagemake.mjs puts it there) and in tests.
+// get(path) -> bytes or null: a game file; has(path); map: a Blob
+const lat = new TextDecoder('latin1'), norm = (s) => s.toLowerCase().replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\//, '');
+class Need {
+  constructor(has, get, all = []) { this.all = all; this.has = has; this.get = get; this.want = new Set(); this.seen = new Set(); this.lost = new Set(); }
+  add(p) { if (this.has(p)) { this.want.add(p); return true; } return false; }
+  // everything a material names that is a picture or another material
+  async text(t, pak) {
+    for (const m of t.replace(/\/\/[^\n]*/g, '').matchAll(/"([^"\n]*)"|([^\s{}"]+)/g)) {
+      const v = norm(m[1] ?? m[2]).replace(/^materials\//, '').replace(/\.(vtf|vmt)$/, ''); if (v.length < 3 || /^[\d.\s[\]-]+$/.test(v)) continue;
+      this.add(`materials/${v}.vtf`); this.add(`materials/${v}.hdr.vtf`); if (this.has(`materials/${v}.vmt`) || (pak && pak.has(`materials/${v}.vmt`))) await this.material(v, pak);
+    }
+  }
+  async material(name, pak) {
+    const p = `materials/${norm(name).replace(/^materials\//, '').replace(/\.vmt$/, '')}.vmt`; if (this.seen.has(p)) return true; this.seen.add(p);
+    const own = pak && pak.has(p) ? await pak.get(p) : null, b = own || (this.add(p) ? await this.get(p) : null); if (!b) return false;
+    await this.text(lat.decode(b), pak); return true;
+  }
+  async model(name, pak) {
+    const base = norm(name).replace(/\.mdl$/, ''), p = base + '.mdl'; if (this.seen.has(p)) return; this.seen.add(p);
+    if (!(pak && pak.has(p))) for (const e of ['.mdl', '.vvd', '.dx90.vtx', '.phy', '.ani']) this.add(base + e);
+    const b = pak && pak.has(p) ? await pak.get(p) : this.has(p) ? await this.get(p) : null; if (!b) { this.lost.add(p); return; } if (b.length < 408) return;
+    const v = new DataView(b.buffer, b.byteOffset, b.byteLength), i = (o) => v.getInt32(o, true), str = (o) => { let e = o; while (e < b.length && b[e]) e++; return norm(lat.decode(b.subarray(o, e))); };
+    const cds = []; for (let k = 0; k < i(212); k++) cds.push(str(i(i(216) + k * 4)));
+    for (let k = 0; k < i(204); k++) { const o = i(208) + k * 64, t = str(o + i(o)); let ok = false; for (const c of ['', ...cds]) ok = (await this.material(c + t, pak)) || ok; if (!ok) this.lost.add(`${p}: ${t}`); }
+    for (let k = 0; k < i(336); k++) { const o = i(340) + k * 8; await this.model(str(o + i(o + 4)), pak); }
+  }
+  async map(blob) {
+    const rd = async (o, n) => new Uint8Array(await blob.slice(o, o + n).arrayBuffer()), h = new DataView((await rd(0, 1036)).buffer), lump = (k) => rd(h.getInt32(8 + k * 16, true), h.getInt32(12 + k * 16, true));
+    const pak = await this.pak(rd, h.getInt32(8 + 640, true), h.getInt32(12 + 640, true));
+    for (const n of lat.decode(await lump(43)).split('\0')) if (n && !(await this.material(n, pak))) this.lost.add('material ' + n);
+    for (const p of pak.names) if (p.endsWith('.vmt')) await this.material(p.slice(10), pak); else if (p.endsWith('.mdl')) await this.model(p, pak);
+    const ents = lat.decode(await lump(0)); await this.sounds(ents);
+    for (const m of ents.matchAll(/"([^"]*)"\s*"([^"]*)"/g)) {
+      const k = m[1].toLowerCase(), v = norm(m[2]); if (!v || v.length < 4) continue;
+      if (k === 'skyname') { for (const f of ['rt', 'bk', 'lf', 'ft', 'up', 'dn']) for (const e of ['', '_hdr']) await this.material(`skybox/${v}${e}${f}`, pak); continue; }
+      if (/\.mdl$/.test(v)) await this.model(v, pak); else if (/\.(vmt|spr)$/.test(v)) await this.material(v.replace(/\.spr$/, ''), pak);
+      else if (/\.(raw|wav|mp3|vbsp|nut|txt)$/.test(v)) { for (const d of ['', 'sound/', 'materials/correction/', 'materials/', 'scripts/vscripts/']) this.add(d + v); } else if (!/\s/.test(v)) await this.material(v, pak);
+    }
+    const g = await lump(35), gv = new DataView(g.buffer), n = g.length > 4 ? gv.getInt32(0, true) : 0;
+    for (let k = 0; k < n; k++) {
+      const o = 4 + k * 16, id = gv.getUint32(o, true), at = gv.getInt32(o + 8, true), len = gv.getInt32(o + 12, true); if (id !== 0x73707270 && id !== 0x64707270) continue; // static and detail props
+      const b = await rd(at, Math.min(len, 4 + 128 * 8192)), c = new DataView(b.buffer).getInt32(0, true);
+      for (let j = 0; j < c && 4 + j * 128 + 128 <= b.length; j++) { const s = lat.decode(b.subarray(4 + j * 128, 132 + j * 128)).split('\0')[0]; if (s) await this.model(s, pak); }
+    }
+  }
+  // soundscapes and named sounds, where the scripts can be read as text (this.scripts: name -> its block)
+  async sounds(ents) {
+    if (!this.blocks) {
+      this.blocks = new Map(); this.shut = [];
+      for (const p of this.all || []) if (/^scripts\/(soundscapes[^/]*\.(txt|vsc)|game_sounds_(ambient|world|physics|music|ambient_generic)[^/]*\.txt)$/.test(p)) {
+        const t = lat.decode(await this.get(p)); if ((t.match(/"/g) || []).length < 4) { this.shut.push(p); continue; }
+        for (let d = 0, i = 0, name = '', from = 0; i < t.length; i++) { const c = t[i]; if (c === '/' && t[i + 1] === '/') { while (i < t.length && t[i] !== '\n') i++; } else if (c === '"') { const e = t.indexOf('"', i + 1); if (e < 0) break; if (!d) name = t.slice(i + 1, e).toLowerCase(); i = e; } else if (c === '{') { if (!d++) from = i; } else if (c === '}' && !--d) this.blocks.set(name, t.slice(from, i)); }
+      }
+    }
+    const done = new Set(), go = (n) => { n = n.toLowerCase(); if (done.has(n)) return; done.add(n); const b = this.blocks.get(n); if (!b) return;
+      for (const m of b.matchAll(/"([^"]*)"\s+"([^"]*)"/g)) { const v = norm(m[2]).replace(/^[*#@<>^)}$!?&~`+(%]+/, ''); if (/\.(wav|mp3)$/.test(v)) this.add('sound/' + v); else if (/^(name|soundscape|wave|sound)$/i.test(m[1])) go(m[2]); } };
+    for (const m of ents.matchAll(/"(soundscape|message|[^"]*sound[^"]*)"\s*"([^"]+)"/gi)) go(m[2]);
+  }
+  // the files packed in the map: an uncompressed zip
+  async pak(rd, ofs, len) {
+    const at = new Map(), end = Math.min(len, 70000), t = await rd(ofs + len - end, end); let e = t.length - 22; const tv = new DataView(t.buffer); while (e >= 0 && tv.getUint32(e, true) !== 0x06054b50) e--;
+    if (e >= 0) { const size = tv.getUint32(e + 12, true), d = await rd(ofs + tv.getUint32(e + 16, true), size), v = new DataView(d.buffer);
+      for (let o = 0; o + 46 <= d.length && v.getUint32(o, true) === 0x02014b50;) { const n = v.getUint16(o + 28, true); if (!v.getUint16(o + 10, true)) at.set(norm(lat.decode(d.subarray(o + 46, o + 46 + n))), [v.getUint32(o + 42, true), v.getUint32(o + 24, true)]); o += 46 + n + v.getUint16(o + 30, true) + v.getUint16(o + 32, true); } }
+    return { names: [...at.keys()], has: (p) => at.has(p), get: async (p) => { const [o, n] = at.get(p), l = new DataView((await rd(ofs + o, 30)).buffer); return rd(ofs + o + 30 + l.getUint16(26, true) + l.getUint16(28, true), n); } };
+  }
+  /** what every map shares: the scripts, footsteps, knocks, the knife and hands, marks, dust */
+  async common() {
+    const all = this.all;
+    for (const p of all) if (/^scripts\/[^/]*\.(txt|vsc)$|^scripts\/vscripts\/|^sound\/(player\/(footsteps\/|land|jumpland)|weapons\/knife\/|physics\/)/.test(p)) this.want.add(p);
+    for (const m of all) if (/^models\/weapons\/(v_knife_default_(ct|t)|ct_arms|t_arms)\.mdl$/.test(m)) await this.model(m);
+    const d = this.has('scripts/decals_subrect.txt') && await this.get('scripts/decals_subrect.txt'); if (d) await this.text(lat.decode(d).replace(/"[^"]*(blood|flesh|paint)[^"]*"/gi, ''));
+    for (const n of ['fleck_cement1', 'fleck_cement2', 'fleck_wood1', 'fleck_wood2', 'fleck_glass1', 'fleck_glass2', 'fleck_tile1', 'fleck_tile2', 'spark', 'yellowflare']) await this.material('effects/' + n);
+    for (const n of ['particle/particle_smokegrenade', 'particle/particle_noisesphere', 'cable/cable', 'cable/rope', 'sprites/glow', 'sprites/light_glow02', 'sprites/glow_test02']) await this.material(n);
+  }
+}
+
+async function run(files) { // files: path inside the csgo folder, lower case -> File
+  const d = files.get('pak01_dir.vpk'); if (!d) { say('pak01_dir.vpk를 찾지 못했습니다. "csgo legacy" 폴더를 골라 주세요.'); return; }
+  for (const b of document.querySelectorAll('button')) b.disabled = true;
+  say('목차 읽는 중'); const tree = dir(await d.arrayBuffer()), all = [...tree.keys()], broken = new Set();
+  const get = async (p) => { const e = tree.get(p), src = e.archive === 0x7fff ? d : files.get(`pak01_${String(e.archive).padStart(3, '0')}.vpk`); if (!e.length) return e.preload; if (!src) { broken.add(p); return new Uint8Array(0); }
+    const b = new Uint8Array(await src.slice(e.offset, e.offset + e.length).arrayBuffer()), u = new Uint8Array(e.preload.length + b.length); if (b.length !== e.length) broken.add(p); u.set(e.preload); u.set(b, e.preload.length); return u; };
+  const N = new Need((p) => tree.has(p), get, all), every = document.querySelector('[name=w]:checked').value === 'all', maps = [...files].filter(([p]) => /^maps\/[^/]+\.bsp$/.test(p)).map(([p, f]) => [p.slice(5, -4), f]).sort((x, y) => (FIRST.includes(y[0]) - FIRST.includes(x[0])) || (x[0] < y[0] ? -1 : 1));
+  say('공용 파일 찾는 중'); await N.common(); const bad = []; let k = 0; const list = maps.filter(([n]) => every || FIRST.includes(n));
+  for (const [n, f] of list) { say(`맵이 쓰는 파일 찾는 중 ${++k} / ${list.length}\n${n}`); try { await N.map(f); } catch (e) { bad.push(`${n}: ${e.message}`); } }
+  const want = [...N.want], te = new TextEncoder(), info = { maps: maps.map(([n, f]) => [n, f.size]), read: list.map(([n]) => n), bad, lost: [...N.lost], shut: N.shut, files: want.length };
+  const loose = [...files].filter(([p, f]) => f.size < 4e6 && /^(gamemodes[^/]*\.txt|gameinfo\.txt|cfg\/[^/]*\.cfg|scripts\/[^/]*\.(txt|vsc)|maps\/[^/]*\.(txt|nav\.txt|kv))$/.test(p));
+  const items = [['info.json', async () => te.encode(JSON.stringify(info))], ...loose.map(([p, f]) => ['loose/' + p, async () => new Uint8Array(await f.arrayBuffer())]), ...want.map((p) => [p, async () => { const b = await get(p); return p.endsWith('.vtf') ? shrinkVtf(b, 1024) : b; }])];
+  let parts = [], cd = [], at = 0, got = 0, no = 0, total = 0; const names = [];
+  const save = async () => {
+    const size = cd.reduce((a, x) => a + x.byteLength, 0), n = cd.length / 2, end = new DataView(new ArrayBuffer(22)); end.setUint32(0, 0x06054b50, true); end.setUint16(8, n, true); end.setUint16(10, n, true); end.setUint32(12, size, true); end.setUint32(16, at, true);
+    const blob = new Blob([...parts, ...cd, end.buffer], { type: 'application/zip' }), a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `csgo_${++no}.zip`; a.click(); names.push(`${a.download} (${(blob.size / 1e6).toFixed(0)} MB)`); total += blob.size; parts = []; cd = []; at = 0; await new Promise((r) => setTimeout(r, 1500));
+  };
+  for (const [p, read] of items) {
+    if (got % 25 === 0) say(`꺼내는 중 ${got} / ${items.length}\n${p}`);
+    const u = await read(), z = new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()), name = te.encode(p), c = crc(u);
+    const mk = (central) => { const h = new DataView(new ArrayBuffer(central ? 46 : 30)); let q = 0; const w = (x) => { h.setUint16(q, x, true); q += 2; }, l = (x) => { h.setUint32(q, x, true); q += 4; };
+      l(central ? 0x02014b50 : 0x04034b50); if (central) w(20); w(20); w(0x800); w(8); w(0); w(33); l(c); l(z.length); l(u.length); w(name.length); w(0); if (central) { w(0); w(0); w(0); l(0); l(at); } return h.buffer; };
+    cd.push(mk(true), name); const h = mk(false); parts.push(new Blob([h, name, z])); at += h.byteLength + name.length + z.length; got++;
+    if (at > PART || cd.length > 120000) await save();
+  }
+  if (cd.length) await save();
+  say(`끝났습니다. 다운로드 폴더의 파일 ${no}개를 모두 올려 주세요 (합계 ${(total / 1e6).toFixed(0)} MB).\n${names.join('\n')}` + (broken.size || bad.length ? `\n\n문제 (이 글도 같이 알려 주세요): 못 읽은 파일 ${broken.size}개 ${[...broken].slice(0, 5).join(', ')}\n${bad.join('\n')}` : ''));
+  for (const b of document.querySelectorAll('button')) b.disabled = false;
+}
+const fail = (e) => { if (e.name !== 'AbortError') say('오류: ' + e.message); for (const b of document.querySelectorAll('button')) b.disabled = false; };
+const ours = (p) => /^(pak01_(dir|\d{3})\.vpk|gamemodes[^/]*\.txt|gameinfo\.txt|(maps|cfg|scripts)\/[^/]+)$/.test(p);
+$('a').onclick = async () => { try {
+  let top = await showDirectoryPicker(); try { top = await top.getDirectoryHandle('csgo'); } catch {} const m = new Map();
+  for await (const [n, x] of top.entries()) { if (x.kind === 'file') { if (ours(n.toLowerCase())) m.set(n.toLowerCase(), await x.getFile()); } else if (/^(maps|cfg|scripts)$/i.test(n)) for await (const [q, y] of x.entries()) if (y.kind === 'file') m.set((n + '/' + q).toLowerCase(), await y.getFile()); }
+  await run(m);
+} catch (e) { fail(e); } };
+$('b').onclick = () => $('f').click();
+$('f').onchange = () => { const m = new Map(); for (const x of $('f').files) { let p = x.webkitRelativePath.toLowerCase().split('/').slice(1); if (p[0] === 'csgo') p = p.slice(1); p = p.join('/'); if (ours(p)) m.set(p, x); } run(m).catch(fail); };
+</script></html>

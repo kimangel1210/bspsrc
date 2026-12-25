@@ -1,0 +1,51 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><title>글옵 파일 뽑기</title>
+<style>body{font:16px/1.6 sans-serif;max-width:680px;margin:40px auto;padding:0 16px;background:#1b1b1d;color:#eee}button{font:inherit;padding:10px 18px;margin:4px 8px 4px 0;background:#c8641e;color:#fff;border:0;cursor:pointer}button:disabled{background:#555}#log{white-space:pre-wrap;margin-top:16px;padding:12px;background:#26262a}code{color:#ffb070}label{display:block}</style>
+<h2>글옵(CS:GO) 파일 뽑기</h2>
+<p>맵이 쓰는 그림, 모델, 소리만 꺼내 <code>csgo_1.zip</code>, <code>csgo_2.zip</code>…으로 저장합니다(하나에 최대 250MB쯤). 파일은 어디로도 전송되지 않고, 게임 파일은 바뀌지 않습니다.</p>
+<label><input type="radio" name="w" value="3" checked> 맵 3개만 (더스트2, 이탈리아, 사무실)</label><label><input type="radio" name="w" value="all"> 폴더에 있는 모든 맵</label>
+<p>아래 단추를 누르고 <code>csgo legacy</code> 폴더를 고르세요. 여러 파일을 받아도 되냐고 물으면 <b>허용</b>을 누르세요.</p>
+<button id="a">폴더 고르기</button><button id="b" style="background:#555">위 단추가 안 되면 이걸로</button><input id="f" type="file" webkitdirectory hidden><div id="log">대기 중</div>
+<script>
+const $ = (i) => document.getElementById(i), say = (t) => { $('log').textContent = t; }, PART = 250e6, FIRST = ['de_dust2', 'cs_italy', 'cs_office'];
+/*VTF*/
+/*DIR*/
+/*NEED*/
+async function run(files) { // files: path inside the csgo folder, lower case -> File
+  const d = files.get('pak01_dir.vpk'); if (!d) { say('pak01_dir.vpk를 찾지 못했습니다. "csgo legacy" 폴더를 골라 주세요.'); return; }
+  for (const b of document.querySelectorAll('button')) b.disabled = true;
+  say('목차 읽는 중'); const tree = dir(await d.arrayBuffer()), all = [...tree.keys()], broken = new Set();
+  const get = async (p) => { const e = tree.get(p), src = e.archive === 0x7fff ? d : files.get(`pak01_${String(e.archive).padStart(3, '0')}.vpk`); if (!e.length) return e.preload; if (!src) { broken.add(p); return new Uint8Array(0); }
+    const b = new Uint8Array(await src.slice(e.offset, e.offset + e.length).arrayBuffer()), u = new Uint8Array(e.preload.length + b.length); if (b.length !== e.length) broken.add(p); u.set(e.preload); u.set(b, e.preload.length); return u; };
+  const N = new Need((p) => tree.has(p), get, all), every = document.querySelector('[name=w]:checked').value === 'all', maps = [...files].filter(([p]) => /^maps\/[^/]+\.bsp$/.test(p)).map(([p, f]) => [p.slice(5, -4), f]).sort((x, y) => (FIRST.includes(y[0]) - FIRST.includes(x[0])) || (x[0] < y[0] ? -1 : 1));
+  say('공용 파일 찾는 중'); await N.common(); const bad = []; let k = 0; const list = maps.filter(([n]) => every || FIRST.includes(n));
+  for (const [n, f] of list) { say(`맵이 쓰는 파일 찾는 중 ${++k} / ${list.length}\n${n}`); try { await N.map(f); } catch (e) { bad.push(`${n}: ${e.message}`); } }
+  const want = [...N.want], te = new TextEncoder(), info = { maps: maps.map(([n, f]) => [n, f.size]), read: list.map(([n]) => n), bad, lost: [...N.lost], shut: N.shut, files: want.length };
+  const loose = [...files].filter(([p, f]) => f.size < 4e6 && /^(gamemodes[^/]*\.txt|gameinfo\.txt|cfg\/[^/]*\.cfg|scripts\/[^/]*\.(txt|vsc)|maps\/[^/]*\.(txt|nav\.txt|kv))$/.test(p));
+  const items = [['info.json', async () => te.encode(JSON.stringify(info))], ...loose.map(([p, f]) => ['loose/' + p, async () => new Uint8Array(await f.arrayBuffer())]), ...want.map((p) => [p, async () => { const b = await get(p); return p.endsWith('.vtf') ? shrinkVtf(b, 1024) : b; }])];
+  let parts = [], cd = [], at = 0, got = 0, no = 0, total = 0; const names = [];
+  const save = async () => {
+    const size = cd.reduce((a, x) => a + x.byteLength, 0), n = cd.length / 2, end = new DataView(new ArrayBuffer(22)); end.setUint32(0, 0x06054b50, true); end.setUint16(8, n, true); end.setUint16(10, n, true); end.setUint32(12, size, true); end.setUint32(16, at, true);
+    const blob = new Blob([...parts, ...cd, end.buffer], { type: 'application/zip' }), a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `csgo_${++no}.zip`; a.click(); names.push(`${a.download} (${(blob.size / 1e6).toFixed(0)} MB)`); total += blob.size; parts = []; cd = []; at = 0; await new Promise((r) => setTimeout(r, 1500));
+  };
+  for (const [p, read] of items) {
+    if (got % 25 === 0) say(`꺼내는 중 ${got} / ${items.length}\n${p}`);
+    const u = await read(), z = new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()), name = te.encode(p), c = crc(u);
+    const mk = (central) => { const h = new DataView(new ArrayBuffer(central ? 46 : 30)); let q = 0; const w = (x) => { h.setUint16(q, x, true); q += 2; }, l = (x) => { h.setUint32(q, x, true); q += 4; };
+      l(central ? 0x02014b50 : 0x04034b50); if (central) w(20); w(20); w(0x800); w(8); w(0); w(33); l(c); l(z.length); l(u.length); w(name.length); w(0); if (central) { w(0); w(0); w(0); l(0); l(at); } return h.buffer; };
+    cd.push(mk(true), name); const h = mk(false); parts.push(new Blob([h, name, z])); at += h.byteLength + name.length + z.length; got++;
+    if (at > PART || cd.length > 120000) await save();
+  }
+  if (cd.length) await save();
+  say(`끝났습니다. 다운로드 폴더의 파일 ${no}개를 모두 올려 주세요 (합계 ${(total / 1e6).toFixed(0)} MB).\n${names.join('\n')}` + (broken.size || bad.length ? `\n\n문제 (이 글도 같이 알려 주세요): 못 읽은 파일 ${broken.size}개 ${[...broken].slice(0, 5).join(', ')}\n${bad.join('\n')}` : ''));
+  for (const b of document.querySelectorAll('button')) b.disabled = false;
+}
+const fail = (e) => { if (e.name !== 'AbortError') say('오류: ' + e.message); for (const b of document.querySelectorAll('button')) b.disabled = false; };
+const ours = (p) => /^(pak01_(dir|\d{3})\.vpk|gamemodes[^/]*\.txt|gameinfo\.txt|(maps|cfg|scripts)\/[^/]+)$/.test(p);
+$('a').onclick = async () => { try {
+  let top = await showDirectoryPicker(); try { top = await top.getDirectoryHandle('csgo'); } catch {} const m = new Map();
+  for await (const [n, x] of top.entries()) { if (x.kind === 'file') { if (ours(n.toLowerCase())) m.set(n.toLowerCase(), await x.getFile()); } else if (/^(maps|cfg|scripts)$/i.test(n)) for await (const [q, y] of x.entries()) if (y.kind === 'file') m.set((n + '/' + q).toLowerCase(), await y.getFile()); }
+  await run(m);
+} catch (e) { fail(e); } };
+$('b').onclick = () => $('f').click();
+$('f').onchange = () => { const m = new Map(); for (const x of $('f').files) { let p = x.webkitRelativePath.toLowerCase().split('/').slice(1); if (p[0] === 'csgo') p = p.slice(1); p = p.join('/'); if (ours(p)) m.set(p, x); } run(m).catch(fail); };
+</script></html>
