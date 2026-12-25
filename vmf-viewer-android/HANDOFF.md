@@ -26,7 +26,7 @@
 **글옵 진행(2026-12-25, 작업 브랜치에만).** 사용자가 맵 3개(de_dust2, cs_italy, cs_office)와 `pak01_dir.vpk`, 뽑은 파일(csgo_1·2.zip, 7,800개, 압축 428MB)을 줬다. 업로드라 저장소에 없다. 세 맵 모두 열리고 빠진 파일 0.
 - 뽑는 페이지 `tools/csgo/csgofiles.html`(`csgofiles.src.html` + `need.js`를 `pagemake.mjs`가 묶음): 맵 → 재질·모델·하늘·환경음을 따라가 필요한 것만, 그림은 1024까지 줄여 250MB씩 zip. "맵 3개"와 "모든 맵"(39개)이 있고, 사용자가 모든 맵도 뽑는 중이라고 했다.
 - 고친 것: 구운 조명이 `sp_hdr_N.vhv`에만 있고 꼭짓점마다 색 3개(bsp.js `vertexLighting`, 셋의 평균을 씀. 게임이 어떻게 섞는지는 비공개라 추정). 알파는 아직 안 씀(햇빛 그림자와 관계있을 듯).
-- 환경음 대본 `soundscapes_*.vsc`는 그냥 글이다. gamemodes.txt, cfg도 뽑혀 있다.
+- 환경음 대본 `soundscapes_*.vsc`는 그냥 글이다. gamemodes.txt도 뽑혀 있다(cfg 폴더의 이동 값은 없다).
 - 남은 것: games.js에 글옵 칸(맵 알아보기: BSP v21, VPK `pak01`), 이동·칼·조준선·소리, R2에 올리기(크기 알리고 허락), VScript.
 
 **그다음 후보:** 실내 울림, 폰 텍스처(ETC2/ASTC). `materials/moon/space_craters_normal.vtf`가 빠져 있어 다음에 TF2 파일을 뽑을 때 같이 부탁한다. 카스 조준선 벌어짐은 보류.
