@@ -13,7 +13,7 @@ export const DUCK_EYE = 45;
 export const RULES = {
   tf: { tf: true, hull: HULL, duckEye: DUCK_EYE, accel: 10, stopSpeed: 100, jump: 289, airJump: 268.3281573, bunnyCap: 1.2, backClamp: true, airDucks: 2,
     duckSpeed: 1 / 3, nonJump: 250, duckTime: 0.2, unduckTime: 0.2, waterJumpUp: 300, waterJumpReach: 30, floors: { gravel: 0.4 } },
-  cs: { ladders: true, hull: { stand: [16, 16, 36], duck: [16, 16, 27] }, duckEye: 46, accel: 5, stopSpeed: 75, jump: Math.sqrt(2 * 800 * 57),
+  cs: { walk: 0.52, steps: { quiet: 0.52 }, ladders: true, hull: { stand: [16, 16, 36], duck: [16, 16, 27] }, duckEye: 46, accel: 5, stopSpeed: 75, jump: Math.sqrt(2 * 800 * 57),
     bunnyCap: 1.1, stamina: { max: 100, jump: 25, recover: 19 }, backClamp: false, airDucks: Infinity, duckSpeed: 0.34, nonJump: 140, duckTime: 0.4, unduckTime: 0.2,
     waterJumpUp: 256, waterJumpReach: 24, floors: {} },
   // CS:GO: its cvars, printed by the game itself (2026-12). What is not a cvar is not public: the box, the eye, the 1.1 x speed cut and the time a
@@ -21,7 +21,7 @@ export const RULES = {
   csgo: { ladders: true, hull: { stand: [16, 16, 36], duck: [16, 16, 27] }, duckEye: 46, accel: 5.5, friction: 5.2, stopSpeed: 80, airAccel: 12, jump: 301.993377,
     bunnyCap: 1.1, tired: { max: 80, jump: 0.08, land: 0.05, recover: 60 }, backClamp: false, airDucks: Infinity, duckSpeed: 0.34, nonJump: 140, duckTime: 0.4, unduckTime: 0.2, duckWait: 0.4,
     ladder: 0.78, waterJumpUp: 256, waterJumpReach: 24, floors: {},
-    walk: 0.52, // held Shift, on the ground and standing: Counter-Strike: Source's (public), presumed here
+    walk: 0.52, // held Shift, on the ground and standing: Counter-Strike: Source's (its update of August 2010: 0.52 of the running speed), presumed here
     steps: { every: 0.3, quiet: 0.52 } }, // counted in the game: 16 in 5 s with the knife (the SDK's 0.3 s), none when walking (0.52 of the speed) or crouched; that all below the walk is silent is presumed
 };
 // CS:S maps: one player, knife out (250; guns are 210-250)
@@ -734,7 +734,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     const wet = wetness();
     if (wet === 'wade') { P.stepTime = 0.6; stepEvent('step', 0.65, 'wade'); return; }
     if (wet === 'water') { P.stepTime = walking ? 0.4 : 0.3; stepEvent('step', walking ? 0.2 : 0.5, 'water'); return; }
-    P.stepTime = own ? own.every : (400 - 200 * Math.min(1, Math.max(0, (maxSpeed - 200) / 250))) / 1000 + (own ? 0 : walking ? 0.1 : 0) + (P.ducking ? 0.1 : 0);
+    P.stepTime = own && own.every ? own.every : (400 - 200 * Math.min(1, Math.max(0, (maxSpeed - 200) / 250))) / 1000 + (own && own.every ? 0 : walking ? 0.1 : 0) + (P.ducking ? 0.1 : 0);
     stepEvent('step', walking ? 0.25 : 0.55);
   }
   function wetness() {

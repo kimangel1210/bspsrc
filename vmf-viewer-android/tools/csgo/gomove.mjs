@@ -10,12 +10,13 @@ for (const [name, c] of [['CS:GO', CSGO_CLASSES[0]], ['CS:S', CS_CLASSES[0]]]) {
   if (name === 'CS:GO') { near('top speed', go.at(-1).v, 250, 0.5); near('crouched', duck.at(-1).v, 85, 0.5); near('slowest after landing (the game showed 185)', Math.min(...after.map((x) => x.v)), 185, 1.5); near('jump height', Math.max(...jump.map((x) => x.z)), 54.7, 0.4); }
 }
 { // footsteps on the ground at full speed, and at the speeds that are silent
-  const steps = (speed, duck, walk = false) => { const P = { ...newPlayer(), cls: { ...CSGO_CLASSES[0], speed: CSGO_CLASSES[0].speed }, onGround: true }, pos = { x: 0, y: 0, z: 0.03125 }, vel = { x: 0, y: 0, z: 0 }; let n = 0;
+  const steps = (speed, duck, walk = false, C = CSGO_CLASSES[0]) => { const P = { ...newPlayer(), cls: C, onGround: true }, pos = { x: 0, y: 0, z: 0.03125 }, vel = { x: 0, y: 0, z: 0 }; let n = 0;
     for (let i = 0; i * TICK < 6; i++) { P.events.length = 0; playerTick(P, pos, vel, { fwd: speed, side: 0, jump: false, duck, walk, yaw: 0, pitch: 0 }, env, TICK); if (i * TICK >= 1) n += P.events.filter((e) => e.type === 'step').length; } return n; };
   near('steps in 5 s, running (counted in the game: 16)', steps(1, false), 16, 1); near('steps crouched (none in the game)', steps(1, true), 0, 0);
   near('steps walking with Shift (none in the game)', steps(1, false, true), 0, 0);
   const go = CSGO_CLASSES[0], w = run(go, () => ({ fwd: 1, walk: true }), 2), late = run(go, (t) => ({ fwd: 1, walk: t > 1 }), 3), dw = run(go, () => ({ fwd: 1, walk: true, duck: true }), 2);
   near('walking speed (presumed)', w.at(-1).v, 130, 0.5); near('running, then Shift', late.at(-1).v, 130, 0.5); near('crouched with Shift', dw.at(-1).v, 85, 0.5);
-  near('CS:S with Shift (not there yet)', run(CS_CLASSES[0], () => ({ fwd: 1, walk: true }), 2).at(-1).v, 250, 0.5);
+  near('CS:S steps in 5 s, running (as before)', steps(1, false, false, CS_CLASSES[0]), 14, 1); near('CS:S steps, Shift', steps(1, false, true, CS_CLASSES[0]), 0, 0); near('CS:S steps, crouched', steps(1, true, false, CS_CLASSES[0]), 0, 0);
+  near('CS:S with Shift', run(CS_CLASSES[0], () => ({ fwd: 1, walk: true }), 2).at(-1).v, 130, 0.5); near('CS:S crouched with Shift', run(CS_CLASSES[0], () => ({ fwd: 1, walk: true, duck: true }), 2).at(-1).v, run(CS_CLASSES[0], () => ({ fwd: 1, duck: true }), 2).at(-1).v, 0.01);
 }
 process.exit(bad ? 1 : 0);
