@@ -7,20 +7,17 @@
 > **방향: 원작 위주로 따라간다.** 요청이 원작에서 벗어나면 만들기 전에 사용자에게 방향을 물어본다. 자세한 규칙은 저장소 맨 위의 `CLAUDE.md`.
 
 ## 다음 세션 시작점 (2026-12-25) — 먼저 읽을 것
-**지금 상태**: 사이트는 **v1.16.11-1**(보이는 번호는 1.16.11). 앱은 사이트에서 스스로 갱신한다. 다음 APK는 versionCode 37(껍데기를 고칠 때만, 사용자가 요청할 때만).
+**지금 상태**: 사이트는 **v1.16.12**(부딪히는 소리, 맵을 바꿀 때 남던 텍스처). 앱은 사이트에서 스스로 갱신한다. 다음 APK는 versionCode 37(껍데기를 고칠 때만, 사용자가 요청할 때만).
 
-**최신 코드와 이 문서는 `claude/gracious-sagan-j6880z`에 있다.** `claude/web`은 배포한 v1.16.11-1이고, 작업 브랜치가 그보다 앞선다(아래 부딪히는 소리, 배포 안 함). 새 작업 브랜치는 여기서 시작할 것.
+**최신 코드와 이 문서는 `claude/magical-clarke-5ikji8`에 있다.** `claude/web`은 배포한 v1.16.12다.
 
-**기다리는 것: 부딪히는 소리.** 코드는 됐고 소리가 없다. 사용자가 `tools/tf/hitsounds.html`(받아 감)로 뽑은 `hl2_hits.zip`을 "나중에" 준다고 했다. 받으면:
-1. 자기 폴더에 푼다. 카스 스크립트를 다시 받는다: `NODE_NO_WARNINGS=1 NODE_USE_ENV_PROXY=1 NODE_EXTRA_CA_CERTS=/root/.ccr/ca-bundle.crt node tools/tf/tfserver.mjs <폴더> '^scripts/(game_sounds_physics|surfaceprop.*)\.txt$|hl2/scripts/(surfaceproperties|game_sounds_physics).*\.txt$' 232330 cstrike/cstrike_pak,hl2/hl2_misc`. 공용 파일은 `<폴더>/hl2/scripts/`에 있어야 한다.
-2. `node tools/css/hitpack.mjs <스크립트 폴더> <sound가 든 폴더> <node_modules/wasm-media-encoders> <출력>`. 스크립트 수가 75, 소리 215개가 나와야 맞다.
-3. `OVER=<css/hits.bin.gz가 든 폴더> node tools/css/hittest.cjs assets/web cs_office ...`로 확인. 진짜 소리로 크기도 들어 본다.
-4. 용량을 알리고 **허락을 받은 뒤** R2 `css/`에 올리고, 배포도 따로 묻는다. 끌리는 소리는 안 넣기로(세기 값이 물리 엔진 안쪽).
-- 소리가 오기 전에 다른 것을 배포하면 이 코드도 같이 나간다. 묶음이 없으면 경고만 남기고 조용하도록 만들었지만, 그때 한 번 확인할 것.
+**부딪히는 소리: 배포함(v1.16.12, 2026-12-25).** 사용자가 준 hl2_hits.zip으로 만든 `css/hits.bin.gz`(753KB, 소리 215개)를 R2에 올렸다. 다시 만들기: `tfserver.mjs`로 스크립트를 받고(`'^scripts/(game_sounds_physics|surfaceprop.*)\.txt$|hl2/scripts/(surfaceproperties|game_sounds_physics).*\.txt$' 232330 cstrike/cstrike_pak,hl2/hl2_misc`, `NODE_PATH`에 ws와 https-proxy-agent) `tools/css/hitpack.mjs`. 시험 `tools/css/hittest.cjs`. 끌리는 소리는 안 넣기로(세기 값이 물리 엔진 안쪽). 소리가 자연스러운지는 사용자가 들어 보고 알려 줄 것.
+
+**글옵 이야기(2026-12-25).** 사용자가 스팀에 깔 수 있는 게임: TF2, L4D2, 포탈 1·2, 하프라이프 1, 스벤코옵, CS2. 글옵은 카스2의 베타 `csgo_legacy`로 받을 수 있다고 알리고, 글옵 → 하프라이프 1 순서를 추천했다. 답은 아직 없다. 하기로 하면 맵 하나부터 받기.
 
 **그다음 후보:** 글옵(맵을 구하면, 아래 "글옵" 항목), 실내 울림, 폰 텍스처(ETC2/ASTC). `materials/moon/space_craters_normal.vtf`가 빠져 있어 다음에 TF2 파일을 뽑을 때 같이 부탁한다. 카스 조준선 벌어짐은 보류.
 
-**맵을 바꿀 때 텍스처가 남던 문제: 고침, 배포 안 함(2026-12-25).** 하늘처럼 `uniforms` 밖에 든 그림을 안 지웠다. 이제 app.js `enterMap`이 이전 맵이 만든 그림(`S.mapTex`)을 통째로 지운다. 시험 `tools/leaktest.cjs`: 네 번 열고 남은 것 23장 → 2장(남은 둘은 계속 다시 쓰는 화면 버퍼라 늘지 않는다).
+**맵을 바꿀 때 텍스처가 남던 문제: 고침(v1.16.12, 2026-12-25).** 하늘처럼 `uniforms` 밖에 든 그림을 안 지웠다. 이제 app.js `enterMap`이 이전 맵이 만든 그림(`S.mapTex`)을 통째로 지운다. 시험 `tools/leaktest.cjs`: 네 번 열고 남은 것 23장 → 2장(남은 둘은 계속 다시 쓰는 화면 버퍼라 늘지 않는다).
 
 **배포와 버킷 변경은 매번 먼저 묻는다.** 작은 수정은 번호를 안 올리고 `sw.js` VERSION에만 `-N`("잠수함 패치"). 번호를 올릴 때도 먼저 묻는다.
 
@@ -107,7 +104,7 @@
   - 물체가 밀림: `propphysics.js`(PerformObstaclePushaway: 0.05초마다, 최대 1000 kg·in/s, 속도 75 미만이면 안 밈, 사람 몸 가운데 높이에서). 무게와 모양은 .phy, 마찰·반발은 surfaceproperties. **원작 물리 엔진은 비공개라 `cannon.min.js`(cannon-es 0.20.0, MIT)로 대신한다: 구르는 모양은 똑같지 않다.** 마찰 0.8×0.8과 물속 처리는 단순화. 움직이는 물체만 계산하고 0.5초 동안 거의 안 움직이면 재운다.
   - **TF2에는 없다**: 공개된 TF2 코드(source-sdk-2013)에 AvoidPhysicsProps와 PerformObstaclePushaway를 부르는 곳이 없다. v1.16.9-1에서 TF2에도 넣었던 것은 잘못이라 뺐다(`S.map.csTeams`일 때만).
   - 어느 모델이 미는지는 모델의 prop_data와 propdata.txt의 physicsmode(1 서로, 2 물체만, 3은 화면용이라 안 밀림). bsp.js `looseProps` → `map.loose`. V 보기에서 보라색 상자.
-  - **부딪히는 소리(만드는 중, 배포 안 함, 2026-12-25).** 규칙은 공개 SDK(`hits.js`): 초속 70 넘게 부딪히면 양쪽 재질이 각각 소리, 크기는 (속도/320)², 단단한 쪽·무른 쪽은 재질 값으로. `propphysics.js` `_knocks`가 속도와 재질을 잰다. 소리는 `css/hits.bin.gz` 하나: `tools/css/hitpack.mjs`가 카스 스크립트(디포)와 wav로 만든다. **wav 243개는 hl2_sound_misc에만 있어 사용자가 `tools/tf/hitsounds.html`로 뽑아 줘야 한다(hl2_hits.zip). 받으면: 풀기 → hitpack → R2 `css/`에 올리기(허락) → 배포.** 끌리는 소리(28개, 같이 뽑음)는 세기를 정하는 값이 물리 엔진 안쪽이라 아직 안 넣음.
+  - **부딪히는 소리(v1.16.12).** 규칙은 공개 SDK(`hits.js`): 초속 70 넘게 부딪히면 양쪽 재질이 각각 소리, 크기는 (속도/320)², 단단한 쪽·무른 쪽은 재질 값으로. `propphysics.js` `_knocks`가 속도와 재질을 잰다. 소리는 `css/hits.bin.gz` 하나: `tools/css/hitpack.mjs`가 카스 스크립트(디포)와 wav로 만든다. **wav 243개는 hl2_sound_misc에만 있어 사용자가 `tools/tf/hitsounds.html`로 뽑아 줘야 한다(hl2_hits.zip). 받아서 올렸다.** 끌리는 소리(28개, 같이 뽑음)는 세기를 정하는 값이 물리 엔진 안쪽이라 아직 안 넣음.
   - 안 넣음: 칼로 쳐서 밀기, 깨지는 것, `prop_physics`(멀티플레이어가 아닌 것)의 사람 막기.
 - **소리 설정은 게임마다 따로(v1.16.9-2 잠수함, 2026-12-24, 사용자 결정).** 효과음·환경음·세부 7개. app.js `SOUND_GAMES`에 게임을 한 줄 더하면 된다(TF2는 옛 이름 그대로, 나머지는 `css.volume`처럼 앞에 붙임. 처음 값은 TF2에 설정된 값). 재생은 `snd(k)`(열린 맵의 게임), 설정창은 `soundEdit`. 타이틀 음악은 공통. 시험 `tools/soundgames.cjs`. **새 게임을 넣으면 `soundGame()`과 `csTeams`로 나누는 곳들도 고쳐야 한다.**
 - **게임별 규칙표(v1.16.11-1 잠수함, 2026-12-25).** `assets/web/games.js` `GAMES`에 게임마다 한 칸. **"맵의 게임"**(파일을 어디서: `gamesOfBsp`, `spawns`)과 **"여는 게임"**(규칙: `map.game`, app.js `playing()`)을 나눴다(CONTEXT.md). 예전 `csTeams`는 없앴다.
