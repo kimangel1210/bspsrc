@@ -27,3 +27,5 @@
 | `tabtest.js` | Tab 정보 창 | `node tabtest.js $W 스크린샷.png ctf_2fort.bsp` | 창이 열리고, 손을 떼면 닫힘 |
 
 헤드리스 Chromium은 느려서 게임 시간이 실제 시간보다 느리게 간다. 걷기 테스트는 키를 넉넉히 누른다.
+
+- `leaktest.cjs`: 한 페이지에서 맵을 차례로 바꿀 때 이전 맵의 텍스처가 남는지 본다. `CACHE=<폴더> node tools/leaktest.cjs assets/web koth_viaduct,cp_badlands,koth_viaduct,cp_badlands` → `fromEarlierMaps`가 3 이하이고 늘지 않으면 정상(약 40초).

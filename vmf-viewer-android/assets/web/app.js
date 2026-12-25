@@ -1960,7 +1960,9 @@ function enterMap(map, name) {
   S.group = new THREE.Group();
   WATER.meshes = [];
   const T = map.kind === 'bsp' ? bspTextures(map) : null;
-  for (const t of S.cubeTex || []) t.dispose(); // the last map's: the hands may be the only ones to use some
+  // the last map's: the sky, a detail or the hands may be the only ones to use some, and not every use is found above
+  for (const t of (S.mapTex || []).concat(S.cubeTex || [])) t.dispose();
+  S.mapTex = T ? [T.lm, ...T.texs, ...T.water.filter((w) => w.tex).map((w) => w.tex)] : [];
   S.cubeTex = T ? T.cubes : [];
   const vmfMeshes = (r) => [makeMesh(r.opaque, false), makeMesh(r.translucent, true)].filter(Boolean);
   for (const m of map.kind === 'bsp' ? makeBspMeshes(map.groups, T) : vmfMeshes(map)) S.group.add(m);
