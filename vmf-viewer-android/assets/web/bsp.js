@@ -220,7 +220,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       base.env = { ...base.env, ...envKeys(ins) };
       return base;
     }
-    return { ...layers(kv, true), base: kv.$basetexture ? norm(kv.$basetexture) : null, translucent: kv.$translucent === '1' || shader === 'water',
+    return { ...layers(kv, true), base: kv.$basetexture ? norm(kv.$basetexture) : null, hdrSky: kv.$hdrcompressedtexture ? { base: norm(kv.$hdrcompressedtexture), color: (String(kv.$color || '').match(/[\d.]+/g) || [1, 1, 1]).map(Number) } : null, translucent: kv.$translucent === '1' || shader === 'water',
       alphatest: kv.$alphatest === '1', water: shader === 'water' ? waterParams(kv) : false, shader,
       nocull: kv.$nocull === '1', // models: both sides drawn (else only the front, as the game culls back faces)
       decalScale: isFinite(parseFloat(kv.$decalscale)) ? parseFloat(kv.$decalscale) : 1, // infodecal size: texture × this
@@ -1326,10 +1326,13 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     const faces = [];
     for (const sfx of ['rt', 'bk', 'lf', 'ft', 'up', 'dn']) {
       const r = await resolveMaterial(`skybox/${name.toLowerCase()}${sfx}`);
-      const e = r && r.base ? get(`materials/${r.base}.vtf`) : null;
+      let e = r && r.base ? get(`materials/${r.base}.vtf`) : null; const hdr = !e && r && r.hdrSky; if (hdr) e = get(`materials/${hdr.base}.vtf`);
       if (!e) return;
       const img = decodeVtf(await e.read(), extTex);
       if (!img) return;
+      if (hdr) { // only the HDR picture (CS:GO): linear light is 8 x $color x rgb x alpha (sky_hdr_dx9.cpp, sky_hdr_compressed_rgbs_ps2x.fxc)
+        const d = img.data; for (let i = 0; i < d.length; i += 4) { for (let c = 0; c < 3; c++) d[i + c] = Math.round(255 * Math.pow(Math.min(1, 8 * (hdr.color[c] ?? 1) * d[i + c] * d[i + 3] / 65025), 1 / 2.2)); d[i + 3] = 255; }
+      }
       faces.push(out.textures.length); out.textures.push(img);
     }
     out.sky = { name, faces };

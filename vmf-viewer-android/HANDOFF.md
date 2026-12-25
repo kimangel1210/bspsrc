@@ -28,6 +28,7 @@
 - 고친 것: 구운 조명이 `sp_hdr_N.vhv`에만 있고 꼭짓점마다 색 3개(bsp.js `vertexLighting`, 셋의 평균을 씀. 게임이 어떻게 섞는지는 비공개라 추정). 알파는 아직 안 씀(햇빛 그림자와 관계있을 듯).
 - 환경음 대본 `soundscapes_*.vsc`는 그냥 글이다. gamemodes.txt도 뽑혀 있다(cfg 폴더의 이동 값은 없다).
 - games.js에 글옵 칸을 넣었다: 테러·대테러 스폰이고 BSP v21이면 글옵(`gamesOf`). 지금은 이동이 CS:S 것, 칼은 안 보임(`hands: none`), R2 `csgo/`가 아직 없어 목록 받기 경고가 한 줄 난다. **다 되기 전에 배포하지 말 것**(게임 고르는 창에 글옵이 보임).
+- HDR만 있는 하늘(`$hdrcompressedTexture`)을 읽는다(cs_office, 공개 셰이더 규칙: 8×$color×rgb×a). 이탈리아가 어두운 것은 게임의 자동 노출(env_tonemap_controller)이 우리에게 없어서로 보인다. 같은 자리의 게임 화면을 받아 비교할 것. 비네트(postprocess_controller)도 아직 없음.
 - 이동 값: 사용자가 준 cfg 폴더에는 PC 기본값이 없다(game360.cfg는 콘솔용). 게임 콘솔의 `cvarlist`를 뽑아 달라고 부탁함.
 - 남은 것: 이동·칼·조준선·소리, R2에 올리기(크기 알리고 허락), VScript.
 
