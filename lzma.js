@@ -1,5 +1,7 @@
 // Minimal LZMA (LZMA1) decoder, after the public-domain LzmaSpec reference.
 // Used for compressed BSP lumps ("LZMA" header) and LZMA entries (method 14) in the pakfile.
+// A TF2 map has tens of megabytes of it, a bit at a time, so the one step that reads a bit is written out at each of its places
+// (the lines with `bound`) instead of being a function: its numbers then stay in the processor's registers, twice as fast.
 
 /**
  * Decode a raw LZMA stream.
@@ -9,110 +11,91 @@
  * @param {number} outSize  number of bytes to produce (decoding also stops at an end marker)
  */
 export function lzmaDecode(src, pos, propByte, outSize) {
-  let d = propByte;
-  if (d >= 9 * 5 * 5) throw new Error('bad LZMA properties');
-  const lc = d % 9; d = (d / 9) | 0;
-  const lp = d % 5, pb = (d / 5) | 0;
+  if (propByte >= 9 * 5 * 5) throw new Error('bad LZMA properties');
+  const lc = propByte % 9, lp = ((propByte / 9) | 0) % 5, pb = (propByte / 45) | 0, lcShift = 8 - lc, pbMask = (1 << pb) - 1, lpMask = (1 << lp) - 1;
   const out = new Uint8Array(outSize);
-  let outPos = 0;
-
-  // range decoder
-  let range = 0xFFFFFFFF, code = 0;
+  // every probability in one table: where each kind starts
+  const REP = 192, G0 = 204, G1 = 216, G2 = 228, LONG = 240, SLOT = 432, DIST = 688, ALIGN = 803, LEN = 819, REPLEN = 1333, LIT = 1847;
+  const P = new Uint16Array(LIT + (0x300 << (lc + lp))).fill(1024);
+  // the range decoder: both are unsigned 32-bit numbers kept as signed ones
+  let range = -1, code = 0, bound = 0, i = 0, v = 0, b = 0;
   pos++; // first byte is always 0
-  for (let i = 0; i < 4; i++) code = (code * 256 + (src[pos++] | 0)) >>> 0;
-  const bit = (p, i) => {
-    const v = p[i];
-    const bound = (range >>> 11) * v;
-    let b;
-    if (code < bound) { range = bound; p[i] = v + ((2048 - v) >>> 5); b = 0; }
-    else { range -= bound; code -= bound; p[i] = v - (v >>> 5); b = 1; }
-    if (range < 0x1000000) { range = (range * 256) >>> 0; code = (code * 256 + (src[pos++] | 0)) >>> 0; }
-    return b;
-  };
-  const direct = (n) => {
-    let res = 0;
-    for (; n > 0; n--) {
-      range >>>= 1;
-      let b = 0;
-      if (code >= range) { code -= range; b = 1; }
-      res = res * 2 + b;
-      if (range < 0x1000000) { range = (range * 256) >>> 0; code = (code * 256 + (src[pos++] | 0)) >>> 0; }
-    }
-    return res;
-  };
-  const tree = (n, p, base) => { let m = 1; for (let i = 0; i < n; i++) m = (m << 1) + bit(p, base + m); return m - (1 << n); };
-  const rtree = (n, p, base) => { let m = 1, s = 0; for (let i = 0; i < n; i++) { const b = bit(p, base + m); m = (m << 1) + b; s |= b << i; } return s; };
-  const probs = (n) => new Uint16Array(n).fill(1024);
-
-  const lit = probs(0x300 << (lc + lp));
-  const isMatch = probs(12 << 4), isRep = probs(12), isRepG0 = probs(12), isRepG1 = probs(12), isRepG2 = probs(12), isRep0Long = probs(12 << 4);
-  const posSlot = probs(4 << 6), posDec = probs(115), align = probs(16);
-  const lenDec = probs(514), repLenDec = probs(514); // choice, choice2, low[16][8], mid[16][8], high[256]
-  const decLen = (p, ps) => {
-    if (!bit(p, 0)) return tree(3, p, 2 + ps * 8);
-    if (!bit(p, 1)) return 8 + tree(3, p, 130 + ps * 8);
-    return 16 + tree(8, p, 258);
-  };
-
-  let state = 0, rep0 = 0, rep1 = 0, rep2 = 0, rep3 = 0;
-  const pbMask = (1 << pb) - 1, lpMask = (1 << lp) - 1;
-  while (outPos < outSize) {
-    const ps = outPos & pbMask;
-    if (!bit(isMatch, (state << 4) + ps)) {
-      const prev = outPos ? out[outPos - 1] : 0;
-      const base = 0x300 * (((outPos & lpMask) << lc) + (prev >> (8 - lc)));
+  for (let k = 0; k < 4; k++) code = (code << 8) | src[pos++];
+  let at = 0, state = 0, rep0 = 0, rep1 = 0, rep2 = 0, rep3 = 0;
+  while (at < outSize) {
+    const ps = at & pbMask;
+    i = (state << 4) + ps; v = P[i]; bound = Math.imul(range >>> 11, v); if ((code >>> 0) < (bound >>> 0)) { range = bound; P[i] = v + ((2048 - v) >> 5); b = 0; } else { range = (range - bound) | 0; code = (code - bound) | 0; P[i] = v - (v >> 5); b = 1; } if ((range & 0xFF000000) === 0) { range <<= 8; code = (code << 8) | src[pos++]; }
+    if (b === 0) { // one byte
+      const base = LIT + 0x300 * (((at & lpMask) << lc) + ((at > 0 ? out[at - 1] : 0) >> lcShift));
       let sym = 1;
       if (state >= 7) {
-        let mb = out[outPos - rep0 - 1];
+        let mb = out[at - rep0 - 1];
         do {
           const m = (mb >> 7) & 1; mb <<= 1;
-          const b = bit(lit, base + ((1 + m) << 8) + sym);
+          i = base + ((1 + m) << 8) + sym; v = P[i]; bound = Math.imul(range >>> 11, v); if ((code >>> 0) < (bound >>> 0)) { range = bound; P[i] = v + ((2048 - v) >> 5); b = 0; } else { range = (range - bound) | 0; code = (code - bound) | 0; P[i] = v - (v >> 5); b = 1; } if ((range & 0xFF000000) === 0) { range <<= 8; code = (code << 8) | src[pos++]; }
           sym = (sym << 1) | b;
           if (m !== b) break;
         } while (sym < 0x100);
       }
-      while (sym < 0x100) sym = (sym << 1) | bit(lit, base + sym);
-      out[outPos++] = sym - 0x100;
+      while (sym < 0x100) { i = base + sym; v = P[i]; bound = Math.imul(range >>> 11, v); if ((code >>> 0) < (bound >>> 0)) { range = bound; P[i] = v + ((2048 - v) >> 5); b = 0; } else { range = (range - bound) | 0; code = (code - bound) | 0; P[i] = v - (v >> 5); b = 1; } if ((range & 0xFF000000) === 0) { range <<= 8; code = (code << 8) | src[pos++]; } sym = (sym << 1) | b; }
+      out[at++] = sym;
       state = state < 4 ? 0 : state < 10 ? state - 3 : state - 6;
       continue;
     }
-    let len;
-    if (bit(isRep, state)) {
-      if (!outPos) throw new Error('corrupt LZMA data');
-      if (!bit(isRepG0, state)) {
-        if (!bit(isRep0Long, (state << 4) + ps)) {
-          state = state < 7 ? 9 : 11;
-          out[outPos] = out[outPos - rep0 - 1]; outPos++;
-          continue;
-        }
+    i = REP + state; v = P[i]; bound = Math.imul(range >>> 11, v); if ((code >>> 0) < (bound >>> 0)) { range = bound; P[i] = v + ((2048 - v) >> 5); b = 0; } else { range = (range - bound) | 0; code = (code - bound) | 0; P[i] = v - (v >> 5); b = 1; } if ((range & 0xFF000000) === 0) { range <<= 8; code = (code << 8) | src[pos++]; }
+    const again = b === 1; // a distance used before
+    if (again) {
+      if (at === 0) throw new Error('corrupt LZMA data');
+      i = G0 + state; v = P[i]; bound = Math.imul(range >>> 11, v); if ((code >>> 0) < (bound >>> 0)) { range = bound; P[i] = v + ((2048 - v) >> 5); b = 0; } else { range = (range - bound) | 0; code = (code - bound) | 0; P[i] = v - (v >> 5); b = 1; } if ((range & 0xFF000000) === 0) { range <<= 8; code = (code << 8) | src[pos++]; }
+      if (b === 0) {
+        i = LONG + (state << 4) + ps; v = P[i]; bound = Math.imul(range >>> 11, v); if ((code >>> 0) < (bound >>> 0)) { range = bound; P[i] = v + ((2048 - v) >> 5); b = 0; } else { range = (range - bound) | 0; code = (code - bound) | 0; P[i] = v - (v >> 5); b = 1; } if ((range & 0xFF000000) === 0) { range <<= 8; code = (code << 8) | src[pos++]; }
+        if (b === 0) { state = state < 7 ? 9 : 11; out[at] = out[at - rep0 - 1]; at++; continue; }
       } else {
-        let dist;
-        if (!bit(isRepG1, state)) dist = rep1;
-        else { if (!bit(isRepG2, state)) dist = rep2; else { dist = rep3; rep3 = rep2; } rep2 = rep1; }
+        let dist = rep1;
+        i = G1 + state; v = P[i]; bound = Math.imul(range >>> 11, v); if ((code >>> 0) < (bound >>> 0)) { range = bound; P[i] = v + ((2048 - v) >> 5); b = 0; } else { range = (range - bound) | 0; code = (code - bound) | 0; P[i] = v - (v >> 5); b = 1; } if ((range & 0xFF000000) === 0) { range <<= 8; code = (code << 8) | src[pos++]; }
+        if (b === 1) { i = G2 + state; v = P[i]; bound = Math.imul(range >>> 11, v); if ((code >>> 0) < (bound >>> 0)) { range = bound; P[i] = v + ((2048 - v) >> 5); b = 0; } else { range = (range - bound) | 0; code = (code - bound) | 0; P[i] = v - (v >> 5); b = 1; } if ((range & 0xFF000000) === 0) { range <<= 8; code = (code << 8) | src[pos++]; } if (b === 0) dist = rep2; else { dist = rep3; rep3 = rep2; } rep2 = rep1; }
         rep1 = rep0; rep0 = dist;
       }
-      len = decLen(repLenDec, ps);
-      state = state < 7 ? 8 : 11;
-    } else {
-      rep3 = rep2; rep2 = rep1; rep1 = rep0;
-      len = decLen(lenDec, ps);
+    } else { rep3 = rep2; rep2 = rep1; rep1 = rep0; }
+    // the length: choice, choice2, low[16][8], mid[16][8], high[256]
+    const L = again ? REPLEN : LEN;
+    let base = L + 2 + ps * 8, bits = 3, len = 0, m = 1;
+    i = L; v = P[i]; bound = Math.imul(range >>> 11, v); if ((code >>> 0) < (bound >>> 0)) { range = bound; P[i] = v + ((2048 - v) >> 5); b = 0; } else { range = (range - bound) | 0; code = (code - bound) | 0; P[i] = v - (v >> 5); b = 1; } if ((range & 0xFF000000) === 0) { range <<= 8; code = (code << 8) | src[pos++]; }
+    if (b === 1) { i = L + 1; v = P[i]; bound = Math.imul(range >>> 11, v); if ((code >>> 0) < (bound >>> 0)) { range = bound; P[i] = v + ((2048 - v) >> 5); b = 0; } else { range = (range - bound) | 0; code = (code - bound) | 0; P[i] = v - (v >> 5); b = 1; } if ((range & 0xFF000000) === 0) { range <<= 8; code = (code << 8) | src[pos++]; } if (b === 0) { base = L + 130 + ps * 8; len = 8; } else { base = L + 258; bits = 8; len = 16; } }
+    for (let n = bits; n > 0; n--) { i = base + m; v = P[i]; bound = Math.imul(range >>> 11, v); if ((code >>> 0) < (bound >>> 0)) { range = bound; P[i] = v + ((2048 - v) >> 5); b = 0; } else { range = (range - bound) | 0; code = (code - bound) | 0; P[i] = v - (v >> 5); b = 1; } if ((range & 0xFF000000) === 0) { range <<= 8; code = (code << 8) | src[pos++]; } m = (m << 1) | b; }
+    len += m - (1 << bits);
+    if (again) state = state < 7 ? 8 : 11;
+    else {
       state = state < 7 ? 7 : 10;
-      const slot = tree(6, posSlot, Math.min(len, 3) << 6);
+      base = SLOT + ((len < 3 ? len : 3) << 6); m = 1;
+      for (let n = 0; n < 6; n++) { i = base + m; v = P[i]; bound = Math.imul(range >>> 11, v); if ((code >>> 0) < (bound >>> 0)) { range = bound; P[i] = v + ((2048 - v) >> 5); b = 0; } else { range = (range - bound) | 0; code = (code - bound) | 0; P[i] = v - (v >> 5); b = 1; } if ((range & 0xFF000000) === 0) { range <<= 8; code = (code << 8) | src[pos++]; } m = (m << 1) | b; }
+      const slot = m - 64;
       if (slot < 4) rep0 = slot;
       else {
         const nd = (slot >> 1) - 1;
-        let dist = (2 | (slot & 1)) * 2 ** nd;
-        if (slot < 14) dist += rtree(nd, posDec, dist - slot);
-        else dist += direct(nd - 4) * 16 + rtree(4, align, 0);
+        let dist = (2 | (slot & 1)) * 2 ** nd, rest = nd, low = 0;
+        if (slot < 14) base = DIST + dist - slot;
+        else {
+          let top = 0; // bits of even odds
+          for (let n = nd - 4; n > 0; n--) {
+            range >>>= 1;
+            if ((code >>> 0) >= (range >>> 0)) { code = (code - range) | 0; top = top * 2 + 1; } else top *= 2;
+            if ((range & 0xFF000000) === 0) { range <<= 8; code = (code << 8) | src[pos++]; }
+          }
+          dist += top * 16; base = ALIGN; rest = 4;
+        }
+        m = 1;
+        for (let n = 0; n < rest; n++) { i = base + m; v = P[i]; bound = Math.imul(range >>> 11, v); if ((code >>> 0) < (bound >>> 0)) { range = bound; P[i] = v + ((2048 - v) >> 5); b = 0; } else { range = (range - bound) | 0; code = (code - bound) | 0; P[i] = v - (v >> 5); b = 1; } if ((range & 0xFF000000) === 0) { range <<= 8; code = (code << 8) | src[pos++]; } m = (m << 1) | b; low |= b << n; }
+        dist += low;
         if (dist === 0xFFFFFFFF) break; // end marker
         rep0 = dist;
       }
-      if (rep0 >= outPos) throw new Error('corrupt LZMA data');
+      if (rep0 >= at) throw new Error('corrupt LZMA data');
     }
-    len += 2;
-    for (let src0 = outPos - rep0 - 1; len > 0 && outPos < outSize; len--) out[outPos++] = out[src0++];
+    len += 2; if (len > outSize - at) len = outSize - at;
+    for (let from = at - rep0 - 1; len > 0; len--) out[at++] = out[from++];
   }
-  return outPos === outSize ? out : out.subarray(0, outPos);
+  return at === outSize ? out : out.subarray(0, at);
 }
 
 /** Valve's lump header: "LZMA", actualSize, lzmaSize, 5 property bytes, then the stream. */
