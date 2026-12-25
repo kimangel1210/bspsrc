@@ -89,6 +89,11 @@ export class PropPhysics {
       b.applyImpulse(new C.Vec3(dx / d * f, dy / d * f, 0), new C.Vec3(...c.map((x) => x * U)).vsub(b.position));
     }
   }
+  /** struck at a point: an impulse in kg inches a second */
+  hit(it, at, force) {
+    if (it.dead || it.fixed) return; const b = this._wakeable(it); if (!b) return;
+    b.wakeUp(); it.now = null; b.applyImpulse(new C.Vec3(...force.map((x) => x * U)), new C.Vec3(...at.map((x) => x * U)).vsub(b.position));
+  }
   get awake() { return this.w.bodies.filter((b) => b.item && !b.item.fixed && b.sleepState !== C.Body.SLEEPING); }
   _around(list) { // what the moving ones may touch: the map, brush entities, other props
     const need = new Set();

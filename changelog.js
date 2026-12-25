@@ -3,6 +3,12 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.16.13', date: '2026-12-25', items: [
+    '근접 무기로 때린 자리에 자국이 남습니다. 팀 포트리스 2는 재질마다 다른 자국, 카운터 스트라이크: 소스는 칼자국입니다',
+    '팀 포트리스 2에서 때리면 무기 소리와 함께 맞은 재질의 소리도 납니다',
+    '카운터 스트라이크: 소스에서 칼이 드럼통, 캐비닛 같은 물건에 맞고, 맞은 물건은 밀려납니다',
+    '근접 무기가 맞는 판정을 게임과 더 똑같이 맞췄습니다',
+  ] },
   { v: '1.16.12', date: '2026-12-25', items: [
     '카운터 스트라이크: 소스 맵에서 드럼통, 의자 같은 물건이 부딪히면 재질에 맞는 소리가 납니다',
     '맵을 여러 번 바꿔도 이전 맵의 그림이 메모리에 쌓이지 않습니다',
