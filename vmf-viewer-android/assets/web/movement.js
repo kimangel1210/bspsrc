@@ -21,6 +21,7 @@ export const RULES = {
   csgo: { ladders: true, hull: { stand: [16, 16, 36], duck: [16, 16, 27] }, duckEye: 46, accel: 5.5, friction: 5.2, stopSpeed: 80, airAccel: 12, jump: 301.993377,
     bunnyCap: 1.1, tired: { max: 80, jump: 0.08, land: 0.05, recover: 60 }, backClamp: false, airDucks: Infinity, duckSpeed: 0.34, nonJump: 140, duckTime: 0.4, unduckTime: 0.2, duckWait: 0.4,
     ladder: 0.78, waterJumpUp: 256, waterJumpReach: 24, floors: {},
+    walk: 0.52, // held Shift, on the ground and standing: Counter-Strike: Source's (public), presumed here
     steps: { every: 0.3, quiet: 0.52 } }, // counted in the game: 16 in 5 s with the knife (the SDK's 0.3 s), none when walking (0.52 of the speed) or crouched; that all below the walk is silent is presumed
 };
 // CS:S maps: one player, knife out (250; guns are 210-250)
@@ -239,7 +240,7 @@ export function setPush(P, pos, push) {
 /**
  * One movement tick.
  * P    player state (see newPlayer), pos {x,y,z} and vel {x,y,z} are THREE.Vector3-like
- * inp  { fwd: -1..1, side: -1..1 (right +), jump: bool, duck: bool, yaw, pitch (deg, + looks down) }
+ * inp  { fwd: -1..1, side: -1..1 (right +), jump: bool, duck: bool, walk: bool (Shift, where the game has it), yaw, pitch (deg, + looks down) }
  * env  { trace(fromFeet, toFeet, half, skip, noClip: through player clips) -> {fraction, normal, startSolid, allSolid}, inWater(p) -> bool, baseVel: [x,y,z],
  *        airAccel (sv_airaccelerate, default 10), autoHop (holding jump jumps again on every landing),
  *        free (CS:S: no speed cut and no stamina) }
@@ -556,6 +557,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     } else w = [fwd[0] * f + right[0] * s, fwd[1] * f + right[1] * s, 0];
     let speed = Math.hypot(w[0], w[1], w[2]);
     let cap = P.onGround ? maxNow() : maxSpeed;
+    if (inp.walk && R.walk && P.onGround && !P.ducking) cap *= R.walk;
     w = w.map((x) => x * crop); speed *= crop; cap *= crop;
     const f1 = f * crop * (speed > cap ? cap / speed : 1); // forward part, as CheckParameters leaves it
     const dir = speed > 0 ? [w[0] / speed, w[1] / speed, w[2] / speed] : [0, 0, 0];
