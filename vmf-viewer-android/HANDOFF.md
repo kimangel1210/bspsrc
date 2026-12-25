@@ -6,9 +6,31 @@
 
 > **방향: 원작 위주로 따라간다.** 요청이 원작에서 벗어나면 만들기 전에 사용자에게 방향을 물어본다. 자세한 규칙은 저장소 맨 위의 `CLAUDE.md`.
 
-## 다음 세션 시작점 (2026-12-24) — 먼저 읽을 것
-**지금 상태**: 사이트와 앱 모두 **v1.16.5**(사운드 믹서와 세부 설정, 2026-12-24 배포), 만든 것은 전부 배포됐다. 세 브랜치 모두 안 올린 커밋 없음. 다음 APK는 versionCode 37(껍데기를 고칠 때만).
+## 다음 세션 시작점 (2026-12-25) — 먼저 읽을 것
+**지금 상태**: 사이트는 **v1.16.11-1**(보이는 번호는 1.16.11). 앱은 사이트에서 스스로 갱신한다. 다음 APK는 versionCode 37(껍데기를 고칠 때만, 사용자가 요청할 때만).
 
+**최신 코드와 이 문서는 `claude/gracious-sagan-j6880z`에 있다.** `claude/web`은 배포한 v1.16.11-1이고, 작업 브랜치가 그보다 앞선다(아래 부딪히는 소리, 배포 안 함). 새 작업 브랜치는 여기서 시작할 것.
+
+**기다리는 것: 부딪히는 소리.** 코드는 됐고 소리가 없다. 사용자가 `tools/tf/hitsounds.html`(받아 감)로 뽑은 `hl2_hits.zip`을 "나중에" 준다고 했다. 받으면:
+1. 자기 폴더에 푼다. 카스 스크립트를 다시 받는다: `NODE_NO_WARNINGS=1 NODE_USE_ENV_PROXY=1 NODE_EXTRA_CA_CERTS=/root/.ccr/ca-bundle.crt node tools/tf/tfserver.mjs <폴더> '^scripts/(game_sounds_physics|surfaceprop.*)\.txt$|hl2/scripts/(surfaceproperties|game_sounds_physics).*\.txt$' 232330 cstrike/cstrike_pak,hl2/hl2_misc`. 공용 파일은 `<폴더>/hl2/scripts/`에 있어야 한다.
+2. `node tools/css/hitpack.mjs <스크립트 폴더> <sound가 든 폴더> <node_modules/wasm-media-encoders> <출력>`. 스크립트 수가 75, 소리 215개가 나와야 맞다.
+3. `OVER=<css/hits.bin.gz가 든 폴더> node tools/css/hittest.cjs assets/web cs_office ...`로 확인. 진짜 소리로 크기도 들어 본다.
+4. 용량을 알리고 **허락을 받은 뒤** R2 `css/`에 올리고, 배포도 따로 묻는다. 끌리는 소리는 안 넣기로(세기 값이 물리 엔진 안쪽).
+- 소리가 오기 전에 다른 것을 배포하면 이 코드도 같이 나간다. 묶음이 없으면 경고만 남기고 조용하도록 만들었지만, 그때 한 번 확인할 것.
+
+**그다음 후보:** 글옵(맵을 구하면, 아래 "글옵" 항목), 실내 울림, 폰 텍스처(ETC2/ASTC), 맵 바꿀 때 텍스처 조금 새는 것(6~11개, 예전부터). `materials/moon/space_craters_normal.vtf`가 빠져 있어 다음에 TF2 파일을 뽑을 때 같이 부탁한다. 카스 조준선 벌어짐은 보류.
+
+**배포와 버킷 변경은 매번 먼저 묻는다.** 작은 수정은 번호를 안 올리고 `sw.js` VERSION에만 `-N`("잠수함 패치"). 번호를 올릴 때도 먼저 묻는다.
+
+**환경:** `bspsrc-steam`. 2026-12-25에 허용 주소 `tempus2.xyz`, `tempus.xyz`, `static.tempus2.xyz`를 더했다(점프맵 조사용, 뷰어와 무관).
+
+**점프 이야기(2026-12-25, 뷰어 기능 아님).** 사용자는 솔저 벽포고와 리커버리를 연습한다. 계산 도구는 `tools/jump/`.
+- 벽에서 힘이 벽 정면에서 5~10도 비끼면 마우스를 안 돌려도 옆 속도가 붙는다(5도: 2초에 219). W+D/W+A는 시선에서 45도 틀어진 힘. 앉은 솔저의 로켓은 최대 1000, 약 60유닛 안에서 다 받고, 0.8초마다 중력이 640을 더한다.
+- Tempus API: `https://tempus2.xyz/api/v0/maps/detailedList`, `.../maps/id/<id>/fullOverview2`, `.../zones/typeindex/<map|course|bonus>/<n>/records/list?limit=0`. 맵은 `https://static.tempus2.xyz/tempus/server/maps/<맵>.bsp.bz2`.
+- jump_attached3_final(id 731, 솔저 난이도 10, 27명 완주). 방 이름 n=보통, a=과녁, r=리커버리로 보임. 순서: 1코스 n20 n21 n14 a8 n1 a1 n10 n12, 2코스 r1 n13 r9 n25 n15 r7 r4 r6, 3코스 n18 n23 a6 n3 n6 n19 a7 n9, 4코스 n2 r3 n4 a9 n7 n11 r8 a3. 보너스 r2 n24 n26 n17. Recovery Hell은 r2(깊이 12000)로 추론. 로켓은 "reflectivity_80" 재질에서만 터진다.
+- 강화학습으로 벽포고를 가르치는 실험은 사용자가 "됐어"라고 했다.
+
+### 그 전 기록 (2026-12-24)
 **번호 바꿈(2026-12-24, 사용자 결정): 1.17.0은 1.16.3으로 부른다**(구급상자·빛·전선은 큰 업데이트가 아니라는 이유). 환경음은 1.16.4. 패치 내역은 고쳤고, 1.16.4와 함께 사이트에 나갔다. 아래 기록의 1.17.0은 1.16.3과 같은 것이다. 이미 나간 APK의 이름만 1.17.0으로 남는다(versionCode 36이라 다음 APK 설치에는 문제없음). 앱 업데이트는 번호가 아니라 `update.txt`의 n(배포 시각)으로 비교하므로 번호가 내려가도 된다.
 
 **환경음: 배포함.** 사용자가 들어 보고 알려 줄 것: 크기, 반복음 이음매, 아이폰에서 나는지. 나중에 할 것: 목소리(아나운서·유령), 실내 울림, CS:S 맵. 합의 내용(2026-12-24, grilling, "전부 추천대로"). 사용자가 zip 5개(1575개, 94MB, 빠짐 0)를 줬고 뷰어까지 만들어 배포했다(R2 `ambient/` 파일 2개. 올릴 때 Node가 프록시를 안 타면 `NODE_USE_ENV_PROXY=1`).
