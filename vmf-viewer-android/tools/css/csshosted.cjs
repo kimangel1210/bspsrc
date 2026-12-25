@@ -58,7 +58,7 @@ const srv = http.createServer((q, r) => {
     await pg.evaluate(() => { window.__viewer.S.stepLog = []; });
     await pg.keyboard.press('KeyX'); await pg.waitForTimeout(4000); // software drawing is slow: time to load the sounds
     for (const k of ['KeyW', 'KeyS']) { await pg.keyboard.down(k); await pg.waitForTimeout(2500); await pg.keyboard.up(k); }
-    Object.assign(r, await pg.evaluate(() => { const S = window.__viewer.S, mi = S.map.missing; return { cs: S.map.csTeams, missing: [mi.models, mi.materials, mi.textures].map((x) => [...x]), steps: S.stepLog.length, waves: [...new Set(S.stepLog.map((s) => s.wave))] }; }));
+    Object.assign(r, await pg.evaluate(() => { const S = window.__viewer.S, mi = S.map.missing; return { cs: (S.map.game === 'css'), missing: [mi.models, mi.materials, mi.textures].map((x) => [...x]), steps: S.stepLog.length, waves: [...new Set(S.stepLog.map((s) => s.wave))] }; }));
     return r;
   };
   res.first = await open();

@@ -35,7 +35,7 @@ const srv = http.createServer((q, r) => {
   await pg.evaluate(() => document.querySelector('#picker [data-team="2"]').click());
   await pg.keyboard.press('Enter');
   await pg.waitForTimeout(2500);
-  const V = await pg.evaluate(() => { const S = window.__viewer.S, m = S.map; return { missing: m.missing, vpk: m.stats.vpk, spawns: m.spawns.length, csTeams: m.csTeams, pos: S.P && S.P.pos && S.P.pos.toArray ? S.P.pos.toArray().map(Math.round) : null, spawnLabel: document.getElementById('pSpawn').textContent, cls: S.P.cls.id, eye: S.P.eye, team: S.team, idx: S.spawnIdx, spTeam: m.spawns[S.spawnIdx] && m.spawns[S.spawnIdx].team, picker: document.getElementById('picker').style.display, groups: (S.spawnGroups||[]).map(g=>g.team+':'+g.shown+':'+g.idx.length).join(' | ') }; });
+  const V = await pg.evaluate(() => { const S = window.__viewer.S, m = S.map; return { missing: m.missing, vpk: m.stats.vpk, spawns: m.spawns.length, csTeams: (m.game === 'css'), pos: S.P && S.P.pos && S.P.pos.toArray ? S.P.pos.toArray().map(Math.round) : null, spawnLabel: document.getElementById('pSpawn').textContent, cls: S.P.cls.id, eye: S.P.eye, team: S.team, idx: S.spawnIdx, spTeam: m.spawns[S.spawnIdx] && m.spawns[S.spawnIdx].team, picker: document.getElementById('picker').style.display, groups: (S.spawnGroups||[]).map(g=>g.team+':'+g.shown+':'+g.idx.length).join(' | ') }; });
   Object.assign(res, V);
   const p0 = await pg.evaluate(() => window.__viewer.S.pos.toArray().map(Math.round));
   await pg.mouse.click(640, 360); await pg.keyboard.down('KeyW'); await pg.waitForTimeout(800);

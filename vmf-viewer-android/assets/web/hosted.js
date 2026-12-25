@@ -7,14 +7,14 @@
 //   (v1 had each file at <base>c/<path>; still read the same way)
 // Shared by the page (list, map download) and the map worker (content). No DOM here.
 import { L } from './i18n.js';
+import { GAME_LIST, DEFAULT_GAME } from './games.js';
 
 // the bucket's public address; ?hosted=<url> on the page overrides it (for testing a copy elsewhere)
 export const HOSTED_DEFAULT = 'https://pub-d6aafcb9e8fb403f9cadba48f9bc9d1b.r2.dev/'; // bucket spawnpoint (r2.dev: rate-limited, fine for a trial)
 
-// one bundle per game, each with its own index, maps and packs: TF2 at the top of the bucket, the others under a folder.
+// one bundle per game (games.js bucket), each with its own index, maps and packs: TF2 at the top of the bucket, the others under a folder.
 // ns keeps their files apart in the browser's store (the same path can be a different file in another game).
-// more: a second list there, of the game's own files that no official map reads but a community map may
-export const HOSTED_GAMES = [{ id: 'tf', name: 'Team Fortress 2', dir: '', ns: '' }, { id: 'css', name: 'Counter-Strike: Source', dir: 'css/', ns: 'css/', more: 'more/' }];
+export const HOSTED_GAMES = GAME_LIST.map((g) => ({ id: g.id, name: g.title, ...g.bucket }));
 
 const isGzip = (u8) => u8.length > 2 && u8[0] === 0x1f && u8[1] === 0x8b;
 // a deflated file of n bytes, for name in what goes wrong. Written and read by hand: twice as fast as through a Blob and a Response,
@@ -200,18 +200,15 @@ export function hostedFs(base, list, packs, onNet, lanes = 6, store = null, have
   };
 }
 
-/**
- * Which game a map file is from: 'css' when it has T or CT spawns, else 'tf'. A packed entity list (only TF2 packs its
- * maps so) counts as TF2.
- */
+/** Which game a map file was made for, by its spawns; DEFAULT_GAME when they do not say. */
 export const gameOfBsp = (buffer) => gamesOfBsp(buffer).game;
-/** The same, and whether the file has spawns of both games. */
+/** The same, and whether the file has spawns of more than one game (then it is not the default one's). */
 export function gamesOfBsp(buffer) {
   const dv = new DataView(buffer), ofs = dv.getInt32(8, true); let len = dv.getInt32(12, true); // lump 0: entities
   if (ofs >= 0 && ofs + len > buffer.byteLength && ofs + len - buffer.byteLength <= 4) len = buffer.byteLength - ofs; // a file a few bytes short (bsp.js unpackLumps)
-  if (ofs < 0 || len < 0 || ofs + len > buffer.byteLength) return { game: 'tf', both: false };
-  const t = new TextDecoder('latin1').decode(new Uint8Array(buffer, ofs, len)), css = /info_player_(counter)?terrorist"/i.test(t);
-  return { game: css ? 'css' : 'tf', both: css && /info_player_teamspawn"/i.test(t) };
+  if (ofs < 0 || len < 0 || ofs + len > buffer.byteLength) return { game: DEFAULT_GAME, both: false };
+  const t = new TextDecoder('latin1').decode(new Uint8Array(buffer, ofs, len)), are = GAME_LIST.filter((g) => g.spawns.test(t)).map((g) => g.id);
+  return { game: are.find((g) => g !== DEFAULT_GAME) || DEFAULT_GAME, both: are.length > 1 };
 }
 /** One list out of a game's index and its extra one (HOSTED_GAMES more: files no official map reads), pack numbers joined. */
 export function allFiles(ix, more, dir) {

@@ -36,7 +36,7 @@ const base = kind === 'app' ? 'https://appassets.androidplatform.net/' : 'https:
     { const r = await p.locator('#upBtn').boundingBox(); let top = 0; const z0 = (await pos())[2]; drag(r.x + r.width / 2, r.y + r.height / 2, 0, 0, 250); for (let i = 0; i < 10; i++) { await wait(60); top = Math.max(top, (await pos())[2] - z0); } ok(map + ': jump', top > 5); }
     for (const id of ['upBtn', 'downBtn', 'useBtn', 'hitBtn'].filter((x) => seen.includes(x))) await hold('#' + id, 400);
     await wait(4000); const snd = await V(() => { const { AMB, S, ARMS, actx } = window.__viewer; return { ctx: actx && actx.state, zone: AMB.scapes && AMB.scapes.playing, playing: AMB.mixer ? [...AMB.mixer.voices.values()].filter((v) => v.node).length : 0, steps: (S.stepLog || []).length, weapon: ARMS.log.slice(-4) }; });
-    ok(map + ': ambient sound', snd.playing > 0 || await V(() => !!window.__viewer.S.map.csTeams));
+    ok(map + ': ambient sound', snd.playing > 0 || await V(() => (window.__viewer.S.map.game === 'css')));
     await p.screenshot({ path: `${out}/mobile-${kind}-${++k}.png` }); // CS:S maps have no ambient sounds yet
     const menu = 'pauseBtn'; await p.tap('#' + menu); await wait(300); ok(map + ': menu', await V(() => window.__viewer.S.paused));
     await V(() => document.querySelector('#pMenu [data-p="mode"]').click()); ok(map + ': noclip', await V(() => window.__viewer.S.mode === 'fly')); await V(() => document.querySelector('#pMenu [data-p="mode"]').click());

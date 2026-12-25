@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { CollisionWorld, fadeOf, brushPolys } from './vmf.js';
 import { EntitySystem } from './entities.js';
-import { loosePath, openVpks, VPK_NAME, vpkGame } from './vpk.js';
+import { loosePath, openVpks, VPK_NAME, vpkGame, isMiscVpk } from './vpk.js';
+import { GAMES, GAME_LIST, DEFAULT_GAME } from './games.js';
 import { poseAt, skinMesh, seqDuration } from './anim.js';
 import { pointArea, pointLeaf, pvsRow } from './bsp.js';
 import { loadStepTable } from './footsteps.js';
@@ -67,11 +68,10 @@ const DEG = Math.PI / 180;
 const SETTINGS_KEY = 'vmfviewer.settings';
 const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, ambient: 0.5, mixSteps: 1, mixDraw: 1, mixHit: 1, mixThings: 1, mixZone: 1, mixMap: 1, mixMusic: 1, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 70, cross: 'game', keys: true, autoFull: true, cc: true, flySpeed: 900, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
 // The sound settings are kept for each game: TF2's under their plain names, the others' with the game in front ("css.volume").
-// A new game is one more line here; it starts with what is set for TF2.
-const SOUND_GAMES = [['tf', L('팀 포트리스 2', 'Team Fortress 2')], ['css', L('카운터 스트라이크: 소스', 'Counter-Strike: Source')]];
+// A new one (games.js) starts with what is set for TF2.
 const MIX_KEYS = ['mixSteps', 'mixDraw', 'mixHit', 'mixThings', 'mixZone', 'mixMap', 'mixMusic'], SOUND_KEYS = ['volume', 'ambient', ...MIX_KEYS];
-const soundKey = (k, game) => (game === 'tf' ? k : `${game}.${k}`);
-for (const [g] of SOUND_GAMES) for (const k of SOUND_KEYS) SETTINGS_DEFAULT[soundKey(k, g)] = SETTINGS_DEFAULT[k];
+const soundKey = (k, game) => (game === DEFAULT_GAME ? k : `${game}.${k}`);
+for (const { id } of GAME_LIST) for (const k of SOUND_KEYS) SETTINGS_DEFAULT[soundKey(k, id)] = SETTINGS_DEFAULT[k];
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
@@ -79,14 +79,15 @@ const SET = (() => {
   if (v.markers && !v.markersV2) v.markers = false;
   // the weapon size's default was the game's 54 until 1.16.8, and every save stored it: 70 for everyone who had not picked another
   if (v.vmFov === 54 && !v.vmFovV2) v.vmFov = 70;
-  for (const [g] of SOUND_GAMES) for (const k of SOUND_KEYS) v[soundKey(k, g)] ??= v[k] ?? SETTINGS_DEFAULT[k];
+  for (const { id } of GAME_LIST) for (const k of SOUND_KEYS) v[soundKey(k, id)] ??= v[k] ?? SETTINGS_DEFAULT[k];
   return { ...SETTINGS_DEFAULT, ...v, markersV2: true, vmFovV2: true };
 })();
 // Every sound is at the game's own volume times this one (the ambient ones: ambientVolume, the same scale).
 // the effects setting as heard: 30% under the number shown, which was too loud even at its 0.5 (the user's ears)
 // kind: one of the sound details (소리 세부 설정), 1 being the game's own balance
-// The open map's game counts (soundGame)
-const soundGame = () => (S.map && S.map.csTeams ? 'css' : 'tf'), snd = (k) => SET[soundKey(k, soundGame())];
+// The game the open map is played as (games.js): its rules, weapon, crosshair, names and sound settings
+const playing = () => GAMES[(S.map && S.map.game) || DEFAULT_GAME];
+const snd = (k) => SET[soundKey(k, playing().id)];
 const fxVolume = (kind) => snd('volume') * 0.7 * snd('mix' + kind);
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(SET)); } catch {} }
 
@@ -1535,7 +1536,7 @@ function runWorker(msg, transfer, name, opts = {}) {
     else if (d.type === 'warn') console.warn(d.message);
     else if (d.type === 'error') { status(L('오류: ', 'Error: ') + d.message.split('\n')[0]); progress(null); end(); }
     else if (d.type === 'done') {
-      end(true); progress(null); if (opts.game) d.map.csTeams = opts.game === 'css'; enterMap(d.map, name); if (SHOW_TIME) showLoadTime(t0, netBytes);
+      end(true); progress(null); d.map.game = opts.game || d.map.game || DEFAULT_GAME; enterMap(d.map, name); if (SHOW_TIME) showLoadTime(t0, netBytes);
       if (opts.onDone) opts.onDone(d); else if (d.used) keepMapContent(name, d.used);
     }
   };
@@ -1592,7 +1593,7 @@ async function fillFor(buf) {
   return { base: g.base, ns: g.ns, ...mod.allFiles(g.ix, g.moreIx, g.more), save: !!(g.store && hostedKeep()), folderLast: otherGame(g.id) };
 }
 // the linked folder is another game's than this map's (kept content can be of either)
-const otherGame = (id) => !!GAME.game && !GAME.stored && (GAME.game === 'cstrike') !== (id === 'css');
+const otherGame = (id) => !!GAME.game && !GAME.stored && GAME.game !== id;
 
 // PC browser with no game folder linked and nothing to fill in for it: say first that textures and footsteps will be
 // missing (1.12.3)
@@ -1616,17 +1617,24 @@ $('file').onchange = async () => {
 // games, or it has spawns of both) a window asks, with the last choice for this map picked, and the pause menu can change it.
 // next: the file being opened; now: the one that is open (null: an official or community map, whose game is known)
 var FILE_MAP = { next: null, now: null };
-const GAMES_KEY = 'spawnpoint.games', GAME_LABEL = { tf: L('팀 포트리스 2', 'Team Fortress 2'), css: L('카운터 스트라이크: 소스', 'Counter-Strike: Source') };
+const GAMES_KEY = 'spawnpoint.games';
+$('gameSeg').innerHTML = GAME_LIST.map((g) => `<button data-g="${g.id}">${g.label}</button>`).join('');
 const readGames = () => { try { return JSON.parse(localStorage.getItem(GAMES_KEY)) || {}; } catch { return {}; } };
 function rememberGame(name, game) {
   const all = readGames(), key = mapBase(name); delete all[key]; all[key] = game;
   try { localStorage.setItem(GAMES_KEY, JSON.stringify(Object.fromEntries(Object.entries(all).slice(-200)))); } catch {}
 }
-/** 'tf' or 'css', or null when the window was closed */
+/** the game to play it as, or null when the window was closed */
 async function gameForFile(buf, name) {
   const mod = HOSTED.mod || await import('./hosted.js'), { game, both } = mod.gamesOfBsp(buf), last = readGames()[mapBase(name)];
   if (!both && !/^(surf|bhop|b?kz)_/.test(mapBase(name))) return last || game;
-  let pick = last || game;
+  return askGame(name, last || game);
+}
+// asked on the title, or over the pause menu (with more than two games to change to)
+const GAME_HOME = $('gamePop').parentElement;
+function askGame(name, pick) {
+  const over = S.paused ? $('pause') : GAME_HOME; if ($('gamePop').parentElement !== over) over.append($('gamePop'));
+  if (GAME_LIST.length > 2) $('gamePop').querySelector('.dl-msg').textContent = S.paused ? L('어느 게임으로 다시 열까요?', 'Which game should it open again as?') : L('여러 게임에서 쓰이는 맵 같습니다. 어느 게임으로 열까요?', 'This map seems to be played in more than one game. Which one should it open as?');
   $('gameName').textContent = mapBase(name);
   const seg = [...document.querySelectorAll('#gameSeg [data-g]')], show = () => { for (const b of seg) b.classList.toggle('on', b.dataset.g === pick); };
   show();
@@ -1638,10 +1646,12 @@ async function gameForFile(buf, name) {
     $('gameGo').onclick = go;
   });
 }
-/** the other game than the one the open file is played as */
-function switchGame() {
-  const f = FILE_MAP.now, game = S.map.csTeams ? 'tf' : 'css';
+/** the open file again as another game: the only other one, or the one asked for */
+async function switchGame() {
+  const f = FILE_MAP.now, others = GAME_LIST.filter((g) => g !== playing());
   if (!f) return;
+  const game = others.length === 1 ? others[0].id : await askGame(f.name, others[0].id);
+  if (!game) return;
   rememberGame(f.name, game);
   closePause(false); showTitle(); openMapFile(f.blob, f.name, f.fromCache, game);
 }
@@ -1660,11 +1670,8 @@ async function openMapFile(blob, name, fromCache = false, game = null) {
 // ---------------------------------------------------------------- game content (VPK) the user links
 // Nothing is uploaded: the browser hands us only the files/folder the user picks, and we read them locally.
 // sound VPKs are kept apart (GAME.sound): the map loader does not need them, and they are not copied when remembering
-const GAME = { files: [], extra: [], sound: [], stored: false, game: null }; // game: 'tf' | 'cstrike', from the VPK names
+const GAME = { files: [], extra: [], sound: [], stored: false, game: null }; // game: one of games.js, from the VPK names
 const VPK_RE = VPK_NAME;
-// the games whose folder can be linked: their install folder name, and what only their own VPKs hold
-const GAMES = { tf: { name: 'Team Fortress 2', dir: 'tf', need: /^tf2_textures_dir/i, needName: 'tf2_textures' },
-  cstrike: { name: 'Counter-Strike: Source', dir: 'cstrike', need: /^cstrike_pak_dir/i, needName: 'cstrike_pak' } };
 const SOUND_VPK = /_sound_misc_/i;
 // picked files → VPKs plus loose models/materials (tf/custom, tf/download, loose tf, or an added content folder)
 function gameEntries(files, forcePrio) {
@@ -1693,18 +1700,18 @@ function setGame(entries, label, extra) {
     return;
   }
   GAME.game = vpkGame(vpks.map((f) => f.name)) || GAME.game;
-  const G = GAMES[GAME.game || 'tf'];
+  const G = GAMES[GAME.game || DEFAULT_GAME];
   const missing = [];
-  if (vpks.length && !has(G.need)) missing.push(G.needName);
+  if (vpks.length && !has(new RegExp(`^${G.need}_dir`, 'i'))) missing.push(G.need);
   if (vpks.length && !has(/^hl2_textures_dir/i)) missing.push(L('hl2 텍스처', 'hl2 textures'));
   // tf picked instead of its parent: hl2 is next to it, not inside
   const noHl2 = vpks.length && !has(/^hl2_/i) && !GAME.stored;
   el.className = noHl2 ? 'warn' : 'ok';
   el.textContent = `${label ? label + ' · ' : ''}` + L(`VPK ${vpks.length}개` + (loose ? ` · 낱개 파일 ${loose}개` : '') + ' 연결됨', `${vpks.length} VPKs` + (loose ? ` · ${loose} loose files` : '') + ' linked') +
     (missing.length ? L(` (없음: ${missing.join(', ')})`, ` (missing: ${missing.join(', ')})`) : '') +
-    (noHl2 ? L(` — hl2 폴더가 빠졌습니다. ${G.dir} 폴더 말고 그 위의 "${G.name}" 폴더를 다시 연결해 주세요.`, ` — the hl2 folder is missing. Link the "${G.name}" folder above ${G.dir}, not ${G.dir} itself.`) : '');
+    (noHl2 ? L(` — hl2 폴더가 빠졌습니다. ${G.dir} 폴더 말고 그 위의 "${G.title}" 폴더를 다시 연결해 주세요.`, ` — the hl2 folder is missing. Link the "${G.title}" folder above ${G.dir}, not ${G.dir} itself.`) : '');
   $('gameBtn').textContent = L('다른 폴더 고르기', 'Pick another folder');
-  gameLine(noHl2 ? L('hl2 폴더가 빠졌습니다 · 다시 연결해 주세요', 'The hl2 folder is missing · link again') : `✓ ${label && !extra ? label : G.name} ${L('연결됨', 'linked')}`, noHl2 ? 'warn' : 'ok');
+  gameLine(noHl2 ? L('hl2 폴더가 빠졌습니다 · 다시 연결해 주세요', 'The hl2 folder is missing · link again') : `✓ ${label && !extra ? label : G.title} ${L('연결됨', 'linked')}`, noHl2 ? 'warn' : 'ok');
 }
 // the short line under '게임 폴더 연결' on the title (the full text is in the folder window)
 function gameLine(t, cls = '') { const l = $('gameLine'); l.textContent = t; l.className = 'tl ' + cls; }
@@ -1988,9 +1995,9 @@ function enterMap(map, name) {
   setupSky3d(map);
   S.pvsMeshes = []; S.pvsCluster = -2; S.pvsRow = null; S.pvsObjs = null;
   S.group.traverse((o) => { if (o.userData.pvs && !o.userData.sky3d) S.pvsMeshes.push(o); }); // the sky room is drawn whole
-  // a CS:S map (T/CT spawns) walks by CS:S rules, any other by TF2's
+  // it walks by the rules of the game it is played as
   const classes = classList();
-  S.P = { ...newPlayer(), cls: classes.includes(S.P.cls) ? S.P.cls : classes === CS_CLASSES ? CS_CLASSES[0] : CLASSES[1] }; S.acc = 0;
+  S.P = { ...newPlayer(), cls: classes.includes(S.P.cls) ? S.P.cls : classes[playing().firstClass] }; S.acc = 0;
   map.officialTf = !HOSTED.opening && !!HOSTED.games.some((g) => g.id === 'tf' && g.ix.maps[mapBase(name)]); // TF2 measures the fog of its own maps all round the eye
   S.ents = new EntitySystem(map, {
     // the speed is kept, as in the game (triggers.cpp). yaw null: the view stays too
@@ -2109,12 +2116,12 @@ function goSpawn(i) {
 const PICK_KEY = 'tfviewer.pick';
 const savedPick = () => { try { return JSON.parse(localStorage.getItem(PICK_KEY)) || {}; } catch { return {}; } };
 const teamOf = (n) => (n === 2 ? 'RED' : n === 3 ? 'BLU' : '');
-const classList = () => (S.map && S.map.csTeams ? CS_CLASSES : CLASSES);
-// what a team is called on screen: RED/BLU, or T/CT on a CS:S map (the same team slots inside)
-const teamLabel = (t) => (S.map && S.map.csTeams ? { RED: 'T', BLU: 'CT' }[t] || t : t);
+const classList = () => playing().classes;
+// what a team is called on screen
+const teamLabel = (t) => playing().teams[t] || t;
 // TF2: the map is seen from its welcome camera until a team and class are chosen
 function showWelcome() {
-  const w = S.map.csTeams ? null : S.ents.welcomeView();
+  const w = playing().welcome ? S.ents.welcomeView() : null;
   welcomeFov = w ? w.fov : 0; setFov();
   if (!w) return;
   camera.position.set(...w.pos); camera.quaternion.copy(anglesQuat(w.yaw, w.pitch));
@@ -2549,7 +2556,7 @@ function lookQuat() {
 const pushingProps = () => (S.phys ? S.phys.items.filter((p) => p.push === 1 && !p.dead && S.ents.props[p.prop].visible !== false) : []);
 function loadPhysics(map) {
   S.phys = null; S.pushBoxes = null;
-  if (!map.csTeams || !(map.loose || []).some((l) => l.push)) return;
+  if (!playing().push || !(map.loose || []).some((l) => l.push)) return;
   Promise.all([import('./propphysics.js'), import('./viewmodel.js')]).then(([M, V]) => {
     if (S.map !== map) return;
     S.world.bottom = map.bounds.min[2];
@@ -2733,10 +2740,11 @@ async function loadMapsIndex() {
   } catch {}
   renderMapList();
 }
+const GAME_MAPS = new RegExp(`(?:^|/)(?:${GAME_LIST.map((g) => g.dir).join('|')})/(download/)?maps/([^/]+\\.bsp)$`, 'i');
 function setFolderMaps(files) {
   const found = new Map();
   for (const f of files) {
-    const m = /(?:^|\/)(?:tf|cstrike)\/(download\/)?maps\/([^/]+\.bsp)$/i.exec(f.webkitRelativePath || '');
+    const m = GAME_MAPS.exec(f.webkitRelativePath || '');
     if (!m) continue;
     const key = m[2].toLowerCase(), dl = !!m[1];
     if (!found.has(key) || (found.get(key).dl && !dl)) found.set(key, { file: f, dl }); // tf/maps wins, like the game
@@ -3115,7 +3123,7 @@ async function contentFs() {
 // footsteps read only what they need (sound and misc VPKs, loose sounds and scripts), like before v1.10:
 // opening every texture VPK as well is slower and one more thing that can fail
 async function stepFs() {
-  const list = GAME.sound.concat(gameList().filter((f) => (f.path ? /^(sound|scripts)\//.test(f.path) : /_misc_|^cstrike_pak_/i.test(f.name))));
+  const list = GAME.sound.concat(gameList().filter((f) => (f.path ? /^(sound|scripts)\//.test(f.path) : isMiscVpk(f.name))));
   const g = stepGame();
   return list.length && !(g && SET.fill !== false && otherGame(g.id)) ? openVpks(list) : hostedStepFs();
 }
@@ -3123,7 +3131,7 @@ async function stepFs() {
 // needs them; the app keeps them with its maps, so they play offline too
 const stepGame = () => { // the bundle of the open map's game (by its spawns, so maps opened from a file too)
   const has = HOSTED.games.filter((g) => g.ix.steps && g.ix.steps.length);
-  return has.find((g) => g.id === (S.map && S.map.csTeams ? 'css' : 'tf')) || has[0] || null;
+  return has.find((g) => g.id === playing().id) || has[0] || null;
 };
 async function hostedStepFs() {
   const g = stepGame(), mod = HOSTED.mod;
@@ -3275,7 +3283,7 @@ function resetAmbient() {
 }
 function openAmbient() {
   const map = S.map, own = map.ambient || { scapes: {}, sounds: {}, files: {} };
-  AMB.map = map; warmAmbient(map.csTeams ? 'css' : 'tf');
+  AMB.map = map; warmAmbient(playing().id);
   AMB.data.then((d) => {
     if (S.map !== map) return;
     d = d || { scapes: {}, sounds: {}, loop: {}, fs: null };
@@ -3392,7 +3400,7 @@ $('setQuality').onclick = (e) => {
   SET.quality = b.dataset.q; RES.scale = 1; RES.good = 0;
   applyQuality(); showQuality();
 };
-var soundEdit = 'tf'; // the game whose sound settings the window shows
+var soundEdit = DEFAULT_GAME; // the game whose sound settings the window shows
 function settingRow(name, min, max, step, onChange) {
   const id = () => (SOUND_KEYS.includes(name) ? soundKey(name, soundEdit) : name);
   const range = $('set_' + name + 'R'), numIn = $('set_' + name + 'N');
@@ -3463,10 +3471,10 @@ $('setX').onclick = () => closeSettings(true, true);
 // the sound details, a small window over the settings: its changes are kept or dropped with theirs
 const mixOpen = (on) => { mixTip(false); $('mixPop').classList.toggle('on', on); (on ? $('mixOk') : $('mixBtn')).focus(); };
 $('mixBtn').onclick = () => mixOpen(true);
-$('setSndGame').innerHTML = SOUND_GAMES.map(([g, n]) => `<button data-g="${g}">${esc(n)}</button>`).join('');
+$('setSndGame').innerHTML = GAME_LIST.map((g) => `<button data-g="${g.id}">${esc(g.label)}</button>`).join('');
 function showSoundGame() {
   for (const b of document.querySelectorAll('#setSndGame [data-g]')) b.classList.toggle('on', b.dataset.g === soundEdit);
-  $('mixGame').textContent = SOUND_GAMES.find(([g]) => g === soundEdit)[1];
+  $('mixGame').textContent = GAMES[soundEdit].label;
 }
 for (const b of document.querySelectorAll('#setSndGame [data-g]')) b.onclick = () => { soundEdit = b.dataset.g; settingShows.forEach((f) => f()); };
 settingShows.push(showSoundGame);
@@ -3504,7 +3512,7 @@ function openSettings() {
   if (document.pointerLockElement) document.exitPointerLock();
   S.keys.clear(); S.settingsOpen = true;
   setSaved = { ...SET }; hopSaved = S.autoHop;
-  if (S.map) soundEdit = soundGame(); // the game being played comes first
+  if (S.map) soundEdit = playing().id; // the game being played comes first
   applySettingEffects();
   $('rawNote').style.display = FINE_POINTER && rawMouse === false ? '' : 'none';
   $('tabMouse').style.display = FINE_POINTER ? '' : 'none';
@@ -3579,13 +3587,13 @@ function updateAnims() {
 // Drawn over the finished picture with its own field of view, placed at the camera and lit by the light there.
 // The mouse swings it only while the mouse is locked (PC); phones just see it.
 var KNIFE = { data: null, job: null, obj: null, state: null, sway: null, btn: 0, t: 0, light: null, lightAt: null, log: [] };
-const knifeOn = () => SET.knife !== false && !!S.map && !!S.map.csTeams;
+const knifeOn = () => SET.knife !== false && !!S.map && playing().hands === 'knife';
 // a bundle from the bucket (gzipped there), kept in the browser's store for offline if maps are
 // The crosshair of the game the map is played as (crosshair.js): TF2's follows the weapon in hand, and stays that of the last one in noclip.
 // Without the picture (offline, not there): the plain cross
 var CROSS = { mod: null, pic: undefined, now: '' };
 function updateCross() {
-  const el = $('cross'), off = SET.cross === 'off', cs = !!S.map.csTeams, key = ARMS.state ? ARMS.state.key : ARMS.key || (FINE_POINTER ? 1 : 3), dpr = window.devicePixelRatio || 1;
+  const el = $('cross'), off = SET.cross === 'off', cs = playing().cross === 'lines', key = ARMS.state ? ARMS.state.key : ARMS.key || (FINE_POINTER ? 1 : 3), dpr = window.devicePixelRatio || 1;
   const want = off ? 'off' : cs ? `cs ${innerWidth} ${innerHeight} ${dpr}` : `tf ${S.P.cls.id} ${key} ${dpr} ${CROSS.pic ? 1 : 0}`;
   if (want === CROSS.now) return;
   if (!CROSS.mod) { if (!CROSS.job) CROSS.job = import('./crosshair.js').then((m) => { CROSS.mod = m; }).catch((err) => console.warn('crosshair', err)); return; }
@@ -3627,7 +3635,7 @@ async function loadKnife() {
         files = V.readBundle(await fetchKept(g, V.KNIFE_FILE));
       } catch (err) { console.warn('knife', err); }
     }
-    if (!files && GAME.game === 'cstrike' && gameList().length) {
+    if (!files && GAME.game === 'css' && gameList().length) {
       const fs = await openVpks(gameList()); files = new Map();
       for (const p of V.KNIFE_PATHS) { const e = fs.get(p); if (e) files.set(p, await e.read()); }
       if (!files.has(V.KNIFE_PATHS[0])) files = null;
@@ -3790,9 +3798,9 @@ var KEYS = { on: false, till: null, due: false };
 function showKeys(on, till = null) {
   KEYS.on = on; KEYS.till = on ? till : null;
   if (on) {
-    const cs = S.map.csTeams, rows = [...(cs && knifeOn() ? [[L('클릭', 'Click'), L('베기 · 찌르기', 'Slash · stab')], ['3', L('칼 꺼내기', 'Draw the knife')]] : []),
-      ...(cs || !armsOn() ? [] : [[L('클릭', 'Click'), L('근접 무기 휘두르기', 'Swing the melee weapon')], [`1–${Math.max(3, ...(ARMS.set ? ARMS.set.slots.map((x) => x.key) : []))} · ${L('휠', 'wheel')}`, L('무기 바꾸기', 'Switch weapons')]]),
-      ...(cs ? [] : [[',', L('병과 변경', 'Change class')]]),
+    const rows = [...(knifeOn() ? [[L('클릭', 'Click'), L('베기 · 찌르기', 'Slash · stab')], ['3', L('칼 꺼내기', 'Draw the knife')]] : []),
+      ...(!armsOn() ? [] : [[L('클릭', 'Click'), L('근접 무기 휘두르기', 'Swing the melee weapon')], [`1–${Math.max(3, ...(ARMS.set ? ARMS.set.slots.map((x) => x.key) : []))} · ${L('휠', 'wheel')}`, L('무기 바꾸기', 'Switch weapons')]]),
+      ...(classList().length < 2 ? [] : [[',', L('병과 변경', 'Change class')]]),
       ['F', L('노클립', 'Noclip')], ['[ / ]', L('노클립 속도 -100 / +100', 'Noclip speed -100 / +100')], ['R', L('다시 시작', 'Restart')], ['Q', L('체크포인트 저장', 'Save a checkpoint')], ['T / G', L('최근 / 그 전 체크포인트', 'Last / earlier checkpoint')],
       ['E', L('사용', 'Use')], ['Tab', L('맵 정보', 'Map info')], ['Esc', L('메뉴', 'Menu')], ['H', L('이 안내 켜기 · 끄기', 'Show / hide this')]];
     $('keyHelp').innerHTML = rows.map(([k, v]) => `<b>${esc(k)}</b><span>${esc(v)}</span>`).join('');
@@ -3824,7 +3832,7 @@ if (FINE_POINTER) {
 // Lit like the game's phong materials (public SDK, skin_ps20b): half-Lambert through the material's light warp, highlights
 // and rim light. No cube-map reflections.
 var ARMS = { set: null, job: null, state: null, sway: null, t: 0, key: 0, objs: new Map(), bufs: new Map(), log: [], u: null };
-const armsOn = () => SET.knife !== false && !!S.map && !S.map.csTeams && !!S.P.cls.id;
+const armsOn = () => SET.knife !== false && !!S.map && playing().hands === 'weapons' && !!S.P.cls.id;
 const armsReady = () => !!ARMS.state && armsOn() && S.mode === 'walk' && !S.picking && !S.paused && !S.settingsOpen;
 const armsScene = new THREE.Scene();
 const armVertex = `
@@ -4055,8 +4063,8 @@ function updatePauseUi() {
   $('pSpawn').textContent = n ? `${L('지금', 'Now')}: ${g ? g.shown : L('스폰', 'spawn')}${FINE_POINTER ? L(' · R: 다음', ' · R: next') : ''}` : L('스폰 지점 없음', 'No spawn points');
   const ONOFF = (on) => (on ? L('켬', 'on') : L('끔', 'off'));
   $('pGameItem').style.display = FILE_MAP.now ? '' : 'none';
-  $('pGame').textContent = GAME_LABEL[S.map.csTeams ? 'css' : 'tf'];
-  $('pGameTl').textContent = L(`${GAME_LABEL[S.map.csTeams ? 'tf' : 'css']}로 다시 열기`, `Open again as ${GAME_LABEL[S.map.csTeams ? 'tf' : 'css']}`);
+  $('pGame').textContent = playing().label;
+  { const o = GAME_LIST.filter((g) => g !== playing()); $('pGameTl').textContent = o.length === 1 ? L(`${o[0].label}로 다시 열기`, `Open again as ${o[0].label}`) : L('다른 게임으로 다시 열기', 'Open again as another game'); }
   $('pMode').textContent = ONOFF(S.mode !== 'walk');
   $('pModeTl').textContent = `${L('벽 통과, 중력 없이 날기', 'Fly through walls, no gravity')}${FINE_POINTER ? ' · F' : ''}`;
   $('qNoclip').classList.toggle('on', S.mode !== 'walk');

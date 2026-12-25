@@ -2,15 +2,19 @@
 // (e.g. tf2_textures_dir.vpk + tf2_textures_000.vpk ...). Only reads the parts it needs:
 // the *_dir.vpk tree is read whole, archive files are sliced per entry.
 import { L } from './i18n.js';
+import { GAME_LIST, DEFAULT_GAME } from './games.js';
 
-// the game's own VPKs (TF2's three, CS:S's one pak) and the hl2 ones every Source 2013 game mounts after them
-export const VPK_NAME = /^((?:tf2|hl2)_(?:textures|misc|sound_misc)|cstrike_pak)_(dir|\d{3})\.vpk$/i;
-/** Which game a set of VPK names belongs to ('tf' | 'cstrike' | null when only hl2 ones are there). */
+// the games' own VPKs (games.js paks) and the hl2 ones every Source 2013 game mounts after them
+const HL2_PAKS = ['hl2_misc', 'hl2_textures', 'hl2_sound_misc'], PAKS = [...HL2_PAKS, ...GAME_LIST.flatMap((g) => g.paks)];
+export const VPK_NAME = new RegExp(`^(${PAKS.join('|')})_(dir|\\d{3})\\.vpk$`, 'i');
+const pakOf = (name) => (/^(.*)_[^_]*$/.exec(name.toLowerCase()) || [])[1];
+/** Which game a set of VPK names belongs to (its id, or null when only hl2 ones are there). */
 export function vpkGame(names) {
-  if (names.some((n) => /^cstrike_pak_/i.test(n))) return 'cstrike';
-  if (names.some((n) => /^tf2_/i.test(n))) return 'tf';
-  return null;
+  const paks = new Set(names.map(pakOf)), are = GAME_LIST.filter((g) => g.paks.some((p) => paks.has(p))).map((g) => g.id);
+  return are.find((g) => g !== DEFAULT_GAME) || are[0] || null;
 }
+/** whether a VPK may hold sounds' scripts and floor materials: the misc ones, and a game's only one */
+export const isMiscVpk = (name) => /_misc_/i.test(name) || GAME_LIST.some((g) => g.paks.length === 1 && g.paks[0] === pakOf(name));
 
 /** Parse a *_dir.vpk tree. Returns Map(path -> {crc, archive, offset, length, preload}) */
 export function parseVpkDir(buf) {
@@ -60,7 +64,7 @@ export function loosePath(relPath) {
 
 /**
  * A read-only file system over several VPK sets and loose files, searched like the game's gameinfo:
- * custom, the game's VPKs (tf2_* or cstrike_pak), loose files in the game folder, hl2 VPKs, download.
+ * custom, the game's VPKs (games.js paks), loose files in the game folder, hl2 VPKs, download.
  * @param {{name: string, file: Blob, path?: string, prio?: string}[]} list  picked files; unrelated ones are ignored
  */
 export async function openVpks(list) {
@@ -77,7 +81,7 @@ export async function openVpks(list) {
   const tfIndex = new Map(), hl2Index = new Map();
   const loaded = [];
   // within a group later sets win (textures over misc is irrelevant: paths differ)
-  for (const key of ['hl2_misc', 'hl2_textures', 'hl2_sound_misc', 'tf2_misc', 'tf2_textures', 'tf2_sound_misc', 'cstrike_pak']) {
+  for (const key of PAKS) {
     const s = sets.get(key);
     if (!s || !s.dir) continue;
     const dirBlob = s.dir;
