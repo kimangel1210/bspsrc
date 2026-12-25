@@ -85,7 +85,7 @@
   - 어느 모델이 미는지는 모델의 prop_data와 propdata.txt의 physicsmode(1 서로, 2 물체만, 3은 화면용이라 안 밀림). bsp.js `looseProps` → `map.loose`. V 보기에서 보라색 상자.
   - 안 넣음: 부딪히는 소리, 칼로 쳐서 밀기, 깨지는 것, `prop_physics`(멀티플레이어가 아닌 것)의 사람 막기.
 - **소리 설정은 게임마다 따로(v1.16.9-2 잠수함, 2026-12-24, 사용자 결정).** 효과음·환경음·세부 7개. app.js `SOUND_GAMES`에 게임을 한 줄 더하면 된다(TF2는 옛 이름 그대로, 나머지는 `css.volume`처럼 앞에 붙임. 처음 값은 TF2에 설정된 값). 재생은 `snd(k)`(열린 맵의 게임), 설정창은 `soundEdit`. 타이틀 음악은 공통. 시험 `tools/soundgames.cjs`. **새 게임을 넣으면 `soundGame()`과 `csTeams`로 나누는 곳들도 고쳐야 한다.**
-- **게임별 규칙표(2026-12-25, 배포 안 함).** `assets/web/games.js` `GAMES`에 게임마다 한 칸. **"맵의 게임"**(파일을 어디서: `gamesOfBsp`, `spawns`)과 **"여는 게임"**(규칙: `map.game`, app.js `playing()`)을 나눴다(CONTEXT.md). 예전 `csTeams`는 없앴다.
+- **게임별 규칙표(v1.16.11-1 잠수함, 2026-12-25).** `assets/web/games.js` `GAMES`에 게임마다 한 칸. **"맵의 게임"**(파일을 어디서: `gamesOfBsp`, `spawns`)과 **"여는 게임"**(규칙: `map.game`, app.js `playing()`)을 나눴다(CONTEXT.md). 예전 `csTeams`는 없앴다.
   - 게임을 넣을 때: ① games.js에 칸(병과, 팀 이름, `hands`·`cross`·`push`, 스폰, 버킷, 폴더·VPK) ② movement.js `RULES`와 병과 ③ R2에 파일과 목록(`bucket`) ④ vmf.js `registerPointEntity`가 그 게임의 스폰과 `out.game`을 알게 ⑤ 새 종류의 손·조준선이면 app.js에 그리기 ⑥ index.html의 비공식 안내 문구.
   - 소리 설정, 게임 묻는 창, "다시 열기" 메뉴는 표를 따라 저절로 늘어난다(가짜 세 번째 게임으로 시험).
   - 확인: `tools/gamecheck.cjs`를 고치기 전후로 돌려 줄을 비교(걷기 위치 소수점 셋째 자리까지, 창, 메뉴, 소리). 이번에는 전부 같았다.
