@@ -1,6 +1,12 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.16.11': [
+    'Opening a map for the first time downloads far less: 2Fort went from 176 MB to 84 MB',
+    'Official Team Fortress 2 maps open faster',
+    'Maps take less memory: textures stay compressed, as in the game',
+    'Maps kept on the device take about half the room. Ones kept earlier shrink when deleted and downloaded again',
+  ],
   '1.16.10': [
     'Glass, metal, wet floors and other shiny materials mirror their surroundings, as in the game',
     'The colour reflected by water is the one stored in the map',

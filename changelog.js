@@ -3,6 +3,12 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.16.11', date: '2026-12-25', items: [
+    '맵을 처음 열 때 받는 양이 크게 줄었습니다. 투포트는 176MB에서 84MB가 되었습니다',
+    '팀 포트리스 2 공식 맵이 더 빨리 열립니다',
+    ['맵을 열 때 쓰는 메모리가 줄었습니다. 텍스처를 게임처럼 압축된 채로 씁니다', 'pc'],
+    '기기에 저장하는 맵의 크기가 절반쯤으로 줄었습니다. 이미 저장한 맵은 지우고 다시 받으면 작아집니다',
+  ] },
   { v: '1.16.10', date: '2026-12-24', items: [
     '유리, 금속, 젖은 바닥처럼 반들반들한 재질에 게임처럼 주변 모습이 비칩니다',
     '물에 비치는 색이 맵에 저장된 색과 맞게 나옵니다',
