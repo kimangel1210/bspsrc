@@ -29,7 +29,7 @@ const srv = http.createServer((q, r) => {
     const db = await new Promise((r) => { const o = indexedDB.open('hosted', 1); o.onsuccess = () => r(o.result); });
     const rec = await new Promise((r) => { const g = db.transaction('data').objectStore('data').get('f:' + files[1][0]); g.onsuccess = () => r(g.result); });
     const est = await navigator.storage.estimate();
-    return { have: h.length, bad, fail, recLen: rec && rec.length, recBuf: rec && rec.buffer.byteLength, usageMB: (est.usage / 1048576).toFixed(1) };
+    return { have: h.length, bad, fail, unpacked: rec && (rec.n || rec.length), recLen: rec && (rec.z || rec).length, recBuf: rec && (rec.z || rec).buffer.byteLength, usageMB: (est.usage / 1048576).toFixed(1) };
   }, { files, have, save });
   console.log('pack MB', (pack.length / 1048576).toFixed(1));
   console.log('first', JSON.stringify(await run(false, true)), 'requests', reqs);

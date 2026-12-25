@@ -3012,8 +3012,7 @@ async function openCommunity(name, game) {
     let bytes = st ? await st.getMap(key, m.z).catch(() => null) : null;
     if (!bytes) {
       progress(0);
-      bytes = await mod.fetchMap(HOSTED.communityBase, name, m.z, (d, t) => { progress(d / t); status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal);
-      if (st && save) st.putMap(key, m.z, bytes).catch((err) => console.warn('community keep map', err)); // copied now
+      bytes = await mod.fetchMap(HOSTED.communityBase, name, m.z, (d, t) => { progress(d / t); status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal, (gz) => { if (st && save) st.putMap(key, m.z, gz).catch((err) => console.warn('community keep map', err)); });
     }
     if (ac.signal.aborted) throw new Error('aborted');
     CONTENT.mapBlob = null;
@@ -3076,9 +3075,8 @@ async function openHosted(name) {
     let bytes = st ? await st.getMap(name, m.z).catch(() => null) : null;
     if (!bytes) {
       status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` 0 / ${mbStr(m.z)}`); progress(0);
-      bytes = await mod.fetchMap(g.base, name, m.z, (d, t) => { progress(d / t); status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal);
+      bytes = await mod.fetchMap(g.base, name, m.z, (d, t) => { progress(d / t); status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal, (gz) => { if (st && save) st.putMap(name, m.z, gz).catch((err) => console.warn('hosted keep map', err)); });
       if (ac.signal.aborted) return;
-      if (st && save) st.putMap(name, m.z, bytes).catch((err) => console.warn('hosted keep map', err)); // copied now
     }
     const files = mod.mapFiles(ix, name);
     const have = st ? await st.have(files).catch(() => []) : [];

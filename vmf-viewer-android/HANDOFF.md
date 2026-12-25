@@ -88,6 +88,7 @@
 - **비교용 주소(v1.16.10-6).** `?old`: 텍스처 압축 끔 + 옛 목록(index.json.gz) + 옛 LZMA(`lzma-old.js`)로 맵을 연다. `?time`: 지금 방식. 둘 다 아래에 여는 시간과 받은 양을 보여 준다. 다 비교했으면 `lzma-old.js`와 함께 지워도 된다.
 - **압축한 게임 파일 묶음(v1.16.10-4 잠수함, 2026-12-25).** R2에 `index3.json.gz`와 `packs/202612250030/`가 맨 위, `css/`, `css/more/`에 하나씩 있다. 파일마다 zlib으로 따로 압축, 목록의 7번째 값이 묶음 안 크기. hosted.js `fetchIndex`는 index3을 먼저 찾고 없으면(404) 옛 `index.json.gz`를 읽는다. **옛 앱(APK에 든 웹)은 옛 목록을 읽으므로 옛 묶음을 지우지 말 것.**
   - **게임 파일을 더할 때(texpack, glowpack, itempack, export): 옛 방식대로 `index.json.gz`를 만들어 올린 다음, `tools/repack.mjs`를 새 stamp로 돌려 index3도 올린다.** 안 그러면 사이트에는 새 파일이 안 보인다.
+  - **기기 저장도 압축된 채로(v1.16.10-7, 배포 안 함).** IndexedDB `data`에 `{ z: 압축, n: 원래 크기 }`, 맵 파일은 gzip 그대로. 예전에 풀어서 저장한 것도 그대로 읽는다. cs_office 73.6 → 39.7MB. 시험 `tools/keptmaps.cjs`, `keeptest.cjs`(V3=1).
   - 되돌리려면 R2의 `index3.json.gz`만 치우면 된다.
 - **최적화(v1.16.10-3 잠수함).** 텍스처를 DXT 압축인 채로 올림(bsp.js `packedVtf`). 전후 숫자, 다음 후보, 사용자에게 물을 것은 `OPTIMIZE.md`.
 - **재질 반사(v1.16.10, 2026-12-24).** `$envmap`. 규칙은 `envmap.js`(공개 SDK 셰이더 그대로: `$envmaptint/contrast/saturation/mask`, `$normalmapalphaenvmapmask`, `$basealphaenvmapmask`, `$fresnelreflection`, 퐁 재질은 skin 셰이더 규칙). 그림은 맵 파일 안 `c<x>_<y>_<z>(.hdr).vtf`(HDR 먼저, 작은 단계까지). 월드는 vbsp가 재질마다 정해 둔 것, 모델은 조명 지점에서 가장 가까운 것(엔진 쪽이라 추정).

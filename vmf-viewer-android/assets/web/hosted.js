@@ -17,6 +17,15 @@ export const HOSTED_DEFAULT = 'https://pub-d6aafcb9e8fb403f9cadba48f9bc9d1b.r2.d
 export const HOSTED_GAMES = [{ id: 'tf', name: 'Team Fortress 2', dir: '', ns: '' }, { id: 'css', name: 'Counter-Strike: Source', dir: 'css/', ns: 'css/', more: 'more/' }];
 
 const isGzip = (u8) => u8.length > 2 && u8[0] === 0x1f && u8[1] === 0x8b;
+// a deflated file of n bytes, for name in what goes wrong. Written and read by hand: twice as fast as through a Blob and a Response,
+// with two thousand small files a map
+async function inflated(b, n, name) {
+  const d = new DecompressionStream('deflate'), w = d.writable.getWriter(), rd = d.readable.getReader(), out = new Uint8Array(n); let at = 0;
+  w.write(b).catch(() => {}); w.close().catch(() => {}); // what is wrong with it the reader says too
+  for (;;) { const { done, value } = await rd.read(); if (done) break; if (at + value.length > n) throw new Error(`${name}: longer than ${n} bytes`); out.set(value, at); at += value.length; }
+  if (at !== n) throw new Error(`${name}: ${at} of ${n} bytes`);
+  return out;
+}
 // gzip bytes -> bytes (a host that already sent them decoded, with Content-Encoding, passes them through)
 export async function gunzipBytes(u8) {
   if (!isGzip(u8)) return u8;
@@ -42,8 +51,8 @@ export const stepFiles = (ix) => (ix.steps || []).map((i) => ix.files[i]);
 
 const fileUrl = (base, path) => base + 'c/' + path.split('/').map(encodeURIComponent).join('/');
 
-/** the map itself, with download progress (done, total bytes) */
-export async function fetchMap(base, name, total, onProgress, signal) {
+/** the map itself, with download progress (done, total bytes); onRaw gets it as it came, gzipped, to keep */
+export async function fetchMap(base, name, total, onProgress, signal, onRaw) {
   const r = await fetch(base + 'maps/' + encodeURIComponent(name) + '.bsp.gz', { signal });
   if (!r.ok) throw new Error(L('맵을 받지 못했습니다', 'Could not download the map') + ` (HTTP ${r.status})`);
   const parts = [];
@@ -60,6 +69,7 @@ export async function fetchMap(base, name, total, onProgress, signal) {
   const all = new Uint8Array(done);
   let o = 0;
   for (const p of parts) { all.set(p, o); o += p.length; }
+  if (onRaw) onRaw(all);
   return gunzipBytes(all);
 }
 
@@ -110,12 +120,7 @@ export function hostedFs(base, list, packs, onNet, lanes = 6, store = null, have
   // a file out of the bytes of its range
   const cut = async (u8, r, p) => {
     const m = meta.get(p), b = u8.slice(m.at - r.start, m.at - r.start + (m.c || m.s)); if (!m.c) return b;
-    // written and read by hand: twice as fast as through a Blob and a Response, with two thousand small files a map
-    const d = new DecompressionStream('deflate'), w = d.writable.getWriter(), rd = d.readable.getReader(), out = new Uint8Array(m.s); let n = 0;
-    w.write(b).catch(() => {}); w.close().catch(() => {}); // what is wrong with it the reader says too
-    for (;;) { const { done, value } = await rd.read(); if (done) break; if (n + value.length > m.s) throw new Error(`${p}: longer than ${m.s} bytes`); out.set(value, n); n += value.length; }
-    if (n !== m.s) throw new Error(`${p}: ${n} of ${m.s} bytes`);
-    return out;
+    return inflated(b, m.s, p);
   };
   let queue, fetchOne, prefetch = async () => {};
   if (packs && packs.length && list.some((f) => f[4] !== undefined)) {
@@ -134,7 +139,8 @@ export function hostedFs(base, list, packs, onNet, lanes = 6, store = null, have
           // the store gets copies of its own: a reader may hand the bytes it was given on to someone else.
           // slice, not subarray: IndexedDB stores a view's whole buffer, so every file would take the whole range
           // with it (a range of hundreds of small files then grew too big to write, and those files were never kept)
-          if (store && save) writes.push(Promise.all(r.files.map(async (p) => [p, await cut(u8, r, p)])).then((l) => store.putFiles(l)).catch((err) => console.warn('hosted store', err)));
+          // as it came, still deflated: half the room on the device
+          keep(r.files.map((p) => { const m = meta.get(p); return [p, u8.slice(m.at - r.start, m.at - r.start + (m.c || m.s)), m.c ? m.s : 0]; }));
           return u8;
         }, () => (lazy && okAt > 0 ? 6 : 3));
         if (lazy) r.pr.catch((err) => { if (!/HTTP \d/.test(err.message) && performance.now() - okAt > 5000) downAt = performance.now(); }); // no answer at all, and nothing else came in the last 5 s
@@ -226,7 +232,7 @@ export function layeredFs(first, second, hosted) {
 
 // ---------------------------------------------------------------- keeping downloaded maps (Android app)
 // IndexedDB "hosted" (page and worker): data holds the bytes ('m:<map>' the map, 'f:<ns><path>' a game file,
-// '#index<ns>' the list for offline use; ns: HOSTED_GAMES, '' for TF2), meta holds {s: size, t: last used, z: the map's download size} per key, small enough
+// '#index<ns>' the list for offline use; ns: HOSTED_GAMES, '' for TF2), meta holds {s: bytes kept, n: size when unpacked (if deflated), t: last used, z: the map's download size} per key, small enough
 // to read whole for the size total and trimming (least recently used first).
 export const HOSTED_KEEP_MAX = 3 * 1024 ** 3;
 export function hostedStore(ns = '') {
@@ -249,18 +255,20 @@ export function hostedStore(ns = '') {
   };
   const get = (store, k) => tx([store], 'readonly', (s) => s.get(k));
   return {
-    async getMap(name, z) { const m = await get('meta', 'm:' + name); return m && m.z === z ? (await get('data', 'm:' + name)) || null : null; },
+    // maps are kept gzipped as they came (earlier ones unpacked: gunzipBytes passes those through)
+    async getMap(name, z) { const m = await get('meta', 'm:' + name), u8 = m && m.z === z ? await get('data', 'm:' + name) : null; return u8 ? gunzipBytes(u8) : null; },
     // the bytes are copied when this is called, so the caller may hand the buffer on right after
     putMap: (name, z, u8) => tx(['data', 'meta'], 'readwrite', (d, m) => { d.put(u8, 'm:' + name); m.put({ s: u8.length, t: Date.now(), z }, 'm:' + name); }),
-    async getFile(p, size) { const u8 = await get('data', fk(p)); return u8 && u8.length === size ? u8 : null; },
+    // a file is kept as { z: deflated bytes, n: size }, or as its bytes when it came so (and before v1.16.10-7)
+    async getFile(p, size) { const v = await get('data', fk(p)); return !v ? null : v.z ? (v.n === size ? inflated(v.z, v.n, p) : null) : v.length === size ? v : null; },
     putFiles: (entries) => tx(['data', 'meta'], 'readwrite', (d, m) => {
       const t = Date.now();
-      for (const [p, u8] of entries) { d.put(u8, fk(p)); m.put({ s: u8.length, t }, fk(p)); }
+      for (const [p, u8, n] of entries) { d.put(n ? { z: u8, n } : u8, fk(p)); m.put(n ? { s: u8.length, n, t } : { s: u8.length, t }, fk(p)); }
     }),
     // which of a map's files are kept at the right size
     async have(files) {
       const all = await this.allMeta();
-      return files.filter(([p, s]) => { const m = all.get(fk(p)); return m && m.s === s; }).map((f) => f[0]);
+      return files.filter(([p, s]) => { const m = all.get(fk(p)); return m && (m.n || m.s) === s; }).map((f) => f[0]);
     },
     // read whole in two requests: a cursor takes an event per file, which a busy page (slow drawing) stretched to
     // half a minute for one map, holding up the footsteps
