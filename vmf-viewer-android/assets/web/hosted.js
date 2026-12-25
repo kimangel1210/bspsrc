@@ -7,7 +7,7 @@
 //   (v1 had each file at <base>c/<path>; still read the same way)
 // Shared by the page (list, map download) and the map worker (content). No DOM here.
 import { L } from './i18n.js';
-import { GAME_LIST, DEFAULT_GAME } from './games.js';
+import { GAME_LIST, DEFAULT_GAME, gamesOf } from './games.js';
 
 // the bucket's public address; ?hosted=<url> on the page overrides it (for testing a copy elsewhere)
 export const HOSTED_DEFAULT = 'https://pub-d6aafcb9e8fb403f9cadba48f9bc9d1b.r2.dev/'; // bucket spawnpoint (r2.dev: rate-limited, fine for a trial)
@@ -207,7 +207,7 @@ export function gamesOfBsp(buffer) {
   const dv = new DataView(buffer), ofs = dv.getInt32(8, true); let len = dv.getInt32(12, true); // lump 0: entities
   if (ofs >= 0 && ofs + len > buffer.byteLength && ofs + len - buffer.byteLength <= 4) len = buffer.byteLength - ofs; // a file a few bytes short (bsp.js unpackLumps)
   if (ofs < 0 || len < 0 || ofs + len > buffer.byteLength) return { game: DEFAULT_GAME, both: false };
-  const t = new TextDecoder('latin1').decode(new Uint8Array(buffer, ofs, len)), are = GAME_LIST.filter((g) => g.spawns.test(t)).map((g) => g.id);
+  const t = new TextDecoder('latin1').decode(new Uint8Array(buffer, ofs, len)), are = gamesOf(t, dv.getInt32(4, true));
   return { game: are.find((g) => g !== DEFAULT_GAME) || DEFAULT_GAME, both: are.length > 1 };
 }
 /** One list out of a game's index and its extra one (HOSTED_GAMES more: files no official map reads), pack numbers joined. */
