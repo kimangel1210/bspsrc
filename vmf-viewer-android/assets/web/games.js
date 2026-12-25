@@ -5,7 +5,7 @@
 // A new game: one more entry here, its files in the bucket (HOSTED_GAMES), its movement (movement.js RULES), and what `hands`, `cross` and
 // `push` should be when none of the kinds there are fits. The page, the workers and the export page read this; no DOM here.
 import { L } from './i18n.js';
-import { CLASSES, CS_CLASSES } from './movement.js';
+import { CLASSES, CS_CLASSES, CSGO_CLASSES } from './movement.js';
 
 export const GAMES = {
   tf: {
@@ -31,7 +31,7 @@ export const GAMES = {
   },
   csgo: { // being made: its own movement, knife, crosshair and sounds are still to come (HANDOFF.md)
     id: 'csgo', title: 'Counter-Strike: Global Offensive', label: L('카운터 스트라이크: 글로벌 오펜시브', 'Counter-Strike: Global Offensive'),
-    classes: CS_CLASSES, firstClass: 0, teams: { RED: 'T', BLU: 'CT' },
+    classes: CSGO_CLASSES, firstClass: 0, teams: { RED: 'T', BLU: 'CT' },
     hands: 'none', cross: 'lines', push: true, welcome: false,
     spawns: /info_player_(counter)?terrorist"/i, bsp: 21, // bsp: the map file version that tells it from Counter-Strike: Source
     bucket: { dir: 'csgo/', ns: 'csgo/' },

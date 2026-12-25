@@ -27,10 +27,11 @@
 - 뽑는 페이지 `tools/csgo/csgofiles.html`(`csgofiles.src.html` + `need.js`를 `pagemake.mjs`가 묶음): 맵 → 재질·모델·하늘·환경음을 따라가 필요한 것만, 그림은 1024까지 줄여 250MB씩 zip. "맵 3개"와 "모든 맵"(39개)이 있고, 사용자가 모든 맵도 뽑는 중이라고 했다.
 - 고친 것: 구운 조명이 `sp_hdr_N.vhv`에만 있고 꼭짓점마다 색 3개(bsp.js `vertexLighting`, 셋의 평균을 씀. 게임이 어떻게 섞는지는 비공개라 추정). 알파는 아직 안 씀(햇빛 그림자와 관계있을 듯).
 - 환경음 대본 `soundscapes_*.vsc`는 그냥 글이다. gamemodes.txt도 뽑혀 있다(cfg 폴더의 이동 값은 없다).
-- games.js에 글옵 칸을 넣었다: 테러·대테러 스폰이고 BSP v21이면 글옵(`gamesOf`). 지금은 이동이 CS:S 것, 칼은 안 보임(`hands: none`), R2 `csgo/`가 아직 없어 목록 받기 경고가 한 줄 난다. **다 되기 전에 배포하지 말 것**(게임 고르는 창에 글옵이 보임).
+- games.js에 글옵 칸을 넣었다: 테러·대테러 스폰이고 BSP v21이면 글옵(`gamesOf`). 지금은 칼이 안 보임(`hands: none`), R2 `csgo/`가 아직 없어 목록 받기 경고가 한 줄 난다. **다 되기 전에 배포하지 말 것**(게임 고르는 창에 글옵이 보임).
 - HDR만 있는 하늘(`$hdrcompressedTexture`)을 읽는다(cs_office, 공개 셰이더 규칙: 8×$color×rgb×a). 이탈리아가 어두운 것은 게임의 자동 노출(env_tonemap_controller)이 우리에게 없어서로 보인다. 같은 자리의 게임 화면을 받아 비교할 것. 비네트(postprocess_controller)도 아직 없음.
-- 이동 값: 사용자가 준 cfg 폴더에는 PC 기본값이 없다(game360.cfg는 콘솔용). 게임 콘솔의 `cvarlist`를 뽑아 달라고 부탁함.
-- 남은 것: 이동·칼·조준선·소리, R2에 올리기(크기 알리고 허락), VScript.
+- **이동(movement.js `RULES.csgo`, 2026-12-25).** 값은 사용자가 게임 콘솔에서 뽑아 준 것(sv_accelerate 5.5, sv_friction 5.2, sv_stopspeed 80, sv_airaccelerate 12, sv_jump_impulse 301.993377, 피로 80·0.08·0.05·60, 사다리 0.78, sv_timebetweenducks 0.4). **아직 추정:** 피로가 속도와 점프를 줄이는 방법(속도 × (1−피로/100)², 점프 × (1−피로/100)), 점프 때 1.1배 제한, 앉는 시간, 상자와 눈높이(카스: 소스 것). `tools/csgo/gomove.mjs`의 숫자를 게임의 cl_showpos 1과 비교할 것. 게임 서버는 64틱, 우리는 66.67틱.
+- 조준선 기본값(cl_crosshairstyle 2, size 5, thickness 0.5, gap 1, dot 1, outline 1, color 1)도 받았다. 화면 크기에 따라 몇 픽셀이 되는지는 캡처가 필요하다. 다시 뽑을 때: 값 이름만 적은 cfg를 `exec`(cvarlist는 소수점을 자른다).
+- 남은 것: 칼·조준선·소리, R2에 올리기(크기 알리고 허락), VScript.
 
 **그다음 후보:** 실내 울림, 폰 텍스처(ETC2/ASTC). `materials/moon/space_craters_normal.vtf`가 빠져 있어 다음에 TF2 파일을 뽑을 때 같이 부탁한다. 카스 조준선 벌어짐은 보류.
 
