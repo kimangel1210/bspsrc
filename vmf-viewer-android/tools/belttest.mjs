@@ -1,10 +1,10 @@
 // walks onto tr_walkway's launch pad (func_conveyor on a swinging func_door_rotating) with real movement ticks. usage: node belttest.mjs tr_walkway_rc2.bsp
-import fs from 'fs';const W=new URL('../assets/web/', import.meta.url).href;const {loadBsp}=await import(W+'bsp.js'),{EntitySystem}=await import(W+'entities.js');const M=await import(W+'movement.js');
+import fs from 'fs';const W=new URL('../assets/web/', import.meta.url).href;const {loadBsp}=await import(W+'bsp.js'),{EntitySystem}=await import(W+'entities.js');const M=await import(W+'movement.js'),{allBrushes}=await import(W+'terrain.js');
 const b=fs.readFileSync(process.argv[2]),m=await loadBsp(b.buffer.slice(b.byteOffset,b.byteOffset+b.length),()=>{},{});
 const P=M.newPlayer();P.cls=M.CLASSES.find?.(c=>c.id==='soldier')||M.CLASSES[1]||Object.values(M.CLASSES)[1];
 const p={x:0,y:0,z:0},v={x:0,y:0,z:0};
 const es=new EntitySystem(m,new Proxy({},{get:(t,k)=>k==='push'?(d,s)=>{v.x+=d[0]*s;v.y+=d[1]*s;v.z+=d[2]*s}:()=>{}}));es.start&&es.start();
-const near=m.brushes.filter(x=>x.max[0]>-1200&&x.min[0]<1200&&x.max[1]>-3500&&x.min[1]<2700);
+const near=[...allBrushes(m)].filter(x=>x.max[0]>-1200&&x.min[0]<1200&&x.max[1]>-3500&&x.min[1]<2700);
 const env={inWater:()=>false,airAccel:10,trace(a,e0,H,skip,nc){const s=[a[0],a[1],a[2]+H[2]],e=[e0[0],e0[1],e0[2]+H[2]],t={fraction:1,normal:[0,0,1],startSolid:false,allSolid:false};for(const x of near)if(!t.allSolid&&!(nc&&x.k==='clip'))M.clipBoxToBrush(x,s,e,H,t);if(!t.allSolid)es.traceBodies(s,e,H,t,skip);return t}};
 const player={center:()=>[p.x,p.y,p.z+M.hullOf(P)[2]],half:()=>M.hullOf(P),onBody:(i)=>es.bodyHit(es.bodies[i],[p.x,p.y,p.z+M.hullOf(P)[2]-2],M.hullOf(P)),setFeet:(q)=>{p.x=q[0];p.y=q[1];p.z=q[2]},sweep:(a,c,skip)=>env.trace(a,c,M.hullOf(P),skip),valid:()=>!env.trace(player.feet(),player.feet(),M.hullOf(P)).startSolid,carry:()=>true,feet:()=>[p.x,p.y,p.z]};
 for(let i=0;i<240;i++)es.update(.05,null);

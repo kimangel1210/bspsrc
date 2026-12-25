@@ -15,7 +15,9 @@ self.onmessage = async (e) => {
     let map;
     if (e.data.buffer) {
       // a map that came packed with zstd (hosted.js fetchMap)
-      if (new DataView(e.data.buffer).getUint32(0, true) === 0xfd2fb528) { const { decompress } = await import('./fzstd.js'); const u8 = decompress(new Uint8Array(e.data.buffer)); e.data.buffer = u8.byteLength === u8.buffer.byteLength ? u8.buffer : u8.slice().buffer; }
+      if (new DataView(e.data.buffer).getUint32(0, true) === 0xfd2fb528) { const { decompress } = await import('./fzstd.js'), u8 = decompress(new Uint8Array(e.data.buffer)), all = new Uint8Array(u8.buffer), n = u8.length;
+        // what comes out lies 12 bytes into its buffer: moved to the start of it, as a copy more of Dust 2 is 219 MB (a few zeros after the map's end do no harm)
+        if (u8.byteOffset) all.copyWithin(0, u8.byteOffset, u8.byteOffset + n); all.fill(0, n); e.data.buffer = u8.buffer; }
       let fs = null;
       if (e.data.steam) {
         // official map from Steam (Android app): content is read chunk by chunk, downloading what is missing
@@ -66,7 +68,7 @@ self.onmessage = async (e) => {
       }
       for (const t of map.textures) bufs.push((t.mips ? t.mips[0].data : t.data).buffer);
       for (const p of map.props) if (p.vlight) for (const c of p.vlight) bufs.push(c.buffer);
-      bufs.push(map.lightmap.data.buffer);
+      bufs.push(map.lightmap.data.buffer); if (map.terrain) bufs.push(map.terrain.tris.buffer, map.terrain.surf.buffer);
       if (map.ambient) for (const u of Object.values(map.ambient.files)) if (!bufs.includes(u.buffer)) bufs.push(u.buffer);
       if (map.cc) for (const u of Object.values(map.cc)) if (!bufs.includes(u.buffer)) bufs.push(u.buffer);
       if (map.skyFaces) bufs.push(map.skyFaces.buffer);

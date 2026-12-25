@@ -4,7 +4,7 @@ const { loadBsp } = await import(new URL('../assets/web/bsp.js', import.meta.url
 import fs from 'fs';
 const buf = fs.readFileSync(process.argv[2]);
 const out = await loadBsp(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length), () => {}, {});
-const brushes = out.brushes.filter((b) => !b.k || b.k === 'clip' || b.k === 'disp');
+const { allBrushes } = await import(new URL('../assets/web/terrain.js', import.meta.url)), brushes = [...allBrushes(out)].filter((b) => !b.k || b.k === 'clip' || b.k === 'disp');
 // broadphase grid
 const C = 256, grid = new Map();
 brushes.forEach((b, i) => { for (let x = Math.floor(b.min[0] / C); x <= Math.floor(b.max[0] / C); x++) for (let y = Math.floor(b.min[1] / C); y <= Math.floor(b.max[1] / C); y++) { const k = x * 100000 + y; (grid.get(k) || grid.set(k, []).get(k)).push(i); } });

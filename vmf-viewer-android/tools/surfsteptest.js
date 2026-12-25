@@ -16,9 +16,10 @@ const srv = http.createServer((q, r) => { const f = path.join(root, decodeURICom
   if (await pg.evaluate(() => window.__viewer.S.picking)) { if (await pg.isVisible('#picker [data-team="3"]')) await pg.click('#picker [data-team="3"]'); await pg.click('#picker [data-cls="soldier"]'); }
   await pg.keyboard.press('KeyX'); await pg.waitForTimeout(3000);
   // one floor per material: the top of a brush whose upward side has that material
-  const spots = await pg.evaluate(() => {
+  const spots = await pg.evaluate(async () => {
+    const { allBrushes } = await import(new URL('./terrain.js', location.href).href);
     const S = window.__viewer.S, seen = new Map();
-    const all = S.map.brushes.concat(...S.map.bodies.map((x) => x.brushes));
+    const all = [...allBrushes(S.map)].concat(...S.map.bodies.map((x) => x.brushes));
     for (const b of all) {
       let s = null;
       if (b.surfs) { const i = b.planes.findIndex((p) => p.n[2] > 0.99); if (i >= 0) s = b.surfs[i]; } else if (b.surf && !b.k) s = 'prop:' + b.surf; else if (b.surf) s = 'disp:' + b.surf;

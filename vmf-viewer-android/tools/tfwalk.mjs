@@ -8,7 +8,7 @@ const C = 256;
 await Promise.all(args.map(async (name) => {
   const css = name.startsWith('css/'), classes = css ? CS_CLASSES : CLASSES;
   const b = await h.fetchMap(h.HOSTED_DEFAULT + (css ? 'css/' : ''), name.replace('css/', ''), 0), m = await loadBsp(b.buffer.slice(b.byteOffset, b.byteOffset + b.length), () => {}, {});
-  const list = m.brushes.filter((x) => !x.k || x.k === 'clip' || x.k === 'disp'), grid = new Map();
+  const { allBrushes } = await import(W + 'terrain.js'), list = [...allBrushes(m)].filter((x) => !x.k || x.k === 'clip' || x.k === 'disp'), grid = new Map();
   list.forEach((x) => { for (let i = Math.floor(x.min[0] / C); i <= Math.floor(x.max[0] / C); i++) for (let j = Math.floor(x.min[1] / C); j <= Math.floor(x.max[1] / C); j++) { const k = i * 1e5 + j; (grid.get(k) || grid.set(k, []).get(k)).push(x); } });
   const near = (mn, mx, f) => { const seen = new Set(); for (let i = Math.floor(mn[0] / C); i <= Math.floor(mx[0] / C); i++) for (let j = Math.floor(mn[1] / C); j <= Math.floor(mx[1] / C); j++) for (const x of grid.get(i * 1e5 + j) || []) if (!seen.has(x)) { seen.add(x); if ([0, 1, 2].every((k) => x.max[k] >= mn[k] && x.min[k] <= mx[k])) f(x); } };
   const water = m.water || [];
