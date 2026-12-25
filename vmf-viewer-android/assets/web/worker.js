@@ -53,7 +53,7 @@ self.onmessage = async (e) => {
         };
         fs = !fs ? net : f.folderLast ? layeredFs(net, fs, net) : layeredFs(fs, net, net);
       }
-      map = await loadBsp(e.data.buffer, progress, { maxTex: e.data.maxTex, maxExtTex: e.data.maxExtTex, packed: e.data.packed, fs, name: e.data.name });
+      map = await loadBsp(e.data.buffer, progress, { maxTex: e.data.maxTex, maxExtTex: e.data.maxExtTex, packed: e.data.packed, oldLzma: e.data.old ? (await import('./lzma-old.js')).decodeValveLzma : null, fs, name: e.data.name });
       if (fs) map.stats.vpk = fs.sets;
       if (fs && fs.flush) await fs.flush(); // the downloaded files are kept before this worker goes
       const groups = map.groups.concat(...map.bodies.map((b) => b.groups));
