@@ -3074,7 +3074,7 @@ async function openHosted(name) {
     }
     const files = mod.mapFiles(ix, name);
     const have = st ? await st.have(files).catch(() => []) : [];
-    const haveSet = new Set(have), total = files.reduce((a, f) => a + (haveSet.has(f[0]) ? 0 : f[1]), 0);
+    const haveSet = new Set(have), total = files.reduce((a, f) => a + (haveSet.has(f[0]) ? 0 : mod.netSize(f)), 0);
     worker = runWorker({ buffer: bytes.buffer, hosted: { base: g.base, ns: g.ns, files, packs: ix.packs || [], have, save: !!(st && save) }, ...texLimits(), vpks: [] }, [bytes.buffer], name + '.bsp', {
       onNet: (d) => status(L(`${name}: 텍스처·모델 받는 중… ${d.n} / ${d.total}개`, `${name}: downloading textures and models… ${d.n} / ${d.total}`) + ` · ${mbStr(d.bytes)} / ${mbStr(total)}`),
       onDone: () => {
@@ -3250,7 +3250,7 @@ async function ambientData(game) {
   if (!g) return null;
   const st = HOSTED.store ? mod.hostedStore(g.ns + 'ambient/') : null;
   let ix;
-  try { ix = await mod.fetchIndex(g.base + 'ambient/'); if (st && hostedKeep()) st.putIndex(ix).catch(() => {}); } catch (err) { ix = st ? await st.getIndex().catch(() => null) : null; if (!ix) throw err; }
+  try { ix = await mod.fetchIndex(g.base + 'ambient/', undefined, true); if (st && hostedKeep()) st.putIndex(ix).catch(() => {}); } catch (err) { ix = st ? await st.getIndex().catch(() => null) : null; if (!ix) throw err; }
   const have = st ? await st.have(ix.files).catch(() => []) : [];
   return { ...ix, fs: mod.hostedFs(g.base, ix.files, ix.packs, null, 3, st, have, !!(st && hostedKeep()), true) };
 }
