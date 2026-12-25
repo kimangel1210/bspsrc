@@ -54,8 +54,8 @@ function middle(hulls) {
 
 export class PropPhysics {
   /** loose: bsp.js looseProps; world: CollisionWorld of the map; bodies(): brush entities; wet(point); shown(prop index) */
-  constructor(loose, { world, bodies = () => [], wet = () => false, shown = () => true, gravity = 800 }) {
-    Object.assign(this, { world, bodies, wet, shown, gravity, acc: 0, next: 0, moved: new Set(), statics: new Map(), brushes: new Map() });
+  constructor(loose, { world, bodies = () => [], wet = () => false, shown = () => true, gravity = 800, knock = null }) { // knock(list, seconds): what hit what (hits.js)
+    Object.assign(this, { world, bodies, wet, shown, gravity, knock, time: 0, acc: 0, next: 0, moved: new Set(), statics: new Map(), brushes: new Map() });
     const w = this.w = new C.World({ gravity: new C.Vec3(0, 0, -gravity * U), allowSleep: true });
     w.solver.iterations = 14; w.defaultContactMaterial.friction = FRICTION; w.defaultContactMaterial.restitution = BOUNCE;
     w.defaultContactMaterial.contactEquationStiffness = 5e7; w.defaultContactMaterial.contactEquationRelaxation = 4;
@@ -96,14 +96,14 @@ export class PropPhysics {
       const it = b.item, v = b.velocity.length() / U * 0.1, mn = it.wmin.map((x) => x - 12 - v), mx = it.wmax.map((x) => x + 12 + v);
       this.world.query(mn, mx, (br) => {
         if (br.k === 'clip') return; need.add(br);
-        if (!this.statics.has(br)) this.statics.set(br, this._solid(brushPolys(br), [0, 1, 2].map((k) => (br.min[k] + br.max[k]) / 2)));
+        if (!this.statics.has(br)) this.statics.set(br, this._solid(brushPolys(br), [0, 1, 2].map((k) => (br.min[k] + br.max[k]) / 2), br));
       });
       for (const e of this.bodies()) {
         if (!e.solid || !e.active || e.kind === 'trigger') continue;
         for (const br of e.brushes) {
           const at = [0, 1, 2].map((k) => e.pivot[k] + e.offset[k]), c = mulT(e.rot, [0, 1, 2].map((k) => (br.min[k] + br.max[k]) / 2 - e.pivot[k])).map((x, k) => x + at[k]), r = Math.hypot(...[0, 1, 2].map((k) => br.max[k] - br.min[k])) / 2;
           if (br.k === 'clip' || [0, 1, 2].some((k) => c[k] + r < mn[k] || c[k] - r > mx[k])) continue;
-          need.add(br); if (!this.statics.has(br)) this.statics.set(br, this._solid(brushPolys(br), e.pivot));
+          need.add(br); if (!this.statics.has(br)) this.statics.set(br, this._solid(brushPolys(br), e.pivot, br));
           const s = this.statics.get(br); if (s) { s.position.set(...at.map((x) => x * U)); s.quaternion.copy(quatOf(e.rot)); s.aabbNeedsUpdate = true; }
         }
       }
@@ -111,7 +111,25 @@ export class PropPhysics {
     }
     for (const [br, s] of this.statics) if (!need.has(br)) { if (s) this.w.removeBody(s); this.statics.delete(br); }
   }
-  _solid(polys, at) { const s = shapeOf(polys, at); if (!s) return null; const b = new C.Body({ type: C.Body.STATIC, mass: 0 }); b.addShape(s); b.position.set(...at.map((x) => x * U)); this.w.addBody(b); return b; }
+  /** how fast things came together where they touch: from their speeds before the solver stopped them */
+  _knocks(before) {
+    const found = new Map(), va = new C.Vec3(), vb = new C.Vec3(), none = [C.Vec3.ZERO, C.Vec3.ZERO];
+    for (const c of this.w.contacts) {
+      const [v1, w1] = before.get(c.bi) || none, [v2, w2] = before.get(c.bj) || none; if (v1 === C.Vec3.ZERO && v2 === C.Vec3.ZERO) continue;
+      w1.cross(c.ri, va); va.vadd(v1, va); w2.cross(c.rj, vb); vb.vadd(v2, vb); va.vsub(vb, va);
+      const speed = va.dot(c.ni) / U; if (speed < 20) continue; // ni points from the first to the second
+      const id = (b) => (b.item ? b.item.prop : 'world'), pair = [id(c.bi), id(c.bj)].sort().join(), was = found.get(pair); if (was && was.speed >= speed) continue;
+      const n = [c.ni.x, c.ni.y, c.ni.z], at = [c.bi.position.x + c.ri.x, c.bi.position.y + c.ri.y, c.bi.position.z + c.ri.z].map((x) => x / U);
+      found.set(pair, { pair, speed, at, a: this._matter(c.bi, n), b: this._matter(c.bj, n.map((x) => -x)) });
+    }
+    if (found.size) this.knock([...found.values()], this.time);
+  }
+  /** what a body is made of on the side that faces n */
+  _matter(b, n) {
+    if (b.item) return b.item.surf; const br = b.brush; if (!br) return null; if (!br.surfs) return br.surf || null;
+    let best = -2, k = 0; br.planes.forEach((p, i) => { const d = p.n[0] * n[0] + p.n[1] * n[1] + p.n[2] * n[2]; if (d > best) { best = d; k = i; } }); return br.surfs[k];
+  }
+  _solid(polys, at, brush) { const s = shapeOf(polys, at); if (!s) return null; const b = new C.Body({ type: C.Body.STATIC, mass: 0 }); b.addShape(s); b.brush = brush; b.position.set(...at.map((x) => x * U)); this.w.addBody(b); return b; }
   /** player: { c, h, speed } when there is one to do the shoving. -> true when something moved */
   update(dt, player) {
     this.acc = Math.min(this.acc + dt, 0.1); let any = false;
@@ -126,7 +144,9 @@ export class PropPhysics {
         if (z < this.world.bottom - 512) { b.sleep(); it.dead = true; }
         const v = b.velocity.length(), w = b.angularVelocity.length(); if (v > 50) b.velocity.scale(50 / v, b.velocity); if (w > 30) b.angularVelocity.scale(30 / w, b.angularVelocity);
       }
-      this.w.step(STEP);
+      const before = this.knock && new Map(list.map((b) => [b, [b.velocity.clone(), b.angularVelocity.clone()]]));
+      this.w.step(STEP); this.time += STEP;
+      if (before) this._knocks(before);
       for (const b of list) {
         const it = b.item, q = b.quaternion;
         it.was = { m: it.m || [b.position.x / U, b.position.y / U, b.position.z / U], q: it.q || q.clone() }; it.m = [b.position.x / U, b.position.y / U, b.position.z / U]; it.q = q.clone(); it.R = matOf(q);

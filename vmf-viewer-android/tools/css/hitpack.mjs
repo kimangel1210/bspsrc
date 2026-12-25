@@ -1,0 +1,20 @@
+// The knocking sounds of loose props as one bundle for the bucket: hits.json (materials and sound scripts, assets/web/hits.js) and the waves
+// as MP3. usage: node hitpack.mjs <scripts: folder with hl2/scripts and scripts of tfserver.mjs 232330> <folder with sound/physics/*.wav> <node_modules/wasm-media-encoders> <out>
+// Then: node ../r2upload.mjs <out> <account> <bucket> --prefix css/
+import fs from 'fs'; import path from 'path'; import vm from 'vm'; import { gzipSync } from 'zlib';
+const W = new URL('../../assets/web/', import.meta.url), at = (n) => import(new URL(n, W)); const { parseKeyValues } = await at('vmf.js'), { parseSounds } = await at('ambient.js'), { packBundle, readBundle } = await at('viewmodel.js'), { HIT_FILE } = await at('hits.js');
+const [scripts, waves, pkg, out] = process.argv.slice(2), text = (p) => { const f = path.join(scripts, p); return fs.existsSync(f) ? fs.readFileSync(f, 'latin1') : ''; };
+// later files add to and override earlier ones, key by key; "base" gives what is not said
+const raw = {}; for (const f of ['hl2/scripts/surfaceproperties.txt', 'hl2/scripts/surfaceproperties_hl2.txt', 'scripts/surfaceproperties_cs.txt']) for (const n of parseKeyValues(text(f)).children) Object.assign(raw[n.name.toLowerCase()] ??= {}, n.kv);
+const get = (n, k, d = 0) => { const x = raw[(n || '').toLowerCase()]; return !x || d > 9 ? undefined : x[k] !== undefined ? x[k] : x.base ? get(x.base, k, d + 1) : n === 'default' ? undefined : get('default', k, d + 1); };
+const num = (v, d) => (Number.isFinite(parseFloat(v)) ? parseFloat(v) : d);
+const surf = Object.fromEntries(Object.keys(raw).map((n) => [n, [get(n, 'impacthard') || '', get(n, 'impactsoft') || '', num(get(n, 'audiohardnessfactor'), 1), num(get(n, 'impacthardthreshold'), 0), num(get(n, 'audiohardminvelocity'), 0), get(n, 'gamematerial') === 'X' ? 1 : 0]]));
+// "CompatibilityAttenuation" is what these scripts call the falloff
+const all = Object.fromEntries(Object.entries({ ...parseSounds(text('hl2/scripts/game_sounds_physics.txt').replace(/"CompatibilityAttenuation"/gi, '"attenuation"')), ...parseSounds(text('scripts/game_sounds_physics.txt').replace(/"CompatibilityAttenuation"/gi, '"attenuation"')) }).map(([k, v]) => [k.toLowerCase(), v])), snd = {}, need = new Set(), lost = [];
+for (const s of Object.values(surf)) for (const n of s.slice(0, 2)) if (n) { const d = all[n.toLowerCase()]; if (!d) { lost.push(n); continue; } snd[n.toLowerCase()] = d; d.w.forEach((w) => need.add(w)); }
+const Enc = (() => { const m = { exports: {} }; vm.runInThisContext('(function (module, exports) {' + fs.readFileSync(path.join(pkg, 'dist/umd/WasmMediaEncoder.min.js'), 'utf8') + '\n})')(m, m.exports); return m.exports; })();
+const page = fs.readFileSync(new URL('../tf/ambsounds.src.html', import.meta.url), 'utf8'), code = page.slice(page.indexOf('// WAV (PCM'), page.indexOf('const T = Array.from(')), convert = new Function('WasmMediaEncoder', 'WASM', code + '\nreturn convert;')(Enc, fs.readFileSync(path.join(pkg, 'wasm/mp3.wasm')).toString('base64'));
+const files = [], miss = []; let wav = 0; for (const w of [...need].sort()) { const f = path.join(waves, w); if (!fs.existsSync(f)) { miss.push(w); continue; } const b = new Uint8Array(fs.readFileSync(f)); wav += b.length; files.push([w, (await convert(b)).mp3]); }
+for (const d of Object.values(snd)) d.w = d.w.filter((w) => !miss.includes(w)); for (const k of Object.keys(snd)) if (!snd[k].w.length) delete snd[k];
+const pack = packBundle([['hits.json', new TextEncoder().encode(JSON.stringify({ surf, snd }))], ...files]); readBundle(pack); fs.mkdirSync(out, { recursive: true }); fs.writeFileSync(path.join(out, HIT_FILE), gzipSync(pack, { level: 9 }));
+console.log(`materials ${Object.keys(surf).length}, scripts ${Object.keys(snd).length}, waves ${files.length} (${(wav / 1e6).toFixed(1)} MB), bundle ${(fs.statSync(path.join(out, HIT_FILE)).size / 1e3).toFixed(0)} KB, no script: ${[...new Set(lost)].join() || 'none'}, not found ${miss.length}`);

@@ -83,7 +83,8 @@
   - 물체가 밀림: `propphysics.js`(PerformObstaclePushaway: 0.05초마다, 최대 1000 kg·in/s, 속도 75 미만이면 안 밈, 사람 몸 가운데 높이에서). 무게와 모양은 .phy, 마찰·반발은 surfaceproperties. **원작 물리 엔진은 비공개라 `cannon.min.js`(cannon-es 0.20.0, MIT)로 대신한다: 구르는 모양은 똑같지 않다.** 마찰 0.8×0.8과 물속 처리는 단순화. 움직이는 물체만 계산하고 0.5초 동안 거의 안 움직이면 재운다.
   - **TF2에는 없다**: 공개된 TF2 코드(source-sdk-2013)에 AvoidPhysicsProps와 PerformObstaclePushaway를 부르는 곳이 없다. v1.16.9-1에서 TF2에도 넣었던 것은 잘못이라 뺐다(`S.map.csTeams`일 때만).
   - 어느 모델이 미는지는 모델의 prop_data와 propdata.txt의 physicsmode(1 서로, 2 물체만, 3은 화면용이라 안 밀림). bsp.js `looseProps` → `map.loose`. V 보기에서 보라색 상자.
-  - 안 넣음: 부딪히는 소리, 칼로 쳐서 밀기, 깨지는 것, `prop_physics`(멀티플레이어가 아닌 것)의 사람 막기.
+  - **부딪히는 소리(만드는 중, 배포 안 함, 2026-12-25).** 규칙은 공개 SDK(`hits.js`): 초속 70 넘게 부딪히면 양쪽 재질이 각각 소리, 크기는 (속도/320)², 단단한 쪽·무른 쪽은 재질 값으로. `propphysics.js` `_knocks`가 속도와 재질을 잰다. 소리는 `css/hits.bin.gz` 하나: `tools/css/hitpack.mjs`가 카스 스크립트(디포)와 wav로 만든다. **wav 243개는 hl2_sound_misc에만 있어 사용자가 `tools/tf/hitsounds.html`로 뽑아 줘야 한다(hl2_hits.zip). 받으면: 풀기 → hitpack → R2 `css/`에 올리기(허락) → 배포.** 끌리는 소리(28개, 같이 뽑음)는 세기를 정하는 값이 물리 엔진 안쪽이라 아직 안 넣음.
+  - 안 넣음: 칼로 쳐서 밀기, 깨지는 것, `prop_physics`(멀티플레이어가 아닌 것)의 사람 막기.
 - **소리 설정은 게임마다 따로(v1.16.9-2 잠수함, 2026-12-24, 사용자 결정).** 효과음·환경음·세부 7개. app.js `SOUND_GAMES`에 게임을 한 줄 더하면 된다(TF2는 옛 이름 그대로, 나머지는 `css.volume`처럼 앞에 붙임. 처음 값은 TF2에 설정된 값). 재생은 `snd(k)`(열린 맵의 게임), 설정창은 `soundEdit`. 타이틀 음악은 공통. 시험 `tools/soundgames.cjs`. **새 게임을 넣으면 `soundGame()`과 `csTeams`로 나누는 곳들도 고쳐야 한다.**
 - **게임별 규칙표(v1.16.11-1 잠수함, 2026-12-25).** `assets/web/games.js` `GAMES`에 게임마다 한 칸. **"맵의 게임"**(파일을 어디서: `gamesOfBsp`, `spawns`)과 **"여는 게임"**(규칙: `map.game`, app.js `playing()`)을 나눴다(CONTEXT.md). 예전 `csTeams`는 없앴다.
   - 게임을 넣을 때: ① games.js에 칸(병과, 팀 이름, `hands`·`cross`·`push`, 스폰, 버킷, 폴더·VPK) ② movement.js `RULES`와 병과 ③ R2에 파일과 목록(`bucket`) ④ vmf.js `registerPointEntity`가 그 게임의 스폰과 `out.game`을 알게 ⑤ 새 종류의 손·조준선이면 app.js에 그리기 ⑥ index.html의 비공식 안내 문구.
