@@ -1,7 +1,7 @@
 // CS:GO's hands and knife, for the same drawing as TF2's weapons (app.js ARMS). The knife's motions are a file of their own; gloves and sleeves
 // are two models that follow it bone by bone. What a map's teams wear is the game's (gamemodes.txt: arms); which glove goes with which sleeve is
-// read off the older arms models, that had both in one. When a swing may follow and how far it reaches is not public. Presumed to be Counter-Strike:
-// Source's (viewmodel.js); counted in the game at a wall, a button held for 10 s: 20-21 slashes, 10 stabs, which agrees (0.5 s and 1.1 s). Pure JavaScript; built into bundles by tools/csgo/handpack.mjs.
+// read off the older arms models, that had both in one. When a swing may follow and how far it reaches is not public. Counter-Strike: Source's
+// (viewmodel.js). The times agree with a count in the game, a button held for 10 s: 25 slashes and 11 stabs in the air, 20-21 and 10 at a wall. Reach and damage are presumed. Pure JavaScript; built into bundles by tools/csgo/handpack.mjs.
 import { parseAnimations, modelMaterials } from './mdl.js';
 import { localPose, blendPose, worldPose, skinPose, seqDuration } from './anim.js';
 import { buildModel, readMaterial, TEX_KEYS, texturePath, texturesOf } from './weapons.js';

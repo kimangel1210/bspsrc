@@ -19,5 +19,5 @@ for (const [n, b, m, gap, re] of [['slash in the air', 1, null, 0.4, /^light_mis
   const r = run(b, m, 3), gaps = r.slice(1).map((x, i) => x[0] - r[i][0]);
   ok(n, r.length > 1 && r.every((x) => re.test(x[1]) && x[2] === (m ? 'wall' : 'slash')) && gaps.every((g) => Math.abs(g - gap) < 0.035), JSON.stringify(r.slice(0, 3)));
 }
-for (const [b, lo, hi] of [[1, 20, 21], [2, 10, 10]]) { const n = run(b, wall, 10).length; ok(`button ${b} held 10 s at a wall (the game: ${b === 1 ? '20-21' : '10'})`, n >= lo && n <= hi, n); }
+for (const [b, m, lo, hi] of [[1, null, 25, 26], [2, null, 10, 11], [1, wall, 20, 21], [2, wall, 10, 10]]) { const n = run(b, m, 10.05).length; ok(`button ${b} held 10 s ${m ? 'at a wall' : 'in the air'} (counted in the game: ${m ? (b === 1 ? '20-21' : '10') : b === 1 ? '25' : 'about 11'})`, n >= lo && n <= hi, n); }
 process.exit(bad ? 1 : 0);
