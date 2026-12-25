@@ -58,7 +58,7 @@ export function pvsRow(vis, c) {
 
 export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const maxTex = opts.maxTex || 1024;
-  buffer = unpackLumps(buffer);
+  buffer = unpackLumps(buffer, opts.oldLzma);
   const dv = new DataView(buffer);
   const version = dv.getInt32(4, true);
   const lump = (i) => ({ ofs: dv.getInt32(8 + i * 16, true), len: dv.getInt32(12 + i * 16, true), ver: dv.getInt32(16 + i * 16, true) });
@@ -1519,7 +1519,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
 /** Unpack LZMA-compressed lumps (and drop lumps that point outside the file) into a new buffer. */
 // The lumps loadBsp reads. Of what a map has twice, for the plain and the high range light, it takes one: [read, instead of]
 const READ_LUMPS = new Set([...Object.values(L), 15, 35, 51, 52, 54, 55, 56]), INSTEAD = [[L.LIGHT, L.LIGHT_HDR], [L.LIGHT, L.FACES_HDR], [52, 51], [56, 55], [15, 54]];
-function unpackLumps(buffer) {
+function unpackLumps(buffer, old = null) { // old: everything, by the older decoder (?old)
   const size = buffer.byteLength, u8 = new Uint8Array(buffer), dv = new DataView(buffer);
   const extra = [];
   let bad = false, end = (size + 3) & ~3;
@@ -1532,8 +1532,8 @@ function unpackLumps(buffer) {
     if (ofs >= 0 && ofs < size && ofs + len > size && ofs + len - size <= 4) { len = size - ofs; extra.push({ h, len }); }
     if (ofs < 0 || len < 0 || ofs + len > size) { bad = true; extra.push({ h, data: null }); continue; }
     if (i !== 40 && len > 17 && isValveLzma(u8, ofs)) {
-      if (unread.has(i) || !READ_LUMPS.has(i)) { extra.push({ h, data: null }); continue; }
-      const data = decodeValveLzma(u8, ofs);
+      if (!old && (unread.has(i) || !READ_LUMPS.has(i))) { extra.push({ h, data: null }); continue; }
+      const data = (old || decodeValveLzma)(u8, ofs);
       extra.push({ h, data, at: end });
       end += (data.length + 3) & ~3;
     }

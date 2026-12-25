@@ -107,8 +107,9 @@ const QUALITY = {
 };
 const qualityKey = () => (QUALITY[SET.quality] ? SET.quality : 'mid');
 const Q = () => (OPTIMIZE ? QUALITY[qualityKey()] : FULL);
-const texLimits = () => ({ maxTex: Math.min(IS_IOS ? 512 : 1024, Q().tex), maxExtTex: Math.min(IS_IOS ? 256 : 512, Q().extTex), packed: !NO_PACKED && renderer.extensions.has('WEBGL_compressed_texture_s3tc') });
-const NO_PACKED = /[?&]nopacked\b/.test(location.search); // for comparing pictures in tests
+const texLimits = () => ({ maxTex: Math.min(IS_IOS ? 512 : 1024, Q().tex), maxExtTex: Math.min(IS_IOS ? 256 : 512, Q().extTex), old: OLD_LOAD, packed: !NO_PACKED && renderer.extensions.has('WEBGL_compressed_texture_s3tc') });
+const OLD_LOAD = /[?&]old\b/.test(location.search), SHOW_TIME = OLD_LOAD || /[?&]time\b/.test(location.search); // ?old: maps open as up to v1.16.10-2, to compare; ?time: only says how long it took
+const NO_PACKED = OLD_LOAD || /[?&]nopacked\b/.test(location.search); // for comparing pictures in tests
 
 // ---------------------------------------------------------------- renderer
 // low-latency canvas where the browser offers it: frames go to the screen without waiting for the page compositor
@@ -1514,7 +1515,14 @@ async function bytesToText(buf, name) {
 
 // opts (official maps): onNet({n, bytes}) while the worker downloads content, onDone(d) when the map is in,
 // onEnd(ok) when the worker stops (ok: the map loaded)
+// ?old and ?time: how long the map took, from having its file to standing in it, and what came down for it; stays until the next
+function showLoadTime(t0, bytes) {
+  let el = document.getElementById('loadTime');
+  if (!el) { el = document.createElement('div'); el.id = 'loadTime'; el.style.cssText = 'position:fixed;left:50%;bottom:10px;transform:translateX(-50%);z-index:60;padding:5px 12px;background:rgba(0,0,0,.75);color:#fff;font:14px sans-serif;pointer-events:none;white-space:nowrap'; document.body.append(el); }
+  el.textContent = `${OLD_LOAD ? L('옛 방식', 'Old way') : L('지금 방식', 'New way')} · ${L('여는 시간', 'opened in')} ${((performance.now() - t0) / 1000).toFixed(1)}${L('초', ' s')} · ${bytes ? L(`받은 게임 파일 ${mbStr(bytes)}`, `${mbStr(bytes)} of game files`) : L('게임 파일은 받아 둔 것', 'game files already here')}`;
+}
 function runWorker(msg, transfer, name, opts = {}) {
+  const t0 = performance.now(); let netBytes = 0;
   status(L(`${name} 처리 중…`, `Processing ${name}…`));
   progress(0);
   warmAmbient(opts.game || (hostedGame(mapBase(name)) || { id: 'tf' }).id);
@@ -1523,11 +1531,11 @@ function runWorker(msg, transfer, name, opts = {}) {
   worker.onmessage = (e) => {
     const d = e.data;
     if (d.type === 'progress') progress(d.p);
-    else if (d.type === 'net') { if (opts.onNet) opts.onNet(d); }
+    else if (d.type === 'net') { netBytes = d.bytes; if (opts.onNet) opts.onNet(d); }
     else if (d.type === 'warn') console.warn(d.message);
     else if (d.type === 'error') { status(L('오류: ', 'Error: ') + d.message.split('\n')[0]); progress(null); end(); }
     else if (d.type === 'done') {
-      end(true); progress(null); if (opts.game) d.map.csTeams = opts.game === 'css'; enterMap(d.map, name);
+      end(true); progress(null); if (opts.game) d.map.csTeams = opts.game === 'css'; enterMap(d.map, name); if (SHOW_TIME) showLoadTime(t0, netBytes);
       if (opts.onDone) opts.onDone(d); else if (d.used) keepMapContent(name, d.used);
     }
   };
@@ -1578,7 +1586,7 @@ async function fillFor(buf) {
   if (!g) return null;
   if (g.more && !g.moreIx) {
     const st = g.store ? mod.hostedStore(g.ns + g.more) : null;
-    try { g.moreIx = await mod.fetchIndex(g.base + g.more); if (st) st.putIndex(g.moreIx).catch(() => {}); }
+    try { g.moreIx = await mod.fetchIndex(g.base + g.more, undefined, OLD_LOAD); if (st) st.putIndex(g.moreIx).catch(() => {}); }
     catch (err) { console.warn('hosted more', err); g.moreIx = st ? await st.getIndex().catch(() => null) : null; }
   }
   return { base: g.base, ns: g.ns, ...mod.allFiles(g.ix, g.moreIx, g.more), save: !!(g.store && hostedKeep()), folderLast: otherGame(g.id) };
@@ -2928,7 +2936,7 @@ async function initHosted() {
   const got = await Promise.all(mod.HOSTED_GAMES.map(async (def) => {
     const g = { ...def, base: base + def.dir, ix: null, store: canStore ? mod.hostedStore(def.ns) : null };
     try {
-      g.ix = await mod.fetchIndex(g.base);
+      g.ix = await mod.fetchIndex(g.base, undefined, OLD_LOAD);
       if (g.store) g.store.putIndex(g.ix).catch((err) => console.warn('hosted index keep', err));
     } catch (err) {
       g.err = err.message || String(err); console.warn('hosted index', def.id, err);
