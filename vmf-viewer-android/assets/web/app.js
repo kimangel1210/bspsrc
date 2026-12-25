@@ -3233,6 +3233,7 @@ function itemSound(what, p) {
     src.connect(gain).connect(audioCtx.destination); src.start();
   });
 }
+const stepWho = (type) => (type === 'land' ? 'land_' : S.team === 3 ? 'ct_' : 't_'); // whose footsteps, in CS:GO
 // decode ahead the sounds of every floor material in this map (and water), so the first step is not silent
 function prepareSteps() {
   const st = steps;
@@ -3242,8 +3243,8 @@ function prepareSteps() {
     if (b.surf) surfs.add(b.surf);
     if (b.surfs) for (const x of b.surfs) if (x) surfs.add(x);
   }
-  for (const surf of surfs) for (const side of [0, 1]) {
-    const e = st.table.sound(surf, side);
+  for (const who of st.table.sided ? [stepWho('step'), 'land_'] : ['']) for (const surf of surfs) for (const side of [0, 1]) {
+    const e = st.table.sound(surf, side, who);
     if (e) for (const w of e.waves) stepBuffer(st, w);
   }
   for (const side of [0, 1]) for (const w of st.table.last(side).waves) stepBuffer(st, w);
@@ -3270,7 +3271,7 @@ function playStep(ev) {
   // a sound whose wav files are all missing (hl2 not linked, a partly kept copy) falls back to the default floor's, then to dirt
   let e = null;
   for (const surf of [ev.surf, null, 'last']) {
-    const c = surf === 'last' ? st.table.last(ev.side) : st.table.sound(surf, ev.side);
+    const c = surf === 'last' ? st.table.last(ev.side) : st.table.sound(surf, ev.side, stepWho(ev.type));
     if (c && c.waves.some((w) => st.bufs.get(w) !== null)) { e = c; break; }
   }
   if (!e) return;
