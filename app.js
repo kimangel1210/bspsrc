@@ -1960,7 +1960,9 @@ function enterMap(map, name) {
   S.group = new THREE.Group();
   WATER.meshes = [];
   const T = map.kind === 'bsp' ? bspTextures(map) : null;
-  for (const t of S.cubeTex || []) t.dispose(); // the last map's: the hands may be the only ones to use some
+  // the last map's: the sky, a detail or the hands may be the only ones to use some, and not every use is found above
+  for (const t of (S.mapTex || []).concat(S.cubeTex || [])) t.dispose();
+  S.mapTex = T ? [T.lm, ...T.texs, ...T.water.filter((w) => w.tex).map((w) => w.tex)] : [];
   S.cubeTex = T ? T.cubes : [];
   const vmfMeshes = (r) => [makeMesh(r.opaque, false), makeMesh(r.translucent, true)].filter(Boolean);
   for (const m of map.kind === 'bsp' ? makeBspMeshes(map.groups, T) : vmfMeshes(map)) S.group.add(m);
@@ -2560,7 +2562,8 @@ function loadPhysics(map) {
   Promise.all([import('./propphysics.js'), import('./viewmodel.js')]).then(([M, V]) => {
     if (S.map !== map) return;
     S.world.bottom = map.bounds.min[2];
-    S.phys = new M.PropPhysics(map.loose, { world: S.world, bodies: () => S.ents.bodies, shown: (i) => S.ents.props[i].visible !== false, wet: (p) => !!S.waterWorld && S.waterWorld.boxHits(p, [0.05, 0.05, 0.05]) });
+    S.phys = new M.PropPhysics(map.loose, { world: S.world, bodies: () => S.ents.bodies, shown: (i) => S.ents.props[i].visible !== false, wet: (p) => !!S.waterWorld && S.waterWorld.boxHits(p, [0.05, 0.05, 0.05]), knock: knockSounds });
+    loadHits();
     S.phys.V = V;
   }).catch((err) => console.warn('prop physics', err));
 }
@@ -3757,6 +3760,34 @@ async function breakSound(name) {
   src.buffer = buf; src.playbackRate.value = Math.random() < 1 / 3 ? 1 : 0.95 + Math.random() * 0.34; const low = /[.](mat|computer)/.test(name) ? 0.75 : 0.85; gain.gain.value = fxVolume('Things') * (low + Math.random() * (1 - low)); // hit 0.75 to 1, broken 0.85 to 1 (func_break.cpp)
   src.connect(gain).connect(audioCtx.destination); src.start();
 }
+// loose props knocking against things (hits.js): the game's own sounds, out of one bundle fetched when a map has such props
+var HITS = { data: null, job: null, bufs: new Map(), log: [] };
+function loadHits() {
+  if (HITS.data || HITS.job || snd('volume') <= 0) return;
+  HITS.job = (async () => {
+    const [M, V] = await Promise.all([import('./hits.js'), import('./viewmodel.js')]); await HOSTED.ready;
+    const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === 'css'); if (!g) return;
+    const files = V.readBundle(await fetchKept(g, M.HIT_FILE)); HITS.data = { files, hits: new M.Hits(JSON.parse(new TextDecoder().decode(files.get('hits.json')))) };
+  })().catch((err) => console.warn('knock sounds', err)).finally(() => { HITS.job = null; });
+}
+function knockSounds(list, now) {
+  if (!HITS.data) return;
+  for (const s of HITS.data.hits.step(list, now)) {
+    HITS.log.push(`${s.wave.split('/').pop()} ${s.volume.toFixed(2)}`); if (HITS.log.length > 80) HITS.log.shift(); // for tests
+    const d = s.at.map((x, k) => x - camera.position.getComponent(k)), far = Math.hypot(...d), g = s.volume * distGain(s.level, far);
+    if (!audioCtx || g * snd('volume') < 0.004) continue;
+    const { files } = HITS.data, bufs = HITS.bufs, u8 = files.get(s.wave);
+    if (!bufs.has(s.wave)) bufs.set(s.wave, u8 ? audioCtx.decodeAudioData(u8.slice().buffer).catch(() => null) : Promise.resolve(null));
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), pan = far > 1 ? (d[0] * right.x + d[1] * right.y + d[2] * right.z) / far : 0;
+    bufs.get(s.wave).then((buf) => {
+      if (!buf) return;
+      const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), p = audioCtx.createStereoPanner ? audioCtx.createStereoPanner() : null;
+      src.buffer = buf; src.playbackRate.value = Math.max(0.1, s.pitch / 100); gain.gain.value = g * fxVolume('Things');
+      if (p) { p.pan.value = pan * 0.8; src.connect(gain).connect(p).connect(audioCtx.destination); } else src.connect(gain).connect(audioCtx.destination);
+      src.start();
+    });
+  }
+}
 function drawKnife(dt) {
   if (!KNIFE.data || !knifeOn() || S.mode !== 'walk' || S.picking) { if (KNIFE.state && S.mode !== 'walk') KNIFE.state = null; return; }
   const V = KNIFE.data.V, anim = KNIFE.data.model.anim;
@@ -4534,4 +4565,4 @@ if (IN_ANDROID_APP) {
   look([6, 3, 4, 6, 10, 15, 30, 60, 120]);
 }
 
-window.__viewer = { S, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, BREAKS, KEYS, RES, updatePvs, AMB, SET, get actx() { return audioCtx; } };
+window.__viewer = { S, get HITS() { return HITS; }, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, BREAKS, KEYS, RES, updatePvs, AMB, SET, get actx() { return audioCtx; } };

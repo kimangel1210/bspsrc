@@ -1,6 +1,10 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.16.12': [
+    'In Counter-Strike: Source maps, barrels, chairs and other loose things make the sound of their material when they knock into something',
+    'Changing maps many times no longer piles up the pictures of earlier maps in memory',
+  ],
   '1.16.11': [
     'Opening a map for the first time downloads far less: 2Fort went from 176 MB to 84 MB',
     'Official Team Fortress 2 maps open faster',
