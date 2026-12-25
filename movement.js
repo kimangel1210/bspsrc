@@ -13,12 +13,20 @@ export const DUCK_EYE = 45;
 export const RULES = {
   tf: { tf: true, hull: HULL, duckEye: DUCK_EYE, accel: 10, stopSpeed: 100, jump: 289, airJump: 268.3281573, bunnyCap: 1.2, backClamp: true, airDucks: 2,
     duckSpeed: 1 / 3, nonJump: 250, duckTime: 0.2, unduckTime: 0.2, waterJumpUp: 300, waterJumpReach: 30, floors: { gravel: 0.4 } },
-  cs: { ladders: true, hull: { stand: [16, 16, 36], duck: [16, 16, 27] }, duckEye: 46, accel: 5, stopSpeed: 75, jump: Math.sqrt(2 * 800 * 57),
+  cs: { walk: 0.52, steps: { quiet: 0.52 }, ladders: true, hull: { stand: [16, 16, 36], duck: [16, 16, 27] }, duckEye: 46, accel: 5, stopSpeed: 75, jump: Math.sqrt(2 * 800 * 57),
     bunnyCap: 1.1, stamina: { max: 100, jump: 25, recover: 19 }, backClamp: false, airDucks: Infinity, duckSpeed: 0.34, nonJump: 140, duckTime: 0.4, unduckTime: 0.2,
     waterJumpUp: 256, waterJumpReach: 24, floors: {} },
+  // CS:GO: its cvars, printed by the game itself (2026-12). What is not a cvar is not public: the box, the eye, the 1.1 x speed cut and the time a
+  // duck takes are taken to be CS:S's; how tiredness is counted (below) is what its cvars suggest, and gives the 185 the game showed after a running jump
+  csgo: { ladders: true, hull: { stand: [16, 16, 36], duck: [16, 16, 27] }, duckEye: 46, accel: 5.5, friction: 5.2, stopSpeed: 80, airAccel: 12, jump: 301.993377,
+    bunnyCap: 1.1, tired: { max: 80, jump: 0.08, land: 0.05, recover: 60 }, backClamp: false, airDucks: Infinity, duckSpeed: 0.34, nonJump: 140, duckTime: 0.4, unduckTime: 0.2, duckWait: 0.4,
+    ladder: 0.78, waterJumpUp: 256, waterJumpReach: 24, floors: {},
+    walk: 0.52, // held Shift, on the ground and standing: Counter-Strike: Source's (its update of August 2010: 0.52 of the running speed), presumed here
+    steps: { every: 0.3, quiet: 0.52 } }, // counted in the game: 16 in 5 s with the knife (the SDK's 0.3 s), none when walking (0.52 of the speed) or crouched; that all below the walk is silent is presumed
 };
 // CS:S maps: one player, knife out (250; guns are 210-250)
 export const CS_CLASSES = [{ id: 'cs', name: '칼', speed: 250, eye: 64, rules: RULES.cs }];
+export const CSGO_CLASSES = [{ id: 'cs', name: '칼', speed: 250, eye: 64, rules: RULES.csgo }];
 export const CLASSES = [
   { id: 'scout', name: '스카웃', speed: 400, eye: 65, doubleJump: true },
   { id: 'soldier', name: '솔저', speed: 240, eye: 68 },
@@ -31,7 +39,7 @@ export const CLASSES = [
   { id: 'spy', name: '스파이', speed: 320, eye: 75 },
 ];
 
-const GRAVITY = 800, FRICTION = 4, AIR_ACCEL = 10, MAX_VELOCITY = 3500;
+const GRAVITY = 800, AIR_ACCEL = 10, MAX_VELOCITY = 3500;
 const STEP = 18, AIR_SPEED_CAP = 30, WALKABLE = 0.7;
 const BACK_SPEED = 0.9, BACK_SPEED_MIN = 100;           // tf_clamp_back_speed(_min): backpedalling is slower
 export const INPUT_SPEED = 450;                                 // cl_forwardspeed / cl_sidespeed
@@ -232,7 +240,7 @@ export function setPush(P, pos, push) {
 /**
  * One movement tick.
  * P    player state (see newPlayer), pos {x,y,z} and vel {x,y,z} are THREE.Vector3-like
- * inp  { fwd: -1..1, side: -1..1 (right +), jump: bool, duck: bool, yaw, pitch (deg, + looks down) }
+ * inp  { fwd: -1..1, side: -1..1 (right +), jump: bool, duck: bool, walk: bool (Shift, where the game has it), yaw, pitch (deg, + looks down) }
  * env  { trace(fromFeet, toFeet, half, skip, noClip: through player clips) -> {fraction, normal, startSolid, allSolid}, inWater(p) -> bool, baseVel: [x,y,z],
  *        airAccel (sv_airaccelerate, default 10), autoHop (holding jump jumps again on every landing),
  *        free (CS:S: no speed cut and no stamina) }
@@ -250,13 +258,15 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   const yaw = inp.yaw * Math.PI / 180, pitch = inp.pitch * Math.PI / 180;
   const fwd = [Math.cos(yaw), Math.sin(yaw), 0], right = [Math.sin(yaw), -Math.cos(yaw), 0];
   const maxSpeed = P.cls.speed;
-  const R = rulesOf(P), HULL = R.hull, STOP_SPEED = R.stopSpeed, ACCEL = R.accel, JUMP_SPEED = R.jump;
+  const R = rulesOf(P), HULL = R.hull, STOP_SPEED = R.stopSpeed, ACCEL = R.accel, FRICTION = R.friction ?? 4, JUMP_SPEED = R.jump;
   const DUCK_TIME = R.duckTime, UNDUCK_TIME = R.unduckTime, AIR_DUCKS = R.airDucks, NON_JUMP_VELOCITY = R.nonJump;
   const DUCK_LIFT = HULL.stand[2] * 2 - HULL.duck[2] * 2; // TF2 20, CS:S 18: ducking in the air pulls the feet up
   const jumpPressed = inp.jump && (!P.oldJump || (env.autoHop && P.onGround)); // on the ground only: a scout's air jump stays a press
-  const tired = R.stamina && !env.free ? R.stamina : null;
+  const tired = R.stamina && !env.free ? R.stamina : null, weary = R.tired && !env.free ? R.tired : null; // CS:S, CS:GO
   P.oldJump = inp.jump;
   const TF = !!R.tf;
+  const worn = P.stamina || 0; if (weary) P.stamina = Math.max(0, worn - weary.recover * dt);
+  const maxNow = () => (weary ? maxSpeed * (1 - worn / 100) ** 2 : maxSpeed); // in hundredths, as it was before this tick's rest: that is what gives 185 (64 ticks)
   let crop = 1; // ducked on the ground when the tick began: slower (HandleDuckingSpeedCrop, before the duck itself)
 
   // ---- stuck inside something: just placed at a spawn, a wide search (the viewer's own); otherwise the engine's
@@ -270,7 +280,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   P.stepTime = Math.max(0, P.stepTime - dt);
   P.swimTime = Math.max(0, P.swimTime - dt);
   const waterWas = P.water, fallWas = v[2], leaping = P.waterJump > 0;
-  P.stamina = tired ? Math.max(0, P.stamina - tired.recover * dt) : 0;
+  if (!weary) P.stamina = tired ? Math.max(0, P.stamina - tired.recover * dt) : 0;
   decayPunch();
   if (v[2] > 250) P.onGround = false;
   if (P.ladder) categorizePosition(); // PlayerMove does this first for anyone not walking
@@ -313,7 +323,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     P.ladder = n; P.gravity = 1; // SetGravity(0) reads as normal gravity once off it
     if (inp.jump) { P.ladder = null; v = n.map((x) => x * LADDER_JUMP); return true; }
     const below = [o[0], o[1], o[2] - 1], onFloor = P.onGround || env.trace(below, below, [0, 0, 0]).startSolid;
-    const climb = CLIMB_SPEED * (P.ducking ? R.duckSpeed : 1); // crouched: slower, and silent (stepSound)
+    const climb = CLIMB_SPEED * (R.ladder ?? 1) * (P.ducking ? R.duckSpeed : 1); // crouched: slower, and silent (stepSound)
     const key = (x) => Math.max(-1, Math.min(1, x)), fs = key(inp.fwd) * climb, ss = key(inp.side) * climb; // the keys (a phone's stick by how far it is pushed)
     if (!fs && !ss) { v = [0, 0, 0]; return true; }
     const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -384,6 +394,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     // TF2 50 units standing, 52.2 for a crouch jump; CS:S 54.7 standing, not the 57 its formula is named after
     v[2] = (P.inTrans || P.ducking ? 0 : v[2]) + JUMP_SPEED * (P.surf === 'slipperyslime' ? 0.7 : 1);
     if (tired) { v[2] *= 1 - P.stamina / tired.max; P.stamina = tired.jump; }
+    if (weary) { v[2] *= 1 - P.stamina / 100; P.stamina = Math.min(weary.max, P.stamina + weary.jump * JUMP_SPEED); }
     v[2] -= GRAVITY * P.gravity * 0.5 * dt;
     stepEvent('jump', 1);
   }
@@ -545,7 +556,8 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
       w = [f3[0] * f + right[0] * s, f3[1] * f + right[1] * s, f3[2] * f];
     } else w = [fwd[0] * f + right[0] * s, fwd[1] * f + right[1] * s, 0];
     let speed = Math.hypot(w[0], w[1], w[2]);
-    let cap = maxSpeed;
+    let cap = P.onGround ? maxNow() : maxSpeed;
+    if (inp.walk && R.walk && P.onGround && !P.ducking) cap *= R.walk;
     w = w.map((x) => x * crop); speed *= crop; cap *= crop;
     const f1 = f * crop * (speed > cap ? cap / speed : 1); // forward part, as CheckParameters leaves it
     const dir = speed > 0 ? [w[0] / speed, w[1] / speed, w[2] / speed] : [0, 0, 0];
@@ -587,7 +599,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   }
   function walkMove() {
     const { dir, speed } = wish(false);
-    if (P.stamina > 0) { const k = Math.pow(1 - P.stamina / tired.max, dt * 70); v[0] *= k; v[1] *= k; } // CS:S, per 1/70 s
+    if (tired && P.stamina > 0) { const k = Math.pow(1 - P.stamina / tired.max, dt * 70); v[0] *= k; v[1] *= k; } // CS:S, per 1/70 s
     v[2] = 0;
     // TF2: a wish speed too low to beat friction gets just enough acceleration to creep forward
     let accel = ACCEL;
@@ -598,6 +610,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     accelerate(dir, speed, accel);
     v[2] = 0;
     if (TF) capSpeed(); // CS:S only lets friction slow a player who lands fast
+    if (weary) { const sp = Math.hypot(v[0], v[1]), top = maxNow() * crop; if (sp > top) { v[0] *= top / sp; v[1] *= top / sp; } } // CS:GO cuts at once: measured, a running jump lands at 185
     // TF2: moving backwards is limited to 90% of max speed (not below 100, so slow classes keep theirs)
     if (R.backClamp && Math.hypot(v[0], v[1]) > BACK_SPEED_MIN) {
       const back = v[0] * fwd[0] + v[1] * fwd[1];
@@ -618,7 +631,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   }
   function airMove() {
     const { dir, speed } = wish(false);
-    airAccelerate(dir, speed, env.airAccel || AIR_ACCEL);
+    airAccelerate(dir, speed, env.airAccel || R.airAccel || AIR_ACCEL);
     v[0] += bv[0]; v[1] += bv[1];
     tryPlayerMove();
     v[0] -= bv[0]; v[1] -= bv[1];
@@ -632,8 +645,9 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     if (TF && P.duckTimer > 0 && ground) want = false;                    // a short wait after standing up
     if (TF && P.ducking && P.inTrans) want = false;                        // no re-duck while standing up
     if (!ground && P.airDucks >= AIR_DUCKS) want = false;            // two air ducks per jump
+    if (R.duckWait && want && !P.oldDuck && !P.ducking && P.clock - (P.duckAt ?? -9) < R.duckWait) want = false; // sv_timebetweenducks
     const pressed = want && !P.oldDuck, released = !want && P.oldDuck;
-    P.oldDuck = want;
+    P.oldDuck = want; if (pressed) P.duckAt = P.clock;
     if (P.ducking && ground) crop = R.duckSpeed;
     if (!want && !P.inTrans && !P.ducking) return;
     if (want) {
@@ -684,6 +698,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   // Source CheckFalling + PlayerRoughLandingEffects (TF2: scouts only for falls that would hurt)
   function checkFalling() {
     if (!P.onGround || P.fallVel <= 0) return;
+    if (weary) P.stamina = Math.min(weary.max, P.stamina + weary.land * P.fallVel);
     if (P.fallVel >= FALL_PUNCH) {
       let vol = 0.5;
       if (P.water === 0) { if (P.fallVel > MAX_SAFE_FALL) vol = 1; else if (P.fallVel > MAX_SAFE_FALL / 2) vol = 0.85; }
@@ -715,10 +730,11 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     const walkV = maxSpeed * (P.ducking ? 0.25 : 0.3), runV = maxSpeed * (P.ducking ? 0.3 : 0.8);
     if (speed < walkV || ground2 <= 0.0001) return;
     const walking = speed < runV;
+    const own = R.steps; if (own && (P.ducking || speed <= maxSpeed * own.quiet + 1)) return;
     const wet = wetness();
     if (wet === 'wade') { P.stepTime = 0.6; stepEvent('step', 0.65, 'wade'); return; }
     if (wet === 'water') { P.stepTime = walking ? 0.4 : 0.3; stepEvent('step', walking ? 0.2 : 0.5, 'water'); return; }
-    P.stepTime = (400 - 200 * Math.min(1, Math.max(0, (maxSpeed - 200) / 250))) / 1000 + (walking ? 0.1 : 0) + (P.ducking ? 0.1 : 0);
+    P.stepTime = own && own.every ? own.every : (400 - 200 * Math.min(1, Math.max(0, (maxSpeed - 200) / 250))) / 1000 + (own && own.every ? 0 : walking ? 0.1 : 0) + (P.ducking ? 0.1 : 0);
     stepEvent('step', walking ? 0.25 : 0.55);
   }
   function wetness() {

@@ -430,7 +430,7 @@
   </nav>
   <div id="tLoad"><div id="status"></div><div id="bar"><i></i></div><button id="dlCancel" style="display:none" data-en="Cancel">취소</button></div>
   <div id="tRecent"></div>
-  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel" data-en="App v1.16.13">앱 v1.16.13</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div><div id="appUpd" role="status"></div></div>
+  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel" data-en="App v1.17.0">앱 v1.17.0</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div><div id="appUpd" role="status"></div></div>
   <div id="tFoot"><div id="tCredit"></div><div id="tLegal" class="legalText"></div></div>
 
   <div class="tpop" id="mapsPop"><div class="tbox">

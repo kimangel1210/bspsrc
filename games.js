@@ -5,7 +5,7 @@
 // A new game: one more entry here, its files in the bucket (HOSTED_GAMES), its movement (movement.js RULES), and what `hands`, `cross` and
 // `push` should be when none of the kinds there are fits. The page, the workers and the export page read this; no DOM here.
 import { L } from './i18n.js';
-import { CLASSES, CS_CLASSES } from './movement.js';
+import { CLASSES, CS_CLASSES, CSGO_CLASSES } from './movement.js';
 
 export const GAMES = {
   tf: {
@@ -29,7 +29,18 @@ export const GAMES = {
     bucket: { dir: 'css/', ns: 'css/', more: 'more/' }, // more: a second list, of the game's files that no official map reads but a community map may
     dir: 'cstrike', paks: ['cstrike_pak'], need: 'cstrike_pak',
   },
+  csgo: { // still to come: ambient sounds, the knocks of loose things (HANDOFF.md)
+    id: 'csgo', title: 'Counter-Strike: Global Offensive', label: L('카운터 스트라이크: 글로벌 오펜시브', 'Counter-Strike: Global Offensive'),
+    classes: CSGO_CLASSES, firstClass: 0, teams: { RED: 'T', BLU: 'CT' },
+    hands: 'go', cross: 'go', push: true, welcome: false,
+    exposure: true, // the eye gets used to the light (exposure.js)
+    spawns: /info_player_(counter)?terrorist"/i, bsp: 21, // bsp: the map file version that tells it from Counter-Strike: Source
+    bucket: { dir: 'csgo/', ns: 'csgo/' },
+    dir: 'csgo', paks: ['pak01'], need: 'pak01',
+  },
 };
+/** the games a map can be for: by its spawns (entity text) and the version of its file */
+export const gamesOf = (text, version) => GAME_LIST.filter((g) => g.spawns.test(text) && (g.bsp ? g.bsp === version : !GAME_LIST.some((o) => o.bsp === version && o.spawns.test(text)))).map((g) => g.id);
 /** what a map counts as when nothing in it says otherwise (only TF2 packs its entity lists, so that they cannot be read ahead) */
 export const DEFAULT_GAME = 'tf';
 export const GAME_LIST = Object.values(GAMES);

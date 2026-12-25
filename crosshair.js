@@ -23,9 +23,17 @@ export function csLines(w, h) {
   const gap = Math.max(1, Math.ceil(7 * h / 1200)), len = Math.max(2, Math.round(5 * Math.min(w, h * 16 / 9) / 640)), t = Math.max(1, Math.floor(h / 480)), o = Math.floor(t / 2);
   return [[-gap - len, -o, len, t], [gap - o + (t - o), -o, len, t], [-o, -gap - len, t, len], [-o, gap - o + (t - o), t, len]];
 }
-export function drawCs(canvas, w, h, dpr = 1) {
-  const l = csLines(w, h), half = Math.max(...l.map((r) => Math.max(-r[0], -r[1], r[0] + r[2], r[1] + r[3]))) + 1, g = canvas.getContext('2d');
+/** Counter-Strike: Global Offensive's, its default (cl_crosshairstyle 2) with the knife in hand: size 5, thickness 0.5, gap 1, a dot, an outline. Its
+  code is not public: the sizes in pixels are read off a picture of the game 1440 high, with those cvars */
+export function goLines(h) {
+  const k = h / 480, len = Math.max(1, Math.round(5 * k)), t = Math.max(1, Math.round(0.5 * k)), o = Math.floor(t / 2), gap = 4 + 1;
+  return [[-gap - o - len, -o, len, t], [gap - o + t, -o, len, t], [-o, -gap - o - len, t, len], [-o, gap - o + t, t, len], [-o, -o, t, t]];
+}
+export function drawCs(canvas, w, h, dpr = 1, go = false) {
+  // CS:GO's are pixels of the screen, not of the page
+  const u = go ? 1 / dpr : 1, l = (go ? goLines(Math.round(h * dpr)) : csLines(w, h)).map((r) => r.map((x) => x * u)), half = Math.max(...l.map((r) => Math.max(-r[0], -r[1], r[0] + r[2], r[1] + r[3]))) + 1, g = canvas.getContext('2d');
   canvas.width = canvas.height = Math.round(half * 2 * dpr); canvas.style.width = canvas.style.height = half * 2 + 'px';
   g.scale(dpr, dpr); g.fillStyle = 'rgba(50,250,50,0.784)'; // cl_crosshaircolor 0, cl_crosshairalpha 200
+  if (go) { g.fillStyle = 'rgba(0,0,0,0.784)'; for (const [x, y, a, b] of l) { g.fillRect(half + x - u, half + y - u, a + 2 * u, u); g.fillRect(half + x - u, half + y + b, a + 2 * u, u); g.fillRect(half + x - u, half + y, u, b); g.fillRect(half + x + a, half + y, u, b); } g.fillStyle = 'rgba(50,250,50,0.784)'; }
   for (const [x, y, a, b] of l) g.fillRect(half + x, half + y, a, b);
 }

@@ -58,9 +58,16 @@ export async function loadStepTable(readText) {
   const ok = props.size && sounds.size;
   const fallback = { left: { waves: FALLBACK.left.map((w) => 'sound/player/footsteps/' + w), pitch: [100, 100] },
     right: { waves: FALLBACK.right.map((w) => 'sound/player/footsteps/' + w), pitch: [100, 100] } };
-  // Source: step side 1 plays stepleft, 0 stepright
-  const sound = (surf, side) => {
+  // CS:GO's floors name Concrete.StepLeft, its sounds are CT_Concrete.StepLeft, T_Concrete.StepLeft and, for a landing, Land_Concrete.StepLeft
+  // (only the left one); a floor without one of these makes the default floor's
+  const sided = sounds.has('ct_default.stepleft');
+  // Source: step side 1 plays stepleft, 0 stepright. who: CS:GO's 'ct_', 't_' or 'land_'
+  const sound = (surf, side, who = 'ct_') => {
     if (!ok) return side ? fallback.left : fallback.right;
+    if (sided) {
+      const k = side || who === 'land_' ? 'stepleft' : 'stepright', at = (s) => { const n = prop(s, k); return n && sounds.get(who + n); };
+      return at(surf || 'default') || at('default') || null;
+    }
     const key = side ? 'stepleft' : 'stepright';
     const name = prop(surf || 'default', key) || prop('default', key);
     return (name && sounds.get(name)) || sounds.get(prop('default', key)) || null;
@@ -71,5 +78,5 @@ export async function loadStepTable(readText) {
   // the last resort when a floor's own sounds are not there (tf linked without hl2, whose VPKs hold most of them):
   // TF2 keeps its own dirt steps
   const last = (side) => (side ? fallback.left : fallback.right);
-  return { sound, last, scripted: !!ok, files: files.concat([...waves]) };
+  return { sound, last, sided, scripted: !!ok, files: files.concat([...waves]) };
 }

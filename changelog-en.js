@@ -1,6 +1,15 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.17.0': [
+    'A new game: Counter-Strike: Global Offensive maps open too. Dust 2, Italy and Office are among the official maps',
+    'In CS:GO maps you move as in CS:GO: running, jumping, slowing down after a landing, and its crosshair',
+    'In CS:GO maps you hold the knife in the gloves of your team on that map, and can slash and stab',
+    'In CS:GO maps the picture gets brighter or darker as the eyes get used to dark and bright places',
+    'Footsteps in CS:GO maps differ between Counter-Terrorists and Terrorists, and a landing has its own sound. Ambient sounds and the knocks of loose things are not there yet',
+    'In Counter-Strike: Source and CS:GO, hold Shift to walk slowly',
+    'In Counter-Strike: Source and CS:GO, walking slowly or crouched makes no footsteps',
+  ],
   '1.16.13': [
     'Melee weapons leave a mark where they hit: a different one for each material in Team Fortress 2, a knife cut in Counter-Strike: Source',
     'In Team Fortress 2 a hit also makes the sound of the material struck, along with the weapon’s own',
