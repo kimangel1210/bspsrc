@@ -259,7 +259,7 @@ export function hostedStore(ns = '') {
     async getMap(name, z) { const m = await get('meta', 'm:' + name), u8 = m && m.z === z ? await get('data', 'm:' + name) : null; return u8 ? gunzipBytes(u8) : null; },
     // the bytes are copied when this is called, so the caller may hand the buffer on right after
     putMap: (name, z, u8) => tx(['data', 'meta'], 'readwrite', (d, m) => { d.put(u8, 'm:' + name); m.put({ s: u8.length, t: Date.now(), z }, 'm:' + name); }),
-    // a file is kept as { z: deflated bytes, n: size }, or as its bytes when it came so (and before v1.16.10-7)
+    // a file is kept as { z: deflated bytes, n: size }, or as its bytes when it came so (and before v1.16.11)
     async getFile(p, size) { const v = await get('data', fk(p)); return !v ? null : v.z ? (v.n === size ? inflated(v.z, v.n, p) : null) : v.length === size ? v : null; },
     putFiles: (entries) => tx(['data', 'meta'], 'readwrite', (d, m) => {
       const t = Date.now();
