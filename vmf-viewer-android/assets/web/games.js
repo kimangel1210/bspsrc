@@ -32,7 +32,7 @@ export const GAMES = {
   csgo: { // being made: its own movement, knife, crosshair and sounds are still to come (HANDOFF.md)
     id: 'csgo', title: 'Counter-Strike: Global Offensive', label: L('카운터 스트라이크: 글로벌 오펜시브', 'Counter-Strike: Global Offensive'),
     classes: CSGO_CLASSES, firstClass: 0, teams: { RED: 'T', BLU: 'CT' },
-    hands: 'none', cross: 'go', push: true, welcome: false,
+    hands: 'go', cross: 'go', push: true, welcome: false,
     exposure: true, // the eye gets used to the light (exposure.js)
     spawns: /info_player_(counter)?terrorist"/i, bsp: 21, // bsp: the map file version that tells it from Counter-Strike: Source
     bucket: { dir: 'csgo/', ns: 'csgo/' },

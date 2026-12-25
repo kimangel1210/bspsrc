@@ -72,8 +72,8 @@ const used = (cls) => { // the motions a class needs out of the hundred in its f
   return (n) => ok.has(n);
 };
 const slash = (p) => String(p).toLowerCase().replace(/\\/g, '/').replace(/\.vtf$/, '');
-const TEX_KEYS = ['$basetexture', '$bumpmap', '$phongexponenttexture', '$lightwarptexture', '$phongwarptexture'];
-function readMaterial(bytes) {
+export const TEX_KEYS = ['$basetexture', '$bumpmap', '$phongexponenttexture', '$lightwarptexture', '$phongwarptexture'];
+export function readMaterial(bytes) {
   const root = parseKeyValues(new TextDecoder('latin1').decode(bytes)).children[0], kv = {};
   for (const [k, v] of root.pairs) kv[k.toLowerCase()] = v;
   const all = { ...kv }; for (const c of root.children) if (/^>=?dx[89]\d$/.test(c.name)) Object.assign(all, c.kv);
@@ -106,7 +106,8 @@ export async function collect(cls, part, read) {
 const num = (v, d) => { const x = parseFloat(v); return Number.isFinite(x) ? x : d; };
 const vec = (v, d) => { const a = (String(v || '').match(/-?\d*\.?\d+/g) || []).map(Number); return a.length > 2 ? a.slice(0, 3) : d; };
 /** one model with its materials and decoded textures; anim: only its bones matter */
-function buildModel(path, files, tex) {
+export const texturesOf = (kv) => TEX_KEYS.filter((k) => kv[k] && /[\\/]/.test(kv[k])).map((k) => `materials/${slash(kv[k])}.vtf`);
+export function buildModel(path, files, tex) {
   const m = parseModel(...mdlSet(path).map((f) => files.get(f)), 0, () => /v_pda_spy/.test(path)); // the others move with the arms' motions
   const materials = m.textures.map((t) => {
     const kv = [...(m.cdtextures.length ? m.cdtextures : ['']), ''].map((cd) => files.get(`materials/${(cd + t).replace(/^\/+/, '')}.vmt`)).filter(Boolean).map(readMaterial)[0];
@@ -115,20 +116,22 @@ function buildModel(path, files, tex) {
     const flag = (k) => num(kv[k], 0) !== 0;
     return { name: t, env: kv.env && kv.env.cube === 'env_cubemap' ? kv.env : null, tex: at('$basetexture'), bump: at('$bumpmap'), exponentTex: at('$phongexponenttexture'), warp: at('$lightwarptexture'), phongWarp: at('$phongwarptexture'),
       translucent: flag('$translucent'), alphatest: flag('$alphatest'), additive: flag('$additive'), nocull: flag('$nocull'),
-      phong: flag('$phong'), halflambert: flag('$halflambert') || flag('$phong'), exponent: num(kv.$phongexponent, kv.$phongexponenttexture ? -1 : 5), exponentFactor: num(kv.$phongexponentfactor, 0), boost: num(kv.$phongboost, 1),
+      phong: flag('$phong'), halflambert: flag('$halflambert') || (flag('$phong') && !flag('$phongdisablehalflambert')), albedoBoost: num(kv.$phongalbedoboost, 1), phongTint: vec(kv.$phongtint, [1, 1, 1]), exponent: num(kv.$phongexponent, kv.$phongexponenttexture ? -1 : 5), exponentFactor: num(kv.$phongexponentfactor, 0), boost: num(kv.$phongboost, 1),
       fresnel: vec(kv.$phongfresnelranges, [0, 0.5, 1]), maskInBase: flag('$basemapalphaphongmask'), invertMask: flag('$invertphongmask'), albedoTint: flag('$phongalbedotint'),
       rim: flag('$rimlight'), rimExponent: num(kv.$rimlightexponent, 4), rimBoost: num(kv.$rimlightboost, 1), rimMask: flag('$rimmask') };
   });
   return { name: path, meshes: m.meshes, skins: m.skins, materials, anim: m.anim, bones: m.anim ? m.anim.bones : [] };
 }
+/** path -> which of the set's decoded textures it is, decoded the first time */
+export const texturePath = (set) => (p) => {
+  if (!set.texAt.has(p)) { const b = set.files.get(p), t = b && decodeVtf(b, 1024); set.texAt.set(p, t ? set.textures.push(t) - 1 : -1); }
+  return set.texAt.get(p);
+};
 /** the files of one or both bundles of a class -> what app.js draws. set: the class's earlier build, to add to */
 export function build(cls, part, files, set) {
   set = set || { cls, slots: [], textures: [], files: new Map(), texAt: new Map() };
   for (const [p, b] of files) set.files.set(p, b);
-  const tex = (p) => {
-    if (!set.texAt.has(p)) { const b = set.files.get(p), t = b && decodeVtf(b, 1024); set.texAt.set(p, t ? set.textures.push(t) - 1 : -1); }
-    return set.texAt.get(p);
-  };
+  const tex = texturePath(set);
   if (part === 'melee') {
     set.anims = parseAnimations(files.get(animsOf(cls)), used(cls));
     set.arms = buildModel(armsOf(cls), files, tex);

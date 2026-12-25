@@ -32,7 +32,9 @@
 - **이동(movement.js `RULES.csgo`, 2026-12-25).** 값은 사용자가 게임 콘솔에서 뽑아 준 것(sv_accelerate 5.5, sv_friction 5.2, sv_stopspeed 80, sv_airaccelerate 12, sv_jump_impulse 301.993377, 피로 80·0.08·0.05·60, 사다리 0.78, sv_timebetweenducks 0.4). 피로가 속도를 줄이는 방법(속도 한도 × (1−피로/100)², 착지 뒤 곧바로 자름)은 사용자가 게임에서 잰 185로 확인(우리도 185). **아직 추정:** 점프 높이가 피로로 줄어드는 것(× (1−피로/100)), 점프 때 1.1배 제한, 앉는 시간, 상자와 눈높이(카스: 소스 것). `tools/csgo/gomove.mjs`의 숫자를 게임의 cl_showpos 1과 비교할 것. 게임 서버는 64틱, 우리는 66.67틱.
 - **조준선**: crosshair.js `goLines`. 게임 기본값(style 2, size 5, thickness 0.5, gap 1, dot, outline)을 1440p 캡처에서 잰 크기로 그린다. 다른 해상도는 같은 비율로 추정. 값을 다시 뽑을 때: 값 이름만 적은 cfg를 `exec`(cvarlist는 소수점을 자른다).
 - **칼자국은 ManhackCut이 맞다**(사용자의 글옵 캡처로 확인. 카스: 소스도 같다고 봐도 됨).
-- 손: 장갑과 소매가 따로인 모델(`models/weapons/v_models/arms/`). 뽑는 페이지에 "손과 칼만"을 더해 부탁함. 이탈리아 대테러는 hardknuckle 장갑 + 파란 소매, 칼은 v_knife_default_ct, viewmodel_fov 54로 보임(기본 68이 아니라 54로 나온 값).
+- **손과 칼**(goweapons.js, 팀포 무기와 같은 그리기 app.js `ARMS`). 칼 동작은 `v_ct/t_knife_anim.mdl+.ani`, 새 "프레임 단위" 형식(mdl.js `frameAnim`: 공개 코드에 없어 파일 크기로 풀어냄, 32개 전부 맞음). 장갑·소매는 이름이 같은 뼈를 따라간다. 맵마다 어느 부대인지는 gamemodes.txt(`TEAMS`), 부대마다 어느 장갑인지는 옛 arms 모델에서 추론. 이탈리아 GIGN은 사용자 캡처와 거의 똑같이 나옴(viewmodel_fov 54). 공격 간격·거리·피해는 카스: 소스 값(비공개). 손 흔들림도 카스: 소스 것.
+  - 묶음: `node tools/csgo/handpack.mjs <csgo_hands 푼 폴더>,<csgo 푼 폴더> <출력>` → R2 `csgo/hands/`(16개, 57MB, 한 맵에 6MB). **아직 안 올림.** 원본 zip은 사용자 업로드라 저장소에 없다.
+- 남은 것(R2): `csgo/`에 맵·게임 파일·hands·marks.
 - 남은 것: 칼·조준선·소리, R2에 올리기(크기 알리고 허락), VScript.
 
 **그다음 후보:** 실내 울림, 폰 텍스처(ETC2/ASTC). `materials/moon/space_craters_normal.vtf`가 빠져 있어 다음에 TF2 파일을 뽑을 때 같이 부탁한다. 카스 조준선 벌어짐은 보류.

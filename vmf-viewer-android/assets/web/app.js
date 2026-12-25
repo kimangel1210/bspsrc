@@ -3784,7 +3784,7 @@ function strike(hands) {
 // ---------------------------------------------------------------- the marks hits leave (marks.js)
 var MARKS = { mod: null, data: {}, job: null, bufs: new Map(), log: [] };
 function loadMarks() {
-  const id = playing().id; if (MARKS.data[id] || MARKS.job || !['weapons', 'knife'].includes(playing().hands)) return;
+  const id = playing().id; if (MARKS.data[id] || MARKS.job || !['weapons', 'knife', 'go'].includes(playing().hands)) return;
   MARKS.job = (async () => {
     const [M, V] = await Promise.all([import('./marks.js'), import('./viewmodel.js')]); await HOSTED.ready;
     const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === id); if (!g) return;
@@ -4032,7 +4032,9 @@ if (FINE_POINTER) {
 // Lit like the game's phong materials (public SDK, skin_ps20b): half-Lambert through the material's light warp, highlights
 // and rim light. No cube-map reflections.
 var ARMS = { set: null, job: null, state: null, sway: null, t: 0, key: 0, objs: new Map(), bufs: new Map(), log: [], u: null };
-const armsOn = () => SET.knife !== false && !!S.map && playing().hands === 'weapons' && !!S.P.cls.id;
+const armsOn = () => SET.knife !== false && !!S.map && ['weapons', 'go'].includes(playing().hands) && !!S.P.cls.id;
+const goHands = () => playing().hands === 'go';
+const armsWho = () => (goHands() ? ARMS.go ? ARMS.go.whoOf(mapBase(S.mapName || ''), S.team) : '' : S.P.cls.id); // a class, or a side's soldier
 const armsReady = () => !!ARMS.state && armsOn() && S.mode === 'walk' && !S.picking && !S.paused && !S.settingsOpen;
 const armsScene = new THREE.Scene();
 const armVertex = `
@@ -4043,7 +4045,7 @@ const armFragment = `
   uniform sampler2D map, bumpMap, expMap, warpMap, pwarpMap; uniform bool hasMap, hasBump, hasExp, hasWarp, hasPwarp;
   uniform vec3 cube[6]; uniform vec3 dlDir[4]; uniform vec3 dlCol[4];
   uniform bool phong, halfLambert, maskInBase, invertMask, albedoTint, rim, rimMask, translucent, additive, alphaTest;
-  uniform float exponent, exponentFactor, boost, rimExponent, rimBoost; uniform vec3 fresnel; ${ENV_FRAGMENT}
+  uniform float exponent, exponentFactor, boost, rimExponent, rimBoost, albedoBoost; uniform vec3 fresnel, phongTint; uniform vec2 expo; ${ENV_FRAGMENT}
   varying vec3 vN; varying vec2 vUv; varying vec3 vP;
   vec3 amb(vec3 n) { vec3 q = n * n; return q.x * (n.x > 0.0 ? cube[0] : cube[1]) + q.y * (n.y > 0.0 ? cube[2] : cube[3]) + q.z * (n.z > 0.0 ? cube[4] : cube[5]); }
   void main() {
@@ -4077,7 +4079,7 @@ const armFragment = `
     }
     vec3 c = albedo * light;
     if (phong) {
-      vec3 tint = albedoTint ? mix(vec3(boost), boost * albedo, ex.g) : vec3(boost);
+      vec3 tint = albedoTint ? mix(vec3(boost), boost * albedoBoost * albedo, ex.g) : vec3(boost) * phongTint;
       spec *= mask * tint * (hasPwarp ? 1.0 : fres);
       if (rim) {
         float m = (rimMask ? ex.a : 1.0) * f * f;
@@ -4088,21 +4090,22 @@ const armFragment = `
     #ifdef ENVMAP
     c += mirrored(vUv, t.a, 0.0);
     #endif
-    c *= 1.6; c = pow(c / (1.0 + c * 0.25), vec3(1.0 / 2.2));
+    c *= 1.6 * expo.x; c = pow(c / (1.0 + c * expo.y), vec3(1.0 / 2.2));
     gl_FragColor = vec4(c, translucent ? t.a : 1.0);
   }`;
-function loadArms(cls = S.P.cls.id) {
+function loadArms(cls = armsWho()) {
+  if (armsOn() && goHands() && !ARMS.go) { import('./goweapons.js').then((A) => { ARMS.go = A; loadArms(); }).catch((err) => console.warn('weapons', err)); return; }
   if (!armsOn() || (ARMS.set && ARMS.set.cls === cls) || (ARMS.job && ARMS.job.cls === cls)) return;
   const job = ARMS.job = { cls }; // another class picked meanwhile: this one is dropped
   (async () => {
-    const [A, V] = await Promise.all([import('./weapons.js'), import('./viewmodel.js')]);
+    const [A, V] = await Promise.all([goHands() ? ARMS.go : import('./weapons.js'), import('./viewmodel.js')]), game = playing().id;
     if (!A.HANDS[cls]) return;
     await HOSTED.ready;
-    const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === 'tf');
+    const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === game);
     let vpk = null;
-    const files = await Promise.all((FINE_POINTER ? ['melee', 'guns'] : ['melee']).map(async (part) => {
+    const files = await Promise.all((A.PARTS || (FINE_POINTER ? ['melee', 'guns'] : ['melee'])).map(async (part) => {
       if (g) try { return [part, V.readBundle(await fetchKept(g, A.bundleFile(cls, part)))]; } catch (err) { console.warn('weapons', err); }
-      if (GAME.game !== 'tf' || !gameList().length) return null;
+      if (GAME.game !== game || !gameList().length) return null;
       const fs = await (vpk = vpk || openVpks(gameList()));
       return [part, await A.collect(cls, part, async (p) => { const e = fs.get(p); return e ? e.read() : null; })];
     }));
@@ -4139,11 +4142,11 @@ function armObject(model) {
     geo.setAttribute('uv', new THREE.BufferAttribute(me.uvs, 2)); geo.setIndex(new THREE.BufferAttribute(me.index, 1));
     const T = { map: armTexture(m.tex), bumpMap: armTexture(m.bump), expMap: armTexture(m.exponentTex), warpMap: armTexture(m.warp, true), pwarpMap: armTexture(m.phongWarp, true) };
     const v = { ...T, hasMap: !!T.map, hasBump: !!T.bumpMap, hasExp: !!T.expMap, hasWarp: !!T.warpMap, hasPwarp: !!T.pwarpMap, phong: !!m.phong, halfLambert: !!m.halflambert, maskInBase: !!m.maskInBase, invertMask: !!m.invertMask,
-      albedoTint: !!m.albedoTint, rim: !!m.rim, rimMask: !!m.rimMask, translucent: !!m.translucent, additive: !!m.additive, alphaTest: !!m.alphatest, exponent: m.exponent ?? 5, exponentFactor: m.exponentFactor || 0, boost: m.boost ?? 1,
+      albedoTint: !!m.albedoTint, rim: !!m.rim, rimMask: !!m.rimMask, translucent: !!m.translucent, additive: !!m.additive, alphaTest: !!m.alphatest, exponent: m.exponent ?? 5, exponentFactor: m.exponentFactor || 0, boost: m.boost ?? 1, albedoBoost: m.albedoBoost ?? 1, phongTint: new THREE.Vector3(...(m.phongTint || [1, 1, 1])),
       rimExponent: m.rimExponent ?? 4, rimBoost: m.rimBoost ?? 1, fresnel: new THREE.Vector3(...(m.fresnel || [0, 0.5, 1])) };
     const clear = !!(m.translucent || m.additive), E = m.env && T.map ? envUniforms({ env: { ...m.env, near: true, cube: -1, bump: T.bumpMap ? 1 : 0, normal: m.bump, normal2: -1, picture: -1 } }, { texs: ARMS.texs, cubes: [new THREE.CubeTexture()] }, 0) : null;
     const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ defines: E ? { ENVMAP: '' } : {}, vertexShader: armVertex, fragmentShader: armFragment, side: m.nocull ? THREE.DoubleSide : THREE.FrontSide,
-      transparent: clear, depthWrite: !clear, blending: m.additive ? THREE.AdditiveBlending : THREE.NormalBlending, uniforms: { ...Object.fromEntries(Object.entries(v).map(([k, x]) => [k, { value: x }])), ...E, ...u } }));
+      transparent: clear, depthWrite: !clear, blending: m.additive ? THREE.AdditiveBlending : THREE.NormalBlending, uniforms: { ...Object.fromEntries(Object.entries(v).map(([k, x]) => [k, { value: x }])), ...E, ...u, expo: uniforms.expo } }));
     mesh.frustumCulled = false; o.add(mesh); o.userData.skin.push({ me, geo });
   }
   armsScene.add(o); ARMS.objs.set(key, o);
@@ -4151,7 +4154,7 @@ function armObject(model) {
 }
 function pickWeapon(key) { if (armsReady() && ARMS.set.slots.some((x) => x.key === key)) ARMS.state.draw(key, ARMS.t); }
 function drawArms(dt) {
-  if (!ARMS.set || !armsOn() || S.mode !== 'walk' || S.picking || ARMS.set.cls !== S.P.cls.id) { if (ARMS.state && S.mode !== 'walk') { ARMS.key = ARMS.state.key; ARMS.state = null; } return; }
+  if (!ARMS.set || !armsOn() || S.mode !== 'walk' || S.picking || ARMS.set.cls !== armsWho()) { if (ARMS.state && S.mode !== 'walk') { ARMS.key = ARMS.state.key; ARMS.state = null; } return; }
   const { A, V } = ARMS;
   ARMS.t += dt;
   if (!ARMS.state) { ARMS.t = 0; ARMS.state = new A.Hands(ARMS.set, ARMS.key || (FINE_POINTER ? 1 : 3)); ARMS.sway = new V.Sway(); ARMS.lightAt = null; }
@@ -4164,7 +4167,7 @@ function drawArms(dt) {
   const m = new THREE.Matrix4().makeBasis(f, right.clone().negate(), upv).multiply(angleMatrix4([-b.v * 0.4, -b.l * 0.3, b.v * 0.5]));
   const at = camera.position.clone().addScaledVector(f, b.v * 0.4).addScaledVector(right, b.l * 0.2); at.z += b.v * 0.1;
   m.setPosition(at);
-  const pose = st.pose(), show = [[ARMS.set.arms, pose.arms], [st.weapon.model, pose.weapon]].filter(([x, p]) => x && p).map(([x, p]) => [armObject(x), p]);
+  const pose = st.pose(), show = (pose.parts || [[ARMS.set.arms, pose.arms], [st.weapon.model, pose.weapon]]).filter(([x, p]) => x && p).map(([x, p]) => [armObject(x), p]);
   for (const o of armsScene.children) o.visible = false;
   for (const [o, p] of show) {
     for (const { me, geo } of o.userData.skin) {
@@ -4174,7 +4177,7 @@ function drawArms(dt) {
     o.visible = true; o.matrix.copy(m); o.matrixWorldNeedsUpdate = true;
   }
   handLight(ARMS, V, ARMS.u, dt); handMirror(ARMS, armsScene);
-  renderHands(armsScene, SET.vmFov);
+  renderHands(armsScene, goHands() ? 54 : SET.vmFov); // viewmodel_fov
 }
 function armSound(name) {
   ARMS.log.push(name); if (ARMS.log.length > 50) ARMS.log.shift(); // for tests
@@ -4185,9 +4188,9 @@ function armSound(name) {
   bufs.get(w).then((buf) => {
     if (!buf || (s.channel && turn !== ARMS.turn)) return;
     if (s.channel && ARMS.src) try { ARMS.src.stop(); } catch {}
-    const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), p = s.pitch || [100, 100];
-    src.buffer = buf; src.playbackRate.value = (p[0] + Math.random() * (p[1] - p[0])) / 100; gain.gain.value = fxVolume(/[.](miss|hitworld)$/.test(name) ? 'Hit' : 'Draw') * s.vol;
-    if (AMB.mixer && s.vol >= 0.15) AMB.mixer.duck(50, buf.duration / src.playbackRate.value);
+    const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), p = s.pitch || [100, 100], vol = Array.isArray(s.vol) ? s.vol[0] + Math.random() * (s.vol[1] - s.vol[0]) : s.vol;
+    src.buffer = buf; src.playbackRate.value = (p[0] + Math.random() * (p[1] - p[0])) / 100; gain.gain.value = fxVolume(/[.](miss|hitworld)$|^(slash|wall)$/.test(name) ? 'Hit' : 'Draw') * vol;
+    if (AMB.mixer && vol >= 0.15) AMB.mixer.duck(50, buf.duration / src.playbackRate.value);
     src.connect(gain).connect(audioCtx.destination); src.start(); if (s.channel) ARMS.src = src;
   });
 }

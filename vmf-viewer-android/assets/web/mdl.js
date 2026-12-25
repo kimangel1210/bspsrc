@@ -170,10 +170,11 @@ function boneMoves(sk) {
 }
 
 /** a model file with nothing but bones and sequences (the arms' c_*_animations.mdl); only(name): which to decode */
-export const parseAnimations = (mdl, only = null) => parseSkeleton(mdl, new DataView(mdl.buffer, mdl.byteOffset, mdl.byteLength), only);
+/** ani: the file beside it that holds the frames, when they are not in the model itself */
+export const parseAnimations = (mdl, only = null, ani = null) => parseSkeleton(mdl, new DataView(mdl.buffer, mdl.byteOffset, mdl.byteLength), only, ani);
 const EV_SOUND = 5004; // AE_CL_PLAYSOUND
 
-function parseSkeleton(u8, m, only = null) {
+function parseSkeleton(u8, m, only = null, ani = null) {
   const i32 = (o) => m.getInt32(o, true), f32 = (o) => m.getFloat32(o, true);
   const vec3 = (o) => [f32(o), f32(o + 4), f32(o + 8)];
   const nb = i32(156), boneIdx = i32(160);
@@ -195,7 +196,17 @@ function parseSkeleton(u8, m, only = null) {
       const o = animIdx + ai * 100;
       const fps = f32(o + 8), flags = i32(o + 12), frames = Math.max(1, i32(o + 16));
       const block = i32(o + 52), index = i32(o + 56), sectionFrames = i32(o + 84), sectionIdx = i32(o + 80);
-      if (block === 0 && frames * nb * 7 <= budget) {
+      if (flags & STUDIO_FRAMEANIM && (ani || block === 0) && frames * nb * 7 <= budget) {
+        budget -= frames * nb * 7;
+        const data = new Float32Array(frames * nb * 7), am = ani && new DataView(ani.buffer, ani.byteOffset, ani.byteLength);
+        for (let fr = 0; fr < frames; fr++) {
+          let blk = block, at = index, local = fr;
+          if (sectionFrames > 0 && sectionIdx) { const sec = Math.floor(fr / sectionFrames), so = o + sectionIdx + sec * 8; blk = i32(so); at = i32(so + 4); local = fr - sec * sectionFrames; }
+          if (blk && !ani) continue;
+          if (blk) frameAnim(am, i32(i32(356) + blk * 8) + at, local, bones, data, fr * nb * 7); else frameAnim(m, o + at, local, bones, data, fr * nb * 7);
+        }
+        r = { fps: fps > 0 ? fps : 30, frames, data, delta: (flags & 0x4) !== 0 };
+      } else if (block === 0 && frames * nb * 7 <= budget) {
         budget -= frames * nb * 7;
         const data = new Float32Array(frames * nb * 7);
         for (let fr = 0; fr < frames; fr++) {
@@ -227,6 +238,26 @@ function parseSkeleton(u8, m, only = null) {
   return { bones, seqs };
 }
 
+// CS:GO: a frame after another, each all its bones (worked out from the files: the sizes the flags give are the sizes the headers say). The header:
+// where the values that stay are, where the frames begin, how long one is, three unused; then a byte of flags per bone
+const STUDIO_FRAMEANIM = 0x40, F_POS = 0x01, F_ROT = 0x02, F_ANIMPOS = 0x04, F_ANIMROT = 0x08, F_FULLPOS = 0x10, F_ROT2 = 0x40, F_ANIMROT2 = 0x80;
+function frameAnim(m, at, frame, bones, out, ofs) {
+  let c = at + m.getInt32(at, true), f = at + m.getInt32(at + 4, true) + frame * m.getInt32(at + 8, true);
+  bones.forEach((bo, b) => {
+    const q = ofs + b * 7, fl = m.getUint8(at + 24 + b), pos16 = (p) => { for (let k = 0; k < 3; k++) out[q + k] = half(m.getUint16(p + k * 2, true)); };
+    for (let k = 0; k < 3; k++) out[q + k] = bo.pos[k]; for (let k = 0; k < 4; k++) out[q + 3 + k] = bo.quat[k];
+    if (fl & F_ROT2) { quat48s(m, c, out, q + 3); c += 6; } else if (fl & F_ROT) { quat48(m, c, out, q + 3); c += 6; }
+    if (fl & F_POS) { pos16(c); c += 6; }
+    if (fl & F_ANIMROT2) { quat48s(m, f, out, q + 3); f += 6; } else if (fl & F_ANIMROT) { quat48(m, f, out, q + 3); f += 6; }
+    if (fl & F_ANIMPOS) { pos16(f); f += 6; } else if (fl & F_FULLPOS) { for (let k = 0; k < 3; k++) out[q + k] = m.getFloat32(f + k * 4, true); f += 12; }
+  });
+}
+// the three smallest of a quaternion's four, 15 bits each; the top bits say which is left out, and its sign
+function quat48s(m, o, out, q) {
+  const a = m.getUint16(o, true), b = m.getUint16(o + 2, true), c = m.getUint16(o + 4, true), i = (a >> 15) * 2 + (b >> 15), v = [a, b, c].map((x) => ((x & 0x7fff) - 16384) / 23168);
+  out[q + i] = v[0]; out[q + (i + 1) % 4] = v[1]; out[q + (i + 2) % 4] = v[2];
+  const d = Math.sqrt(Math.max(0, 1 - v[0] * v[0] - v[1] * v[1] - v[2] * v[2])); out[q + (i + 3) % 4] = c & 0x8000 ? -d : d;
+}
 // the bone's rest pose, overwritten by whatever the animation stores for frame `frame`
 function decodeFrame(m, u8, at, frame, bones, out, ofs) {
   const nb = bones.length;
