@@ -1377,13 +1377,14 @@ const BATCH_CELL = 4096;
 const batchVertex = `
   attribute vec3 vlight;
   #ifdef FADE
-  attribute vec4 fadeC; attribute float fadeB; // centre + fade end, fade start
+  attribute float fadeId; uniform highp sampler2D fadeTex; // the prop's two dots there: centre + fade end, fade start
   uniform float fadeScale;
   #endif
   varying vec2 vUv; varying vec3 vView; varying vec3 vL; varying float vFade; ${ENV_VERTEX}
   void main() {
     vUv = uv; vL = vlight; vFade = 1.0; ${ENV_VERTEX_MAIN}
     #ifdef FADE
+    int fi = int(fadeId + 0.5) * 2; vec4 fadeC = texelFetch(fadeTex, ivec2(fi % 1024, fi / 1024), 0); float fadeB = texelFetch(fadeTex, ivec2(fi % 1024 + 1, fi / 1024), 0).x;
     float d = distance(cameraPosition, fadeC.xyz), e = fadeC.w * fadeScale, b = fadeB * fadeScale;
     if (d > e) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
     vFade = clamp((e - d) / max(e - b, 1.0), 0.0, 1.0);
@@ -1436,18 +1437,21 @@ function buildStaticBatches(map, T, list) {
       const key = `${mkey}|${p.area || 0}|${cell}`;
       let b = batches.get(key);
       if (!b) batches.set(key, b = { mkey, tex, kind, alphaTest: !!mat.alphatest, nocull: !!mat.nocull, unlit: !!mat.unlit, nofog: !!mat.nofog, glow: tex && mat.glow ? mat : null, env: env < 0 ? null : envUniforms(mat, T, env), tint: modelTint(p, mat), fade, area: p.area || 0, parts: [], nv: 0, ni: 0 });
-      b.parts.push({ p, me, k, mat, tex, kind });
+      b.parts.push({ p, i, me, k, mat, tex, kind });
       b.nv += me.positions.length / 3; b.ni += me.index.length;
     });
   }
   const out = [], n = new THREE.Vector3();
+  // where each prop fades with the distance, once a prop and not at every vertex (that took 117 MB in CS:GO's Dust 2)
+  const fadeData = new Float32Array(1024 * 4 * Math.max(1, Math.ceil(map.props.length / 512))), fadeTex = new THREE.DataTexture(fadeData, 1024, fadeData.length / 4096, THREE.RGBAFormat, THREE.FloatType);
+  map.props.forEach((p, i) => { if (p.fade) fadeData.set([p.origin[0], p.origin[1], p.origin[2], p.fade[1], p.fade[0]], i * 8); }); fadeTex.needsUpdate = true; if (S.mapTex) S.mapTex.push(fadeTex);
   for (const b of batches.values()) {
     const pos = new Float32Array(b.nv * 3), uv = new Float32Array(b.nv * 2), lit = new Uint8Array(b.nv * 3);
     const idx = b.nv > 65535 ? new Uint32Array(b.ni) : new Uint16Array(b.ni), tsig = new Int32Array(b.ni / 3);
     const nrm = b.env ? new Float32Array(b.nv * 3) : null;
-    const fc = b.fade ? new Float32Array(b.nv * 4) : null, fb = b.fade ? new Float32Array(b.nv) : null;
+    const fid = b.fade ? new (map.props.length > 65535 ? Uint32Array : Uint16Array)(b.nv) : null;
     let v0 = 0, i0 = 0;
-    for (const { p, me, k, mat, tex, kind } of b.parts) {
+    for (const { p, i: pi, me, k, mat, tex, kind } of b.parts) {
       const m4 = angleMatrix4(p.angles), e = m4.elements, o = p.origin;
       const P = me.positions, N = me.normals, nv = P.length / 3;
       const tint = modelTint(p, mat);
@@ -1479,8 +1483,8 @@ function buildStaticBatches(map, T, list) {
           }
           lit[w * 3 + c] = enc(L * g[c]);
         }
-        if (fc) { fc[w * 4] = o[0]; fc[w * 4 + 1] = o[1]; fc[w * 4 + 2] = o[2]; fc[w * 4 + 3] = p.fade[1]; fb[w] = p.fade[0]; }
       }
+      if (fid) fid.fill(pi, v0, v0 + nv);
       const I = me.index;
       for (let t = 0; t < I.length; t++) idx[i0 + t] = I[t] + v0;
       tsig.fill(p.sig ?? -1, i0 / 3, (i0 + I.length) / 3);
@@ -1491,7 +1495,7 @@ function buildStaticBatches(map, T, list) {
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.setAttribute('vlight', new THREE.BufferAttribute(lit, 3, true));
     if (nrm) geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-    if (fc) { geo.setAttribute('fadeC', new THREE.BufferAttribute(fc, 4)); geo.setAttribute('fadeB', new THREE.BufferAttribute(fb, 1)); }
+    if (fid) geo.setAttribute('fadeId', new THREE.BufferAttribute(fid, 1));
     geo.setIndex(new THREE.BufferAttribute(idx, 1));
     geo.computeBoundingSphere();
     let sm = mats.get(b.mkey);
@@ -1499,7 +1503,7 @@ function buildStaticBatches(map, T, list) {
       sm = new THREE.ShaderMaterial({
         vertexShader: batchVertex, fragmentShader: batchFragment, side: b.nocull ? THREE.DoubleSide : THREE.FrontSide, defines: { ...(b.fade ? { FADE: '' } : {}), ...(b.env ? { ENVMAP: '' } : {}) },
         uniforms: { ...b.env, map: { value: b.tex }, hasMap: { value: !!b.tex }, kind: { value: b.kind || 0 }, alphaTest: { value: b.alphaTest }, unlit: { value: b.unlit }, ...glowOf(b.glow || {}, T), tint: { value: new THREE.Vector3(...b.tint) },
-          fogColor: uniforms.fogColor, expo: uniforms.expo, fogRange: b.nofog ? NO_FOG : uniforms.fogRange, fadeScale: uniforms.fadeScale },
+          fogColor: uniforms.fogColor, expo: uniforms.expo, fogRange: b.nofog ? NO_FOG : uniforms.fogRange, fadeScale: uniforms.fadeScale, ...(b.fade ? { fadeTex: { value: fadeTex } } : {}) },
       });
       mats.set(b.mkey, sm);
     }
@@ -3122,7 +3126,7 @@ async function openHosted(name, game = null) {
     let bytes = st ? await st.getMap(keptName(g, name), m.z).catch(() => null) : null;
     if (!bytes) {
       status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` 0 / ${mbStr(m.z)}`); progress(0);
-      bytes = await mod.fetchMap(g.base, name, m.z, (d, t) => { progress(d / t); status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal, (gz) => { if (st && save) st.putMap(keptName(g, name), m.z, gz).catch((err) => console.warn('hosted keep map', err)); });
+      bytes = await mod.fetchMap(g.base, name, m.z, (d, t) => { progress(d / t); status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal, (gz) => { if (st && save) st.putMap(keptName(g, name), m.z, gz).catch((err) => console.warn('hosted keep map', err)); }, m.zst);
       if (ac.signal.aborted) return;
     }
     const files = mod.mapFiles(ix, name);
@@ -3856,7 +3860,7 @@ function addMark(m, type, see, hit, D) {
     if (q.top !== part.top || q.kind !== part.kind) continue;
     const A = q.o.geometry.attributes, u = q.o.material.uniforms;
     if (q === part && u.fadeR && u.fadeR.value.y > 0) fade.set(...new THREE.Vector3().setFromMatrixPosition(q.o.matrixWorld).toArray(), u.fadeR.value.y);
-    if (q === part && A.fadeC) { const i = q.tris[0][0][0] * 4; fade.fromArray(A.fadeC.array, i); }
+    if (q === part && A.fadeId) fade.fromArray(u.fadeTex.value.image.data, A.fadeId.array[q.tris[0][0][0]] * 8);
     for (const [ix, tn, at] of q.tris) lights.push(at.map((x, k) => [...x, ...(world ? [A.uv2.array[ix[k] * 2], A.uv2.array[ix[k] * 2 + 1], 0] : A.vlight ? [0, 1, 2].map((c) => A.vlight.array[ix[k] * 3 + c] / 255) : lightAlong(u, tn, q.o))]));
   }
   const { v, uv } = M.lay(lights, p, n, pic.w, pic.h); if (!v.length) return;

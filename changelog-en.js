@@ -9,6 +9,7 @@ export const CHANGELOG_EN = {
     'Footsteps in CS:GO maps differ between Counter-Terrorists and Terrorists, and a landing has its own sound. Ambient sounds and the knocks of loose things are not there yet',
     'In Counter-Strike: Source and CS:GO, hold Shift to walk slowly',
     'In Counter-Strike: Source and CS:GO, walking slowly or crouched makes no footsteps',
+    'CS:GO maps are smaller: opening Dust 2 for the first time downloads 111 MB instead of 190, and it takes less memory',
   ],
   '1.16.13': [
     'Melee weapons leave a mark where they hit: a different one for each material in Team Fortress 2, a knife cut in Counter-Strike: Source',
