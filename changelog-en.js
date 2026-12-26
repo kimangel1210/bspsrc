@@ -1,6 +1,11 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.17.7': [
+    'Team Fortress 2 and Counter-Strike: Source maps have the HDR light of the game: the eye gets used to light and dark, and bright places glow a little',
+    'Maps are half the download, with nothing lost in the picture',
+    'Big Team Fortress 2 maps open faster',
+  ],
   '1.17.6': [
     'CS:GO maps look as they do in the game: the sun on props, their own colours and sizes, surface detail, reflections, brightness, light shafts and the knife',
     'Sharp sun shadows in CS:GO maps, as in the game. Off at the low quality',
