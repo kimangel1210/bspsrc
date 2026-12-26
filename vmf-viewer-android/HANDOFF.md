@@ -32,6 +32,12 @@
 - **이동(movement.js `RULES.csgo`, 2026-12-25).** 값은 사용자가 게임 콘솔에서 뽑아 준 것(sv_accelerate 5.5, sv_friction 5.2, sv_stopspeed 80, sv_airaccelerate 12, sv_jump_impulse 301.993377, 피로 80·0.08·0.05·60, 사다리 0.78, sv_timebetweenducks 0.4). 피로가 속도를 줄이는 방법(속도 한도 × (1−피로/100)², 착지 뒤 곧바로 자름)은 사용자가 게임에서 잰 185로 확인(우리도 185). **아직 추정:** 점프 높이가 피로로 줄어드는 것(× (1−피로/100)), 점프 때 1.1배 제한, 앉는 시간, 상자와 눈높이(카스: 소스 것). `tools/csgo/gomove.mjs`의 숫자를 게임의 cl_showpos 1과 비교할 것. 게임 서버는 64틱, 우리는 66.67틱.
 - **조준선**: crosshair.js `goLines`. 게임 기본값(style 2, size 5, thickness 0.5, gap 1, dot, outline)을 1440p 캡처에서 잰 크기로 그린다. 다른 해상도는 같은 비율로 추정. 값을 다시 뽑을 때: 값 이름만 적은 cfg를 `exec`(cvarlist는 소수점을 자른다).
 - **칼자국은 ManhackCut이 맞다**(사용자의 글옵 캡처로 확인. 카스: 소스도 같다고 봐도 됨).
+- **렉과 맵 용량 줄이기(2026-12-26, 만듦, 아직 배포 안 함. 사용자 결정: 화면은 완전히 똑같이, 글옵 먼저, 렉과 용량을 한 번에 배포).**
+  - 그리기: app.js `pvsIndex`(삼각형을 묶음으로), `updateRuns`(보이는 묶음만 고름), `multiMesh`(three에게 BatchedMesh인 척해서 WEBGL_multi_draw를 쓴다). 확장이 없으면 예전처럼 목록을 다시 씀. 비교용 `?nomulti`.
+  - `multiMesh`는 `warmUp`보다 먼저 해야 한다(아니면 셰이더를 다시 만듦). `firstOfKinds`: 셰이더 종류마다 하나씩은 맵을 보여 주기 전에 만든다.
+  - 충돌 면 계산은 worker.js가 한다(`readyBeside`). 최근 맵 사진은 처음 멈췄을 때 한 번, 메뉴를 열 때, 맵을 나갈 때만(사용자가 정함).
+  - 용량: `tools/slimmap.mjs`가 뷰어가 안 읽는 파일을 빼고, 1024px 넘는 단계를 자르고(원래 크기는 VTF 빈칸에 'SLIM'), DXT 블록을 나눠 담는다(zip 방식 0x5350, bsp.js `blocksTogether`). 파일 이름 `.s.zst`, 목록의 `s`. 옛 페이지는 계속 `.bsp.zst`를 읽는다. `tools/csgo/smaller.mjs`가 5% 넘게 줄어드는 맵만 고른다(7개).
+  - 코블스톤은 새 slimmap의 비교에서 큐브맵 순서가 달라짐: 안 바꿈(줄어드는 양도 없음).
 - **v1.17.4 배포함(2026-12-26): 글옵 맵 25개 더.** 모두 33개. R2 `csgo/`에 33개 파일 1,143MB 올리고 대조함(옛 `ambient/pack-2.bin` 33MB도 이제 안 씀). 25개를 다 열어 봄: 오류 0, 빠진 그림 1장(투스칸 `detail/wood_detail_01`).
   - 묶음은 `tools/csgo/addmaps.mjs`로 **이미 올린 것에 새 파일만 덧붙인다**(새 `packs/202612260320/` 469MB). 환경음 `ambient/pack-3.bin`(620개). `amblist.mjs`는 맵 안에 든 대본도 읽는다(de_cache, cs_agency).
   - 뺀 것: `lobby_mapveto`(조명을 스크립트가 켜서 까맣게 보임), 위험지대 `dz_`, `gd_cbble`.
