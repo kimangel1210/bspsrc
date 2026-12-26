@@ -3,6 +3,11 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.17.7', date: '2026-12-26', items: [
+    '팀포와 카스: 소스 맵의 빛이 원본 게임처럼 HDR이 되었습니다. 눈이 밝고 어두운 곳에 적응하고, 밝은 곳이 은은하게 번집니다',
+    '맵 받는 양이 절반으로 줄었습니다. 화질은 그대로입니다',
+    '큰 팀포 맵이 더 빨리 열립니다',
+  ] },
   { v: '1.17.6', date: '2026-12-26', items: [
     '글옵 맵의 색과 빛을 원본 게임에 맞췄습니다: 모델이 받는 햇빛, 모델마다 칠한 색과 크기, 표면 무늬, 반사, 화면 밝기, 창문 빛줄기, 칼날',
     '글옵 맵에 원본처럼 선명한 햇빛 그림자가 생겼습니다. 화질 "낮음"에서는 꺼집니다',
