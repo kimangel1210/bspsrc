@@ -1390,7 +1390,7 @@ function updatePvs() {
     }
   }
   const seen = S.pvsSeen;
-  if (MULTI()) { if (!S.pvsMeshes[0].isBatchedMesh) S.pvsMeshes.forEach(multiMesh); updateRuns(seen, changed); return; }
+  if (MULTI()) { updateRuns(seen, changed); return; }
   // without it: the runs in view are written together, for the meshes where they are not the same as before
   let tris = 0;
   for (const m of S.pvsMeshes) {
@@ -2087,6 +2087,7 @@ function enterMap(map, name) {
   setupSky3d(map);
   S.pvsMeshes = []; S.pvsCluster = -2; S.pvsRow = null; S.pvsObjs = null;
   S.group.traverse((o) => { if (o.userData.pvs && !o.userData.sky3d) S.pvsMeshes.push(o); }); // the sky room is drawn whole
+  if (map.vis && CULL && !NO_PVS && MULTI()) S.pvsMeshes.forEach(multiMesh); // before warmUp: it is another shader to three
   // it walks by the rules of the game it is played as
   const classes = classList();
   S.P = { ...newPlayer(), cls: classes.includes(S.P.cls) ? S.P.cls : classes[playing().firstClass] }; S.acc = 0;
@@ -2134,6 +2135,7 @@ function enterMap(map, name) {
   }
   scene.add(S.group); S.group.updateMatrixWorld(true);
   S.toWarm = S.group.children.filter((o) => !o.userData.spawn && (o.isMesh || o.children.length)).reverse();
+  { const first = firstOfKinds(S.toWarm), was = S.toWarm, on = new Set(first); S.toWarm = was.filter((o) => !on.has(o)).concat(first); warmUp(0, first.length); }
   if (map.sun) {
     const p = map.sun.pitch * DEG, y = map.sun.yaw * DEG;
     // light_environment pitch is negative when the sun points downwards
@@ -4268,7 +4270,20 @@ let last = performance.now(), fpsT = 0, frames = 0, fps = 0;
 // made every new room stutter. Drawn once into a few pixels nobody sees.
 const WARM = { cam: new THREE.PerspectiveCamera(90, 1, 1, 10), rt: null };
 WARM.cam.layers.enableAll();
-function warmUp(ms) {
+// one mesh of every kind of shader: these are sent before the map is shown, as making a shader is the longest stop of all
+function firstOfKinds(list) {
+  const had = new Set(), first = [];
+  for (const o of list) {
+    let fresh = false;
+    o.traverse((x) => { for (const m of x.material ? [x.material].flat() : []) {
+      const k = [m.type, m.vertexShader, m.fragmentShader, m.side, m.transparent, m.alphaTest > 0, !!m.map, !!m.alphaMap, !!m.vertexColors, m.fog, !!x.isBatchedMesh, !!x.isInstancedMesh, !!x.isSprite, JSON.stringify(m.defines || 0), Object.keys((x.geometry && x.geometry.attributes) || {}).join()].join('|');
+      if (!had.has(k)) { had.add(k); fresh = true; }
+    } });
+    if (fresh) first.push(o);
+  }
+  return first;
+}
+function warmUp(ms, least = 0) {
   const list = S.toWarm;
   if (!list || !list.length) return;
   const t = performance.now(), rt = WARM.rt || (WARM.rt = new THREE.WebGLRenderTarget(4, 4)), keep = renderer.getRenderTarget(), info = renderer.autoClear;
@@ -4280,7 +4295,7 @@ function warmUp(ms) {
     o.traverse((x) => { const d = x.geometry && x.geometry.drawRange; hid.push([x, x.visible, x.frustumCulled, d && d.start, d && d.count, x._multiDrawCount, x.isBatchedMesh && x._multiDrawCounts[0], x.isBatchedMesh && x._multiDrawStarts[0]]); x.visible = true; x.frustumCulled = false; if (d) x.geometry.setDrawRange(0, 3); if (x.isBatchedMesh) { x._multiDrawCount = 1; x._multiDrawCounts[0] = 3; x._multiDrawStarts[0] = 0; } });
     renderer.render(o, WARM.cam);
     for (const [x, v, f, from, n, runs, c0, s0] of hid.reverse()) { x.visible = v; x.frustumCulled = f; if (n !== undefined) x.geometry.setDrawRange(from, n); if (x.isBatchedMesh) { x._multiDrawCount = runs; x._multiDrawCounts[0] = c0; x._multiDrawStarts[0] = s0; } }
-  } while (list.length && performance.now() - t < ms);
+  } while (list.length && (--least > 0 || performance.now() - t < ms));
   renderer.setRenderTarget(keep); renderer.autoClear = info;
 }
 function frame(now) {
