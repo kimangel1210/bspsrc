@@ -3,6 +3,11 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.17.5', date: '2026-12-26', items: [
+    '렉을 줄였습니다. 화면에 보이지 않는 부분을 그리지 않아서, 큰 글옵 맵에서 특히 가벼워집니다. 보이는 모습은 그대로입니다',
+    '돌아다니다가 뚝 끊기던 순간을 줄였습니다',
+    '글옵 맵 7개의 받는 양을 화질 손실 없이 줄였습니다: 보야드, 챌리스, 투스칸, 캐시, 에이전시, 레이크, 세인트마크',
+  ] },
   { v: '1.17.4', date: '2026-12-26', items: [
     '글옵 공식 맵이 25개 더 늘어 33개가 되었습니다. 트레인, 코블스톤, 캐시, 에인션트, 아누비스, 투스칸, 어썰트, 밀리샤, 무기 레이스 맵 등입니다',
     '벽이나 바닥에 낀 스폰에서 움직이지 못하던 문제를 고쳤습니다',
