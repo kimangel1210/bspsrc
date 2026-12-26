@@ -321,7 +321,7 @@ function half(h) {
   return s * (1 + f / 1024) * Math.pow(2, e - 15);
 }
 
-function guessStripGroupSize(x, bodyOfs) {
+export function guessStripGroupSize(x, bodyOfs) {
   try {
     const bp = bodyOfs, mo = bp + x.getInt32(bp + 4, true), lod = mo + x.getInt32(mo + 4, true);
     const mesh = lod + x.getInt32(lod + 4, true);

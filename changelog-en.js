@@ -1,6 +1,11 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.17.5': [
+    'Smoother: what is outside the picture is no longer drawn, which helps most in the big CS:GO maps. Everything looks the same',
+    'Fewer sudden stops while moving around',
+    'Seven CS:GO maps are a smaller download with nothing lost: Boyard, Chalice, Tuscan, Cache, Agency, Lake and St. Marc',
+  ],
   '1.17.4': [
     '25 more official maps of CS:GO, 33 in all: Train, Cobblestone, Cache, Ancient, Anubis, Tuscan, Assault, Militia, the Arms Race maps and others',
     'A spawn inside a wall or a floor no longer leaves you stuck',

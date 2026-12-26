@@ -143,6 +143,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
 
   // ---- pakfile + materials
   const pak = readZip(buffer, lump(L.PAK));
+  if (opts.pakSeen) for (const [k, e] of pak) for (const f of ['raw', 'view']) { const was = e[f]; e[f] = function () { opts.pakSeen.add(k); return was.call(this); }; } // for tools/slimmap.mjs: what is ever read
   // embedded files first, then the game content the user linked (VPKs)
   const ext = opts.fs || null;
   const extTex = opts.maxExtTex || maxTex;
@@ -299,7 +300,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         const most = inPak ? maxTex : extTex, img = (opts.packed && packedVtf(bytes, most)) || decodeVtf(bytes, most);
         if (img && !inPak) out.stats.extTextures++;
         // the size the map's texture coordinates were made for: hosted copies are shrunk and carry it in e.orig
-        if (img) { t.idx = out.textures.length; out.textures.push(img); [t.w, t.h] = e.orig || [bytes[16] | (bytes[17] << 8), bytes[18] | (bytes[19] << 8)]; t.cutout = img.alpha && (img.mips ? img.cutout : cutoutAlpha(img)); }
+        if (img) { t.idx = out.textures.length; out.textures.push(img); [t.w, t.h] = e.orig || slimmed(bytes) || [bytes[16] | (bytes[17] << 8), bytes[18] | (bytes[19] << 8)]; t.cutout = img.alpha && (img.mips ? img.cutout : cutoutAlpha(img)); }
       } catch (err) { /* unsupported format: fall back to colour */ }
     } else missing.textures.add(path);
     texIndex.set(path, t);
@@ -1673,7 +1674,24 @@ export async function unpackZip({ method, size, data }) {
   if (method === 0) return data;
   if (method === 14) return lzmaDecode(data, 9, data[4], size); // LZMA: version(2) propSize(2) props(5) stream
   if (method === 8) return new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+  if (method === DXT_APART) return blocksTogether(data, size);
   throw new Error('unsupported zip method ' + method);
+}
+/** a texture tools/slimmap.mjs took its biggest levels from: its first size, kept in bytes the format does not use ('SLIM' at 44) */
+const slimmed = (b) => (b[44] === 83 && b[45] === 76 && b[46] === 73 && b[47] === 77 ? [b[28] | (b[29] << 8), b[30] | (b[31] << 8)] : null);
+/** Ours (tools/slimmap.mjs): a DXT texture with the colours of all its blocks in a row, then their patterns, which packs a tenth smaller.
+ *  u32 bytes before the blocks (+ 2^31: blocks of 16 bytes), those bytes, up to a multiple of 4, then the rows */
+export const DXT_APART = 0x5350;
+export function blocksTogether(d, size) {
+  if (d.byteOffset & 3) d = d.slice();
+  const h = new DataView(d.buffer, d.byteOffset).getUint32(0, true), wide = h >= 0x80000000, st = h & 0x7fffffff, bs = wide ? 16 : 8, n = (size - st) / bs;
+  const out = new Uint8Array(size), w = new Uint32Array(n * bs / 4), row = (at) => new Uint32Array(d.buffer, d.byteOffset + at, n);
+  out.set(d.subarray(4, 4 + st)); let p = (4 + st + 3) & ~3;
+  if (wide) {
+    const v = new Uint16Array(w.buffer), a = new Uint16Array(d.buffer, d.byteOffset + p, n * 4), c = row(p + n * 8), i = row(p + n * 12); // alpha ends, alpha pattern, colours, pattern
+    for (let k = 0, q = n; k < n; k++, q += 3) { const o = k * 8; v[o] = a[k]; v[o + 1] = a[q]; v[o + 2] = a[q + 1]; v[o + 3] = a[q + 2]; w[k * 4 + 2] = c[k]; w[k * 4 + 3] = i[k]; }
+  } else { const c = row(p), i = row(p + n * 4); for (let k = 0; k < n; k++) { w[k * 2] = c[k]; w[k * 2 + 1] = i[k]; } }
+  out.set(new Uint8Array(w.buffer), st); return out;
 }
 /** a cube map's file -> [{ size, faces: 6 of linear half floats }, ...], every size down to one pixel (bumps mirror through the small ones, or they glitter) */
 export function cubeLevels(bytes) {

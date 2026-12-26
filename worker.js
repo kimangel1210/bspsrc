@@ -9,6 +9,11 @@ self.onmessage = async (e) => {
     catch (err) { self.postMessage({ type: 'warn', message: 'hosted trim: ' + err.message }); }
     return;
   }
+  if (e.data.ready) { // the sides a player's sweep needs, for many brushes (app.js readyBeside): the biggest first, as they come last in the list
+    const { sidesOf } = await import('./movement.js'), l = e.data.ready;
+    for (let to = l.length; to > 0; to -= 24) { const from = Math.max(0, to - 24), sides = l.slice(from, to).map((b) => Float64Array.from(sidesOf(b).flat())); self.postMessage({ from, sides, left: from }, sides.map((x) => x.buffer)); }
+    self.postMessage({}); return;
+  }
   const progress = (p) => self.postMessage({ type: 'progress', p });
   try {
     const bufs = [], used = new Set(), touched = new Set(), filled = new Set(); // touched: Steam chunks the map read; filled: files from our bucket
