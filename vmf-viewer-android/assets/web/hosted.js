@@ -42,7 +42,8 @@ export async function fetchIndex(base, signal, plain = false) {
   const j = JSON.parse(new TextDecoder().decode(await gunzipBytes(new Uint8Array(await r.arrayBuffer()))));
   if (![1, 2, 3].includes(j.v)) throw new Error(L('목록 형식이 맞지 않습니다', 'The list is in an unknown format'));
   // a map with q is there as .bsp.zst too, that many bytes (tools/slimmap.mjs); z is the .gz, which older apps go on reading
-  for (const m of Object.values(j.maps || {})) if (m.q) { m.z = m.q; m.zst = true; }
+  // s: smaller still, with textures laid out in a way older apps do not know, as .s.zst
+  for (const m of Object.values(j.maps || {})) if (m.s || m.q) { m.z = m.s || m.q; m.zst = m.s ? 's' : true; }
   return j;
 }
 
@@ -56,7 +57,7 @@ const fileUrl = (base, path) => base + 'c/' + path.split('/').map(encodeURICompo
 /** the map itself, with download progress (done, total bytes); onRaw gets it as it came, to keep. One packed with zstd is handed on packed:
  *  the worker unpacks it (worker.js), as that would hold up the page */
 export async function fetchMap(base, name, total, onProgress, signal, onRaw, zst = false) {
-  const r = await fetch(base + 'maps/' + encodeURIComponent(name) + (zst ? '.bsp.zst' : '.bsp.gz'), { signal });
+  const r = await fetch(base + 'maps/' + encodeURIComponent(name) + (zst === 's' ? '.s.zst' : zst ? '.bsp.zst' : '.bsp.gz'), { signal });
   if (!r.ok) throw new Error(L('맵을 받지 못했습니다', 'Could not download the map') + ` (HTTP ${r.status})`);
   const parts = [];
   let done = 0;

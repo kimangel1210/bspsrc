@@ -4310,10 +4310,12 @@ function frame(now) {
   if (KEYS.due && !S.picking) { KEYS.due = false; showKeys(true, now + 10000); }
   if (KEYS.till && now > KEYS.till) showKeys(false);
   if (fogKeep) { fogBack(fogKeep.fog); scene.background = fogKeep.bg; }
-  // the recent card's picture: reading the screen back stops everything for a moment, so only while nothing moves
-  { const c = camera.position, q = camera.quaternion, v = THUMB.view || (THUMB.view = { p: c.clone(), q: q.clone(), at: now });
+  // the recent card's picture: reading the screen back stops everything for a moment, so while in the map it is taken once only, the first time
+  // nothing moves; after that when the menu opens and when the map is left (the user's choice)
+  if (THUMB.due) { THUMB.due = false; grabThumb(now); }
+  if (!THUMB.first) { const c = camera.position, q = camera.quaternion, v = THUMB.view || (THUMB.view = { p: c.clone(), q: q.clone(), at: now });
     if (v.p.distanceToSquared(c) > 0.01 || Math.abs(v.q.dot(q)) < 0.999999) { v.p.copy(c); v.q.copy(q); v.at = now; }
-    if (now - THUMB.t > 8000 && now - v.at > 1500 && !(THUMB.last && THUMB.last === v.at)) { THUMB.last = v.at; grabThumb(now); } }
+    if (now - THUMB.t > 8000 && now - v.at > 1500) { THUMB.first = true; grabThumb(now); } }
   frames++; fpsT += realDt; // real time: dt is capped, which would hide frame rates under 20
   if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; }
   showPos();
@@ -4353,7 +4355,7 @@ function openPause() {
   if (document.pointerLockElement) document.exitPointerLock();
   S.keys.clear(); S.move.x = S.move.y = 0; S.up = S.down = false;
   showScore(false, false, true);
-  S.paused = true;
+  S.paused = THUMB.due = true;
   updatePauseUi();
   $('pause').classList.add('on');
   selectPause(0);
@@ -4635,7 +4637,7 @@ function applyTitleMotion() { for (const el of $('tBg').children) el.classList.t
 const titleShown = () => $('start').style.display !== 'none';
 function leaveTitle(name) {
   noteRecent(name);
-  THUMB.t = performance.now() - 5000; // first picture about 3 s in
+  THUMB.t = performance.now() - 5000; THUMB.first = THUMB.due = false; THUMB.view = null; // first picture about 3 s in
   closePops();
   $('start').style.display = 'none';
   clearTimeout(BG.timer);
