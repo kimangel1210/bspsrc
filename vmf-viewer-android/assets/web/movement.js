@@ -153,6 +153,7 @@ export function surfaceOf(tr) {
 }
 /** the sides a player's sweep needs, worked out ahead of the first touch */
 export const readyBrush = (b) => { brushPlanes(b); };
+export const sidesOf = (b) => brushPlanes(b);
 /** how far a box reaches along a plane's normal; rot: how the brush is turned (s and e are in its own space, the box is not turned) */
 export function boxReach(p, h, rot) {
   if (!rot) return Math.abs(p[0]) * h[0] + Math.abs(p[1]) * h[1] + Math.abs(p[2]) * h[2];

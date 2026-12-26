@@ -1222,23 +1222,60 @@ function makeProp(map, p, T, geoCache) {
 // sorted by signature once; when the camera moves into another cluster, the ranges whose clusters its PVS row
 // includes are copied into the drawn index buffer. Draw calls stay as they are; walls hide the rest anyway, so the
 // picture does not change, but enclosed places send far fewer triangles.
-function pvsIndex(geo, triSigs, idx) {
+// triPart (props drawn together): which prop each triangle is of; partFade(part) -> [x, y, z, distance] past which it is gone, or null
+function pvsIndex(geo, triSigs, idx, triPart = null, partFade = null) {
   const nt = triSigs.length, order = new Uint32Array(nt);
   for (let i = 0; i < nt; i++) order[i] = i;
-  order.sort((a, b) => triSigs[a] - triSigs[b]);
-  const IA = geo.attributes.position.count > 65535 ? Uint32Array : Uint16Array;
-  const all = new IA(nt * 3), sig = [], start = [], count = [];
+  order.sort((a, b) => triSigs[a] - triSigs[b] || (triPart ? triPart[a] - triPart[b] : 0) || a - b);
+  const pos = geo.attributes.position.array, IA = geo.attributes.position.count > 65535 ? Uint32Array : Uint16Array;
+  const all = new IA(nt * 3), sig = [], start = [], count = [], box = [], fade = []; let part = -1;
   for (let k = 0; k < nt; k++) {
-    const t = order[k], sg = triSigs[t];
-    if (!sig.length || sig[sig.length - 1] !== sg) { sig.push(sg); start.push(k * 3); count.push(0); }
-    count[count.length - 1] += 3;
-    if (idx) { all[k * 3] = idx[t * 3]; all[k * 3 + 1] = idx[t * 3 + 1]; all[k * 3 + 2] = idx[t * 3 + 2]; }
-    else { all[k * 3] = t * 3; all[k * 3 + 1] = t * 3 + 1; all[k * 3 + 2] = t * 3 + 2; }
+    const t = order[k], sg = triSigs[t], pt = triPart ? triPart[t] : 0;
+    if (!sig.length || sig[sig.length - 1] !== sg || part !== pt) { part = pt; sig.push(sg); start.push(k * 3); count.push(0); box.push(Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity); if (partFade) fade.push(...(partFade(pt) || [0, 0, 0, Infinity])); }
+    count[count.length - 1] += 3; const b = box.length - 6;
+    for (let c = 0; c < 3; c++) {
+      const v = all[k * 3 + c] = idx ? idx[t * 3 + c] : t * 3 + c;
+      for (let x = 0; x < 3; x++) { const q = pos[v * 3 + x]; if (q < box[b + x]) box[b + x] = q; if (q > box[b + 3 + x]) box[b + 3 + x] = q; }
+    }
   }
-  const attr = new THREE.BufferAttribute(all.slice(), 1);
-  attr.setUsage(THREE.DynamicDrawUsage);
-  geo.setIndex(attr);
-  return { all, attr, sig: Int32Array.from(sig), start: Uint32Array.from(start), count: Uint32Array.from(count) };
+  geo.setIndex(new THREE.BufferAttribute(all, 1));
+  return { all, attr: null, sig: Int32Array.from(sig), start: Uint32Array.from(start), count: Uint32Array.from(count), box: Float32Array.from(box), fade: partFade ? Float32Array.from(fade) : null };
+}
+// Which runs of its triangles a mesh draws, chosen anew each frame without sending anything to the card: runs in view of this cluster (PVS), then
+// those in the picture. Many runs in one call need WEBGL_multi_draw; three draws a mesh that way when it says it is a BatchedMesh and has the lists.
+const MULTI = () => (MULTI.on ??= !NO_MULTI && !!renderer.extensions.get('WEBGL_multi_draw'));
+const NO_MULTI = /[?&]nomulti\b/.test(location.search); // for comparing pictures in tests
+const GAP = 768; // so few indices that are only out of the picture are drawn along rather than start a run of their own
+function multiMesh(m) {
+  const P = m.userData.pvs, n = P.sig.length; P.bytes = P.all.BYTES_PER_ELEMENT;
+  Object.assign(m, { isBatchedMesh: true, _multiDrawStarts: new Int32Array(n), _multiDrawCounts: new Int32Array(n), _multiDrawCount: 0, _multiDrawInstances: null, _matricesTexture: null, _indirectTexture: null, _colorsTexture: null, colorTexture: null });
+}
+const runView = { planes: new Float64Array(24), m: new THREE.Matrix4(), f: new THREE.Frustum(), last: new Float64Array(17), key: null };
+function updateRuns(seen, changed) {
+  const R = runView, c = camera.position, scale = uniforms.fadeScale.value; camera.updateMatrixWorld();
+  R.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); let same = !changed && R.last[16] === scale;
+  for (let k = 0; k < 16; k++) if (R.last[k] !== R.m.elements[k]) { R.last[k] = R.m.elements[k]; same = false; } R.last[16] = scale;
+  if (same) return;
+  R.f.setFromProjectionMatrix(R.m); R.f.planes.forEach((p, k) => { R.planes[k * 4] = p.normal.x; R.planes[k * 4 + 1] = p.normal.y; R.planes[k * 4 + 2] = p.normal.z; R.planes[k * 4 + 3] = p.constant; });
+  const F = R.planes; let tris = 0;
+  for (const m of S.pvsMeshes) {
+    const P = m.userData.pvs, { sig, start, count, box, fade } = P, starts = m._multiDrawStarts, counts = m._multiDrawCounts, still = m.parent === S.group; let n = 0, end = -1, clear = true, sum = 0;
+    for (let r = 0; r < sig.length; r++) {
+      const sg = sig[r]; if (sg >= 0 && seen && !seen[sg]) { clear = false; continue; } // clear: nothing hidden by the PVS since the last run drawn
+      if (still) { // what moves is only sorted by the PVS
+        let out = false; const b = r * 6;
+        if (fade) { const f = r * 4, dx = c.x - fade[f], dy = c.y - fade[f + 1], dz = c.z - fade[f + 2], far = fade[f + 3] * scale; out = dx * dx + dy * dy + dz * dz > far * far * 1.0001 + 1; }
+        for (let k = 0; !out && k < 24; k += 4) out = F[k] * box[F[k] > 0 ? b + 3 : b] + F[k + 1] * box[F[k + 1] > 0 ? b + 4 : b + 1] + F[k + 2] * box[F[k + 2] > 0 ? b + 5 : b + 2] + F[k + 3] < -0.5;
+        if (out) continue;
+      }
+      if (n && (start[r] === end || (clear && start[r] - end < GAP))) counts[n - 1] = start[r] + count[r] - starts[n - 1] / P.bytes;
+      else { starts[n] = start[r] * P.bytes; counts[n++] = count[r]; }
+      end = start[r] + count[r]; clear = true;
+    }
+    for (let k = 0; k < n; k++) sum += counts[k];
+    m._multiDrawCount = n; m.visible = n > 0; tris += sum / 3;
+  }
+  S.pvsTris = tris;
 }
 const NO_PVS = /[?&]nopvs\b/.test(location.search); // for comparing pictures in tests
 const NO_SKY3D = /[?&]nosky3d\b/.test(location.search); // likewise, without the 3D skybox
@@ -1344,27 +1381,28 @@ function updatePvs() {
   const changed = c !== S.pvsCluster;
   if (changed) { S.pvsCluster = c; S.pvsRow = c >= 0 ? pvsRow(V, c) : null; }
   pvsObjects(V, changed);
-  if (!changed || !S.pvsMeshes || !S.pvsMeshes.length) return;
-  let seen = null;
-  if (c >= 0) {
-    const row = S.pvsRow;
-    seen = new Uint8Array(V.sigs.length);
-    V.sigs.forEach((cl, s) => { for (const x of cl) if (row[x >> 3] & (1 << (x & 7))) { seen[s] = 1; break; } });
+  if (!S.pvsMeshes || !S.pvsMeshes.length || (!changed && !MULTI())) return;
+  if (changed) {
+    S.pvsSeen = null;
+    if (c >= 0) {
+      const row = S.pvsRow, seen = S.pvsSeen = new Uint8Array(V.sigs.length);
+      V.sigs.forEach((cl, s) => { for (const x of cl) if (row[x >> 3] & (1 << (x & 7))) { seen[s] = 1; break; } });
+    }
   }
+  const seen = S.pvsSeen;
+  if (MULTI()) { if (!S.pvsMeshes[0].isBatchedMesh) S.pvsMeshes.forEach(multiMesh); updateRuns(seen, changed); return; }
+  // without it: the runs in view are written together, for the meshes where they are not the same as before
   let tris = 0;
   for (const m of S.pvsMeshes) {
-    const P = m.userData.pvs, dst = P.attr.array;
-    let n = 0;
-    for (let r = 0; r < P.sig.length; r++) {
-      const sg = P.sig[r];
-      if (sg >= 0 && seen && !seen[sg]) continue;
-      dst.set(P.all.subarray(P.start[r], P.start[r] + P.count[r]), n);
-      n += P.count[r];
-    }
+    const P = m.userData.pvs, on = P.on || (P.on = new Int8Array(P.sig.length).fill(-1)); let n = 0, diff = false;
+    for (let r = 0; r < P.sig.length; r++) { const sg = P.sig[r], x = sg >= 0 && seen && !seen[sg] ? 0 : 1; if (on[r] !== x) { on[r] = x; diff = true; } if (x) n += P.count[r]; }
+    tris += n / 3; if (!diff) continue;
+    if (!P.attr) { P.attr = new THREE.BufferAttribute(P.all.slice(), 1); P.attr.setUsage(THREE.DynamicDrawUsage); m.geometry.setIndex(P.attr); }
+    const dst = P.attr.array; n = 0;
+    for (let r = 0; r < on.length; r++) if (on[r]) { dst.set(P.all.subarray(P.start[r], P.start[r] + P.count[r]), n); n += P.count[r]; }
     m.geometry.setDrawRange(0, n);
     P.attr.clearUpdateRanges(); P.attr.addUpdateRange(0, n); P.attr.needsUpdate = true;
     m.visible = n > 0;
-    tris += n / 3;
   }
   S.pvsTris = tris;
 }
@@ -1448,7 +1486,7 @@ function buildStaticBatches(map, T, list) {
   map.props.forEach((p, i) => { if (p.fade) fadeData.set([p.origin[0], p.origin[1], p.origin[2], p.fade[1], p.fade[0]], i * 8); }); fadeTex.needsUpdate = true; if (S.mapTex) S.mapTex.push(fadeTex);
   for (const b of batches.values()) {
     const pos = new Float32Array(b.nv * 3), uv = new Float32Array(b.nv * 2), lit = new Uint8Array(b.nv * 3);
-    const idx = b.nv > 65535 ? new Uint32Array(b.ni) : new Uint16Array(b.ni), tsig = new Int32Array(b.ni / 3);
+    const idx = b.nv > 65535 ? new Uint32Array(b.ni) : new Uint16Array(b.ni), tsig = new Int32Array(b.ni / 3), tpart = new Uint32Array(b.ni / 3);
     const nrm = b.env ? new Float32Array(b.nv * 3) : null;
     const fid = b.fade ? new (map.props.length > 65535 ? Uint32Array : Uint16Array)(b.nv) : null;
     let v0 = 0, i0 = 0;
@@ -1488,7 +1526,7 @@ function buildStaticBatches(map, T, list) {
       if (fid) fid.fill(pi, v0, v0 + nv);
       const I = me.index;
       for (let t = 0; t < I.length; t++) idx[i0 + t] = I[t] + v0;
-      tsig.fill(p.sig ?? -1, i0 / 3, (i0 + I.length) / 3);
+      tsig.fill(p.sig ?? -1, i0 / 3, (i0 + I.length) / 3); tpart.fill(pi, i0 / 3, (i0 + I.length) / 3);
       v0 += nv; i0 += I.length;
     }
     const geo = new THREE.BufferGeometry();
@@ -1510,7 +1548,7 @@ function buildStaticBatches(map, T, list) {
     }
     const mesh = new THREE.Mesh(geo, sm);
     mesh.userData.area = b.area;
-    if (map.vis && tsig.some((x) => x >= 0)) mesh.userData.pvs = pvsIndex(geo, tsig, idx);
+    if (map.vis && tsig.some((x) => x >= 0)) mesh.userData.pvs = pvsIndex(geo, tsig, idx, tpart, b.fade ? (i) => { const q = map.props[i]; return q.fade && [...q.origin, q.fade[1]]; } : null);
     out.push(mesh);
   }
   return out;
@@ -1970,6 +2008,19 @@ $('addDir').onchange = () => {
   $('addDir').value = '';
 };
 
+// all of S.toReady in a worker (four seconds' worth in CS:GO's Inferno); without one the page does it a little each frame, as before
+function readyBeside(map) {
+  const list = S.toReady; if (!list.length || typeof Worker === 'undefined') return;
+  if (S.readier) S.readier.terminate(); let w; try { w = S.readier = new Worker('./worker.js', { type: 'module' }); } catch { return; }
+  const end = () => { w.terminate(); if (S.readier === w) S.readier = null; };
+  S.toReady = [];
+  w.onmessage = (e) => {
+    if (S.map !== map || !e.data.sides) { end(); return; }
+    e.data.sides.forEach((q, k) => { const b = list[e.data.from + k]; if (!b._tp) b._tp = Array.from({ length: q.length / 4 }, (_, i) => [q[i * 4], q[i * 4 + 1], q[i * 4 + 2], q[i * 4 + 3]]); });
+  };
+  w.onerror = (e) => { console.warn('ready brushes', e.message); end(); if (S.map === map) S.toReady = list.filter((b) => !b._tp); };
+  w.postMessage({ ready: list.map((b) => ({ planes: b.planes, min: b.min, max: b.max })) });
+}
 function enterMap(map, name) {
   if (S.group) {
     S.group.traverse((o) => {
@@ -1994,6 +2045,7 @@ function enterMap(map, name) {
   S.waterWorld = map.water && map.water.length ? new CollisionWorld(map.water) : null;
   // hulls with many sides take a while to get ready: the slowest first, while the class is being picked, the rest between frames
   S.toReady = map.brushes.concat(...map.bodies.map((b) => b.brushes)).filter((b) => b.planes.length > 12).sort((a, b) => a.planes.length - b.planes.length);
+  readyBeside(map);
   S.group = new THREE.Group();
   WATER.meshes = [];
   const T = map.kind === 'bsp' ? bspTextures(map) : null;
@@ -4225,9 +4277,9 @@ function warmUp(ms) {
     const o = list.pop(), hid = [];
     if (!o.parent) continue;
     // one triangle of each: its vertices, textures and shader are sent all the same, and a slow card has nothing to draw
-    o.traverse((x) => { const d = x.geometry && x.geometry.drawRange; hid.push([x, x.visible, x.frustumCulled, d && d.start, d && d.count]); x.visible = true; x.frustumCulled = false; if (d) x.geometry.setDrawRange(0, 3); });
+    o.traverse((x) => { const d = x.geometry && x.geometry.drawRange; hid.push([x, x.visible, x.frustumCulled, d && d.start, d && d.count, x._multiDrawCount, x.isBatchedMesh && x._multiDrawCounts[0], x.isBatchedMesh && x._multiDrawStarts[0]]); x.visible = true; x.frustumCulled = false; if (d) x.geometry.setDrawRange(0, 3); if (x.isBatchedMesh) { x._multiDrawCount = 1; x._multiDrawCounts[0] = 3; x._multiDrawStarts[0] = 0; } });
     renderer.render(o, WARM.cam);
-    for (const [x, v, f, from, n] of hid.reverse()) { x.visible = v; x.frustumCulled = f; if (n !== undefined) x.geometry.setDrawRange(from, n); }
+    for (const [x, v, f, from, n, runs, c0, s0] of hid.reverse()) { x.visible = v; x.frustumCulled = f; if (n !== undefined) x.geometry.setDrawRange(from, n); if (x.isBatchedMesh) { x._multiDrawCount = runs; x._multiDrawCounts[0] = c0; x._multiDrawStarts[0] = s0; } }
   } while (list.length && performance.now() - t < ms);
   renderer.setRenderTarget(keep); renderer.autoClear = info;
 }
