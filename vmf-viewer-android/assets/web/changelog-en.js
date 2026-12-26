@@ -4,6 +4,9 @@ export const CHANGELOG_EN = {
   '1.17.6': [
     'CS:GO maps look as they do in the game: the sun on props, their own colours and sizes, surface detail, reflections, brightness, light shafts and the knife',
     'Sharp sun shadows in CS:GO maps, as in the game. Off at the low quality',
+    'Dirt and labels on props of CS:GO maps, and less glare where the sun falls',
+    'Climbing a ladder while looking down no longer stops at its top',
+    'CS:GO maps open faster',
     'Hinged doors no longer let you walk through them: use (E) opens and shuts them, on Nuke, Militia, Lake, Assault and others',
   ],
   '1.17.5': [
