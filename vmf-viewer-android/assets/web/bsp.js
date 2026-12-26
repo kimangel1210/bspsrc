@@ -435,6 +435,11 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         if (m.tex >= 0 && r.over && r.over.mode <= 1) { const t = await loadTexture(r.over.tex); if (t.idx >= 0) { m.over = t.idx; m.overMode = r.over.mode; } }
         if (m.tex >= 0 && m.additive && version === 21) { m.glare = { scroll: r.scroll, notint: !!r.notint }; if (r.second) { const t = await loadTexture(r.second.tex); if (t.idx >= 0) Object.assign(m.glare, { tex2: t.idx, scroll2: r.second.scroll }); } }
         if (m.tex >= 0 && !r.water && !m.additive) { const e = await envMaterial(r); if (e) m.env = e; }
+        // the bumps of a wall take its light from three sides (app.js BUMP_GLSL). CS:GO's are left for later: the sun is in them too
+        if (m.tex >= 0 && version !== 21 && /^(lightmappedgeneric|worldvertextransition)$/.test(r.shader) && !r.water && r.env && r.env.$bumpmap && !(Number(r.env.$nodiffusebumplighting) > 0)) {
+          const two = r.shader === 'worldvertextransition' && r.env.$bumpmap2 ? norm(r.env.$bumpmap2) : null, one = norm(r.env.$bumpmap), n = has(one) ? await loadTexture(one) : null, n2 = two && has(two) ? await loadTexture(two) : null;
+          if (n && n.idx >= 0) m.bumps = { n: n.idx, n2: n2 ? n2.idx : -1, ss: Number(r.env.$ssbump) > 0 };
+        }
         // extra layers draw only on top of a real base texture
         if (m.tex >= 0 && r.detail && r.detailMode <= 2 && r.detailFactor > 0) {
           const t = await loadTexture(r.detail);
@@ -663,11 +668,14 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   // ---- lightmap atlas (shelf packing with a 1 luxel border)
   const lit = (f) => f.lofs >= 0 && f.style0 !== 255 && lightL.len > 0;
   let ATW = 2048;
+  // faces with bumps have four pictures of light: the plain one, then one for each direction of the bumps' basis; they lie side by side
+  const four = [];
+  for (const it of items) four.push(lit(it.f) && !it.nodraw && it.ti && (it.ti.flags & 0x800) && it.f.lofs + (it.f.lsize[0] + 1) * (it.f.lsize[1] + 1) * 16 <= lightL.len && (await materialFor(it.td.name, it.td.refl)).bumps ? 4 : 1);
   const pack = (W) => {
     let x = 0, y = 0, rowh = 0;
-    const pos = items.map((it) => {
+    const pos = items.map((it, i) => {
       if (!lit(it.f)) return null;
-      const bw = it.f.lsize[0] + 3, bh = it.f.lsize[1] + 3;
+      const bw = (it.f.lsize[0] + 3) * four[i], bh = it.f.lsize[1] + 3;
       if (x + bw > W) { x = 0; y += rowh; rowh = 0; }
       const p = [x, y]; x += bw; rowh = Math.max(rowh, bh);
       return p;
@@ -676,6 +684,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   };
   let packed = pack(ATW);
   if (packed.h > 4096) { ATW = 4096; packed = pack(ATW); }
+  if (packed.h > 8192) { four.fill(1); packed = pack(ATW); }
   const ATH = Math.min(8192, 1 << Math.ceil(Math.log2(Math.max(packed.h, 8))));
   const atlas = new Uint8Array(ATW * ATH * 4);
   const enc = new Uint8Array(4096);
@@ -715,12 +724,17 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     const p = packed.pos[i];
     if (!p) return;
     const w = it.f.lsize[0] + 1, h = it.f.lsize[1] + 1, sunAt = sunny && it.ti ? lofs0 + it.f.lofs + w * h * 4 * (it.ti.flags & 0x800 ? 4 : 1) * it.f.styles : -1;
-    for (let yy = -1; yy <= h; yy++) for (let xx = -1; xx <= w; xx++) {
+    for (let k = 0; k < four[i]; k++) for (let yy = -1; yy <= h; yy++) for (let xx = -1; xx <= w; xx++) {
       const sx = Math.min(w - 1, Math.max(0, xx)), sy = Math.min(h - 1, Math.max(0, yy));
-      const o = lofs0 + it.f.lofs + (sy * w + sx) * 4;
+      const o = lofs0 + it.f.lofs + ((k * h + sy) * w + sx) * 4;
       if (o + 4 > lofs0 + lightL.len) continue;
       const e = exps[u8[o + 3]];
-      const a = ((p[1] + 1 + yy) * ATW + (p[0] + 1 + xx)) * 4;
+      if (k) { // the engine scales the three when it loads them, so that their mean is the plain light
+        const s = (sy * w + sx) * 4, at = lofs0 + it.f.lofs + s, n = w * h * 4, a = ((p[1] + 1 + yy) * ATW + (p[0] + k * (w + 2) + 1 + xx)) * 4;
+        for (let ch = 0; ch < 3; ch++) { let m = 0; for (let j = 1; j < 4; j++) m += u8[at + j * n + ch] * exps[u8[at + j * n + 3]]; atlas[a + ch] = m > 0 ? lightToByte(u8[o + ch] * e * 3 * u8[at + ch] * exps[u8[at + 3]] / m) : 0; }
+        atlas[a + 3] = 255; continue;
+      }
+      const a = ((p[1] + 1 + yy) * ATW + (p[0] + k * (w + 2) + 1 + xx)) * 4;
       atlas[a] = lightToByte(u8[o] * e); atlas[a + 1] = lightToByte(u8[o + 1] * e); atlas[a + 2] = lightToByte(u8[o + 2] * e); atlas[a + 3] = sunAt < 0 ? 255 : Math.min(254, u8[sunAt + (sy * w + sx) * 4]); // 255: not known
     }
   });
@@ -748,8 +762,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     if (it.nodraw) out.stats.nodrawFaces++;
     const gkey = it.body + '|' + it.area + '|' + (it.nodraw ? '#nodraw' : td.name);
     let g = groups.get(gkey);
-    if (!g) { g = { name: it.nodraw ? 'NODRAW' : td.name, body: it.body, area: it.area, mat, pos: [], uv: [], uv2: [], nrm: [], bl: [], sig: [] }; groups.set(gkey, g); }
-    let sig = it.sig;
+    if (!g) { g = { name: it.nodraw ? 'NODRAW' : td.name, body: it.body, area: it.area, mat, pos: [], uv: [], uv2: [], nrm: [], bl: [], ls: [], sig: [] }; groups.set(gkey, g); }
+    let sig = it.sig; const step = four[i] > 1 ? (f.lsize[0] + 3) / ATW : 0;
     const tw = Math.max(td.w, 1), th = Math.max(td.h, 1);
     const p = packed.pos[i];
     const uvs = (q) => [(dot3(q, ti.tv[0]) + ti.tv[0][3]) / tw, (dot3(q, ti.tv[1]) + ti.tv[1][3]) / th];
@@ -765,6 +779,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       const l = Math.hypot(n[0], n[1], n[2]);
       if (l < 1e-6) return;
       if (g.mat.tex2 !== undefined) g.bl.push(ba, bb, bc);
+      if (g.mat.bumps) g.ls.push(step, step, step);
       g.sig.push(sig);
       for (const [q, fq, lq] of [[a, fa, la], [b, fb, lb], [c, fc, lc]]) {
         const w = [q[0] + origin[0], q[1] + origin[1], q[2] + origin[2]];
@@ -837,7 +852,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       }
     }
     const done = { name: g.name, mat: g.mat, positions: new Float32Array(g.pos), normals: new Float32Array(g.nrm),
-      uvs: new Float32Array(g.uv), uv2s: new Float32Array(g.uv2), blends: g.mat.tex2 !== undefined ? new Float32Array(g.bl) : null, decal: !!g.decal, area: g.area || 0,
+      uvs: new Float32Array(g.uv), uv2s: new Float32Array(g.uv2), blends: g.mat.tex2 !== undefined ? new Float32Array(g.bl) : null, lsteps: g.ls && g.ls.length && g.ls.length === g.pos.length / 3 && g.ls.some((x) => x) ? new Float32Array(g.ls) : null, decal: !!g.decal, area: g.area || 0,
       sigs: g.sig && g.sig.length === g.pos.length / 9 && g.sig.some((x) => x >= 0) ? Int32Array.from(g.sig) : null }; // per triangle
     (g.body >= 0 ? out.bodies[g.body].groups : out.groups).push(done);
   }
