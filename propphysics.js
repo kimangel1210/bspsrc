@@ -54,9 +54,12 @@ function middle(hulls) {
 
 export class PropPhysics {
   /** loose: bsp.js looseProps; world: CollisionWorld of the map; bodies(): brush entities; wet(point); shown(prop index) */
-  constructor(loose, { world, bodies = () => [], wet = () => false, shown = () => true, gravity = 800, knock = null }) { // knock(list, seconds): what hit what (hits.js)
-    Object.assign(this, { world, bodies, wet, shown, gravity, knock, time: 0, acc: 0, next: 0, moved: new Set(), statics: new Map(), brushes: new Map() });
+  constructor(loose, { world, bodies = () => [], wet = () => false, shown = () => true, gravity = 800, knock = null, tight = false }) { // knock(list, seconds): what hit what (hits.js)
+    Object.assign(this, { tight, world, bodies, wet, shown, gravity, knock, time: 0, acc: 0, next: 0, moved: new Set(), statics: new Map(), brushes: new Map() });
     const w = this.w = new C.World({ gravity: new C.Vec3(0, 0, -gravity * U), allowSleep: true });
+    // which pairs touched: by name. Cannon's usual table has a place for every pair of bodies and is wiped each step, which with the fine ground
+    // of CS:GO's Inferno took seconds
+    w.collisionMatrix = new C.ObjectCollisionMatrix(); w.collisionMatrixPrevious = new C.ObjectCollisionMatrix();
     w.solver.iterations = 14; w.defaultContactMaterial.friction = FRICTION; w.defaultContactMaterial.restitution = BOUNCE;
     w.defaultContactMaterial.contactEquationStiffness = 5e7; w.defaultContactMaterial.contactEquationRelaxation = 4;
     this.items = loose.map((l) => { const it = { ...l, R: l.R.slice(), o: l.o.slice(), body: null }; this._box(it); return it; });
@@ -99,9 +102,13 @@ export class PropPhysics {
   _around(list) { // what the moving ones may touch: the map, brush entities, other props
     const need = new Set();
     for (const b of list) {
-      const it = b.item, v = b.velocity.length() / U * 0.1, mn = it.wmin.map((x) => x - 12 - v), mx = it.wmax.map((x) => x + 12 + v);
+      const it = b.item, v = b.velocity.length() / U * 0.1, mn = it.wmin.map((x) => x - 12 - v), mx = it.wmax.map((x) => x + 12 + v), far = v * (1 - STEP * 2 / 0.1); // far: past what it can reach in two steps
       this.world.query(mn, mx, (br) => {
-        if (br.k === 'clip') return; need.add(br);
+        if (br.k === 'clip') return;
+        // the ground comes in thousands of small pieces: only the ones it can reach by the next time this is asked
+        // (tight: the walls too. CS:S goes on as it was, since the order things are taken in changes how they tumble)
+        if ((this.tight || br.k === 'disp') && far > 0 && [0, 1, 2].some((k) => br.max[k] < mn[k] + far || br.min[k] > mx[k] - far)) return;
+        need.add(br);
         if (!this.statics.has(br)) this.statics.set(br, this._solid(brushPolys(br), [0, 1, 2].map((k) => (br.min[k] + br.max[k]) / 2), br));
       });
       for (const e of this.bodies()) {

@@ -1,6 +1,11 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.17.3': [
+    'Five more official maps of CS:GO: Inferno, Mirage, Nuke, Overpass and Vertigo',
+    'In the shade of CS:GO maps the hands and the knife are no longer black, and things that were too dark have their own brightness',
+    'The picture stops less when the knife hits a loose thing',
+  ],
   '1.17.2': [
     'CS:GO maps have their ambient sounds, changing from place to place: the wind and birds of Dust 2, the radio of Italy, the hum of Office',
     'In CS:GO maps the knife shoves monitors, boxes and the like, and they make the sound of their material when they knock into something',

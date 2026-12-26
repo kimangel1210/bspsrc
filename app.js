@@ -2600,7 +2600,7 @@ function loadPhysics(map) {
   Promise.all([import('./propphysics.js'), import('./viewmodel.js')]).then(([M, V]) => {
     if (S.map !== map) return;
     S.world.bottom = map.bounds.min[2];
-    S.phys = new M.PropPhysics(map.loose, { world: S.world, bodies: () => S.ents.bodies, shown: (i) => S.ents.props[i].visible !== false, wet: (p) => !!S.waterWorld && S.waterWorld.boxHits(p, [0.05, 0.05, 0.05]), knock: knockSounds });
+    S.phys = new M.PropPhysics(map.loose, { tight: playing().id === 'csgo', world: S.world, bodies: () => S.ents.bodies, shown: (i) => S.ents.props[i].visible !== false, wet: (p) => !!S.waterWorld && S.waterWorld.boxHits(p, [0.05, 0.05, 0.05]), knock: knockSounds });
     loadHits();
     S.phys.V = V;
   }).catch((err) => console.warn('prop physics', err));
