@@ -69,6 +69,7 @@ self.onmessage = async (e) => {
       for (const g of groups) { bufs.push(g.positions.buffer, g.normals.buffer, g.uvs.buffer, g.uv2s.buffer); if (g.blends) bufs.push(g.blends.buffer); }
       for (const m of map.models) for (const me of m.meshes) {
         bufs.push(me.positions.buffer, me.normals.buffer, me.uvs.buffer, me.index.buffer);
+        if (me.uv2s) bufs.push(me.uv2s.buffer);
         if (me.weights) bufs.push(me.weights.buffer, me.bones.buffer);
       }
       for (const t of map.textures) bufs.push((t.mips ? t.mips[0].data : t.data).buffer);

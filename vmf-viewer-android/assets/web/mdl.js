@@ -49,6 +49,9 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0, only = null) {
       if (lod >= 0) for (let k = 0; k < n; k++) order.push(src + k);
     }
   }
+  // CS:GO's models may carry more at the end: u32 count, u32 bytes, then (type, offset, bytes a vertex) each; type 1: a second pair of texture coordinates
+  let uv2At = 0;
+  { const e = v.getInt32(60, true) + v.getInt32(16, true) * 16; if (version >= 49 && v.getInt32(60, true) > 0 && e + 8 <= vvd.byteLength) { const n = v.getInt32(e, true), size = v.getInt32(e + 4, true); if (n > 0 && n < 9 && e + size <= vvd.byteLength) for (let i = 0; i < n; i++) if (v.getInt32(e + 8 + i * 12, true) === 1 && v.getInt32(e + 16 + i * 12, true) === 8) uv2At = e + v.getInt32(e + 12 + i * 12, true); } }
   const numBones = i32(156);
   const skinned = numBones > 1 || !!only; // only: a model whose bones will follow another's, however few it has
   const totalVerts = order ? order.length : lod0Count;
@@ -85,7 +88,7 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0, only = null) {
       let allV = 0, allI = 0;
       for (let g = 0; g < nSG; g++) { const sg = sgOfs + g * sgSize; allV += xi(sg); allI += Math.floor(Math.max(0, xi(sg + 8)) / 3) * 3; }
       if (!allI) continue;
-      const pos = new Float32Array(allV * 3), nrm = new Float32Array(allV * 3), uv = new Float32Array(allV * 2), idx = new Uint32Array(allI), bw = skinned && new Float32Array(allV * 3), bi = skinned && new Uint8Array(allV * 3);
+      const pos = new Float32Array(allV * 3), nrm = new Float32Array(allV * 3), uv = new Float32Array(allV * 2), idx = new Uint32Array(allI), uv2 = uv2At ? new Float32Array(allV * 2) : null, bw = skinned && new Float32Array(allV * 3), bi = skinned && new Uint8Array(allV * 3);
       let nv = 0, ni = 0;
       for (let g = 0; g < nSG; g++) {
         const sg = sgOfs + g * sgSize;
@@ -98,6 +101,7 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0, only = null) {
           const o = vertStart + (order ? order[vi] : vi) * 48;
           for (let c = 0; c < 3; c++) { pos[nv * 3 + c] = v.getFloat32(o + 16 + c * 4, true); nrm[nv * 3 + c] = v.getFloat32(o + 28 + c * 4, true); }
           uv[nv * 2] = v.getFloat32(o + 40, true); uv[nv * 2 + 1] = v.getFloat32(o + 44, true);
+          if (uv2) { const q = uv2At + (order ? order[vi] : vi) * 8; uv2[nv * 2] = v.getFloat32(q, true); uv2[nv * 2 + 1] = v.getFloat32(q + 4, true); }
           if (skinned) for (let c = 0; c < Math.min(3, v.getUint8(o + 15)); c++) { bw[nv * 3 + c] = v.getFloat32(o + c * 4, true); bi[nv * 3 + c] = v.getUint8(o + 12 + c); }
         }
         for (let k = 0; k + 2 < nI; k += 3) {
@@ -107,6 +111,7 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0, only = null) {
       }
       const me = { positions: pos, normals: nrm, uvs: uv, index: idx, texture: material,
         studioMesh: chosenBase + mi };
+      if (uv2) me.uv2s = uv2;
       if (skinned) { me.weights = bw; me.bones = bi; }
       meshes.push(me);
     }

@@ -198,6 +198,10 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     if (!root) return null;
     const shader = root.name;
     const kv = root.kv;
+    if (version === 21) for (const k of Object.keys(kv)) { // "GPU>=2?$key": for the better cards, which these are; and keys with a space at the end
+      const m = /^(?:gpu(<|>=?)(\d)\?)?(.*?)\s*$/.exec(k); if (m[3] === k) continue;
+      if (!m[1] || (m[1] === '<' ? 3 < +m[2] : m[1] === '>' ? 3 > +m[2] : 3 >= +m[2])) kv[m[3]] = kv[k]; delete kv[k];
+    }
     // what a DirectX 9 card gets, which is every one the game still runs on. Its picture without alpha is the same one: only if it is here
     for (const c of root.children) if (/^>=?dx[89]\d$/.test(c.name)) for (const [k, v] of Object.entries(c.kv)) { if (k !== '$basetexture' || pak.get(`materials/${norm(v)}.vtf`) || get(`materials/${norm(v)}.vtf`)) kv[k] = v; }
     if (shader === 'patch') {
@@ -228,7 +232,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       decalScale: isFinite(parseFloat(kv.$decalscale)) ? parseFloat(kv.$decalscale) : 1, // infodecal size: texture × this
       alpha: isFinite(parseFloat(kv.$alpha)) ? parseFloat(kv.$alpha) : 1,
       // light shafts, glows, sprites: added on top of what is behind, never solid black
-      additive: kv.$additive === '1', unlit: /^(unlitgeneric|sprite|spritecard|unlittwotexture)$/.test(shader), second: version === 21 && shader === 'unlittwotexture' && kv.$texture2 ? { tex: norm(kv.$texture2), scroll: scrollOf(root, /^\$texture2transform$/i) } : null,
+      additive: kv.$additive === '1', unlit: /^(unlitgeneric|sprite|spritecard|unlittwotexture)$/.test(shader), mod2x: shader === 'decalmodulate', over: version === 21 && kv.$decaltexture && kv.$decalblendmode !== undefined ? { tex: norm(kv.$decaltexture), mode: Number(kv.$decalblendmode) || 0 } : null, second: version === 21 && shader === 'unlittwotexture' && kv.$texture2 ? { tex: norm(kv.$texture2), scroll: scrollOf(root, /^\$texture2transform$/i) } : null,
       refract: shader === 'refract' ? refractParams(kv) : false, scroll: scrollOf(root), ...tints(kv, root), nofog: kv.$nofog === '1', notint: Number(kv.$notint) > 0 || kv.$allowdiffusemodulation === '0', env: envKeys(kv),
       // $selfillum: the texture's alpha, or a picture of its own, says where it shines without any light
       glow: Number(kv.$selfillum) > 0 ? { tint: tintOf(kv.$selfillumtint) || [1, 1, 1], mask: kv.$selfillummask ? norm(kv.$selfillummask) : null } : null };
@@ -426,6 +430,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           if (!r.glow.mask || (t && t.idx >= 0)) { m.glow = { tint: r.glow.tint, mask: t ? t.idx : -1 }; m.translucent = false; } // its alpha is no opacity then
           else missing.textures.add(r.glow.mask);
         }
+        if (m.tex >= 0 && r.mod2x) { m.mod2x = true; m.translucent = true; m.unlit = true; m.alphatest = false; }
+        if (m.tex >= 0 && r.over && r.over.mode <= 1) { const t = await loadTexture(r.over.tex); if (t.idx >= 0) { m.over = t.idx; m.overMode = r.over.mode; } }
         if (m.tex >= 0 && m.additive && version === 21) { m.glare = { scroll: r.scroll, notint: !!r.notint }; if (r.second) { const t = await loadTexture(r.second.tex); if (t.idx >= 0) Object.assign(m.glare, { tex2: t.idx, scroll2: r.second.scroll }); } }
         if (m.tex >= 0 && !r.water && !m.additive) { const e = await envMaterial(r); if (e) m.env = e; }
         // extra layers draw only on top of a real base texture
@@ -970,6 +976,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
             }
             materials.push(mat || { color: [0.35, 0.35, 0.35], tex: -1, translucent: false, alphatest: false });
           }
+          if (!materials.some((q) => q.over !== undefined)) for (const me of m.meshes) delete me.uv2s;
           idx = out.models.length;
           if (files[3]) { try { const ph = parsePhy(files[3]); if (ph) { phyOf.set(idx, ph.hulls); massOf.set(idx, ph.mass); } } catch (err) { /* box fallback */ } }
           else noPhy.add(idx); // the game gives such a prop no collision at all (rails, decorations)

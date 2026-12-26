@@ -321,6 +321,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     const t = env.trace(o, [0, 1, 2].map((k) => o[k] + to[k] * LADDER_REACH), hullOf(P), null, true);
     if (t.fraction === 1 || !t.brush || !(t.brush.ladder || /^(wood)?ladder$/.test(surfaceOf(t)))) return false; // the contents, or a climbable surface
     const n = t.normal;
+    if (n[2] > 0.999) return false; // the top of one, met from above by who looks down: there is no way up it, and they would hang there for good
     P.ladder = n; P.gravity = 1; // SetGravity(0) reads as normal gravity once off it
     if (inp.jump) { P.ladder = null; v = n.map((x) => x * LADDER_JUMP); return true; }
     const below = [o[0], o[1], o[2] - 1], onFloor = P.onGround || env.trace(below, below, [0, 0, 0]).startSolid;
