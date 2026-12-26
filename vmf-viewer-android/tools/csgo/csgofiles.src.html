@@ -1,31 +1,40 @@
 <!doctype html><html lang="ko"><meta charset="utf-8"><title>글옵 파일 뽑기</title>
-<style>body{font:16px/1.6 sans-serif;max-width:680px;margin:40px auto;padding:0 16px;background:#1b1b1d;color:#eee}button{font:inherit;padding:10px 18px;margin:4px 8px 4px 0;background:#c8641e;color:#fff;border:0;cursor:pointer}button:disabled{background:#555}#log{white-space:pre-wrap;margin-top:16px;padding:12px;background:#26262a}code{color:#ffb070}label{display:block}</style>
+<style>body{font:16px/1.6 sans-serif;max-width:680px;margin:40px auto;padding:0 16px;background:#1b1b1d;color:#eee}button{font:inherit;padding:10px 18px;margin:4px 8px 4px 0;background:#c8641e;color:#fff;border:0;cursor:pointer}button:disabled{background:#555}#log{white-space:pre-wrap;margin-top:16px;padding:12px;background:#26262a}code{color:#ffb070}label{display:block}#pick label{display:inline-block;width:210px}#pick small{color:#999}</style>
 <h2>글옵(CS:GO) 파일 뽑기</h2>
 <p>맵이 쓰는 그림, 모델, 소리만 꺼내 <code>csgo_1.zip</code>, <code>csgo_2.zip</code>…으로 저장합니다(하나에 최대 250MB쯤). 파일은 어디로도 전송되지 않고, 게임 파일은 바뀌지 않습니다.</p>
-<label><input type="radio" name="w" value="3" checked> 맵 3개만 (더스트2, 이탈리아, 사무실)</label><label><input type="radio" name="w" value="all"> 폴더에 있는 모든 맵</label><label><input type="radio" name="w" value="hands"> 손과 칼만 (장갑, 소매)</label>
+<label><input type="radio" name="w" value="pick" checked> <b>맵 골라서 뽑기</b> (맵 파일까지 함께)</label><label><input type="radio" name="w" value="3"> 맵 3개만 (더스트2, 이탈리아, 사무실)</label><label><input type="radio" name="w" value="all"> 폴더에 있는 모든 맵</label><label><input type="radio" name="w" value="hands"> 손과 칼만 (장갑, 소매)</label>
 <p>아래 단추를 누르고 <code>csgo legacy</code> 폴더를 고르세요. 여러 파일을 받아도 되냐고 물으면 <b>허용</b>을 누르세요.</p>
-<button id="a">폴더 고르기</button><button id="b" style="background:#555">위 단추가 안 되면 이걸로</button><input id="f" type="file" webkitdirectory hidden><div id="log">대기 중</div>
+<button id="a">폴더 고르기</button><button id="b" style="background:#555">위 단추가 안 되면 이걸로</button><input id="f" type="file" webkitdirectory hidden><div id="pick"></div><div id="log">대기 중</div>
 <script>
-const $ = (i) => document.getElementById(i), say = (t) => { $('log').textContent = t; }, PART = 250e6, FIRST = ['de_dust2', 'cs_italy', 'cs_office'];
+const $ = (i) => document.getElementById(i), say = (t) => { $('log').textContent = t; }, PART = 250e6, FIRST = ['de_dust2', 'cs_italy', 'cs_office'], BEST = ['de_mirage', 'de_inferno', 'de_nuke', 'de_overpass', 'de_vertigo'];
+const HAVE = '/*HAVE*/'; // what was handed over before (gzip, base64): left out of "pick"
+const had = async () => (/^[\w+/=]+$/.test(HAVE) ? new Set((await new Response(new Blob([Uint8Array.from(atob(HAVE), (c) => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'))).text()).split('\n')) : new Set());
+// the maps of the folder with a box each -> the ones chosen
+const choose = (maps) => new Promise((ok) => {
+  const sum = () => { const l = [...document.querySelectorAll('#pick input:checked')]; $('sum').textContent = `${l.length}개, 맵 파일 ${(l.reduce((n, x) => n + Number(x.dataset.s), 0) / 1e6).toFixed(0)} MB (압축하면 절반 아래)`; $('go').disabled = !l.length; };
+  $('pick').innerHTML = '<p>뽑을 맵을 고르고 <b>뽑기</b>를 누르세요. 이미 보낸 맵은 빼 두었습니다.</p>' + maps.map(([n, f]) => `<label><input type="checkbox" value="${n}" data-s="${f.size}"${BEST.includes(n) ? ' checked' : ''}> ${n} <small>${(f.size / 1e6).toFixed(0)}MB</small></label>`).join('') + '<p id="sum"></p><button id="go">뽑기</button>';
+  $('pick').onchange = sum; sum(); say('맵을 골라 주세요'); $('go').onclick = () => { const l = [...document.querySelectorAll('#pick input:checked')].map((x) => x.value); $('pick').innerHTML = ''; ok(l); };
+});
 /*VTF*/
 /*DIR*/
 /*NEED*/
 async function run(files) { // files: path inside the csgo folder, lower case -> File
   const d = files.get('pak01_dir.vpk'); if (!d) { say('pak01_dir.vpk를 찾지 못했습니다. "csgo legacy" 폴더를 골라 주세요.'); return; }
-  for (const b of document.querySelectorAll('button')) b.disabled = true;
+  for (const b of [$('a'), $('b')]) b.disabled = true;
   say('목차 읽는 중'); const tree = dir(await d.arrayBuffer()), all = [...tree.keys()], broken = new Set();
   const get = async (p) => { const e = tree.get(p), src = e.archive === 0x7fff ? d : files.get(`pak01_${String(e.archive).padStart(3, '0')}.vpk`); if (!e.length) return e.preload; if (!src) { broken.add(p); return new Uint8Array(0); }
     const b = new Uint8Array(await src.slice(e.offset, e.offset + e.length).arrayBuffer()), u = new Uint8Array(e.preload.length + b.length); if (b.length !== e.length) broken.add(p); u.set(e.preload); u.set(b, e.preload.length); return u; };
   const N = new Need((p) => tree.has(p), get, all), what = document.querySelector('[name=w]:checked').value, every = what === 'all', maps = [...files].filter(([p]) => /^maps\/[^/]+\.bsp$/.test(p)).map(([p, f]) => [p.slice(5, -4), f]).sort((x, y) => (FIRST.includes(y[0]) - FIRST.includes(x[0])) || (x[0] < y[0] ? -1 : 1));
-  say('공용 파일 찾는 중'); await (what === 'hands' ? N.hands() : N.common()); const bad = []; let k = 0; const list = what === 'hands' ? [] : maps.filter(([n]) => every || FIRST.includes(n));
+  const pick = what === 'pick', chosen = pick ? await choose(maps.filter(([n]) => !FIRST.includes(n))) : null, old = pick ? await had() : new Set();
+  say('공용 파일 찾는 중'); await (what === 'hands' ? N.hands() : N.common()); const bad = []; let k = 0; const list = what === 'hands' ? [] : maps.filter(([n]) => (pick ? chosen.includes(n) : every || FIRST.includes(n)));
   for (const [n, f] of list) { say(`맵이 쓰는 파일 찾는 중 ${++k} / ${list.length}\n${n}`); try { await N.map(f); } catch (e) { bad.push(`${n}: ${e.message}`); } }
-  const want = [...N.want], te = new TextEncoder(), info = { maps: maps.map(([n, f]) => [n, f.size]), read: list.map(([n]) => n), bad, lost: [...N.lost], shut: N.shut, files: want.length };
-  const loose = [...files].filter(([p, f]) => f.size < 4e6 && /^(gamemodes[^/]*\.txt|gameinfo\.txt|cfg\/[^/]*\.cfg|scripts\/[^/]*\.(txt|vsc)|maps\/[^/]*\.(txt|nav\.txt|kv))$/.test(p));
-  const items = [['info.json', async () => te.encode(JSON.stringify(info))], ...loose.map(([p, f]) => ['loose/' + p, async () => new Uint8Array(await f.arrayBuffer())]), ...want.map((p) => [p, async () => { const b = await get(p); return p.endsWith('.vtf') ? shrinkVtf(b, 1024) : b; }])];
+  const want = [...N.want].filter((p) => !old.has(p)), te = new TextEncoder(), info = { maps: maps.map(([n, f]) => [n, f.size]), read: list.map(([n]) => n), bad, lost: [...N.lost], shut: N.shut, files: want.length };
+  const loose = [...files].filter(([p, f]) => f.size < 4e6 && /^(gamemodes[^/]*\.txt|gameinfo\.txt|cfg\/[^/]*\.cfg|scripts\/[^/]*\.(txt|vsc)|maps\/[^/]*\.(txt|nav\.txt|kv))$/.test(p) && (!pick || /^maps\//.test(p)));
+  const items = [['info.json', async () => te.encode(JSON.stringify(info))], ...loose.map(([p, f]) => ['loose/' + p, async () => new Uint8Array(await f.arrayBuffer())]), ...want.map((p) => [p, async () => { const b = await get(p); return p.endsWith('.vtf') ? shrinkVtf(b, 1024) : b; }]), ...(pick ? list.map(([n, f]) => [`maps/${n}.bsp`, async () => new Uint8Array(await f.arrayBuffer())]) : [])];
   let parts = [], cd = [], at = 0, got = 0, no = 0, total = 0; const names = [];
   const save = async () => {
     const size = cd.reduce((a, x) => a + x.byteLength, 0), n = cd.length / 2, end = new DataView(new ArrayBuffer(22)); end.setUint32(0, 0x06054b50, true); end.setUint16(8, n, true); end.setUint16(10, n, true); end.setUint32(12, size, true); end.setUint32(16, at, true);
-    const blob = new Blob([...parts, ...cd, end.buffer], { type: 'application/zip' }), a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `csgo_${what === 'hands' ? 'hands_' : ''}${++no}.zip`; a.click(); names.push(`${a.download} (${(blob.size / 1e6).toFixed(0)} MB)`); total += blob.size; parts = []; cd = []; at = 0; await new Promise((r) => setTimeout(r, 1500));
+    const blob = new Blob([...parts, ...cd, end.buffer], { type: 'application/zip' }), a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `csgo_${what === 'hands' ? 'hands_' : pick ? 'maps_' : ''}${++no}.zip`; a.click(); names.push(`${a.download} (${(blob.size / 1e6).toFixed(0)} MB)`); total += blob.size; parts = []; cd = []; at = 0; await new Promise((r) => setTimeout(r, 1500));
   };
   for (const [p, read] of items) {
     if (got % 25 === 0) say(`꺼내는 중 ${got} / ${items.length}\n${p}`);
