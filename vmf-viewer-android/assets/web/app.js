@@ -984,7 +984,7 @@ const propFragment = `
     light = sunLight(light, vSun);
     #endif
     vec3 c = albedo * light * expo.z * expo.x;
-    ${envAdd('0.0')}
+    ${envAdd('0.0', 'light')}
     c = c / (1.0 + c * expo.y);
     if (unlit) c = albedo * expo.x;
     if (glow > 0) c = mix(c, glowTint * albedo * expo.x, glow == 2 ? texture2D(glowMask, vUv).rgb : vec3(t.a));
@@ -1558,7 +1558,7 @@ const batchFragment = `
     light = sunLight(light, vSun);
     #endif
     vec3 c = albedo * light * expo.z * expo.x; // light (tint and untextured colour included), as the prop shader
-    ${envAdd('0.0')}
+    ${envAdd('0.0', 'light')}
     c = unlit ? c / expo.z : c / (1.0 + c * expo.y);
     if (glow > 0) c = mix(c, glowTint * albedo * tint * expo.x, glow == 2 ? texture2D(glowMask, vUv).rgb : vec3(t.a));
     c = pow(c + shine, vec3(1.0 / 2.2));
@@ -1601,7 +1601,7 @@ function buildStaticBatches(map, T, list) {
   for (const b of batches.values()) {
     const pos = new Float32Array(b.nv * 3), uv = new Float32Array(b.nv * 2), lit = new Uint8Array(b.nv * 3);
     const idx = b.nv > 65535 ? new Uint32Array(b.ni) : new Uint16Array(b.ni), tsig = new Int32Array(b.ni / 3), tpart = new Uint32Array(b.ni / 3);
-    const nrm = b.env ? new Float32Array(b.nv * 3) : null, coat = b.paint < 0 && !b.sunlit ? null : new Uint8Array(b.nv * 3), vsun = b.sunlit ? new Uint8Array(b.nv) : null;
+    const nrm = b.env || b.sunlit ? new Float32Array(b.nv * 3) : null, coat = b.paint < 0 && !b.sunlit ? null : new Uint8Array(b.nv * 3), vsun = b.sunlit ? new Uint8Array(b.nv) : null;
     const fid = b.fade ? new (map.props.length > 65535 ? Uint32Array : Uint16Array)(b.nv) : null;
     let v0 = 0, i0 = 0;
     for (const { p, i: pi, me, k, mat, tex, kind } of b.parts) {
@@ -4267,7 +4267,7 @@ const armFragment = `
     }
     vec3 c = albedo * light;
     if (phong) {
-      vec3 tint = albedoTint ? mix(vec3(boost), boost * albedoBoost * albedo, ex.g) : vec3(boost) * phongTint;
+      vec3 tint = albedoTint ? mix(vec3(boost), (albedoBoost > 0.0 ? albedoBoost : boost) * albedo, ex.g) : vec3(boost) * phongTint;
       spec *= mask * tint * (hasPwarp ? 1.0 : fres);
       if (rim) {
         float m = (rimMask ? ex.a : 1.0) * f * f;
@@ -4396,7 +4396,7 @@ function setupSun(map) {
   const b = map.bounds, size = b ? Math.hypot(...[0, 1, 2].map((k) => b.max[k] - b.min[k])) : 20000, X = S.sunShadow = new SunShadow(map.sunTo, map.sunCol, shadowReach(map.entities), size);
   const walk = (o, dark) => {
     const u = o.userData; if (u.sky3d || u.spawn || u.water) return; dark = dark || !!u.noShadow;
-    const m = o.material;
+    const m = o.material; if (u.ropes) { X.add(o, null, true); return; }
     if (o.isMesh && !dark && m && m.isShaderMaterial && m.uniforms && (m.uniforms.lightmap || m.uniforms.cube || o.geometry.attributes.vlight) && !m.transparent && !m.polygonOffset && !(m.uniforms.unlit && m.uniforms.unlit.value && !m.uniforms.lightmap)) {
       const P = o.isBatchedMesh ? u.pvs : null; if (P && P.part && !P.dark) P.dark = P.part.map((i) => (map.props[i] && map.props[i].noShadow ? 1 : 0));
       X.add(o, P, !!P || (o.parent === S.group && !u.moves));

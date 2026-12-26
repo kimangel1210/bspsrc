@@ -680,7 +680,14 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const exps = new Float32Array(256);
   for (let i = 0; i < 256; i++) exps[i] = Math.pow(2, (i << 24 >> 24)) / 255;
   // CS:GO's maps made for drawn shadows (map flags, lump 59): after a face's light four bytes a dot, the first how much sun is in it (sunshadow.js)
-  const mf = lump(59), sunny = version === 21 && mf.len >= 4 && (dv.getUint32(mf.ofs, true) & 0x38) > 0; out.sunny = sunny;
+  // The flags are not in our smaller copies of the maps, so it is read off how far the faces' light lies apart.
+  let sunny = false;
+  if (version === 21) {
+    const F = items.filter((it) => it.ti && it.f.lofs >= 0 && it.f.style0 !== 255 && it.f.lsize[0] >= 0).map((it) => [it.f.lofs, (it.f.lsize[0] + 1) * (it.f.lsize[1] + 1), it.ti.flags & 0x800 ? 4 : 1, it.f.styles]).sort((a, b) => a[0] - b[0]);
+    let yes = 0, all = 0; for (let i = 1; i < F.length && all < 400; i++) { const [o, n, k, s] = F[i - 1], gap = F[i][0] - o; if (gap <= 0) continue; all++; if (gap === (n * k * 4 + 4) * s + n * 4 * s) yes++; }
+    sunny = yes > all * 0.6;
+  }
+  out.sunny = sunny;
   items.forEach((it, i) => {
     const p = packed.pos[i];
     if (!p) return;
@@ -961,7 +968,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   // baked per-vertex lighting of static props (sp_<index>.vhv in the pakfile, written by vrad): used instead of
   // the ambient cube when it matches the model (checksum) and its meshes
   const sun = version === 21 ? sunOf(out.sun) : null;
-  if (sun) { const y = out.sun.yaw * Math.PI / 180, q = out.sun.pitch * Math.PI / 180; out.sunTo = [-Math.cos(y) * Math.cos(q), -Math.sin(y) * Math.cos(q), -Math.sin(q)]; out.sunCol = sun; }
+  if (sun && out.sunny) { const y = out.sun.yaw * Math.PI / 180, q = out.sun.pitch * Math.PI / 180; out.sunTo = [-Math.cos(y) * Math.cos(q), -Math.sin(y) * Math.cos(q), -Math.sin(q)]; out.sunCol = sun; }
   const own = sun && ext && ext.get(`sun/${(opts.name || '').toLowerCase().replace(/\.bsp$/, '')}.bin`), suns = own ? await own.read().then(sunFile).catch(() => null) : null;
   for (const p of out.props) {
     if (!p.isStatic || p.modelIndex < 0) continue;

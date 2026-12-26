@@ -28,6 +28,10 @@ function depthMat(src) { // cut-outs let the sun through where they are see-thro
     fragmentShader: cut ? 'uniform sampler2D map; varying vec2 vUv; void main() { if (texture2D(map, vUv).a < 0.5) discard; gl_FragColor = vec4(1.0); }' : 'void main() { gl_FragColor = vec4(1.0); }', colorWrite: false }));
   return m;
 }
+// ropes: ribbons turned to the sun, never thinner than a dot of the map
+const ropeMat = (dot) => new THREE.ShaderMaterial({ side: THREE.DoubleSide, colorWrite: false, uniforms: { dot1: { value: dot } }, fragmentShader: 'void main() { gl_FragColor = vec4(1.0); }',
+  vertexShader: `attribute vec3 along; attribute vec3 look; uniform float dot1; void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); vec3 t = (modelViewMatrix * vec4(along, 0.0)).xyz; vec2 n = vec2(-t.y, t.x);
+    if (length(n) > 1e-4) mv.xy += normalize(n) * look.x * max(look.y, dot1) * 0.5; gl_Position = projectionMatrix * mv; }` });
 export class SunShadow {
   /** to: towards the sun; col: its light on a surface facing it; casters: the meshes that stop it, each with userData.pvs or not */
   constructor(to, col, reach, size) {
@@ -38,7 +42,7 @@ export class SunShadow {
     sunUniforms.sunTo.value.copy(this.to); sunUniforms.sunCol.value.set(...col); sunUniforms.sunMap.value = d;
   }
   add(mesh, runs, still) { // runs: the pvs record whose list of triangles the mesh draws from, once it is a mesh of runs
-    const t = new THREE.Mesh(mesh.geometry, depthMat(mesh.material)); t.matrixAutoUpdate = false; t.frustumCulled = !runs; t.userData = { from: mesh, runs, still };
+    const t = new THREE.Mesh(mesh.geometry, mesh.userData.ropes ? this.rope || (this.rope = ropeMat(2 * this.half / SIZE * 1.5)) : depthMat(mesh.material)); t.matrixAutoUpdate = false; t.frustumCulled = !runs; t.userData = { from: mesh, runs, still };
     if (runs) { const n = runs.sig.length; Object.assign(t, { isBatchedMesh: true, _multiDrawStarts: new Int32Array(n), _multiDrawCounts: new Int32Array(n), _multiDrawCount: 0, _multiDrawInstances: null, _matricesTexture: null, _indirectTexture: null, _colorsTexture: null, colorTexture: null }); }
     this.scene.add(t); this.twins.push(t);
   }
@@ -76,5 +80,5 @@ export class SunShadow {
     for (const t of this.twins) { if (t.userData.still) continue; const a = t.userData.from.matrixWorld.elements, b = t.matrixWorld.elements; for (let k = 0; k < 16; k++) if (Math.abs(a[k] - b[k]) > 0.01) { yes = yes || !this.at || Math.hypot(a[12] - this.at.x, a[13] - this.at.y, a[14] - this.at.z) < this.half * 2; break; } }
     return yes;
   }
-  dispose() { this.rt.depthTexture.dispose(); this.rt.dispose(); for (const m of depthMats.values()) m.dispose(); depthMats.clear(); sunUniforms.sunMap.value = null; sunUniforms.sunFar.value.set(0, 0); this.twins.length = 0; }
+  dispose() { this.rt.depthTexture.dispose(); this.rt.dispose(); for (const m of depthMats.values()) m.dispose(); depthMats.clear(); if (this.rope) this.rope.dispose(); sunUniforms.sunMap.value = null; sunUniforms.sunFar.value.set(0, 0); this.twins.length = 0; }
 }

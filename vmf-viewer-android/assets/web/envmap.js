@@ -35,6 +35,7 @@ export function envOf(kv, shader, norm, go = false) {
   else if (on(kv.$basealphaenvmapmask) && !bump && !on(kv.$selfillum)) e.mask = MASK.BASE_INV;
   if (go && !lightmapped) { // the newer vertexlit_and_unlit_generic_ps2x.fxc (public in the Alien Swarm SDK): less of it seen from the front, and a curve over the texture's alpha
     const three = (v, d) => { const n = String(v ?? '').replace(/[[\]{}"]/g, ' ').trim().split(/[\s,]+/).map(Number); return n.length > 2 && n.every(Number.isFinite) ? n.slice(0, 3) : d; };
+    if (num(kv.$envmaplightscale, 0) > 0) { const n = String(kv.$envmaplightscaleminmax ?? '').replace(/[[\]{}"]/g, ' ').trim().split(/[\s,]+/).map(Number), ok = n.length > 1 && n.every(Number.isFinite); e.light = [-Math.min(1, num(kv.$envmaplightscale, 0)), ...(ok ? n.slice(0, 2) : [0, 1])]; }
     if (num(kv.$envmapfresnel, 0) > 0) { e.edge = three(kv.$envmapfresnelminmaxexp, [0, 1, 2]); e.contrast = 0; e.saturation = 1; }
     if (e.mask === MASK.BASE_INV && kv.$basealphaenvmapmaskminmaxexp) { e.mask = MASK.BASE_CURVE; e.curve = three(kv.$basealphaenvmapmaskminmaxexp, [1, 0, 1]); }
   }
@@ -82,6 +83,7 @@ export const ENV_FRAGMENT = `
       if (s > 0.0) n = normalize(mat3(T / max(length(T), 1e-9), B / max(length(B), 1e-9), n) * t);
     }
     vec3 c = textureCube(envCube, 2.0 * dot(n, eye) * n - eye).rgb;
+    if (envLight.x < 0.0) c *= mix(vec3(1.0), smoothstep(vec3(envLight.y), vec3(max(envLight.z, envLight.y + 1e-3)), light), -envLight.x); // models: from none to all of it between the two
     if (envLight.x > 0.0) c *= mix(vec3(1.0), mix(vec3(envLight.y), vec3(envLight.z), clamp(light, 0.0, 1.0)), envLight.x);
     if (envMask == 1) c *= texture2D(envPicture, uv).rgb;
     else if (envMask == 2) c *= b.a;
