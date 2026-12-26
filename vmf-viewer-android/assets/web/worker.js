@@ -9,11 +9,20 @@ self.onmessage = async (e) => {
     catch (err) { self.postMessage({ type: 'warn', message: 'hosted trim: ' + err.message }); }
     return;
   }
+  if (e.data.ready) { // the sides a player's sweep needs, for many brushes (app.js readyBeside): the biggest first, as they come last in the list
+    const { sidesOf } = await import('./movement.js'), l = e.data.ready;
+    for (let to = l.length; to > 0; to -= 24) { const from = Math.max(0, to - 24), sides = l.slice(from, to).map((b) => Float64Array.from(sidesOf(b).flat())); self.postMessage({ from, sides, left: from }, sides.map((x) => x.buffer)); }
+    self.postMessage({}); return;
+  }
   const progress = (p) => self.postMessage({ type: 'progress', p });
   try {
     const bufs = [], used = new Set(), touched = new Set(), filled = new Set(); // touched: Steam chunks the map read; filled: files from our bucket
     let map;
     if (e.data.buffer) {
+      // a map that came packed with zstd (hosted.js fetchMap)
+      if (new DataView(e.data.buffer).getUint32(0, true) === 0xfd2fb528) { const { decompress } = await import('./fzstd.js'), u8 = decompress(new Uint8Array(e.data.buffer)), all = new Uint8Array(u8.buffer), n = u8.length;
+        // what comes out lies 12 bytes into its buffer: moved to the start of it, as a copy more of Dust 2 is 219 MB (a few zeros after the map's end do no harm)
+        if (u8.byteOffset) all.copyWithin(0, u8.byteOffset, u8.byteOffset + n); all.fill(0, n); e.data.buffer = u8.buffer; }
       let fs = null;
       if (e.data.steam) {
         // official map from Steam (Android app): content is read chunk by chunk, downloading what is missing
@@ -53,20 +62,25 @@ self.onmessage = async (e) => {
         };
         fs = !fs ? net : f.folderLast ? layeredFs(net, fs, net) : layeredFs(fs, net, net);
       }
-      map = await loadBsp(e.data.buffer, progress, { maxTex: e.data.maxTex, maxExtTex: e.data.maxExtTex, fs });
+      map = await loadBsp(e.data.buffer, progress, { maxTex: e.data.maxTex, maxExtTex: e.data.maxExtTex, packed: e.data.packed, hdr: e.data.hdr, oldLzma: e.data.old ? (await import('./lzma-old.js')).decodeValveLzma : null, fs, name: e.data.name });
       if (fs) map.stats.vpk = fs.sets;
       if (fs && fs.flush) await fs.flush(); // the downloaded files are kept before this worker goes
       const groups = map.groups.concat(...map.bodies.map((b) => b.groups));
       for (const g of groups) { bufs.push(g.positions.buffer, g.normals.buffer, g.uvs.buffer, g.uv2s.buffer); if (g.blends) bufs.push(g.blends.buffer); }
       for (const m of map.models) for (const me of m.meshes) {
         bufs.push(me.positions.buffer, me.normals.buffer, me.uvs.buffer, me.index.buffer);
+        if (me.uv2s) bufs.push(me.uv2s.buffer);
         if (me.weights) bufs.push(me.weights.buffer, me.bones.buffer);
       }
-      for (const t of map.textures) bufs.push(t.data.buffer);
-      for (const p of map.props) if (p.vlight) for (const c of p.vlight) bufs.push(c.buffer);
-      bufs.push(map.lightmap.data.buffer);
+      for (const t of map.textures) bufs.push((t.mips ? t.mips[0].data : t.data).buffer);
+      for (const p of map.props) { if (p.vlight) for (const c of p.vlight) bufs.push(c.buffer); if (p.vsun) for (const c of p.vsun) bufs.push(c.buffer); }
+      bufs.push(map.lightmap.data.buffer); if (map.terrain) bufs.push(map.terrain.tris.buffer, map.terrain.surf.buffer);
+      if (map.ambient) for (const u of Object.values(map.ambient.files)) if (!bufs.includes(u.buffer)) bufs.push(u.buffer);
+      if (map.cc) for (const u of Object.values(map.cc)) if (!bufs.includes(u.buffer)) bufs.push(u.buffer);
       if (map.skyFaces) bufs.push(map.skyFaces.buffer);
       if (map.eyeLight) for (const k of ['index', 'box', 'samples']) bufs.push(map.eyeLight[k].buffer);
+      for (const c of map.cubes) for (const l of c) for (const f of l.faces) bufs.push(f.buffer);
+      for (const c of map.cubeSpots) if (c.raw) bufs.push(c.raw.data.buffer);
       for (const w of map.waterTex) for (const d of w.kind === 'cube' ? w.faces : [w.data]) bufs.push(d.buffer);
     } else {
       map = buildMap(e.data.text, progress);

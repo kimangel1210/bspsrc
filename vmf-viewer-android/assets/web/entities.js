@@ -3,6 +3,8 @@
 // logic_relay/auto/timer/case/compare/branch, math_counter, game_text and prop visibility.
 // Pure JavaScript; the app passes callbacks for anything that touches rendering or the player.
 import { boxInBrush } from './vmf.js';
+import { MapSounds } from './ambient.js';
+import { MapColors } from './colorcorrect.js';
 
 const DEG = Math.PI / 180;
 const sf = (e) => Number(e.kv.spawnflags) || 0;
@@ -18,7 +20,7 @@ function axisAngleMatrix(ax, ang) {
     t * x * y + s * z, t * y * y + c, t * y * z - s * x,
     t * x * z - s * y, t * y * z + s * x, t * z * z + c];
 }
-import { clipBoxToBrush } from './movement.js';
+import { clipBoxToBrush, boxReach } from './movement.js';
 import { findSeq, seqDuration } from './anim.js';
 import { L } from './i18n.js';
 import { MapFog } from './fog.js';
@@ -43,6 +45,9 @@ export class EntitySystem {
     this.ents = map.entities.map((e) => ({ ...e, alive: true, outputs: e.outputs.map((o) => ({ ...o })), st: {} }));
     this.fog = new MapFog(this.ents, !!map.officialTf);
     this.lights = new MapLights(this.ents);
+    this.sounds = new MapSounds(this.ents);
+    this.colors = new MapColors(this.ents);
+    for (const e of this.ents) if (/^env_soundscape/.test(e.cls)) e.st.scapeOff = e.kv.startdisabled === '1';
     this.byName = new Map();
     for (const e of this.ents) if (e.name) { if (!this.byName.has(e.name)) this.byName.set(e.name, []); this.byName.get(e.name).push(e); }
     this.bodies = map.bodies.map((b) => ({
@@ -63,7 +68,7 @@ export class EntitySystem {
       const a = this._anim(p);
       if (!a) continue;
       const si = p.anim ? findSeq(a, p.anim) : -1;
-      p.seq = { index: si >= 0 ? si : 0, t0: 0, rate: 1, done: true };
+      p.seq = { index: si >= 0 ? si : 0, t0: 0, rate: p.isStatic ? 0 : 1, done: true }; // a static prop stands in its first frame
       p.defaultSeq = si;
     }
     this.items = this.ents.filter((e) => e.prop >= 0 && this.props[e.prop].item);
@@ -129,6 +134,18 @@ export class EntitySystem {
         st.locked = (f & 2048) !== 0;
         break;
       }
+      case 'prop_door_rotating': { // props.cpp CBasePropDoor, CPropDoorRotating
+        const f = sf(e), b = this.bodies[e.body], at = num(kv.spawnpos, 0), y = e.angles[1] * DEG;
+        if (!b) break;
+        st.axis = [0, 0, 1]; st.dist = Math.abs(num(kv.distance, 90)) || 90; st.speed = num(kv.speed, 100) || 100; st.wait = num(kv.returndelay, -1); st.kind = 'rotate';
+        st.locked = (f & 2048) !== 0;
+        // IsHingeOnLeft: the corner farthest from the hinge lies to the door's right. "Forward" is a turn to the right, then to the left
+        const lo = [b.min[0] - e.origin[0], b.min[1] - e.origin[1]], hi = [b.max[0] - e.origin[0], b.max[1] - e.origin[1]], far = Math.hypot(...lo) > Math.hypot(...hi) ? lo : hi;
+        st.forward = far[0] * Math.sin(y) - far[1] * Math.cos(y) > 0 ? 1 : -1; st.sign = st.forward; st.pos = st.target = 0;
+        if (f & 1 || at === 1) st.pos = st.target = 1; else if (at === 2) { st.pos = st.target = 1; st.sign = -st.forward; }
+        else if (at === 3 && kv.ajarangles) { const d = ((vec(kv.ajarangles)[1] - e.angles[1] + 540) % 360) - 180; st.sign = d < 0 ? -1 : 1; st.pos = st.target = Math.min(1, Math.abs(d) / st.dist); }
+        break;
+      }
       case 'func_movelinear': {
         st.dir = angleDir(vec(kv.movedir));
         st.dist = num(kv.movedistance, 100);
@@ -190,6 +207,9 @@ export class EntitySystem {
         break;
       case 'func_wall_toggle':
         if (body && (sf(e) & 1)) this._setBody(body, false);
+        break;
+      case 'func_conveyor':
+        if (!num(kv.speed, 0)) kv.speed = '100';
         break;
       case 'logic_timer':
         st.enabled = kv.startdisabled !== '1';
@@ -271,9 +291,13 @@ export class EntitySystem {
         this.fire(e, 'onuser' + input.slice(-1), activator); return;
       case 'addoutput': this._addOutput(e, param); return;
       case 'clearparent': this._unparent(e); return;
+      case 'alpha': e.kv.renderamt = String(Math.max(0, Math.min(255, Math.trunc(num(param, 0))))); if (body) this.hooks.bodyChanged(e.body, this); if (body) return; break;
     }
     if (e.prop >= 0 && this.props[e.prop].item) { if (/^(enable|disable|toggle)$/.test(input)) this._itemEnable(e, input === 'toggle' ? !st.enabled : input === 'enable'); return; }
     if (this.lights.of.has(e)) { this.lights.input(e, input, param); return; }
+    if (this.colors.of.has(e)) { this.colors.input(e, input, param, this.time); return; }
+    if (this.sounds.of.has(e)) { this.sounds.input(e, input, param, this.time); return; }
+    if (/^env_soundscape/.test(e.cls)) { if (/^(enable|disable|toggleenabled)$/.test(input)) st.scapeOff = input === 'toggleenabled' ? !st.scapeOff : input === 'disable'; return; }
     if (e.cls === 'env_fog_controller') { this.fog.input(e, input, param, this.time); return; }
     if (e.cls === 'trigger_capture_area') {
       if (input === 'setcontrolpoint') { e.kv.area_cap_point = param; return; }
@@ -308,6 +332,11 @@ export class EntitySystem {
       else if (input === 'disable') st.enabled = false;
       else if (input === 'toggle') st.enabled = !st.enabled;
       if (!st.enabled) this.touching.delete(e.id);
+      return;
+    }
+    if (e.cls === 'func_conveyor') { // CFuncConveyor
+      if (input === 'toggledirection') e.kv.speed = String(-num(e.kv.speed, 0));
+      else if (input === 'setspeed') e.kv.speed = String(num(param, 0));
       return;
     }
     if (body && body.kind === 'toggle') {
@@ -479,6 +508,11 @@ export class EntitySystem {
     if (input === 'lock') { st.locked = true; return; }
     if (input === 'unlock') { st.locked = false; return; }
     if (input === 'setspeed') { st.speed = num(param, st.speed); return; }
+    if (e.cls === 'prop_door_rotating') {
+      const open = input === 'open' || input === 'openawayfrom' || (input === 'toggle' && st.target === 0), from = input === 'openawayfrom' && this._targets(param, null, activator)[0];
+      if (open ? !st.locked : input === 'close' || input === 'toggle') this._propDoor(e, open, activator, from ? (from.cls === 'player' ? this._toucher && this._toucher.center() : from.origin) : null);
+      return;
+    }
     if (e.cls === 'func_movelinear') {
       if (input === 'open') this._moveTo(e, 1, activator);
       else if (input === 'close') this._moveTo(e, 0, activator);
@@ -562,6 +596,23 @@ export class EntitySystem {
     return (e.st.hier = out);
   }
   _hierHit(hier, c, h) { return hier.some((k) => this.blocks(this.bodies[k]) && this.bodyHit(this.bodies[k], c, h)); }
+  /** where a point ends up when the body b takes it along from where b was (old) */
+  _movedWith(b, old, f) {
+    const r = old.rot, q = [0, 1, 2].map((k) => f[k] - old.pivot[k] - old.offset[k]);
+    return this.toWorld(b, [0, 1, 2].map((k) => r[k] * q[0] + r[3 + k] * q[1] + r[6 + k] * q[2] + old.pivot[k]));
+  }
+  /**
+   * CPhysicsPushedEntities for doors and lifts: who stands on one of the bodies that move together, or is inside one after
+   * the move, goes where it takes them. False when there is no room: the mover is blocked
+   */
+  _pushAside(b, old, hier, player, riding) {
+    if (!riding && !this._hierHit(hier, player.center(), player.half())) return true;
+    const f = player.feet(), dest = this._movedWith(b, old, f), tr = player.sweep(f, dest, new Set(hier));
+    if (!tr.startSolid && tr.fraction > 0) player.setFeet(f.map((x, k) => x + (dest[k] - x) * tr.fraction));
+    if (player.valid()) return true;
+    player.setFeet(f);
+    return false;
+  }
   /**
    * Move the player out of a train's way, as Source does after a pusher moves (physics_main.cpp
    * CPhysicsPushedEntities, and on payload maps TF2's tf_pushentity.cpp). Rotation first, then the linear move.
@@ -622,9 +673,7 @@ export class EntitySystem {
       return;
     }
     // ---- everything else (Source's CPhysicsPushedEntities): the point the player stands on goes where the train takes it
-    const f = player.feet(), r = old.rot, q = [f[0] - old.pivot[0] - old.offset[0], f[1] - old.pivot[1] - old.offset[1], f[2] - old.pivot[2] - old.offset[2]];
-    const local = [r[0] * q[0] + r[3] * q[1] + r[6] * q[2] + old.pivot[0], r[1] * q[0] + r[4] * q[1] + r[7] * q[2] + old.pivot[1], r[2] * q[0] + r[5] * q[1] + r[8] * q[2] + old.pivot[2]];
-    const w = this.toWorld(b, local), dest = w;
+    const f = player.feet(), dest = this._movedWith(b, old, f);
     if (st.unblockable) {
       // never blocked by the player: put them there, nudge half a unit along the train's axes if that is inside
       // something, and otherwise leave them there even inside a wall (the movement code's CheckStuck nudges them out)
@@ -774,10 +823,25 @@ export class EntitySystem {
     const st = e.st;
     if (st.target === target && st.pos === target) return;
     if (e.cls === 'func_door' || e.cls === 'func_door_rotating') {
+      // SetSpeed counts from the next order on (CBaseDoor): closing again takes the new speed, opening while it opens does not
+      if (target === 0 || st.target !== 1) st.rate = st.speed;
       if (target === 1 && st.target !== 1) this.fire(e, 'onopen', activator);
       if (target === 0 && st.target !== 0) this.fire(e, 'onclose', activator);
     }
     st.target = target; st.activator = activator; st.returnAt = null;
+  }
+
+  /** a prop door and those of its name (or its slavename) go together. away: a place to open away from; without one it opens forward */
+  _propDoor(e, open, activator, away = null) {
+    const name = (e.kv.slavename || e.name || '').toLowerCase(), all = new Set([e, ...(name ? this.byName.get(name) || [] : [])]);
+    for (const d of all) {
+      const st = d.st; if (d.cls !== 'prop_door_rotating' || !d.alive || st.kind !== 'rotate' || (open ? st.target === 1 : st.target === 0)) continue;
+      if (open && st.pos === 0) {
+        const way = num(d.kv.opendir, 0), y = d.angles[1] * DEG, front = away && Math.cos(y) * (away[0] - d.origin[0]) + Math.sin(y) * (away[1] - d.origin[1]) > 0;
+        st.sign = way === 2 || (way === 0 && front) ? -st.forward : st.forward;
+      }
+      this.fire(d, open ? 'onopen' : 'onclose', activator); st.rate = st.speed; this._moveTo(d, open ? 1 : 0, activator);
+    }
   }
 
   /** player pressed a button or door ("use" / shot it / touched it) */
@@ -790,6 +854,13 @@ export class EntitySystem {
       this.fire(e, 'onpressed', activator);
       this.fire(e, 'ondamaged', activator);
       this._moveTo(e, 1, activator);
+      return;
+    }
+    if (e.cls === 'prop_door_rotating') { // CBasePropDoor::OnUse
+      const shut = st.pos === 0 && st.target === 0, open = st.pos === 1 && st.target === 1, closes = sf(e) & 8192, away = this._toucher ? this._toucher.center() : null;
+      if (sf(e) & 32768) return;
+      if (shut || (open && closes)) { if (st.locked) this.fire(e, 'onlockeduse', activator); else this._propDoor(e, shut, activator, away); }
+      else if (st.target === 1 && st.pos < 1) { if (closes) this._propDoor(e, false, activator); } else if (!open) this._propDoor(e, true, activator, away);
       return;
     }
     if (e.cls === 'func_door' || e.cls === 'func_door_rotating') {
@@ -898,6 +969,8 @@ export class EntitySystem {
     const d = [0, 1, 2].map((k) => p[k] - f.pivot[k]), R = f.rot;
     return [0, 1, 2].map((k) => R[k * 3] * d[0] + R[k * 3 + 1] * d[1] + R[k * 3 + 2] * d[2] + f.pivot[k] + f.offset[k]);
   }
+  /** where e is heard from: a brush entity's middle, else its origin, wherever it has moved to */
+  whereIs(e) { const b = e.body >= 0 ? this.bodies[e.body] : null; return b ? b.wmin.map((x, k) => (x + b.wmax[k]) / 2) : this.carried(e, e.origin); }
   /** e's own movement composed with its parent's, then the same for everything attached to e */
   _place(e) {
     const pf = e.parent ? this._frame(e.parent) : null;
@@ -914,7 +987,8 @@ export class EntitySystem {
       this._updateBounds(b);
       this.hooks.bodyChanged(e.body, this);
     } else if (pf) e.frame = pf;
-    if (e.prop >= 0 && pf) { this.props[e.prop].frame = pf; this.hooks.propChanged(e.prop, this); }
+    if (e.prop >= 0 && b && e.cls === 'prop_door_rotating') { this.props[e.prop].frame = this._frame(e); this.hooks.propChanged(e.prop, this); }
+    else if (e.prop >= 0 && pf) { this.props[e.prop].frame = pf; this.hooks.propChanged(e.prop, this); }
     for (const c of this.children.get(e) || []) this._place(c);
   }
   _anim(p) { const m = p.modelIndex >= 0 && this.map.models ? this.map.models[p.modelIndex] : null; return m && m.anim && m.anim.seqs.length ? m.anim : null; }
@@ -973,7 +1047,8 @@ export class EntitySystem {
     } else if (b.offset[0] || b.offset[1] || b.offset[2]) {
       lc = [c[0] - b.offset[0], c[1] - b.offset[1], c[2] - b.offset[2]];
     }
-    for (const br of b.brushes) if (boxInBrush(br, lc, lh, eps)) return true;
+    const reach = b.rot !== IDENT ? (n) => boxReach(n, h, b.rot) : null;
+    for (const br of b.brushes) if (boxInBrush(br, lc, lh, eps, reach)) return true;
     return false;
   }
 
@@ -999,11 +1074,8 @@ export class EntitySystem {
       if (mx[0] <= b.wmin[0] || mn[0] >= b.wmax[0] || mx[1] <= b.wmin[1] || mn[1] >= b.wmax[1] || mx[2] <= b.wmin[2] || mn[2] >= b.wmax[2]) continue;
       const r = b.rot;
       const ls = this.toLocal(b, s), le = this.toLocal(b, e);
-      const lh = r === IDENT ? h : [Math.abs(r[0]) * h[0] + Math.abs(r[3]) * h[1] + Math.abs(r[6]) * h[2],
-        Math.abs(r[1]) * h[0] + Math.abs(r[4]) * h[1] + Math.abs(r[7]) * h[2],
-        Math.abs(r[2]) * h[0] + Math.abs(r[5]) * h[1] + Math.abs(r[8]) * h[2]];
       const before = tr.normal;
-      for (const br of b.brushes) clipBoxToBrush(br, ls, le, lh, tr);
+      for (const br of b.brushes) clipBoxToBrush(br, ls, le, h, tr, r === IDENT ? null : r);
       if (tr.normal !== before) tr.body = i;
       if (tr.normal !== before && r !== IDENT) {
         const n = tr.normal;
@@ -1059,7 +1131,7 @@ export class EntitySystem {
       const b = this.bodies[i];
       if (!b.active || b.kind !== 'mover') continue;
       const e = this.ents[b.ent];
-      if (!/^func_(button|rot_button|door|door_rotating)$/.test(e.cls)) continue;
+      if (!/^(func_(button|rot_button|door|door_rotating)|prop_door_rotating)$/.test(e.cls)) continue;
       const lo = this.toLocal(b, origin), ld = this.dirToLocal(b, dir);
       for (const br of b.brushes) {
         const t = rayBrush(br, lo, ld, bestT);
@@ -1089,6 +1161,7 @@ export class EntitySystem {
       this.queue = this.queue.filter((q) => q.at > this.time + 1e-6);
       for (const q of due) for (const t of this._targets(q.target, q.caller, q.activator)) this.input(t, q.input, q.param, q.caller, q.activator);
     }
+    this.sounds.update(this.time);
     // animations that finish: OnAnimationDone, then the default animation (unless the prop holds its last frame)
     for (const e of this.ents) {
       if (e.prop < 0 || !e.alive) continue;
@@ -1148,18 +1221,21 @@ export class EntitySystem {
       }
       if (st.pos === st.target) continue;
       const span = st.kind === 'rotate' ? st.dist : st.dist;
-      const step = span > 0 ? (st.speed * dt) / span : 1;
+      const step = span > 0 ? ((st.rate ?? st.speed) * dt) / span : 1;
       const prevPos = st.pos, prevOff = b.offset.slice();
-      const riding = player && this.blocks(b) && player.onBody(e.body);
+      // it moves with all that is attached to it
+      const hier = player && (st.kind === 'rotate' || this.children.get(e)) ? this._hierarchy(e) : null, old = hier && { rot: b.rot, offset: b.offset, pivot: b.pivot };
+      const riding = player && (hier ? hier.some((k) => this.blocks(this.bodies[k]) && player.onBody(k)) : this.blocks(b) && player.onBody(e.body));
       st.pos = st.pos < st.target ? Math.min(st.target, st.pos + step) : Math.max(st.target, st.pos - step);
       this._applyMover(e);
-      if (player && this.blocks(b)) {
+      if (hier) { if (!this._pushAside(b, old, hier, player, riding)) { st.pos = prevPos; this._applyMover(e); } }
+      else if (player && this.blocks(b)) {
         const d = [b.offset[0] - prevOff[0], b.offset[1] - prevOff[1], b.offset[2] - prevOff[2]];
         const hits = this.bodyHit(b, player.center(), player.half());
-        if ((riding || hits) && st.kind === 'linear') {
+        if (riding || hits) {
           // carry or push the player; if the player can't move, the mover is blocked
           if (!player.carry(d, e.body)) { st.pos = prevPos; this._applyMover(e); }
-        } else if (hits) { st.pos = prevPos; this._applyMover(e); }
+        }
       }
       if (st.pos === st.target) this._arrived(e);
     }
@@ -1191,6 +1267,29 @@ export class EntitySystem {
       && !(e.kv.filtername && !this._playerPasses(e.kv.filtername)); // e.g. the cart's "filter_noplayers" hurt
   }
   // the base velocity of every trigger_push the player stands in after a movement tick, or null
+  /** func_conveyor: what the belt that is this body gives those who stand on it. Its direction does not turn with a parent */
+  belt(i) {
+    const b = i >= 0 ? this.bodies[i] : null, e = b && this.ents[b.ent];
+    if (!e || e.cls !== 'func_conveyor' || !e.alive || (sf(e) & 1)) return null;
+    const d = angleDir(vec(e.kv.movedir)), s = num(e.kv.speed, 0);
+    return d.map((x) => x * s);
+  }
+  /** CTFPlayer::PickWelcomeObserverPoint: what the player sees while choosing a team and class, or null */
+  welcomeView() {
+    // a map played in rounds: a camera that belongs to a point of a later round does not count
+    const rounds = this.ents.filter((e) => e.cls === 'team_control_point_round'), first = Math.max(...rounds.map((r) => num(r.kv.cpr_priority, 0)));
+    const now = rounds.length ? new Set(rounds.filter((r) => num(r.kv.cpr_priority, 0) === first).flatMap((r) => (r.kv.cpr_cp_names || '').toLowerCase().split(/\s+/))) : null;
+    const later = (e) => { const n = (e.kv.associated_team_entity || '').toLowerCase(), p = now && n && (this.byName.get(n) || [])[0]; return !!p && p.cls === 'team_control_point' && !now.has(n); };
+    let at = null;
+    for (const e of this.ents) {
+      if (e.cls !== 'info_observer_point') continue;
+      if (e.kv.startdisabled !== '1' && e.kv.match_summary !== '1' && !later(e)) at = e;
+      if (e.kv.defaultwelcome === '1') break;
+    }
+    if (!at) return null;
+    const a = vec(at.kv.angles);
+    return { pos: at.origin, pitch: a[0] || 0, yaw: a[1] || 0, fov: num(at.kv.fov, 0) };
+  }
   pushes(player) {
     this._push = this._push || this.ents.filter((e) => e.cls === 'trigger_push' && e.body >= 0 && !(sf(e) & 128));
     let v = null;
@@ -1225,7 +1324,9 @@ export class EntitySystem {
           // like Source, every tick of touching, not only the first: maps often give the destination by I/O when
           // the player steps in (OnStartTouch -> logic_case PickRandom -> AddOutput "target X"), a tick later
           const d = this.map.destinations[(e.kv.target || '').toLowerCase()];
-          if (d) { this.hooks.teleport(d.origin, d.yaw); this.fire(e, 'ontrigger', this.player); now.delete(e.id); }
+          // CTriggerTeleport::Touch: the speed stays as it is. With a landmark the place relative to it is kept, and the view too
+          const mark = d && e.kv.landmark ? (this.byName.get(e.kv.landmark.toLowerCase()) || [])[0] : null;
+          if (d) { const f = mark ? player.feet() : null, m = mark && this.carried(mark, mark.origin); this.hooks.teleport(mark ? d.origin.map((x, k) => x + f[k] - m[k]) : d.origin, mark || sf(e) & 32 ? null : d.yaw, d.pitch || 0); this.fire(e, 'ontrigger', this.player); now.delete(e.id); }
           break;
         }
         case 'trigger_push': {

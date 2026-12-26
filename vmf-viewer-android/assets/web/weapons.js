@@ -4,6 +4,7 @@
 import { parseModel, parseAnimations, modelMaterials } from './mdl.js';
 import { decodeVtf } from './bsp.js';
 import { parseKeyValues } from './vmf.js';
+import { envKeys, envOf } from './envmap.js';
 import { localPose, blendPose, worldPose, skinPose, seqDuration } from './anim.js';
 
 const C = 'models/weapons/c_models/', c = (n) => `${C}c_${n}/c_${n}`;
@@ -23,13 +24,11 @@ export const HANDS = {
   spy: { arms: 'spy', slots: [gun(1, c('revolver'), ''), gun(2, c('sapper'), 'c_sapper_'), melee(c('knife'), 'knife_', 'knife', { smack: 0, damage: 40 }),
     { key: 4, whole: 'models/weapons/v_models/v_pda_spy', pre: '' }] }, // the disguise kit brings its own hands
 };
-export const FOV_MIN = 54, FOV_MAX = 70; // viewmodel_fov
 
-// The wall hits are not at the script's 1.0 but as loud as running steps here (about 0.13 rms): at the game's own
-// levels they were some eight times louder than the steps.
+// Every volume here is the script's own (the user's wish: all sounds as loud as in the game).
 // game_sounds_weapons.txt: volume, waves, and whether it takes the weapon's one channel (a new sound there cuts the last)
 const W = 'sound/weapons/', s = (vol, ...w) => ({ vol, waves: w.map((x) => W + x + '.wav') }), on = (x) => ({ ...x, channel: true });
-const primary = s(0.5, 'draw_primary'), secondary = s(0.5, 'draw_secondary'), draw3 = s(0.5, 'draw_melee'), swing = on(s(0.6, 'cbar_miss1')), metal = s(0.24, 'cbar_hit1', 'cbar_hit2');
+const primary = s(0.5, 'draw_primary'), secondary = s(0.5, 'draw_secondary'), draw3 = s(0.5, 'draw_melee'), swing = on(s(0.6, 'cbar_miss1')), metal = s(1, 'cbar_hit1', 'cbar_hit2');
 const handHit = ['metal_hit_hand1', 'metal_hit_hand2', 'metal_hit_hand3'];
 export const SOUNDS = {
   'weapon_scatter_gun.draw': secondary, 'weapon_pistol.draw': secondary, 'weapon_pistol.draw2': s(1, 'draw_pistol_engineer'), 'weapon_rpg.draw': on(primary),
@@ -42,14 +41,14 @@ export const SOUNDS = {
   'weapon_bat.miss': swing, 'weapon_bat.hitworld': metal,
   'weapon_shovel.draw': s(1, 'draw_shovel_soldier'), 'weapon_shovel.miss': on(s(0.6, 'shovel_swing')), 'weapon_shovel.hitworld': metal,
   'weapon_fireaxe.draw': draw3, 'weapon_fireaxe.miss': swing, 'weapon_fireaxe.hitworld': metal,
-  'weapon_bottle.draw': secondary, 'weapon_bottle.miss': swing, 'weapon_bottle.hitworld': s(0.21, 'bottle_hit1', 'bottle_hit2', 'bottle_hit3'),
-  'weapon_fist.draw': draw3, 'weapon_fist.hithand': s(1, ...handHit), 'weapon_fist.miss': on(s(1, 'bat_draw_swoosh1', 'bat_draw_swoosh2')), 'weapon_fist.hitworld': s(0.34, 'fist_hit_world1', 'fist_hit_world2'),
+  'weapon_bottle.draw': secondary, 'weapon_bottle.miss': swing, 'weapon_bottle.hitworld': s(1, 'bottle_hit1', 'bottle_hit2', 'bottle_hit3'),
+  'weapon_fist.draw': draw3, 'weapon_fist.hithand': s(1, ...handHit), 'weapon_fist.miss': on(s(1, 'bat_draw_swoosh1', 'bat_draw_swoosh2')), 'weapon_fist.hitworld': s(1, 'fist_hit_world1', 'fist_hit_world2'),
   'weapon_wrench.draw': primary, 'weapon_wrench.draw2': s(1, 'draw_wrench_engineer'), 'weapon_wrench.hithand': s(0.1, ...handHit),
-  'weapon_wrench.miss': on(s(0.6, 'wrench_swing')), 'weapon_wrench.hitworld': { ...s(0.25, 'wrench_hit_world'), pitch: [95, 105] },
+  'weapon_wrench.miss': on(s(0.6, 'wrench_swing')), 'weapon_wrench.hitworld': { ...s(0.5, 'wrench_hit_world'), pitch: [95, 105] },
   'weapon_bonesaw.miss': swing, 'weapon_bonesaw.hitworld': metal,
   'weapon_machete.draw': s(1, 'draw_machete_sniper'), 'weapon_machete.miss': on(s(0.6, 'machete_swing')), 'weapon_machete.hitworld': metal,
   'weapon_knife.draw': draw3, 'weapon_knife.open1': s(1, 'knife_open1'), 'weapon_knife.open5': s(1, 'knife_open5'), 'weapon_knife.open8': s(1, 'knife_open8'),
-  'weapon_knife.miss': on(s(0.6, 'knife_swing')), 'weapon_knife.hitworld': s(0.27, 'blade_hitworld'),
+  'weapon_knife.miss': on(s(0.6, 'knife_swing')), 'weapon_knife.hitworld': s(1, 'blade_hitworld'),
 };
 
 // things breaking (game_sounds_physics.txt; entities.js names them), a bundle of their own
@@ -73,10 +72,12 @@ const used = (cls) => { // the motions a class needs out of the hundred in its f
   return (n) => ok.has(n);
 };
 const slash = (p) => String(p).toLowerCase().replace(/\\/g, '/').replace(/\.vtf$/, '');
-const TEX_KEYS = ['$basetexture', '$bumpmap', '$phongexponenttexture', '$lightwarptexture', '$phongwarptexture'];
-function readMaterial(bytes) {
+export const TEX_KEYS = ['$basetexture', '$bumpmap', '$phongexponenttexture', '$lightwarptexture', '$phongwarptexture'];
+export function readMaterial(bytes) {
   const root = parseKeyValues(new TextDecoder('latin1').decode(bytes)).children[0], kv = {};
   for (const [k, v] of root.pairs) kv[k.toLowerCase()] = v;
+  const all = { ...kv }; for (const c of root.children) if (/^>=?dx[89]\d$/.test(c.name)) Object.assign(all, c.kv);
+  kv.env = envOf(envKeys(all), root.name, (t) => slash(t).replace(/^\/+/, ''));
   return kv;
 }
 /** every file of a bundle, through read(path) -> bytes | null (the game's VPKs, or the bundle itself) */
@@ -105,29 +106,32 @@ export async function collect(cls, part, read) {
 const num = (v, d) => { const x = parseFloat(v); return Number.isFinite(x) ? x : d; };
 const vec = (v, d) => { const a = (String(v || '').match(/-?\d*\.?\d+/g) || []).map(Number); return a.length > 2 ? a.slice(0, 3) : d; };
 /** one model with its materials and decoded textures; anim: only its bones matter */
-function buildModel(path, files, tex) {
+export const texturesOf = (kv) => TEX_KEYS.filter((k) => kv[k] && /[\\/]/.test(kv[k])).map((k) => `materials/${slash(kv[k])}.vtf`);
+export function buildModel(path, files, tex) {
   const m = parseModel(...mdlSet(path).map((f) => files.get(f)), 0, () => /v_pda_spy/.test(path)); // the others move with the arms' motions
   const materials = m.textures.map((t) => {
     const kv = [...(m.cdtextures.length ? m.cdtextures : ['']), ''].map((cd) => files.get(`materials/${(cd + t).replace(/^\/+/, '')}.vmt`)).filter(Boolean).map(readMaterial)[0];
     if (!kv) return { tex: -1, name: t };
     const at = (k) => (kv[k] && /[\\/]/.test(kv[k]) ? tex(`materials/${slash(kv[k])}.vtf`) : -1);
     const flag = (k) => num(kv[k], 0) !== 0;
-    return { name: t, tex: at('$basetexture'), bump: at('$bumpmap'), exponentTex: at('$phongexponenttexture'), warp: at('$lightwarptexture'), phongWarp: at('$phongwarptexture'),
+    return { name: t, env: kv.env && kv.env.cube === 'env_cubemap' ? kv.env : null, tex: at('$basetexture'), bump: at('$bumpmap'), exponentTex: at('$phongexponenttexture'), warp: at('$lightwarptexture'), phongWarp: at('$phongwarptexture'),
       translucent: flag('$translucent'), alphatest: flag('$alphatest'), additive: flag('$additive'), nocull: flag('$nocull'),
-      phong: flag('$phong'), halflambert: flag('$halflambert') || flag('$phong'), exponent: num(kv.$phongexponent, kv.$phongexponenttexture ? -1 : 5), exponentFactor: num(kv.$phongexponentfactor, 0), boost: num(kv.$phongboost, 1),
+      phong: flag('$phong'), halflambert: flag('$halflambert') || (flag('$phong') && !flag('$phongdisablehalflambert')), albedoBoost: num(kv.$phongalbedoboost, 0), phongTint: vec(kv.$phongtint, [1, 1, 1]), exponent: num(kv.$phongexponent, kv.$phongexponenttexture ? -1 : 5), exponentFactor: num(kv.$phongexponentfactor, 0), boost: num(kv.$phongboost, 1),
       fresnel: vec(kv.$phongfresnelranges, [0, 0.5, 1]), maskInBase: flag('$basemapalphaphongmask'), invertMask: flag('$invertphongmask'), albedoTint: flag('$phongalbedotint'),
       rim: flag('$rimlight'), rimExponent: num(kv.$rimlightexponent, 4), rimBoost: num(kv.$rimlightboost, 1), rimMask: flag('$rimmask') };
   });
   return { name: path, meshes: m.meshes, skins: m.skins, materials, anim: m.anim, bones: m.anim ? m.anim.bones : [] };
 }
+/** path -> which of the set's decoded textures it is, decoded the first time */
+export const texturePath = (set) => (p) => {
+  if (!set.texAt.has(p)) { const b = set.files.get(p), t = b && decodeVtf(b, 1024); set.texAt.set(p, t ? set.textures.push(t) - 1 : -1); }
+  return set.texAt.get(p);
+};
 /** the files of one or both bundles of a class -> what app.js draws. set: the class's earlier build, to add to */
 export function build(cls, part, files, set) {
   set = set || { cls, slots: [], textures: [], files: new Map(), texAt: new Map() };
   for (const [p, b] of files) set.files.set(p, b);
-  const tex = (p) => {
-    if (!set.texAt.has(p)) { const b = set.files.get(p), t = b && decodeVtf(b, 1024); set.texAt.set(p, t ? set.textures.push(t) - 1 : -1); }
-    return set.texAt.get(p);
-  };
+  const tex = texturePath(set);
   if (part === 'melee') {
     set.anims = parseAnimations(files.get(animsOf(cls)), used(cls));
     set.arms = buildModel(armsOf(cls), files, tex);

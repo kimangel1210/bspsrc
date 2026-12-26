@@ -26,7 +26,8 @@ export function parsePhy(data) {
     readSurface(dv, surf, start + size, hulls);
     p = start + size;
   }
-  return hulls.length ? { hulls } : null;
+  const mass = Number((/"mass"\s+"([^"]+)"/i.exec(new TextDecoder('latin1').decode(new Uint8Array(buf, p))) || [])[1]) || 0; // the text after the solids
+  return hulls.length ? { hulls, mass } : null;
 }
 
 function readSurface(dv, surf, end, hulls) {

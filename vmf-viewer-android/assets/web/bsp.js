@@ -4,6 +4,13 @@ import { parseKeyValues, makeEntity, registerPointEntity, propFromEntity, fadeRa
 import { parseModel, modelMaterials } from './mdl.js';
 import { parsePhy } from './phy.js';
 import { lightTextures } from './lights.js';
+import { mapAmbient } from './ambient.js';
+import { wavBack } from './flac.js';
+import { arrangedBack, lightBack, LIGHT_MARK } from './arrange.js';
+import { ccPaths } from './colorcorrect.js';
+import { propMode } from './pushaway.js';
+import { Terrain } from './terrain.js';
+import { envKeys, envOf, nearestCube, halfFace, MASK } from './envmap.js';
 import { lzmaDecode, isValveLzma, decodeValveLzma } from './lzma.js';
 
 const L = { ENT: 0, PLANES: 1, TEXDATA: 2, VERTS: 3, VIS: 4, NODES: 5, TEXINFO: 6, FACES: 7, LIGHT: 8, LEAFS: 10, AREAS: 20, AREAPORTALS: 21,
@@ -54,7 +61,7 @@ export function pvsRow(vis, c) {
 
 export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const maxTex = opts.maxTex || 1024;
-  buffer = unpackLumps(buffer);
+  buffer = unpackLumps(buffer, opts.oldLzma, !!opts.hdr);
   const dv = new DataView(buffer);
   const version = dv.getInt32(4, true);
   const lump = (i) => ({ ofs: dv.getInt32(8 + i * 16, true), len: dv.getInt32(12 + i * 16, true), ver: dv.getInt32(16 + i * 16, true) });
@@ -89,11 +96,14 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
 
   // LDR when present, otherwise HDR
   let facesL = lump(L.FACES), lightL = lump(L.LIGHT);
-  if (!lightL.len && lump(L.LIGHT_HDR).len) { lightL = lump(L.LIGHT_HDR); if (lump(L.FACES_HDR).len) facesL = lump(L.FACES_HDR); }
+  // opts.hdr: the light of the high range instead, as the game draws with it on (a map without it: the plain one)
+  const hdr = !!opts.hdr && version !== 21 && lump(L.LIGHT_HDR).len > 0;
+  if ((hdr || !lightL.len) && lump(L.LIGHT_HDR).len) { lightL = lump(L.LIGHT_HDR); if (lump(L.FACES_HDR).len) facesL = lump(L.FACES_HDR); }
+  { const k = lightL.len ? [L.LIGHT, L.LIGHT_HDR].find((i) => lump(i).ofs === lightL.ofs) : 0; if (k && dv.getInt32(8 + k * 16 + 12, true) === LIGHT_MARK) { lightBack(new Uint8Array(buffer), dv, facesL, lightL, version === 21, tiL); dv.setInt32(8 + k * 16 + 12, 0, true); } } // laid out by tools/slimmap.mjs
   const face = (i) => {
     const o = facesL.ofs + i * 56;
-    return { fe: dv.getInt32(o + 4, true), ne: dv.getInt16(o + 8, true), ti: dv.getInt16(o + 10, true), disp: dv.getInt16(o + 12, true),
-      style0: u8[o + 16], lofs: dv.getInt32(o + 20, true), lmin: [dv.getInt32(o + 28, true), dv.getInt32(o + 32, true)],
+    return { pl: dv.getUint16(o, true), side: u8[o + 2], fe: dv.getInt32(o + 4, true), ne: dv.getInt16(o + 8, true), ti: dv.getInt16(o + 10, true), disp: dv.getInt16(o + 12, true),
+      style0: u8[o + 16], styles: u8[o + 17] === 255 ? 1 : u8[o + 18] === 255 ? 2 : u8[o + 19] === 255 ? 3 : 4, lofs: dv.getInt32(o + 20, true), lmin: [dv.getInt32(o + 28, true), dv.getInt32(o + 32, true)],
       lsize: [dv.getInt32(o + 36, true), dv.getInt32(o + 40, true)] };
   };
   const modelsL = lump(L.MODELS);
@@ -104,10 +114,10 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const entL = lump(L.ENT);
   const entText = new TextDecoder('latin1').decode(u8.subarray(entL.ofs, entL.ofs + entL.len)).replace(/\0+$/, '');
   const out = {
-    kind: 'bsp', version, groups: [], textures: [], lightmap: null, brushes: [], bodies: [], entities: [], props: [], models: [],
+    kind: 'bsp', version, hdr, groups: [], textures: [], lightmap: null, brushes: [], bodies: [], entities: [], props: [], models: [],
     spawns: [], destinations: {}, sun: null,
     stats: { faces: 0, displacements: 0, entities: 0, textures: 0, brushes: 0, props: 0, models: 0, missingModels: 0, extTextures: 0, phyHulls: 0, nodrawFaces: 0, overlays: 0, decals: 0, warnings: [] },
-    missing: { models: [], materials: [], textures: [] }, sky: null, skyFaces: null, water: [], waterTex: [],
+    missing: { models: [], materials: [], textures: [] }, sky: null, skyFaces: null, water: [], waterTex: [], cubes: [],
   };
   const modelEnt = new Map();
   for (const node of parseKeyValues(entText).children) {
@@ -138,6 +148,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
 
   // ---- pakfile + materials
   const pak = readZip(buffer, lump(L.PAK));
+  if (opts.pakSeen) for (const [k, e] of pak) for (const f of ['raw', 'view']) { const was = e[f]; e[f] = function () { opts.pakSeen.add(k); return was.call(this); }; } // for tools/slimmap.mjs: what is ever read
   // embedded files first, then the game content the user linked (VPKs)
   const ext = opts.fs || null;
   const extTex = opts.maxExtTex || maxTex;
@@ -163,7 +174,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         for (const kv of [root.kv, ...root.children.map((c) => c.kv)]) {
           if (kv.include) next.push(norm(kv.include).replace(/\.vmt$/, ''));
           if (kv.$bottommaterial) next.push(norm(kv.$bottommaterial).replace(/\.vmt$/, ''));
-          for (const k of root.name === 'water' ? texKeys.concat(waterKeys) : texKeys) if (kv[k]) tex.push(`materials/${norm(kv[k])}.vtf`);
+          for (const k of root.name === 'water' ? texKeys.concat(waterKeys) : root.name === 'refract' ? ['$normalmap', '$refracttinttexture'] : texKeys) if (kv[k]) tex.push(`materials/${norm(kv[k])}.vtf`);
+          if (kv.$envmap && root.name !== 'water') for (const k of ['$envmapmask', '$bumpmap', '$bumpmap2']) if (kv[k]) tex.push(`materials/${norm(kv[k])}.vtf`);
         }
       }));
       ext.prefetch(tex.filter((p) => !pak.has(p)));
@@ -191,6 +203,12 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     if (!root) return null;
     const shader = root.name;
     const kv = root.kv;
+    if (version === 21) for (const k of Object.keys(kv)) { // "GPU>=2?$key": for the better cards, which these are; and keys with a space at the end
+      const m = /^(?:gpu(<|>=?)(\d)\?)?(.*?)\s*$/.exec(k); if (m[3] === k) continue;
+      if (!m[1] || (m[1] === '<' ? 3 < +m[2] : m[1] === '>' ? 3 > +m[2] : 3 >= +m[2])) kv[m[3]] = kv[k]; delete kv[k];
+    }
+    // what a DirectX 9 card gets, which is every one the game still runs on. Its picture without alpha is the same one: only if it is here
+    for (const c of root.children) if (/^>=?dx[89]\d$/.test(c.name)) for (const [k, v] of Object.entries(c.kv)) { if (k !== '$basetexture' || pak.get(`materials/${norm(v)}.vtf`) || get(`materials/${norm(v)}.vtf`)) kv[k] = v; }
     if (shader === 'patch') {
       let inc = (kv.include || '').toLowerCase().replace(/\\/g, '/').replace(/^materials\//, '').replace(/\.vmt$/, '');
       const base = inc ? await resolveMaterial(inc, depth + 1) : null;
@@ -206,15 +224,48 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       if (ins.$nocull !== undefined) base.nocull = ins.$nocull === '1';
       if (isFinite(parseFloat(ins.$decalscale))) base.decalScale = parseFloat(ins.$decalscale);
       if (isFinite(parseFloat(ins.$alpha))) base.alpha = parseFloat(ins.$alpha);
+      if (tintOf(ins.$color)) base.color1 = tintOf(ins.$color);
+      if (tintOf(ins.$color2)) base.color2 = tintOf(ins.$color2);
+      if (ins.$selfillum !== undefined || ins.$selfillumtint || ins.$selfillummask) { const on = ins.$selfillum === undefined ? !!base.glow : Number(ins.$selfillum) > 0, g = base.glow || { tint: [1, 1, 1], mask: null }; base.glow = on ? { tint: tintOf(ins.$selfillumtint) || g.tint, mask: ins.$selfillummask ? norm(ins.$selfillummask) : g.mask } : null; }
+      if (ins.$nofog !== undefined) base.nofog = ins.$nofog === '1';
+      base.env = { ...base.env, ...envKeys(ins) };
       return base;
     }
-    return { ...layers(kv, true), base: kv.$basetexture ? norm(kv.$basetexture) : null, translucent: kv.$translucent === '1' || shader === 'water',
+    return { ...layers(kv, true), base: kv.$basetexture ? norm(kv.$basetexture) : null, hdrSky: kv.$hdrcompressedtexture ? { base: norm(kv.$hdrcompressedtexture), color: (String(kv.$color || '').match(/[\d.]+/g) || [1, 1, 1]).map(Number) } : null, translucent: kv.$translucent === '1' || shader === 'water',
       alphatest: kv.$alphatest === '1', water: shader === 'water' ? waterParams(kv) : false, shader,
       nocull: kv.$nocull === '1', // models: both sides drawn (else only the front, as the game culls back faces)
       decalScale: isFinite(parseFloat(kv.$decalscale)) ? parseFloat(kv.$decalscale) : 1, // infodecal size: texture × this
       alpha: isFinite(parseFloat(kv.$alpha)) ? parseFloat(kv.$alpha) : 1,
       // light shafts, glows, sprites: added on top of what is behind, never solid black
-      additive: kv.$additive === '1', unlit: /^(unlitgeneric|sprite|spritecard|unlittwotexture)$/.test(shader) };
+      additive: kv.$additive === '1', unlit: /^(unlitgeneric|sprite|spritecard|unlittwotexture)$/.test(shader), mod2x: shader === 'decalmodulate', over: version === 21 && kv.$decaltexture && kv.$decalblendmode !== undefined ? { tex: norm(kv.$decaltexture), mode: Number(kv.$decalblendmode) || 0 } : null, second: version === 21 && shader === 'unlittwotexture' && kv.$texture2 ? { tex: norm(kv.$texture2), scroll: scrollOf(root, /^\$texture2transform$/i) } : null,
+      refract: shader === 'refract' ? refractParams(kv) : false, scroll: scrollOf(root), ...tints(kv, root), nofog: kv.$nofog === '1', notint: Number(kv.$notint) > 0 || kv.$allowdiffusemodulation === '0', env: envKeys(kv),
+      // $selfillum: the texture's alpha, or a picture of its own, says where it shines without any light
+      glow: Number(kv.$selfillum) > 0 ? { tint: tintOf(kv.$selfillumtint) || [1, 1, 1], mask: kv.$selfillummask ? norm(kv.$selfillummask) : null } : null };
+  }
+  // the colours a material is multiplied by ($color, $color2): "{r g b}" 0-255, "[r g b]" 0-1 or more, or one number
+  function tintOf(v) {
+    const n = String(v ?? '').replace(/[{}[\]]/g, ' ').trim().split(/[\s,]+/).map(Number);
+    if (!Number.isFinite(n[0]) || v === undefined || v === '') return null;
+    const c = n.length < 3 ? [n[0], n[0], n[0]] : n.slice(0, 3);
+    return c.every(Number.isFinite) ? c.map((x) => (/\{/.test(v) ? x / 255 : x)) : null;
+  }
+  // an item nobody painted: its proxies set $color2 to $colortint_base. $blendtintbybasealpha: only where the texture's alpha says so
+  function tints(kv, root) {
+    const px = root.children.find((c) => c.name === 'proxies'), own = px && px.children.some((c) => c.name === 'selectfirstifnonzero' && /^\$color2$/i.test(c.kv.resultvar || '') && /^\$colortint_base$/i.test(c.kv.srcvar2 || ''));
+    return { color1: tintOf(kv.$color), color2: (own && tintOf(kv.$colortint_base)) || tintOf(kv.$color2), tintMask: Number(kv.$blendtintbybasealpha) > 0 ? Math.min(1, Math.max(0, Number(kv.$blendtintcoloroverbase) || 0)) : -1 };
+  }
+  // Refract shader: no colour of its own, it shows what lies behind it bent by a normal map (waterfalls, ice, some glass)
+  function refractParams(kv) {
+    const w = waterParams(kv);
+    return { normal: w.normal, tintTex: kv.$refracttinttexture ? norm(kv.$refracttinttexture) : null, amount: isFinite(+kv.$refractamount) && kv.$refractamount !== undefined ? +kv.$refractamount : 2,
+      tint: w.refractTint, blur: kv.$bluramount !== undefined ? +kv.$bluramount || 0 : 1, fade: kv.$fadeoutonsilhouette !== '0' };
+  }
+  // the TextureScroll proxy: how fast the texture runs over the surface, [u, v] a second
+  function scrollOf(root, of = /^\$(basetexturetransform|bumptransform)$/i) {
+    const px = root.children.find((c) => c.name === 'proxies'), t = px && px.children.find((c) => c.name === 'texturescroll'), n = (k, d) => (t && isFinite(parseFloat(t.kv[k])) ? parseFloat(t.kv[k]) : d);
+    if (!t || !of.test(t.kv.texturescrollvar || '')) return null;
+    const rate = n('texturescrollrate', 1), a = n('texturescrollangle', 0) * Math.PI / 180;
+    return rate ? [rate * Math.cos(a), rate * Math.sin(a)] : null;
   }
   // Water shader settings. Colours are "{r g b}" (0-255) or "[r g b]" (0-1).
   function waterParams(kv) {
@@ -237,13 +288,15 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   }
   // the extra texture layers of a vmt: $detail and the second texture of WorldVertexTransition.
   // full: fill in Source's defaults; otherwise only what the keys set (for patch materials)
+  // "4" or "[4 2]" (CS:GO: across and down; the older shaders take the first)
+  const scaleOf = (v) => { const n = String(v ?? '').replace(/[[\]{}"]/g, ' ').trim().split(/[\s,]+/).map(Number); return v === undefined || !n.length || !n.every(Number.isFinite) ? undefined : version === 21 && n.length > 1 ? n.slice(0, 2) : n[0]; };
   function layers(kv, full) {
     const num = (k, d) => (kv[k] !== undefined && isFinite(+kv[k]) ? +kv[k] : full ? d : undefined);
-    return { detail: kv.$detail ? norm(kv.$detail) : full ? null : undefined, detailScale: num('$detailscale', 4),
+    return { detail: kv.$detail ? norm(kv.$detail) : full ? null : undefined, detailScale: scaleOf(kv.$detailscale) ?? (full ? 4 : undefined),
       detailMode: num('$detailblendmode', 0), detailFactor: num('$detailblendfactor', 1),
       base2: kv.$basetexture2 ? norm(kv.$basetexture2) : full ? null : undefined };
   }
-  function norm(t) { return t.toLowerCase().replace(/\\/g, '/').replace(/^materials\//, '').replace(/\.vtf$/, ''); }
+  function norm(t) { return t.toLowerCase().replace(/\\/g, '/').replace(/^\/+/, '').replace(/^materials\//, '').replace(/\.vtf$/, ''); }
   const texIndex = new Map();
   const missing = { models: new Set(), materials: new Set(), textures: new Set() };
   // a texture by material path, decoded once: {idx (-1 when missing or unreadable), w, h}
@@ -255,10 +308,10 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     if (e) {
       try {
         const bytes = await e.read();
-        const img = decodeVtf(bytes, inPak ? maxTex : extTex);
+        const most = inPak ? maxTex : extTex, img = (opts.packed && packedVtf(bytes, most)) || decodeVtf(bytes, most);
         if (img && !inPak) out.stats.extTextures++;
         // the size the map's texture coordinates were made for: hosted copies are shrunk and carry it in e.orig
-        if (img) { t.idx = out.textures.length; out.textures.push(img); [t.w, t.h] = e.orig || [bytes[16] | (bytes[17] << 8), bytes[18] | (bytes[19] << 8)]; t.cutout = img.alpha && cutoutAlpha(img); }
+        if (img) { t.idx = out.textures.length; out.textures.push(img); [t.w, t.h] = e.orig || slimmed(bytes) || [bytes[16] | (bytes[17] << 8), bytes[18] | (bytes[19] << 8)]; t.cutout = img.alpha && (img.mips ? img.cutout : cutoutAlpha(img)); }
       } catch (err) { /* unsupported format: fall back to colour */ }
     } else missing.textures.add(path);
     texIndex.set(path, t);
@@ -301,6 +354,37 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     waterTexCache.set('cube:' + path, r);
     return r;
   }
+  // the baked pictures of the surroundings, those of the high range first as the game takes them, in linear half floats
+  const cubeCache = new Map(), has = (t) => t && (pak.get(`materials/${t}.vtf`) || get(`materials/${t}.vtf`));
+  async function cubeTex(path) {
+    path = path.replace(/\.hdr$/, '');
+    if (cubeCache.has(path)) return cubeCache.get(path);
+    let r = -1;
+    for (const e of [has(path + '.hdr'), has(path)]) if (e && r < 0) {
+      try {
+        const levels = cubeLevels(await e.read());
+        if (levels.length) { r = out.cubes.length; out.cubes.push(levels); }
+      } catch (err) { /* the other one, or none */ }
+    }
+    cubeCache.set(path, r);
+    return r;
+  }
+  // where the map's cube maps stand; the default one is for maps (or models) without any
+  const cubeSpots = [], cubeAt = /^materials\/(maps\/.+\/c(-?\d+)_(-?\d+)_(-?\d+))(\.hdr)?\.vtf$/;
+  let cubeDefault = null;
+  for (const k of pak.keys()) {
+    const m = cubeAt.exec(k), d = /^materials\/(maps\/.+\/cubemapdefault)(\.hdr)?\.vtf$/.exec(k);
+    if (d) cubeDefault = d[1]; else if (m && !cubeSpots.some((c) => c.path === m[1])) cubeSpots.push({ path: m[1], at: [Number(m[2]), Number(m[3]), Number(m[4])] });
+  }
+  // a material's reflection with its pictures loaded; without one that says where it shines it stays dull
+  async function envMaterial(r) {
+    const e = r.env && envOf(r.env, r.shader, norm, version === 21); if (!e) return null;
+    const near = e.cube === 'env_cubemap', cube = near ? -1 : await cubeTex(e.cube);
+    if (near ? !cubeSpots.length && !cubeDefault : cube < 0) return null;
+    const pic = async (t) => (has(t) ? (await loadTexture(t)).idx : -1), bump = e.bump ? await pic(e.bump) : -1, picture = e.picture ? await pic(e.picture) : -1, bump2 = e.bump2 && bump >= 0 ? await pic(e.bump2) : -1;
+    if ((e.picture && picture < 0) || (bump < 0 && (e.mask === MASK.NORMAL || e.mask === MASK.NORMAL_INV))) return null;
+    return { near, cube, bump: bump < 0 ? 0 : e.ss ? 2 : 1, normal: bump, normal2: bump2, mixes: e.mixes, picture, mask: e.mask, tint: e.tint, contrast: e.contrast, saturation: e.saturation, fresnel: e.fresnel, ranges: e.ranges, light: e.light, edge: e.edge, curve: e.curve };
+  }
   async function waterMaterial(w) {
     const out2 = { ...w, normalTex: w.normal ? await waterFrames(w.normal) : -1, envTex: w.envmap ? await cubeFaces(w.envmap) : -1, under: null };
     if (w.bottom) {
@@ -319,21 +403,46 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       // without the game's files, water materials (water/…) still draw as water, with the shader's defaults
       if (!r && /(^|\/)water(\/|_)/.test(name.replace(/\.vmt$/, ''))) r = { ...layers({}, true), base: null, translucent: true, alphatest: false, water: waterParams({}), shader: 'water' };
       if (r) {
-        m.translucent = r.translucent; m.alphatest = r.alphatest; m.additive = !!r.additive; m.unlit = !!r.unlit; m.nocull = !!r.nocull;
+        m.translucent = r.translucent; m.alphatest = r.alphatest; m.additive = !!r.additive; m.unlit = !!r.unlit; m.nocull = !!r.nocull; m.nofog = !!r.nofog;
+        // On brushes both colours count, taken as they are by the lightmapped shaders and as gamma ones by the others. On models
+        // $color is the entity's render colour instead, so only $color2 is the material's (app.js modelTint).
+        const both = [0, 1, 2].map((k) => (r.color1 ? r.color1[k] : 1) * (r.color2 ? r.color2[k] : 1));
+        if (both.some((x) => x !== 1)) m.tint = both.map((x) => (/^(lightmapped|worldvertex|worldtwotexture)/.test(r.shader) || x > 1 ? x : Math.max(0, x) ** 2.2));
+        if (r.color2) m.color2 = r.color2;
+        if (r.tintMask >= 0 && (r.color2 || version === 21)) m.tintMask = r.tintMask;
+        if (version === 21 && r.notint) m.notint = true;
         m.decalScale = r.decalScale ?? 1; if (r.alpha !== undefined && r.alpha < 1) { m.alpha = r.alpha; m.translucent = true; }
         if (r.water) { m.color = [0.16, 0.32, 0.42]; m.translucent = true; m.water = await waterMaterial(r.water); }
+        if (r.scroll) m.scroll = r.scroll;
+        if (r.refract) {
+          const f = r.refract, has = (t) => t && (pak.get(`materials/${t}.vtf`) || get(`materials/${t}.vtf`));
+          const nt = has(f.normal) ? await loadTexture(f.normal) : null, tt = has(f.tintTex) ? await loadTexture(f.tintTex) : null;
+          // its tint picture is not here: a plain surface instead, or an ice floor would not be there at all
+          if (tt || !f.tintTex) { m.refract = { amount: f.amount, tint: f.tint, blur: f.blur, fade: f.fade, normalTex: nt ? nt.idx : -1, tintTex: tt ? tt.idx : -1 }; m.translucent = true; }
+        }
         if (r.base) {
           const t = await loadTexture(r.base);
           m.tex = t.idx; if (t.w) { m.tw = t.w; m.th = t.h; }
           // $translucent leaves, wheat, fences whose alpha is really on/off (or that are $alphatest too): drawn as
           // cut-outs that write depth. Blended faces are drawn a whole mesh at a time, not sorted face by face like
           // the game, so these showed what lies behind them (water through wheat, far leaves over near ones).
+          const e = r.env && !r.water ? envOf(r.env, r.shader, norm, version === 21) : null;
+          if (e && (e.mask === MASK.BASE_INV || e.mask === MASK.BASE_CURVE) && !e.phong) { m.opaque = true; if (!(m.alpha < 1)) m.translucent = false; } // its alpha says where it shines, not where it can be seen through
           if (m.translucent && !r.water && !(m.alpha < 1) && (m.alphatest || t.cutout)) { m.translucent = false; m.alphatest = true; }
         }
+        if (m.tex >= 0 && r.glow && !m.unlit && !r.water) {
+          const has = r.glow.mask && (pak.get(`materials/${r.glow.mask}.vtf`) || get(`materials/${r.glow.mask}.vtf`)), t = has ? await loadTexture(r.glow.mask) : null;
+          if (!r.glow.mask || (t && t.idx >= 0)) { m.glow = { tint: r.glow.tint, mask: t ? t.idx : -1 }; m.translucent = false; } // its alpha is no opacity then
+          else missing.textures.add(r.glow.mask);
+        }
+        if (m.tex >= 0 && r.mod2x) { m.mod2x = true; m.translucent = true; m.unlit = true; m.alphatest = false; }
+        if (m.tex >= 0 && r.over && r.over.mode <= 1) { const t = await loadTexture(r.over.tex); if (t.idx >= 0) { m.over = t.idx; m.overMode = r.over.mode; } }
+        if (m.tex >= 0 && m.additive && version === 21) { m.glare = { scroll: r.scroll, notint: !!r.notint }; if (r.second) { const t = await loadTexture(r.second.tex); if (t.idx >= 0) Object.assign(m.glare, { tex2: t.idx, scroll2: r.second.scroll }); } }
+        if (m.tex >= 0 && !r.water && !m.additive) { const e = await envMaterial(r); if (e) m.env = e; }
         // extra layers draw only on top of a real base texture
         if (m.tex >= 0 && r.detail && r.detailMode <= 2 && r.detailFactor > 0) {
           const t = await loadTexture(r.detail);
-          if (t.idx >= 0) Object.assign(m, { detail: t.idx, detailScale: r.detailScale, detailMode: r.detailMode, detailFactor: r.detailFactor });
+          if (t.idx >= 0) Object.assign(m, { detail: t.idx, detailScale: r.detailScale, detailMode: r.detailMode, detailFactor: r.detailFactor, detailLinear: version === 21 });
         }
         if (m.tex >= 0 && r.base2 && r.shader === 'worldvertextransition') {
           const t = await loadTexture(r.base2);
@@ -341,7 +450,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         }
       }
     } catch (err) { /* broken vmt: keep colour */ }
-    if (m.tex < 0 && !m.water) {
+    if (m.tex < 0 && !m.water && !m.refract) {
       // no texture: what it is made of, for a drawn pattern in its place ($surfaceprop, then the texture's name)
       let sp = null; try { sp = await surfOfMaterial(name.replace(/\.vmt$/, '')); } catch {}
       m.kind = surfaceKind(((sp && sp.s1) || '') + ' ' + name, 0);
@@ -391,11 +500,11 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         for (const n of b.sideMats) { const r = await surfOfMaterial(n); surfs.push((r && r.s1) || null); }
         if (surfs.some((x) => x)) b.surfs = surfs;
         delete b.sideMats;
-      } else if (b.surfMat) {
-        const r = await surfOfMaterial(b.surfMat[0]);
-        b.surf = (r && (b.surfMat[1] ? r.s2 || r.s1 : r.s1)) || null;
-        delete b.surfMat;
       }
+    }
+    if (out.terrain) {
+      for (const [n, second] of out.terrain.mats) { const r = await surfOfMaterial(n); out.terrain.names.push((r && (second ? r.s2 || r.s1 : r.s1)) || null); }
+      delete out.terrain.mats;
     }
     for (const w of out.water) delete w.sideMats;
   }
@@ -581,17 +690,42 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const lofs0 = lightL.ofs;
   const exps = new Float32Array(256);
   for (let i = 0; i < 256; i++) exps[i] = Math.pow(2, (i << 24 >> 24)) / 255;
+  // CS:GO's maps made for drawn shadows (map flags, lump 59): after a face's light four bytes a dot, the first how much sun is in it (sunshadow.js)
+  // The flags are not in our smaller copies of the maps, so it is read off how far the faces' light lies apart.
+  let sunny = false;
+  if (version === 21) {
+    const F = items.filter((it) => it.ti && it.f.lofs >= 0 && it.f.style0 !== 255 && it.f.lsize[0] >= 0).map((it) => [it.f.lofs, (it.f.lsize[0] + 1) * (it.f.lsize[1] + 1), it.ti.flags & 0x800 ? 4 : 1, it.f.styles]).sort((a, b) => a[0] - b[0]);
+    let yes = 0, all = 0; for (let i = 1; i < F.length && all < 400; i++) { const [o, n, k, s] = F[i - 1], gap = F[i][0] - o; if (gap <= 0) continue; all++; if (gap === (n * k * 4 + 4) * s + n * 4 * s) yes++; }
+    sunny = yes > all * 0.6;
+  }
+  out.sunny = sunny;
+  // How much sun the map's light really has, against what its light_environment says (0.85 to 1 of it), and how light the shade is: read off
+  // dots of one face three apart, one in full sun and one in none. A few per cent wrong, and taking the sun out leaves the shade without its red.
+  if (sunny && sunOf(out.sun)) {
+    const c = sunOf(out.sun), y = out.sun.yaw * Math.PI / 180, q = out.sun.pitch * Math.PI / 180, to = out.sunTo = [-Math.cos(y) * Math.cos(q), -Math.sin(y) * Math.cos(q), -Math.sin(q)], K = [[], [], []], D = [[], [], []], pls = lump(L.PLANES);
+    for (const it of items) {
+      const f = it.f; if (!it.ti || f.disp >= 0 || f.lofs < 0 || f.styles !== 1 || f.style0 !== 0) continue;
+      const w = f.lsize[0] + 1, h = f.lsize[1] + 1, po = pls.ofs + f.pl * 20, d = Math.abs([0, 1, 2].reduce((s, k) => s + dv.getFloat32(po + k * 4, true) * to[k], 0)); if (d < 0.3 || w < 4 || w * h < 30) continue;
+      const lo = lightL.ofs + f.lofs, so = lo + w * h * 4 * (it.ti.flags & 0x800 ? 4 : 1), full = d * (1 + d) / 2 * 255, val = (k, ch) => u8[lo + k * 4 + ch] * Math.pow(2, u8[lo + k * 4 + 3] << 24 >> 24) / 255;
+      for (let yy = 0; yy < h; yy++) for (let xx = 0; xx + 3 < w; xx++) {
+        const k = yy * w + xx, a = u8[so + k * 4] / full, z = u8[so + (k + 3) * 4] / full; if (Math.abs(a - z) < 0.9) continue;
+        const hi = a > z ? k : k + 3, dark = a > z ? k + 3 : k; for (let ch = 0; ch < 3; ch++) { const v = val(dark, ch); K[ch].push((val(hi, ch) - v) / (c[ch] * d * Math.abs(a - z))); D[ch].push(v); }
+      }
+      if (K[0].length > 4000) break;
+    }
+    const mid = (l) => l.sort((a, b) => a - b)[l.length >> 1], n = K[0].length; out.sunCol = c.map((x, ch) => x * (n >= 100 ? Math.min(1.15, Math.max(0.75, mid(K[ch]))) : 0.93)); out.sunDark = n >= 100 ? D.map((l) => mid(l) * 0.7) : [0.08, 0.09, 0.11];
+  }
   items.forEach((it, i) => {
     const p = packed.pos[i];
     if (!p) return;
-    const w = it.f.lsize[0] + 1, h = it.f.lsize[1] + 1;
+    const w = it.f.lsize[0] + 1, h = it.f.lsize[1] + 1, sunAt = sunny && it.ti ? lofs0 + it.f.lofs + w * h * 4 * (it.ti.flags & 0x800 ? 4 : 1) * it.f.styles : -1;
     for (let yy = -1; yy <= h; yy++) for (let xx = -1; xx <= w; xx++) {
       const sx = Math.min(w - 1, Math.max(0, xx)), sy = Math.min(h - 1, Math.max(0, yy));
       const o = lofs0 + it.f.lofs + (sy * w + sx) * 4;
       if (o + 4 > lofs0 + lightL.len) continue;
       const e = exps[u8[o + 3]];
       const a = ((p[1] + 1 + yy) * ATW + (p[0] + 1 + xx)) * 4;
-      atlas[a] = lightToByte(u8[o] * e); atlas[a + 1] = lightToByte(u8[o + 1] * e); atlas[a + 2] = lightToByte(u8[o + 2] * e); atlas[a + 3] = 255;
+      atlas[a] = lightToByte(u8[o] * e); atlas[a + 1] = lightToByte(u8[o + 1] * e); atlas[a + 2] = lightToByte(u8[o + 2] * e); atlas[a + 3] = sunAt < 0 ? 255 : Math.min(254, u8[sunAt + (sy * w + sx) * 4]); // 255: not known
     }
   });
   out.lightmap = { w: ATW, h: ATH, data: atlas };
@@ -693,7 +827,6 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       for (let k = 1; k < poly.length - 1; k++) emit(poly[0], poly[k + 1], poly[k], poly[0], poly[k + 1], poly[k]);
     }
   }
-  out.dispTris = new Float32Array(dispColl);
   try { await buildDecals(); } catch (err) { out.stats.warnings.push('overlays: ' + err.message); }
   try { await loadSky(); } catch (err) { out.stats.warnings.push('sky: ' + err.message); }
   for (const g of groups.values()) {
@@ -783,17 +916,17 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       }
     }
   }
-  for (let i = 0; i < out.dispTris.length; i += 9) {
-    const t = out.dispTris, a = [t[i], t[i + 1], t[i + 2]], b = [t[i + 3], t[i + 4], t[i + 5]], c = [t[i + 6], t[i + 7], t[i + 8]];
-    const pr = triPrism(a, b, c, 12);
-    if (pr) { pr.k = 'disp'; pr.surfMat = dispMat[i / 9]; out.brushes.push(pr); }
+  if (dispMat.length) { // the ground: numbers only (terrain.js); mats: the materials, names comes from them (assignSurfaces)
+    const mats = new Map(), surf = new Uint16Array(dispMat.length);
+    dispMat.forEach((m, i) => { const k = m[0] + '|' + m[1]; if (!mats.has(k)) mats.set(k, [mats.size, m]); surf[i] = mats.get(k)[0]; });
+    out.terrain = { tris: new Float32Array(dispColl), surf, names: [], at: out.brushes.length, mats: [...mats.values()].map((x) => x[1]) };
   }
   for (const b of out.bodies) {
     b.min = [Infinity, Infinity, Infinity]; b.max = [-Infinity, -Infinity, -Infinity];
     for (const br of b.brushes) for (let k = 0; k < 3; k++) { b.min[k] = Math.min(b.min[k], br.min[k]); b.max[k] = Math.max(b.max[k], br.max[k]); }
     if (!b.brushes.length) { b.min = [0, 0, 0]; b.max = [0, 0, 0]; }
   }
-  out.stats.brushes = out.brushes.length;
+  out.stats.brushes = out.brushes.length + (out.terrain ? out.terrain.surf.length : 0);
 
   // ---- static props (game lump "sprp")
   const gl = lump(35);
@@ -813,7 +946,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   }
 
   // ---- models from the pakfile
-  const modelCache = new Map(), phyOf = new Map(), noPhy = new Set(); // model index → convex hulls of its .phy (collision only, stays in the worker)
+  const modelCache = new Map(), phyOf = new Map(), massOf = new Map(), noPhy = new Set(); // model index → convex hulls of its .phy (collision only, stays in the worker)
   // read the files of the next few models while one is parsed (content read over the network arrives in parallel)
   // an item's own model is taken only when all of it is there, like the game does
   for (const p of out.props) if (p.item && p.model !== p.fallback) { const b = modelBase(p.model); if (!get(b + '.mdl') || !get(b + '.vvd') || !get(b + '.dx90.vtx')) p.model = p.fallback; }
@@ -824,7 +957,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     const base = modelBase(name);
     const es = [get(base + '.mdl'), get(base + '.vvd'), get(base + '.dx90.vtx') || get(base + '.vtx') || get(base + '.dx80.vtx'), get(base + '.phy')];
     if (!es[0] || !es[1] || !es[2]) return Promise.resolve(null);
-    return Promise.all(es.map((e) => (e ? e.read().catch(() => null) : null)));
+    return Promise.all(es.map((e) => (e ? (e.view ? e.view() : e.read()).catch(() => null) : null)));
   };
   const readModel = (name) => {
     const i = modelNames.indexOf(name);
@@ -848,10 +981,11 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
             }
             materials.push(mat || { color: [0.35, 0.35, 0.35], tex: -1, translucent: false, alphatest: false });
           }
+          if (!materials.some((q) => q.over !== undefined)) for (const me of m.meshes) delete me.uv2s;
           idx = out.models.length;
-          if (files[3]) { try { const ph = parsePhy(files[3]); if (ph) phyOf.set(idx, ph.hulls); } catch (err) { /* box fallback */ } }
+          if (files[3]) { try { const ph = parsePhy(files[3]); if (ph) { phyOf.set(idx, ph.hulls); massOf.set(idx, ph.mass); } } catch (err) { /* box fallback */ } }
           else noPhy.add(idx); // the game gives such a prop no collision at all (rails, decorations)
-          out.models.push({ name: p.model, meshes: m.meshes, skins: m.skins, materials, surf: m.surfaceprop, surfKind: surfaceKind(String(m.surfaceprop || '') + ' ' + p.model, 0), hullMin: m.hullMin, hullMax: m.hullMax, illum: m.illum, anim: m.anim, checksum: m.checksum });
+          out.models.push({ name: p.model, meshes: m.meshes, skins: m.skins, materials, surf: m.surfaceprop, surfKind: surfaceKind(String(m.surfaceprop || '') + ' ' + p.model, 0), hullMin: m.hullMin, hullMax: m.hullMax, propData: m.propData, illum: m.illum, anim: m.anim, checksum: m.checksum });
         } catch (err) { idx = -1; }
       }
       modelCache.set(p.model, idx);
@@ -861,29 +995,32 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   }
   // baked per-vertex lighting of static props (sp_<index>.vhv in the pakfile, written by vrad): used instead of
   // the ambient cube when it matches the model (checksum) and its meshes
+  const sun = out.sunCol || (version === 21 ? sunOf(out.sun) : null);
+  const own = sun && ext && ext.get(`sun/${(opts.name || '').toLowerCase().replace(/\.bsp$/, '')}.bin`), suns = own ? await own.read().then(sunFile).catch(() => null) : null;
   for (const p of out.props) {
     if (!p.isStatic || p.modelIndex < 0) continue;
-    const e = pak.get(`sp_${p.spIndex}.vhv`);
+    const e = (hdr && pak.get(`sp_hdr_${p.spIndex}.vhv`)) || pak.get(`sp_${p.spIndex}.vhv`) || pak.get(`sp_hdr_${p.spIndex}.vhv`); // CS:GO only has the HDR one
     if (!e) continue;
-    try { p.vlight = vertexLighting(await e.read(), out.models[p.modelIndex]); } catch (err) { p.vlight = null; }
+    try { p.vlight = vertexLighting(await e.view(), out.models[p.modelIndex], sun, suns && suns.get(p.spIndex)); } catch (err) { p.vlight = null; }
+    if (p.vlight && p.vlight[0] && p.vlight[0].sun) { p.vsun = p.vlight.map((c) => { const q = c.sun; delete c.sun; return q; }); if (!suns && !p.vsun.some((q) => q.some((x) => x))) delete p.vsun; }
     if (p.vlight) out.stats.bakedProps = (out.stats.bakedProps || 0) + 1;
   }
   // solid static props block the player with their (rotated) hull box
   for (const p of out.props) {
     if (!p.isStatic || !p.solid || p.modelIndex < 0) continue;
     const m = out.models[p.modelIndex];
-    const R = angleMatrix(p.angles);
+    const size = p.scale || 1, R = angleMatrix(p.angles), RS = R.map((x) => x * size); // a scaled prop's hulls: taken to grow with it (not in public code)
     if (p.solid === 6 && noPhy.has(p.modelIndex)) continue;
     const hulls = p.solid === 6 && phyOf.get(p.modelIndex);
     if (hulls) {
       // the model's own collision hulls, like the game (a doorframe stays open in the middle)
-      const xf = (q) => [0, 1, 2].map((k) => R[k * 3] * q[0] + R[k * 3 + 1] * q[1] + R[k * 3 + 2] * q[2] + p.origin[k]);
+      const xf = (q) => [0, 1, 2].map((k) => RS[k * 3] * q[0] + RS[k * 3 + 1] * q[1] + RS[k * 3 + 2] * q[2] + p.origin[k]);
       for (const h of hulls) {
         const pts = h.points.map(xf);
         const min = [0, 1, 2].map((k) => Math.min(...pts.map((q) => q[k]))), max = [0, 1, 2].map((k) => Math.max(...pts.map((q) => q[k])));
         const planes = h.planes.map(({ n, d }) => {
           const nn = [0, 1, 2].map((k) => R[k * 3] * n[0] + R[k * 3 + 1] * n[1] + R[k * 3 + 2] * n[2]);
-          return { n: nn, d: d + nn[0] * p.origin[0] + nn[1] * p.origin[1] + nn[2] * p.origin[2] };
+          return { n: nn, d: d * size + nn[0] * p.origin[0] + nn[1] * p.origin[1] + nn[2] * p.origin[2] };
         });
         // axial bevels keep the box test tight on rotated hulls
         for (let k = 0; k < 3; k++) {
@@ -899,7 +1036,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     for (let i = 0; i < 8; i++) {
       const q = [i & 1 ? m.hullMax[0] : m.hullMin[0], i & 2 ? m.hullMax[1] : m.hullMin[1], i & 4 ? m.hullMax[2] : m.hullMin[2]];
       for (let k = 0; k < 3; k++) {
-        const w = R[k * 3] * q[0] + R[k * 3 + 1] * q[1] + R[k * 3 + 2] * q[2] + p.origin[k];
+        const w = RS[k * 3] * q[0] + RS[k * 3 + 1] * q[1] + RS[k * 3 + 2] * q[2] + p.origin[k];
         mn[k] = Math.min(mn[k], w); mx[k] = Math.max(mx[k], w);
       }
     }
@@ -911,6 +1048,21 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       { n: [1, 0, 0], d: mx[0] }, { n: [-1, 0, 0], d: -mn[0] }, { n: [0, 1, 0], d: mx[1] },
       { n: [0, -1, 0], d: -mn[1] }, { n: [0, 0, 1], d: mx[2] }, { n: [0, 0, -1], d: -mn[2] }] });
   }
+  // prop_door_rotating: the model's hulls, as placed (shut), are a body of their own that the entity turns
+  for (const e of out.entities) {
+    const p = e.cls === 'prop_door_rotating' && e.prop >= 0 ? out.props[e.prop] : null; if (!p || p.modelIndex < 0 || e.body >= 0) continue;
+    const m = out.models[p.modelIndex], R = angleMatrix(p.angles), turn = (n) => [0, 1, 2].map((k) => R[k * 3] * n[0] + R[k * 3 + 1] * n[1] + R[k * 3 + 2] * n[2]), brushes = [];
+    const box = () => { const a = m.hullMin, b = m.hullMax; return [{ points: Array.from({ length: 8 }, (_, i) => [i & 1 ? b[0] : a[0], i & 2 ? b[1] : a[1], i & 4 ? b[2] : a[2]]), planes: [0, 1, 2].flatMap((k) => [1, -1].map((s) => { const n = [0, 0, 0]; n[k] = s; return { n, d: s > 0 ? b[k] : -a[k] }; })) }]; };
+    for (const h of phyOf.get(p.modelIndex) || box()) {
+      const pts = h.points.map((q) => turn(q).map((x, k) => x + p.origin[k])), min = [0, 1, 2].map((k) => Math.min(...pts.map((q) => q[k]))), max = [0, 1, 2].map((k) => Math.max(...pts.map((q) => q[k])));
+      brushes.push({ min, max, planes: h.planes.map(({ n, d }) => { const w = turn(n); return { n: w, d: d + dot3(w, p.origin) }; }), surf: m.surf || null });
+    }
+    if (!brushes.length) continue;
+    e.body = out.bodies.length;
+    out.bodies.push({ ent: e.id, kind: 'mover', solid: true, groups: [], brushes, min: [0, 1, 2].map((k) => Math.min(...brushes.map((b) => b.min[k]))), max: [0, 1, 2].map((k) => Math.max(...brushes.map((b) => b.max[k]))) });
+  }
+  try { out.stats.settled = settleProps(out, phyOf); } catch (err) { out.stats.warnings.push('settle props: ' + err.message); }
+  out.loose = looseProps(out, phyOf, massOf);
   if (out.areas) for (const p of out.props) p.area = areaAt(p.origin, [0, 0, 1]);
   // static props: clusters of the leaves the lump lists for them
   if (out.vis) for (const p of out.props) if (p.leaves) { p.sig = sigFor(p.leaves.map((l) => out.vis.leafCluster[l] ?? -1)); delete p.leaves; }
@@ -934,20 +1086,43 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
 
   // ---- prop lighting from the leaf ambient cubes
   try { lightProps(); } catch (err) { out.stats.warnings.push('prop lighting: ' + err.message); }
+  // the cube map nearest to each model that mirrors its surroundings (from where it takes its light)
+  for (const p of out.props) {
+    const m = p.modelIndex >= 0 ? out.models[p.modelIndex] : null;
+    if (m && m.materials.some((x) => x.env && x.env.near)) { const c = cubeSpots[nearestCube(cubeSpots, p.lit || p.origin)]; p.cube = c || cubeDefault ? await cubeTex(c ? c.path : cubeDefault) : -1; }
+    delete p.lit;
+  }
+  // all of them for what is in the player's hands: those no surface uses still packed (app.js unpacks the one that is near)
+  out.cubeSpots = (cubeSpots.length ? cubeSpots : cubeDefault ? [{ path: cubeDefault, at: [0, 0, 0] }] : []).map((c) => {
+    const cube = cubeCache.get(c.path) ?? -1, e = pak.get(`materials/${c.path}.hdr.vtf`) || pak.get(`materials/${c.path}.vtf`);
+    return { at: c.at, cube, raw: cube < 0 && e ? e.raw() : null };
+  });
   onProgress(1);
+  // colour correction tables: 32 x 32 x 32 RGB, red fastest. Those of the game itself come from the page (colorTable)
+  out.cc = {};
+  for (const e of out.entities) if (e.cls === 'color_correction') for (const p of ccPaths(e.kv.filename)) {
+    const f = get(p); if (!f) continue;
+    try { const u = await f.read(); if (u.length === 98304) { out.cc[e.kv.filename.trim().toLowerCase()] = u; break; } } catch (err) { console.warn('colour table', p, err); }
+  }
+  // the sound scripts and ambient sounds the map brings itself
+  out.ambient = await mapAmbient(pak, out.entities, (opts.name || '').toLowerCase().replace(/\.bsp$/, '')).catch((err) => { console.warn('map sounds', err); return null; });
   return out;
 
   // grid coords (s along start->previous corner, t along start->next) of world point q on a displacement
-  function dispST(it, q) {
+  // (plain numbers: with a list for every step this alone went through six gigabytes in CS:GO's Dust 2)
+  function bilinear(it, s, t, to) {
     const [c0, c1, c2, c3] = it.disp.c, o = it.origin;
-    const B = (s, t) => lerp3(lerp3(c0, c1, t), lerp3(c3, c2, t), s).map((x, k) => x + o[k]);
-    let s = 0.5, t = 0.5;
+    for (let k = 0; k < 3; k++) { const l = c0[k] + (c1[k] - c0[k]) * t, r = c3[k] + (c2[k] - c3[k]) * t; to[k] = l + (r - l) * s + o[k]; }
+  }
+  function dispST(it, q) {
+    const e = 1e-3; let s = 0.5, t = 0.5;
     for (let n = 0; n < 8; n++) { // Gauss-Newton on the bilinear base quad
-      const r = sub3(B(s, t), q), e = 1e-3;
-      const ds = sub3(B(s + e, t), B(s, t)).map((x) => x / e), dt = sub3(B(s, t + e), B(s, t)).map((x) => x / e);
-      const a = dot3(ds, ds), b = dot3(ds, dt), d = dot3(dt, dt), det = a * d - b * b;
+      bilinear(it, s, t, ST0); bilinear(it, s + e, t, ST1); bilinear(it, s, t + e, ST2);
+      const r0 = ST0[0] - q[0], r1 = ST0[1] - q[1], r2 = ST0[2] - q[2];
+      const s0 = (ST1[0] - ST0[0]) / e, s1 = (ST1[1] - ST0[1]) / e, s2 = (ST1[2] - ST0[2]) / e, t0 = (ST2[0] - ST0[0]) / e, t1 = (ST2[1] - ST0[1]) / e, t2 = (ST2[2] - ST0[2]) / e;
+      const a = s0 * s0 + s1 * s1 + s2 * s2, b = s0 * t0 + s1 * t1 + s2 * t2, d = t0 * t0 + t1 * t1 + t2 * t2, det = a * d - b * b;
       if (Math.abs(det) < 1e-9) break;
-      const gs = dot3(ds, r), gt = dot3(dt, r);
+      const gs = s0 * r0 + s1 * r1 + s2 * r2, gt = t0 * r0 + t1 * r1 + t2 * r2;
       s -= (d * gs - b * gt) / det; t -= (a * gt - b * gs) / det;
     }
     return [s, t];
@@ -1157,12 +1332,10 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       }
       if (!best) { out.stats.warnings.push(`infodecal ${name}: no surface at ${o.map(Math.round).join(' ')}`); continue; }
       const it0 = items[best[0]], tv = it0.ti.tv, n0 = best[4];
-      // decal axes: the surface texture's s axis in the plane, t at right angles on the side of the texture's t
+      // decal axes: the surface texture's t axis (down) in the plane, s at right angles so that the picture is never mirrored.
+      // Of two walls that face each other, one has its texture mirrored in the maps; text put on it still reads right
       const proj = (v) => { const d = dot3(v, n0); const r = v.map((x, k) => x - n0[k] * d), l = Math.hypot(...r); return l > 1e-6 ? r.map((x) => x / l) : null; };
-      let su = proj(tv[0].slice(0, 3)) || proj(Math.abs(n0[2]) > 0.7 ? [1, 0, 0] : [0, 0, 1]);
-      let sv = cross3(n0, su);
-      const tt = proj(tv[1].slice(0, 3));
-      if (tt && dot3(sv, tt) < 0) sv = sv.map((x) => -x);
+      const sv = proj(tv[1].slice(0, 3)) || proj(Math.abs(n0[2]) > 0.7 ? [0, -1, 0] : [0, 0, -1]), su = cross3(n0, sv);
       const d0 = dot3(n0, sub3(o, best[1]));
       const c = o.map((x, k) => x - n0[k] * d0);
       const g = decalGroup(name, mat, it0.area || areaAt(o, n0));
@@ -1215,17 +1388,21 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     const faces = [];
     for (const sfx of ['rt', 'bk', 'lf', 'ft', 'up', 'dn']) {
       const r = await resolveMaterial(`skybox/${name.toLowerCase()}${sfx}`);
-      const e = r && r.base ? get(`materials/${r.base}.vtf`) : null;
+      let e = r && r.base ? get(`materials/${r.base}.vtf`) : null; const hdr = !e && r && r.hdrSky; if (hdr) e = get(`materials/${hdr.base}.vtf`);
       if (!e) return;
       const img = decodeVtf(await e.read(), extTex);
       if (!img) return;
+      if (hdr) { // only the HDR picture (CS:GO): linear light is 8 x $color x rgb x alpha (sky_hdr_dx9.cpp, sky_hdr_compressed_rgbs_ps2x.fxc)
+        const d = img.data; for (let i = 0; i < d.length; i += 4) { for (let c = 0; c < 3; c++) d[i + c] = Math.round(255 * Math.pow(Math.min(1, 8 * (hdr.color[c] ?? 1) * d[i + c] * d[i + 3] / 65025), 1 / 2.2)); d[i + 3] = 255; }
+      }
       faces.push(out.textures.length); out.textures.push(img);
     }
     out.sky = { name, faces };
   }
 
   function lightProps() {
-  const ambIdx = lump(52).len ? lump(52) : lump(51), ambLight = lump(56).len ? lump(56) : lump(55);
+  // CS:GO has only HDR light, and a list of the other kind with nothing but zeros in it
+  const ldr = !(hdr && lump(51).len && lump(55).len) && lump(52).len && !(lump(55).len && blank(u8, lump(56))), ambIdx = lump(ldr ? 52 : 51), ambLight = lump(ldr ? 56 : 55);
   const headNode = nModels ? model(0).head : 0;
   const findLeaf = (p) => {
     let n = headNode;
@@ -1243,7 +1420,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     if (p.lightingOrigin) return p.lightingOrigin;
     const mdl = p.modelIndex >= 0 ? out.models[p.modelIndex] : null;
     const c = !mdl ? [0, 0, 8] : mdl.illum || [0, 1, 2].map((a) => (mdl.hullMin[a] + mdl.hullMax[a]) / 2);
-    const R = angleMatrix(p.angles || [0, 0, 0]);
+    const R = angleMatrix(p.angles || [0, 0, 0]).map((x) => x * (p.scale || 1));
     const w = [0, 1, 2].map((r) => R[r * 3] * c[0] + R[r * 3 + 1] * c[1] + R[r * 3 + 2] * c[2]);
     return [p.origin[0] + w[0], p.origin[1] + w[1], p.origin[2] + Math.max(w[2], 4)];
   };
@@ -1252,7 +1429,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   for (const p of out.props) {
     p.light = null;
     if (!ambIdx.len || !ambLight.len || !nodesL.len) continue;
-    const at = lightAt(p);
+    const at = p.lit = lightAt(p);
     const leaf = findLeaf(at);
     if (leaf < 0 || (leaf + 1) * 4 > ambIdx.len) continue;
     const cnt = dv.getUint16(ambIdx.ofs + leaf * 4, true), first = dv.getUint16(ambIdx.ofs + leaf * 4 + 2, true);
@@ -1271,7 +1448,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   }
   // ---- direct light for models without baked vertex light. The game adds the strongest few world lights
   // (seen from the model) on top of the leaf ambient cube; the rest it folds into the cube.
-  const wlL = lump(15).len ? lump(15) : lump(54);
+  const wlL = lump(15).len && !(hdr && lump(54).len) ? lump(15) : lump(54);
   const wlSize = wlL.ver >= 1 ? 100 : 88, lights = [];
   for (let i = 0; i < Math.floor(wlL.len / wlSize); i++) {
     const o = wlL.ofs + i * wlSize, sh = wlSize === 100 ? 12 : 0;
@@ -1406,15 +1583,26 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
 }
 
 /** Unpack LZMA-compressed lumps (and drop lumps that point outside the file) into a new buffer. */
-function unpackLumps(buffer) {
+// The lumps loadBsp reads. Of what a map has twice, for the plain and the high range light, it takes one: [read, instead of]
+/** nothing but zeros in a part of the file? */
+export const blank = (u8, l) => { for (let i = l.ofs, e = l.ofs + l.len; i < e; i++) if (u8[i]) return false; return true; };
+export const READ_LUMPS = new Set([...Object.values(L), 15, 35, 51, 52, 54, 55, 56]);
+export const INSTEAD = [[L.LIGHT, L.LIGHT_HDR], [L.LIGHT, L.FACES_HDR], [52, 51], [56, 55], [15, 54]];
+function unpackLumps(buffer, old = null, hdr = false) { // old: everything, by the older decoder (?old)
   const size = buffer.byteLength, u8 = new Uint8Array(buffer), dv = new DataView(buffer);
   const extra = [];
   let bad = false, end = (size + 3) & ~3;
+  // packed lumps nothing reads are left out (as if empty): the second set of light alone took a second
+  const has = (i) => { const o = dv.getInt32(8 + i * 16, true), n = dv.getInt32(12 + i * 16, true); return o >= 0 && n > 0 && o + n <= size; };
+  const unread = new Set(hdr && has(L.LIGHT_HDR) ? [L.LIGHT, L.FACES, 52, 56, 15].filter((i) => has({ [L.LIGHT]: L.LIGHT_HDR, [L.FACES]: L.FACES_HDR, 52: 51, 56: 55, 15: 54 }[i])) : INSTEAD.filter(([a]) => has(a)).map(([, b]) => b));
   for (let i = 0; i < 64; i++) {
-    const h = 8 + i * 16, ofs = dv.getInt32(h, true), len = dv.getInt32(h + 4, true);
+    const h = 8 + i * 16, ofs = dv.getInt32(h, true); let len = dv.getInt32(h + 4, true);
+    // a file a few bytes short (tr_walkway_rc2: the zero that ends its entity list): what is there still counts
+    if (ofs >= 0 && ofs < size && ofs + len > size && ofs + len - size <= 4) { len = size - ofs; extra.push({ h, len }); }
     if (ofs < 0 || len < 0 || ofs + len > size) { bad = true; extra.push({ h, data: null }); continue; }
     if (i !== 40 && len > 17 && isValveLzma(u8, ofs)) {
-      const data = decodeValveLzma(u8, ofs);
+      if (!old && (unread.has(i) || !READ_LUMPS.has(i))) { extra.push({ h, data: null }); continue; }
+      const data = (old || decodeValveLzma)(u8, ofs);
       extra.push({ h, data, at: end });
       end += (data.length + 3) & ~3;
     }
@@ -1424,6 +1612,7 @@ function unpackLumps(buffer) {
   nb.set(u8);
   const ndv = new DataView(nb.buffer);
   for (const e of extra) {
+    if (e.len) { ndv.setInt32(e.h + 4, e.len, true); continue; }
     if (!e.data) { ndv.setInt32(e.h, 0, true); ndv.setInt32(e.h + 4, 0, true); continue; }
     nb.set(e.data, e.at);
     ndv.setInt32(e.h, e.at, true); ndv.setInt32(e.h + 4, e.data.length, true); ndv.setInt32(e.h + 12, 0, true);
@@ -1462,29 +1651,118 @@ function placeTrains(ents, props) {
   }
 }
 
-/** solid slab under a triangle (front = its winding's normal), thickness t; null for slivers */
-function triPrism(a, b, c, t) {
-  const nr = cross3(sub3(b, a), sub3(c, a)), l = Math.hypot(nr[0], nr[1], nr[2]);
-  if (l < 1e-4) return null;
-  const n = [nr[0] / l, nr[1] / l, nr[2] / l];
-  const planes = [{ n, d: dot3(n, a) }, { n: [-n[0], -n[1], -n[2]], d: -dot3(n, a) + t }];
-  for (const [p, q, r] of [[a, b, c], [b, c, a], [c, a, b]]) {
-    let s = cross3(sub3(q, p), n); const sl = Math.hypot(s[0], s[1], s[2]);
-    if (sl < 1e-6) return null;
-    s = [s[0] / sl, s[1] / sl, s[2] / sl];
-    if (dot3(s, r) > dot3(s, p)) s = [-s[0], -s[1], -s[2]];
-    planes.push({ n: s, d: dot3(s, p) });
+/**
+ * Loose props (prop_physics*) fall when the map starts; there is no object physics here, so they are put straight down onto what is
+ * below them: the map, solid props, others that fell before. Not those that start asleep (spawnflag 1: they hang where they are until
+ * touched), cannot move (8, or only after damage or force), or are held (parent, constraint). Unlike the game they do not tip or roll.
+ */
+function settleProps(out, phyOf) {
+  const held = new Set(), low = (v) => (v || '').toLowerCase();
+  for (const e of out.entities) if (/^phys_/.test(e.cls)) for (const k of ['attach1', 'attach2']) if (e.kv[k]) held.add(low(e.kv[k]));
+  const loose = [];
+  for (const p of out.props) {
+    const e = p.ent >= 0 ? out.entities[p.ent] : null;
+    if (!e || !/^prop_physics/.test(e.cls) || p.hidden || p.modelIndex < 0) continue;
+    const kv = e.kv, hulls = phyOf.get(p.modelIndex);
+    if (!hulls || (Number(kv.spawnflags) & 9) || kv.parentname || Number(kv.damagetoenablemotion) > 0 || Number(kv.forcetoenablemotion) > 0 || (e.name && held.has(low(e.name)))) continue;
+    const R = angleMatrix(p.angles), at = (q) => [0, 1, 2].map((k) => R[k * 3] * q[0] + R[k * 3 + 1] * q[1] + R[k * 3 + 2] * q[2] + p.origin[k]);
+    const shape = hulls.map((h) => {
+      const pts = h.points.map(at), min = [0, 1, 2].map((k) => Math.min(...pts.map((q) => q[k]))), max = [0, 1, 2].map((k) => Math.max(...pts.map((q) => q[k])));
+      return { pts, min, max, planes: h.planes.map(({ n, d }) => { const m = [0, 1, 2].map((k) => R[k * 3] * n[0] + R[k * 3 + 1] * n[1] + R[k * 3 + 2] * n[2]); return { n: m, d: d + dot3(m, p.origin) }; }) };
+    });
+    loose.push({ p, e, shape, bottom: Math.min(...shape.map((h) => h.min[2])) });
   }
-  const pts = [a, b, c].flatMap((p) => [p, [p[0] - n[0] * t, p[1] - n[1] * t, p[2] - n[2] * t]]);
-  const min = [0, 1, 2].map((k) => Math.min(...pts.map((p) => p[k]))), max = [0, 1, 2].map((k) => Math.max(...pts.map((p) => p[k])));
-  return { min, max, planes };
+  loose.sort((a, b) => a.bottom - b.bottom);
+  // how far a box can go straight down before it meets a convex solid: 0 when already in it, Infinity when it passes
+  const down = (br, c, h) => {
+    let enter = -Infinity, leave = Infinity;
+    for (const { n, d } of br.planes) {
+      const o = dot3(n, c) - d - Math.abs(n[0]) * h[0] - Math.abs(n[1]) * h[1] - Math.abs(n[2]) * h[2];
+      if (Math.abs(n[2]) < 1e-6) { if (o > -0.05) return Infinity; continue; }
+      if (n[2] > 0) enter = Math.max(enter, o / n[2]); else leave = Math.min(leave, o / n[2]);
+    }
+    return enter < leave && leave > 0 ? Math.max(0, enter) : Infinity;
+  };
+  const solid = [...out.brushes.filter((b) => b.k !== 'clip'), ...out.bodies.filter((b) => b.solid).flatMap((b) => b.brushes)], ground = out.terrain && new Terrain(out.terrain), MOST = 1024; let n = 0;
+  for (const l of loose) {
+    const mn = [0, 1].map((k) => Math.min(...l.shape.map((h) => h.min[k]))), mx = [0, 1].map((k) => Math.max(...l.shape.map((h) => h.max[k]))), top = Math.max(...l.shape.map((h) => h.max[2]));
+    const under = (b) => b.min[0] < mx[0] && b.max[0] > mn[0] && b.min[1] < mx[1] && b.max[1] > mn[1] && b.min[2] < top && b.max[2] > l.bottom - MOST;
+    const near = solid.filter(under); let d = Infinity;
+    if (ground) for (let i = 0; i < ground.count; i++) if (ground.box(i) && under(ground)) near.push(ground.get(i));
+    for (const h of l.shape) {
+      // its corners, and a slimmer box for what is too narrow for them to meet
+      const c = [0, 1].map((k) => (h.min[k] + h.max[k]) / 2), half = [0, 1].map((k) => (h.max[k] - h.min[k]) * 0.35), t = Math.min(1, (h.max[2] - h.min[2]) / 2);
+      for (const b of near) { for (const q of h.pts) d = Math.min(d, down(b, q, [0, 0, 0])); d = Math.min(d, down(b, [c[0], c[1], h.min[2] + t], [half[0], half[1], t])); if (!d) break; }
+      if (!d) break;
+    }
+    if (d > 1 && d < MOST && !(out.water || []).some((w) => under(w) && w.max[2] > l.bottom - d)) {
+      n++; l.e.origin = [l.e.origin[0], l.e.origin[1], l.e.origin[2] - d]; l.p.origin = [l.p.origin[0], l.p.origin[1], l.p.origin[2] - d]; l.p.fell = d;
+      for (const h of l.shape) { h.min[2] -= d; h.max[2] -= d; for (const q of h.pts) q[2] -= d; for (const q of h.planes) q.d -= q.n[2] * d; }
+    }
+    solid.push(...l.shape); // the next ones may land on it
+  }
+  return n;
 }
+
+/** the props nothing holds: what propphysics.js moves, and of those the ones that push players out of themselves (pushaway.js) */
+function looseProps(out, phyOf, massOf) {
+  const held = new Set(), low = (v) => (v || '').toLowerCase(), list = [];
+  for (const e of out.entities) if (/^phys_/.test(e.cls)) for (const k of ['attach1', 'attach2']) if (e.kv[k]) held.add(low(e.kv[k]));
+  out.props.forEach((p, i) => {
+    const e = p.ent >= 0 ? out.entities[p.ent] : null, hulls = phyOf.get(p.modelIndex);
+    if (!e || !/^prop_physics/.test(e.cls) || !hulls || p.hidden || e.kv.parentname || (e.name && held.has(low(e.name)))) return;
+    const pts = hulls.flatMap((h) => h.points), min = [0, 1, 2].map((k) => Math.min(...pts.map((q) => q[k]))), max = [0, 1, 2].map((k) => Math.max(...pts.map((q) => q[k])));
+    const { mass, push, hit, debris } = propMode(out.models[p.modelIndex].propData, massOf.get(p.modelIndex) || 0, { ...e.kv, classname: e.cls }, max.map((x, k) => x - min[k]));
+    const fixed = !!(Number(e.kv.spawnflags) & 8) || Number(e.kv.damagetoenablemotion) > 0 || Number(e.kv.forcetoenablemotion) > 0; // motion off until something breaks it loose
+    list.push({ prop: i, R: angleMatrix(p.angles), o: p.origin, min, max, mass: Math.max(0.1, mass), push, hit, debris, fixed, hulls: hulls.map((h) => ({ points: h.points, planes: h.planes })), surf: out.models[p.modelIndex].surf || '' });
+  });
+  return list;
+}
+
+const ST0 = [0, 0, 0], ST1 = [0, 0, 0], ST2 = [0, 0, 0]; // loadBsp's dispST works in these
 const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const lerp3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
 // ---------------------------------------------------------------- zip (pakfile)
+/** a file as it lies in the zip ({ method, size, data }) -> its bytes */
+export async function unpackZip({ method, size, data }) {
+  if (method === 0) return data;
+  if (method === 14) return lzmaDecode(data, 9, data[4], size); // LZMA: version(2) propSize(2) props(5) stream
+  if (method === 8) return new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+  if (method === DXT_APART) return blocksTogether(data, size);
+  if (method === WAV_FLAC) return wavBack(data, size);
+  if (method === ARRANGED) return arrangedBack(data, size);
+  throw new Error('unsupported zip method ' + method);
+}
+/** a texture tools/slimmap.mjs took its biggest levels from: its first size, kept in bytes the format does not use ('SLIM' at 44) */
+const slimmed = (b) => (b[44] === 83 && b[45] === 76 && b[46] === 73 && b[47] === 77 ? [b[28] | (b[29] << 8), b[30] | (b[31] << 8)] : null);
+/** Ours (tools/slimmap.mjs): a DXT texture with the colours of all its blocks in a row, then their patterns, which packs a tenth smaller.
+ *  u32 bytes before the blocks (+ 2^31: blocks of 16 bytes), those bytes, up to a multiple of 4, then the rows */
+export const DXT_APART = 0x5350, WAV_FLAC = 0x5351, ARRANGED = 0x5352; // the others: a sound kept as FLAC (flac.js), a file laid out to pack smaller (arrange.js)
+export function blocksTogether(d, size) {
+  if (d.byteOffset & 3) d = d.slice();
+  const h = new DataView(d.buffer, d.byteOffset).getUint32(0, true), wide = h >= 0x80000000, st = h & 0x7fffffff, bs = wide ? 16 : 8, n = (size - st) / bs;
+  const out = new Uint8Array(size), w = new Uint32Array(n * bs / 4), row = (at) => new Uint32Array(d.buffer, d.byteOffset + at, n);
+  out.set(d.subarray(4, 4 + st)); let p = (4 + st + 3) & ~3;
+  if (wide) {
+    const v = new Uint16Array(w.buffer), a = new Uint16Array(d.buffer, d.byteOffset + p, n * 4), c = row(p + n * 8), i = row(p + n * 12); // alpha ends, alpha pattern, colours, pattern
+    for (let k = 0, q = n; k < n; k++, q += 3) { const o = k * 8; v[o] = a[k]; v[o + 1] = a[q]; v[o + 2] = a[q + 1]; v[o + 3] = a[q + 2]; w[k * 4 + 2] = c[k]; w[k * 4 + 3] = i[k]; }
+  } else { const c = row(p), i = row(p + n * 4); for (let k = 0; k < n; k++) { w[k * 2] = c[k]; w[k * 2 + 1] = i[k]; } }
+  out.set(new Uint8Array(w.buffer), st); return out;
+}
+/** a cube map's file -> [{ size, faces: 6 of linear half floats }, ...], every size down to one pixel (bumps mirror through the small ones, or they glitter) */
+export function cubeLevels(bytes) {
+  const levels = [];
+  for (let max = 128; max >= 1; max = levels.length ? levels.at(-1).size >> 1 : 0) {
+    const faces = [];
+    for (let f = 0; f < 6; f++) { const img = decodeVtf(bytes, max, 0, f); if (img && img.faces >= 6 && img.w === img.h) faces.push(img); }
+    if (faces.length < 6 || (levels.length && faces[0].w !== max)) break;
+    levels.push({ size: faces[0].w, faces: faces.map((f) => (f.half ? f.data : halfFace(f.data))) });
+  }
+  return levels;
+}
 function readZip(buffer, l) {
   const files = new Map();
   if (!l.len) return files;
@@ -1506,20 +1784,13 @@ function readZip(buffer, l) {
     p += 46 + nlen + xlen + clen;
     files.set(name, {
       size: usize,
-      async read() {
-        const ln = dv.getUint16(local + 26, true), lx = dv.getUint16(local + 28, true);
-        const start = local + 30 + ln + lx;
-        const data = u8.slice(start, start + csize);
-        if (method === 0) return data;
-        if (method === 14) { // LZMA: version(2) propSize(2) props(5) stream
-          return lzmaDecode(data, 9, data[4], usize);
-        }
-        if (method === 8) {
-          const s = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-          return new Uint8Array(await new Response(s).arrayBuffer());
-        }
-        throw new Error('unsupported zip method ' + method);
+      raw() {
+        const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
+        return { method, size: usize, data: u8.slice(start, start + csize) };
       },
+      read() { return unpackZip(this.raw()); },
+      // to read through at once and not keep: the map's own bytes when they lie there unpacked
+      async view() { if (method) return this.read(); const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true); return u8.subarray(start, start + csize); },
     });
   }
   return files;
@@ -1548,6 +1819,50 @@ function cutoutAlpha(img) {
   for (let i = 3; i < d.length; i += 4) if (d[i] >= 16 && d[i] < 240) mid++;
   return mid < n * 0.05;
 }
+// cube maps before version 7.5 carry a seventh face, a sphere map, unless the first frame says they do not
+const facesOf = (dv, minor, flags) => (!(flags & 0x4000) ? 1 : minor < 5 && dv.getUint16(26, true) !== 0xffff ? 7 : 6);
+/**
+ * A picture the graphics card can take as it lies in the file (DXT1, 3, 5): its levels up to maxSize, still compressed, a quarter to an
+ * eighth of the size. { w, h, fmt, mips: [{ data, width, height }], alpha, cutout } or null when it has to be decoded: another format,
+ * no smaller levels in the file, or a size the card does not take compressed.
+ */
+export function packedVtf(bytes, maxSize = 1024) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.byteLength < 64 || dv.getUint32(0, true) !== 0x00465456) return null;
+  const minor = dv.getUint32(8, true), W = dv.getUint16(16, true), H = dv.getUint16(18, true), flags = dv.getUint32(20, true), frames = Math.max(1, dv.getUint16(24, true)), fmt = dv.getInt32(52, true), count = bytes[56];
+  if (![FMT.DXT1, FMT.DXT1A, FMT.DXT3, FMT.DXT5].includes(fmt) || facesOf(dv, minor, flags) > 1 || (minor >= 2 && dv.getUint16(63, true) > 1)) return null;
+  const lowFmt = dv.getInt32(57, true), lowW = bytes[61], lowH = bytes[62]; let start = -1;
+  if (minor >= 3) for (let i = 0, n = dv.getUint32(68, true); i < n; i++) { const o = 80 + i * 8; if (bytes[o] === 0x30 && !bytes[o + 1] && !bytes[o + 2]) start = dv.getUint32(o + 4, true); }
+  if (start < 0) start = dv.getUint32(12, true) + (lowFmt >= 0 && lowW ? imageSize(lowFmt, lowW, lowH) : 0);
+  const dim = (l) => [Math.max(1, W >> l), Math.max(1, H >> l)];
+  let first = 0; while (first < count - 1 && Math.max(W >> first, H >> first) > maxSize) first++;
+  const [w, h] = dim(first); if (w % 4 || h % 4 || (count - first < 2 && Math.max(w, h) > 4)) return null;
+  // smallest level first in the file; within a level its frames, of which the first is drawn
+  const at = []; let o = start; for (let l = count - 1; l >= first; l--) { const n = imageSize(fmt, ...dim(l)); at[l] = [o, n]; o += n * frames; }
+  if (o - (frames - 1) * at[first][1] > bytes.byteLength) return null;
+  const all = new Uint8Array(at.slice(first).reduce((s, x) => s + x[1], 0)), mips = []; let q = 0;
+  for (let l = first; l < count; l++) { const [a, n] = at[l], [width, height] = dim(l); all.set(bytes.subarray(a, a + n), q); mips.push({ data: all.subarray(q, q + n), width, height }); q += n; }
+  return { w, h, fmt: fmt === FMT.DXT5 ? 'dxt5' : fmt === FMT.DXT3 ? 'dxt3' : 'dxt1', mips, ...packedAlpha(mips[0].data, w, h, fmt), frames };
+}
+/** the same answers as decodeDxt and cutoutAlpha give, from the alpha parts of the blocks alone */
+function packedAlpha(src, w, h, fmt) {
+  const one = fmt === FMT.DXT1 || fmt === FMT.DXT1A, size = one ? 8 : 16, n = src.length / size, a = new Uint8Array(8); let low = false, mid = 0;
+  for (let b = 0; b < n; b++) {
+    const o = b * size;
+    if (one) { // see-through texels only in blocks of the three-colour kind
+      if ((src[o] | src[o + 1] << 8) > (src[o + 2] | src[o + 3] << 8)) continue;
+      if (!low) for (let i = 4; i < 8 && !low; i++) for (let k = 0; k < 8; k += 2) if ((src[o + i] >> k & 3) === 3) { low = true; break; }
+      if (low) break;
+    } else if (fmt === FMT.DXT3) for (let i = 0; i < 8; i++) for (const v of [(src[o + i] & 15) * 17, (src[o + i] >> 4) * 17]) { if (v < 250) low = true; if (v >= 16 && v < 240) mid++; }
+    else {
+      const x = src[o], y = src[o + 1]; if (x === 255 && y === 255) continue;
+      a[0] = x; a[1] = y;
+      if (x > y) for (let i = 1; i < 7; i++) a[i + 1] = ((7 - i) * x + i * y) / 7 | 0; else { for (let i = 1; i < 5; i++) a[i + 1] = ((5 - i) * x + i * y) / 5 | 0; a[6] = 0; a[7] = 255; }
+      for (let t = 0; t < 2; t++) { let bits = src[o + 2 + t * 3] | src[o + 3 + t * 3] << 8 | src[o + 4 + t * 3] << 16; for (let i = 0; i < 8; i++, bits >>= 3) { const v = a[bits & 7]; if (v < 250) low = true; if (v >= 16 && v < 240) mid++; } }
+    }
+  }
+  return { alpha: low, cutout: low && mid < w * h * 0.05 };
+}
 /** Decode the largest mip level not bigger than maxSize. Returns {w, h, data: RGBA Uint8Array, alpha} or null. */
 export function decodeVtf(bytes, maxSize = 1024, frame = 0, face = 0) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -1561,7 +1876,7 @@ export function decodeVtf(bytes, maxSize = 1024, frame = 0, face = 0) {
   const mips = bytes[56];
   const lowFmt = dv.getInt32(57, true), lowW = bytes[61], lowH = bytes[62];
   const depth = minor >= 2 ? Math.max(1, dv.getUint16(63, true)) : 1;
-  const faces = flags & 0x4000 ? 6 : 1;
+  const faces = facesOf(dv, minor, flags);
   let dataStart = -1;
   if (minor >= 3) {
     const n = dv.getUint32(68, true);
@@ -1583,6 +1898,7 @@ export function decodeVtf(bytes, maxSize = 1024, frame = 0, face = 0) {
   off += (Math.min(frame, frames - 1) * faces + Math.min(face, faces - 1)) * size * Math.max(1, depth >> level);
   if (off + size > bytes.byteLength) return null;
   const src = bytes.subarray(off, off + size);
+  if (fmt === 24) return { w, h, data: new Uint16Array(src.slice().buffer), alpha: false, frames, faces, half: true }; // RGBA16161616F: linear half floats, only cube maps
   const rgba = new Uint8Array(w * h * 4);
   let alpha = false;
   const px = (i, r, g, b, a) => { rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; rgba[i + 3] = a; if (a < 250) alpha = true; };
@@ -1616,7 +1932,7 @@ export function shrinkVtf(bytes, maxSize = 512) {
   const W = dv.getUint16(16, true), H = dv.getUint16(18, true), flags = dv.getUint32(20, true);
   const frames = Math.max(1, dv.getUint16(24, true)), fmt = dv.getInt32(52, true), mips = bytes[56];
   const lowFmt = dv.getInt32(57, true), lowW = bytes[61], lowH = bytes[62];
-  const depth = minor >= 2 ? Math.max(1, dv.getUint16(63, true)) : 1, faces = flags & 0x4000 ? 6 : 1;
+  const depth = minor >= 2 ? Math.max(1, dv.getUint16(63, true)) : 1, faces = facesOf(dv, minor, flags);
   if (imageSize(fmt, 4, 4) < 0 || mips < 2) return bytes;
   let dataStart = -1;
   if (minor >= 3) {
@@ -1694,6 +2010,7 @@ function decodeDxt(src, w, h, fmt, out) {
 }
 
 function readStaticProps(dv, u8, ofs, len, ver, out) {
+  const go = out.version === 21; // CS:GO: a colour and (version 11) a size for each
   let o = ofs;
   const nDict = dv.getInt32(o, true); o += 4;
   const names = [];
@@ -1721,7 +2038,9 @@ function readStaticProps(dv, u8, ofs, len, ver, out) {
     const fade = ver >= 4 && size >= 44 ? fadeRange(f(o + 36), f(o + 40)) : null;
     const first = dv.getUint16(o + 26, true), cnt = dv.getUint16(o + 28, true);
     const leaves = first + cnt <= nLeaf && cnt ? Array.from(leafList.subarray(first, first + cnt)) : null;
-    out.props.push({ model: names[type], origin, angles, skin, solid, ent: -1, hidden: false, color: [255, 255, 255], lightingOrigin, isStatic: true, spIndex: i, fade, leaves });
+    out.props.push({ model: names[type], origin, angles, skin, solid, ent: -1, hidden: false, color: go && size >= 68 ? [u8[o + 64], u8[o + 65], u8[o + 66]] : [255, 255, 255], ...(go && size >= 68 && u8[o + 67] < 255 ? { clear: u8[o + 67] / 255 } : {}), lightingOrigin, isStatic: true, spIndex: i, fade, leaves });
+    if (go && size >= 76 && dv.getUint32(o + 72, true) & 1) out.props.at(-1).noShadow = true; // (flag 0x10 is for the older shadows: Nuke's wires have it and throw one)
+    if (go && ver >= 11 && size >= 80) { const s = f(o + 76); if (s > 0 && Math.abs(s - 1) > 1e-4) out.props.at(-1).scale = s; } // "uniformscale"
   }
 }
 
@@ -1731,15 +2050,28 @@ function readStaticProps(dv, u8, ofs, len, ver, out) {
  * (lod, vertex count, offset). Colours are BGRA bytes per LOD 0 vertex. Returns one RGB Uint8Array per
  * mesh of the loaded model (in its vertex order), or null if the file does not fit the model.
  */
-function vertexLighting(bytes, model) {
+const LIN = Float32Array.from({ length: 256 }, (_, i) => Math.pow(i / 255, 2.2));
+// CS:GO: the light baked for props is without the sun, which the game draws as it goes; how much of it reaches a vertex is the fourth byte:
+// 85 times d * (1 + d) / 2 for a vertex turned by d (cosine) to the sun, the same on every map (sunshadow.js; lightmaps have three times as much)
+const SUN_SHARE = Float32Array.from({ length: 256 }, (_, v) => Math.min(1, (Math.sqrt(1 + 8 * v / 85) - 1) / 2));
+/** the sun's light on a surface that faces it, linear, as the lightmaps have it */
+const sunOf = (s) => { const c = s && (s.colorHDR && s.colorHDR[0] >= 0 && s.colorHDR.length > 3 ? s.colorHDR : s.color); return c && c.length > 3 ? [0, 1, 2].map((k) => (c[k] / 255) ** 2.2 * c[3] / 255 * (c === s.colorHDR ? s.scaleHDR : 1)) : null; };
+/** tools/csgo/sunpack.mjs: the fourth bytes, which the maps in the bucket are without: static prop -> a byte a vertex */
+function sunFile(u8) {
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), n = dv.getUint32(4, true), m = new Map(); if (dv.getUint32(0, true) !== 0x314e5553) return null;
+  for (let k = 0, at = 8 + n * 8; k < n; k++) { const len = dv.getUint32(12 + k * 8, true); m.set(dv.getUint32(8 + k * 8, true), u8.subarray(at, at + len)); at += len; }
+  return m;
+}
+function vertexLighting(bytes, model, sun = null, sunBytes = null) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const version = dv.getInt32(0, true), checksum = dv.getUint32(4, true), vsize = dv.getUint32(12, true), nMesh = dv.getInt32(20, true);
   if (version !== 2 || vsize < 3 || (model.checksum !== undefined && checksum !== model.checksum)) return null;
-  const lod0 = [];
+  const lod0 = []; let first = 0;
   for (let k = 0; k < nMesh; k++) {
     const o = 40 + k * 28;
-    if (dv.getUint32(o, true) === 0) lod0.push({ count: dv.getUint32(o + 4, true), offset: dv.getUint32(o + 8, true) });
+    if (dv.getUint32(o, true) === 0) { const count = dv.getUint32(o + 4, true); lod0.push({ count, offset: dv.getUint32(o + 8, true), first }); first += count; }
   }
+  if (sunBytes && sunBytes.length !== first) sunBytes = null;
   const out = [];
   for (const me of model.meshes) {
     // vrad lights LOD 0 vertex by vertex in strip group order, the same order the mesh was built in
@@ -1748,7 +2080,14 @@ function vertexLighting(bytes, model) {
     const rgb = new Uint8Array(n * 3);
     for (let i = 0; i < n; i++) {
       const o = h.offset + i * vsize;
-      rgb[i * 3] = bytes[o + 2]; rgb[i * 3 + 1] = bytes[o + 1]; rgb[i * 3 + 2] = bytes[o];
+      if (vsize < 12) { rgb[i * 3] = bytes[o + 2]; rgb[i * 3 + 1] = bytes[o + 1]; rgb[i * 3 + 2] = bytes[o]; continue; }
+      // CS:GO: three colours, the light from the three directions of a bump map's basis. Their mean is the light on the plain surface
+      for (let c = 0; c < 3; c++) rgb[i * 3 + c] = Math.round(255 * Math.pow((LIN[bytes[o + 2 - c]] + LIN[bytes[o + 6 - c]] + LIN[bytes[o + 10 - c]]) / 3, 1 / 2.2));
+    }
+    if (sun) rgb.sun = new Uint8Array(n);
+    if (sun && (vsize === 12 || sunBytes)) for (let i = 0; i < n; i++) {
+      const v = vsize === 12 ? bytes[h.offset + i * 12 + 3] : sunBytes[h.first + i], s = SUN_SHARE[v]; if (!s) continue; rgb.sun[i] = Math.min(254, v * 3);
+      for (let c = 0; c < 3; c++) { const q = i * 3 + c; rgb[q] = Math.min(255, Math.round(127.5 * (LIN[rgb[q]] * 2 ** 2.2 + sun[c] * s) ** (1 / 2.2))); } // a byte is the light's root, 127.5 for 1
     }
     out.push(rgb);
   }

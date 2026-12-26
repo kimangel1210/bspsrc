@@ -1,11 +1,18 @@
 import * as THREE from 'three';
-import { CollisionWorld } from './vmf.js';
+import { SunShadow, shadowReach, sunUniforms, SUN_VERTEX, SUN_VERTEX_MAIN, SUN_FRAGMENT } from './sunshadow.js';
+import { CollisionWorld, fadeOf, brushPolys } from './vmf.js';
+import { allBrushes } from './terrain.js';
 import { EntitySystem } from './entities.js';
-import { loosePath, openVpks, VPK_NAME, vpkGame } from './vpk.js';
+import { loosePath, openVpks, VPK_NAME, vpkGame, isMiscVpk } from './vpk.js';
+import { GAMES, GAME_LIST, DEFAULT_GAME } from './games.js';
 import { poseAt, skinMesh, seqDuration } from './anim.js';
 import { pointArea, pointLeaf, pvsRow } from './bsp.js';
 import { loadStepTable } from './footsteps.js';
-import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, baseVelocityTick, setPush, clipBoxToBrush, hullOf } from './movement.js';
+import { ccPaths } from './colorcorrect.js';
+import { Soundscapes, AmbientMixer, ambientFiles, distGain } from './ambient.js';
+import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, baseVelocityTick, rideBelt, setPush, clipBoxToBrush, readyBrush, hullOf, INPUT_SPEED, surfaceOf } from './movement.js';
+import { pushAway } from './pushaway.js';
+import { ENV_VERTEX, ENV_VERTEX_MAIN, ENV_FRAGMENT, nearestCube } from './envmap.js';
 import { titleMusic } from './music.js';
 import { CHANGELOG } from './changelog.js';
 import { CHANGELOG_EN } from './changelog-en.js';
@@ -61,14 +68,29 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 54, keys: true, autoFull: true, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, ambient: 0.5, mixSteps: 1, mixDraw: 1, mixHit: 1, mixThings: 1, mixZone: 1, mixMap: 1, mixMusic: 1, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 70, cross: 'game', keys: true, autoFull: true, cc: true, flySpeed: 900, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
+// The sound settings are kept for each game: TF2's under their plain names, the others' with the game in front ("css.volume").
+// A new one (games.js) starts with what is set for TF2.
+const MIX_KEYS = ['mixSteps', 'mixDraw', 'mixHit', 'mixThings', 'mixZone', 'mixMap', 'mixMusic'], SOUND_KEYS = ['volume', 'ambient', ...MIX_KEYS];
+const soundKey = (k, game) => (game === DEFAULT_GAME ? k : `${game}.${k}`);
+for (const { id } of GAME_LIST) for (const k of SOUND_KEYS) SETTINGS_DEFAULT[soundKey(k, id)] = SETTINGS_DEFAULT[k];
 const SET = (() => {
   let v = {};
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
   // markers used to be on by default and every save stored that: turn them off once for everyone
   if (v.markers && !v.markersV2) v.markers = false;
-  return { ...SETTINGS_DEFAULT, ...v, markersV2: true };
+  // the weapon size's default was the game's 54 until 1.16.8, and every save stored it: 70 for everyone who had not picked another
+  if (v.vmFov === 54 && !v.vmFovV2) v.vmFov = 70;
+  for (const { id } of GAME_LIST) for (const k of SOUND_KEYS) v[soundKey(k, id)] ??= v[k] ?? SETTINGS_DEFAULT[k];
+  return { ...SETTINGS_DEFAULT, ...v, markersV2: true, vmFovV2: true };
 })();
+// Every sound is at the game's own volume times this one (the ambient ones: ambientVolume, the same scale).
+// the effects setting as heard: 30% under the number shown, which was too loud even at its 0.5 (the user's ears)
+// kind: one of the sound details (소리 세부 설정), 1 being the game's own balance
+// The game the open map is played as (games.js): its rules, weapon, crosshair, names and sound settings
+const playing = () => GAMES[(S.map && S.map.game) || DEFAULT_GAME];
+const snd = (k) => SET[soundKey(k, playing().id)];
+const fxVolume = (kind) => snd('volume') * 0.7 * snd('mix' + kind);
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(SET)); } catch {} }
 
 
@@ -88,7 +110,10 @@ const QUALITY = {
 };
 const qualityKey = () => (QUALITY[SET.quality] ? SET.quality : 'mid');
 const Q = () => (OPTIMIZE ? QUALITY[qualityKey()] : FULL);
-const texLimits = () => ({ maxTex: Math.min(IS_IOS ? 512 : 1024, Q().tex), maxExtTex: Math.min(IS_IOS ? 256 : 512, Q().extTex) });
+const HDR = !/[?&]nohdr\b/.test(location.search); // TF2 and CS:S: the high range light and the eye's own scale, as the game draws them, where the map has it. Without: for comparing
+const texLimits = () => ({ maxTex: Math.min(IS_IOS ? 512 : 1024, Q().tex), maxExtTex: Math.min(IS_IOS ? 256 : 512, Q().extTex), old: OLD_LOAD, hdr: HDR, packed: !NO_PACKED && renderer.extensions.has('WEBGL_compressed_texture_s3tc') });
+const OLD_LOAD = /[?&]old\b/.test(location.search), SHOW_TIME = OLD_LOAD || /[?&]time\b/.test(location.search); // ?old: maps open as up to v1.16.10-2, to compare; ?time: only says how long it took
+const NO_PACKED = OLD_LOAD || /[?&]nopacked\b/.test(location.search); // for comparing pictures in tests
 
 // ---------------------------------------------------------------- renderer
 // low-latency canvas where the browser offers it: frames go to the screen without waiting for the page compositor
@@ -137,9 +162,10 @@ scene.background = SKY;
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 2, 80000);
 camera.up.set(0, 0, 1);
 
+var welcomeFov = 0; // while the welcome camera shows the map (showWelcome): its own field of view, if it has one
 function setFov() {
   // TF2 fov_desired: horizontal degrees on a 4:3 reference, kept on any aspect ratio (wider screens see more)
-  const hfov43 = SET.fov * DEG;
+  const hfov43 = (welcomeFov > 0 ? welcomeFov : SET.fov) * DEG;
   const vfov = 2 * Math.atan(Math.tan(hfov43 / 2) * 3 / 4);
   camera.fov = vfov / DEG;
   camera.aspect = innerWidth / innerHeight;
@@ -153,6 +179,7 @@ const uniforms = {
   sunColor: { value: new THREE.Vector3(1, 0.95, 0.88) },
   ambient: { value: new THREE.Vector3(0.75, 0.75, 0.82) },
   fogColor: { value: new THREE.Vector3() },
+  expo: { value: new THREE.Vector3(1, 0.25, 1.6) }, // how bright all is drawn (exposure.js), how much bright light is squeezed (0: as the game, cut off at white), and what light counts for (1 with the eye's own scale, as the game; 1.6 with the squeeze)
   fogRange: { value: new THREE.Vector4(0, 0, 0, 0) }, // start, 1 / (end - start), most density (0: no fog), 1 = measured all round the eye
   alpha: { value: 1 },
   fadeScale: { value: 1 }, // quality level scale on prop fade distances
@@ -171,13 +198,27 @@ function applyQuality() {
   uniforms.useDl.value = Q().dlights;
 }
 // fog in every shader: the share of the way from start to end, squared, mixed in linear light (the game's BlendPixelFog)
+// what a shiny material mirrors, on top of its own light and squeezed by the same curve as that
+const envAdd = (blend, light = 'vec3(1.0)') => `vec3 shine = vec3(0.0);
+    #ifdef ENVMAP
+    { vec3 m = mirrored(vUv, t.a, ${blend}, ${light}) * expo.z * expo.x; shine = unlit ? m : (c + m) / (1.0 + (c + m) * expo.y) - c / (1.0 + c * expo.y); }
+    #endif`;
+// the uniforms of a material's reflection, or null; near: the cube map nearest to the model
+function envUniforms(m, T, near = -1) {
+  const e = m.env, i = e ? (e.near ? near : e.cube) : -1, cube = i >= 0 && T && T.cubes ? T.cubes[i] : null;
+  return NO_ENV || !cube ? null : { envCube: { value: cube }, envNormal: { value: e.bump ? T.texs[e.normal] : null }, envBump: { value: e.bump }, envNormal2: { value: e.normal2 >= 0 ? T.texs[e.normal2] : null }, envBump2: { value: e.normal2 >= 0 ? (e.mixes ? 2 : 1) : 0 }, envMask: { value: e.mask }, envPicture: { value: e.picture >= 0 ? T.texs[e.picture] : null },
+    envTint: { value: new THREE.Vector3(...e.tint) }, envContrast: { value: e.contrast }, envSaturation: { value: e.saturation }, envFresnel: { value: e.fresnel }, envRanges: { value: new THREE.Vector4(...(e.ranges || [0, 0, 0, 0])) }, envEdge: { value: new THREE.Vector3(...(e.edge || [0, 0, 0])) }, envCurve: { value: new THREE.Vector3(...(e.curve || [1, 0, 1])) }, envLight: { value: new THREE.Vector3(...(e.light || [0, 0, 1])) } };
+}
+const NO_ENV = /[?&]noenvmap\b/.test(location.search); // for comparing pictures in tests
 const FOG_GLSL = `
-  uniform vec3 fogColor; uniform vec4 fogRange; varying vec3 vView;
+  uniform vec3 fogColor; uniform vec4 fogRange; uniform vec3 expo; varying vec3 vView;
+  float fogAmount() { if (fogRange.z <= 0.0) return 0.0; float f = clamp(min(fogRange.z, ((fogRange.w > 0.5 ? length(vView) : -vView.z) - fogRange.x) * fogRange.y), 0.0, 1.0); return f * f; }
   vec3 withFog(vec3 c) {
     if (fogRange.z <= 0.0) return c;
     float f = clamp(min(fogRange.z, ((fogRange.w > 0.5 ? length(vView) : -vView.z) - fogRange.x) * fogRange.y), 0.0, 1.0);
     return f > 0.0 ? pow(mix(pow(max(c, vec3(0.0)), vec3(2.2)), pow(fogColor, vec3(2.2)), f * f), vec3(1.0 / 2.2)) : c;
   }`;
+const NO_FOG = { value: new THREE.Vector4(0, 0, 0, 0) }; // for $nofog materials
 function setFog(f) { // { color, start, end, max, radial } or null
   if (!f || !(f.max > 0)) { uniforms.fogRange.value.set(0, 0, 0, 0); return; }
   uniforms.fogColor.value.set(...f.color);
@@ -239,9 +280,15 @@ const bspVertex = `
   #ifdef VCOLOR
   attribute vec3 wcol; attribute float pkind; varying vec3 vCol; varying float vKind;
   #endif
-  varying vec2 vUv; varying vec2 vUv2; varying vec3 vView; varying float vBlend;
+  varying vec2 vUv; varying vec2 vUv2; varying vec3 vView; varying float vBlend; ${ENV_VERTEX}
+  #ifdef SUN
+  ${SUN_VERTEX}
+  #endif
   void main() {
-    vUv = uv; vUv2 = uv2; vBlend = blend;
+    vUv = uv; vUv2 = uv2; vBlend = blend; ${ENV_VERTEX_MAIN}
+    #ifdef SUN
+    ${SUN_VERTEX_MAIN}
+    #endif
     #ifdef VCOLOR
     vCol = wcol; vKind = pkind;
     #endif
@@ -301,23 +348,45 @@ function modelKind(model, mat) {
   if (!patternOn() || mat.tex >= 0 || !mat.kind) return 0;
   return mat.kindGuess && model.surfKind ? model.surfKind : mat.kind;
 }
+// CS:GO: $detail as the public shaders mix it (common_ps_fxc.h TextureCombine), in linear light: 0 the texture times twice this one as it is, 1 added, 2 laid over by its alpha
+const DETAIL_GLSL = `
+  uniform sampler2D detail; uniform int detailMode; uniform vec2 detailScale; uniform float detailFactor;
+  vec3 detailed(vec3 c, vec2 uv) {
+    vec4 d = texture2D(detail, uv * detailScale);
+    if (detailMode == 0) return c * mix(vec3(1.0), d.rgb * 2.0, detailFactor);
+    d.rgb = pow(d.rgb, vec3(2.2));
+    return detailMode == 1 ? c + d.rgb * detailFactor : mix(c, d.rgb, d.a * detailFactor);
+  }`;
+// CS:GO: $decaltexture, on the second texture coordinates: $decalblendmode 0 laid over by its alpha (labels), 1 multiplied (dirt and shade). Not in public code; Nuke's tank, dome and crates come out as in the game
+const OVER_GLSL = `
+  uniform sampler2D overMap; uniform int overMode; varying vec2 vOver;
+  vec3 overlaid(vec3 c) { vec4 q = texture2D(overMap, vOver); q.rgb = pow(q.rgb, vec3(2.2)); return overMode == 1 ? c * q.rgb : mix(c, q.rgb, q.a); }`;
+const hasOver = (m, me, T) => !!(m.over >= 0 && me.uv2s && T && T.texs[m.over]), overUniforms = (m, T) => ({ overMap: { value: T.texs[m.over] }, overMode: { value: m.overMode } });
+const detailScaleOf = (m) => new THREE.Vector2(...(Array.isArray(m.detailScale) ? m.detailScale : [m.detailScale || 4, m.detailScale || 4]));
+const detailUniforms = (m, T) => ({ detail: { value: T.texs[m.detail] }, detailMode: { value: m.detailMode }, detailScale: { value: detailScaleOf(m) }, detailFactor: { value: m.detailFactor ?? 1 } });
+const hasDetail = (m, T) => !!(m.detailLinear && m.detail >= 0 && T && T.texs[m.detail]); // on models; the other games' are not drawn yet
 const bspFragment = `
-  uniform sampler2D map; uniform sampler2D lightmap; uniform bool hasMap; uniform vec3 color;
-  uniform bool alphaTest; uniform float alpha; ${FOG_GLSL}
+  uniform sampler2D map; uniform sampler2D lightmap; uniform bool hasMap; uniform vec3 color; uniform vec2 scroll; uniform float time;
+  uniform bool alphaTest; uniform float alpha; uniform bool solid; ${FOG_GLSL}
   uniform sampler2D map2; uniform bool hasMap2;  // WorldVertexTransition: second texture, mixed by vertex alpha
-  uniform sampler2D detail; uniform int detailMode; uniform float detailScale; uniform float detailFactor;
-  uniform int kind;
+  ${DETAIL_GLSL} uniform bool detailLinear;
+  uniform int kind; uniform vec3 tint; uniform bool unlit;
+  uniform int glow; uniform vec3 glowTint; uniform sampler2D glowMask; // $selfillum: 0 none, 1 by the texture's alpha, 2 by its own picture
   varying vec2 vUv; varying vec2 vUv2; varying float vBlend;
   #ifdef VCOLOR
   varying vec3 vCol; varying float vKind;
   #endif
   ${PATTERN_GLSL}
+  uniform bool opaque; ${ENV_FRAGMENT}
+  #ifdef SUN
+  ${SUN_FRAGMENT}
+  #endif
   void main() {
-    vec4 t = hasMap ? texture2D(map, vUv) : vec4(1.0);
+    vec4 t = hasMap ? texture2D(map, vUv + fract(scroll * time)) : vec4(1.0);
     if (hasMap2) t.rgb = mix(t.rgb, texture2D(map2, vUv).rgb, clamp(vBlend, 0.0, 1.0));
     if (alphaTest && t.a < 0.5) discard;
     // $detail on the gamma-space colour: 0 = mod2x (128 is neutral), 1 = added, 2 = laid over by its alpha
-    if (detailMode >= 0) {
+    if (detailMode >= 0 && !detailLinear) {
       vec4 d = texture2D(detail, vUv * detailScale);
       if (detailMode == 0) t.rgb *= mix(vec3(1.0), d.rgb * 2.0, detailFactor);
       else if (detailMode == 1) t.rgb += d.rgb * detailFactor;
@@ -336,23 +405,39 @@ const bspFragment = `
       albedo = mix(albedo, pattern(kind, vUv, albedo), near);
     }
     #endif
-    vec3 light = pow(texture2D(lightmap, vUv2).rgb, vec3(2.2)) * 4.0;
-    vec3 c = albedo * light * 1.6;
-    c = c / (1.0 + c * 0.25);
-    c = pow(c, vec3(1.0 / 2.2));
+    if (detailMode >= 0 && detailLinear && hasMap) albedo = detailed(albedo, vUv);
+    if (hasMap) albedo *= tint;
+    vec4 lm = texture2D(lightmap, vUv2); vec3 light = pow(lm.rgb, vec3(2.2)) * 4.0;
+    #ifdef SUN
+    light = sunLight(light, lm.a);
+    #endif
+    vec3 c = albedo * light * expo.z * expo.x;
+    ${envAdd('clamp(vBlend, 0.0, 1.0)', 'light')}
+    c = c / (1.0 + c * expo.y);
+    if (unlit) c = albedo * expo.x; // UnlitGeneric: the texture as it is
+    if (glow > 0) c = mix(c, glowTint * albedo * expo.x, glow == 2 ? texture2D(glowMask, vUv).rgb : vec3(t.a));
+    c = pow(c + shine, vec3(1.0 / 2.2));
     c = withFog(c);
-    gl_FragColor = vec4(c, alpha * (hasMap ? t.a : 1.0));
+    gl_FragColor = vec4(c, alpha * (hasMap && glow == 0 && !solid && !opaque ? t.a : 1.0));
   }`;
 
+// a baked cube map (bsp.js cubeLevels) as a texture
+function cubeTexture(c) {
+  const full = c.at(-1).size === 1, faces = c.map((l) => l.faces.map((d) => new THREE.DataTexture(d, l.size, l.size, THREE.RGBAFormat, THREE.HalfFloatType)));
+  const t = new THREE.CubeTexture(faces[0], THREE.CubeReflectionMapping, undefined, undefined, THREE.LinearFilter, full && c.length > 1 ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter, THREE.RGBAFormat, THREE.HalfFloatType);
+  t.generateMipmaps = false; if (full) t.mipmaps = faces.slice(1).map((image) => ({ image })); t.needsUpdate = true;
+  return t;
+}
 function bspTextures(map) {
   const lm = new THREE.DataTexture(map.lightmap.data, map.lightmap.w, map.lightmap.h, THREE.RGBAFormat);
   lm.minFilter = lm.magFilter = THREE.LinearFilter; lm.generateMipmaps = false; lm.needsUpdate = true;
   const aniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
   const texs = map.textures.map((t) => {
-    const tex = new THREE.DataTexture(t.data, t.w, t.h, THREE.RGBAFormat);
+    // compressed as in the game's file where the card takes that (bsp.js packedVtf), with the file's own smaller levels
+    const tex = t.mips ? new THREE.CompressedTexture(t.mips, t.w, t.h, { dxt1: THREE.RGBA_S3TC_DXT1_Format, dxt3: THREE.RGBA_S3TC_DXT3_Format, dxt5: THREE.RGBA_S3TC_DXT5_Format }[t.fmt]) : new THREE.DataTexture(t.data, t.w, t.h, THREE.RGBAFormat);
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.generateMipmaps = true; tex.anisotropy = aniso; tex.needsUpdate = true;
+    tex.generateMipmaps = !t.mips; tex.anisotropy = aniso; tex.needsUpdate = true;
     return tex;
   });
   // water: normal map frames as an array texture; a baked cube map only as its six average colours (they are tiny
@@ -364,11 +449,13 @@ function bspTextures(map) {
     t.generateMipmaps = true; t.anisotropy = aniso; t.needsUpdate = true;
     return { tex: t, n: w.n };
   });
-  return { lm, texs, water };
+  const cubes = (map.cubes || []).map(cubeTexture);
+  return { lm, texs, water, cubes, sunny: !!(map.sunny && map.sunCol && !NO_SUN) };
 }
 // Untextured opaque surfaces (no texture found, as with official maps from Steam) differ only by their colour:
 // one mesh per area for all of them, the colour per vertex. Same picture, far fewer draw calls.
-const plainGroup = (g) => { const m = g.mat; return m.tex < 0 && !m.additive && !m.translucent && !m.alphatest && !g.blends && !g.decal && !(m.detail >= 0) && g.positions.length; };
+const glowOf = (m, T) => ({ glow: { value: m.glow ? (m.glow.mask >= 0 ? 2 : 1) : 0 }, glowTint: { value: new THREE.Vector3(...(m.glow ? m.glow.tint : [1, 1, 1])) }, glowMask: { value: m.glow && m.glow.mask >= 0 ? T.texs[m.glow.mask] : null } });
+const plainGroup = (g) => { const m = g.mat; return m.tex < 0 && !m.unlit && !m.nofog && !m.refract && !m.additive && !m.translucent && !m.alphatest && !g.blends && !g.decal && !(m.detail >= 0) && g.positions.length; };
 function mergePlain(list, T) {
   let n = 0;
   for (const g of list) n += g.positions.length / 3;
@@ -392,11 +479,12 @@ function mergePlain(list, T) {
   geo.setAttribute('pkind', new THREE.BufferAttribute(kind, 1));
   geo.computeBoundingSphere();
   const mat = new THREE.ShaderMaterial({
-    vertexShader: bspVertex, fragmentShader: bspFragment, side: THREE.DoubleSide, defines: { VCOLOR: '' },
+    vertexShader: bspVertex, fragmentShader: bspFragment, side: THREE.DoubleSide, defines: { VCOLOR: '', ...(T.sunny ? { SUN: '' } : {}) },
     uniforms: {
+      ...(T.sunny ? sunUniforms : {}),
       map: { value: null }, hasMap: { value: false }, lightmap: { value: T.lm }, color: { value: new THREE.Vector3() }, alphaTest: { value: false },
-      alpha: { value: 1 }, fogColor: uniforms.fogColor, fogRange: uniforms.fogRange, map2: { value: null }, hasMap2: { value: false },
-      detail: { value: null }, detailMode: { value: -1 }, detailScale: { value: 4 }, detailFactor: { value: 1 },
+      alpha: { value: 1 }, fogColor: uniforms.fogColor, expo: uniforms.expo, fogRange: uniforms.fogRange, map2: { value: null }, hasMap2: { value: false },
+      detail: { value: null }, detailMode: { value: -1 }, detailScale: { value: new THREE.Vector2(4, 4) }, detailLinear: { value: false }, detailFactor: { value: 1 }, scroll: { value: new THREE.Vector2() }, time: WATER.time, tint: { value: new THREE.Vector3(1, 1, 1) }, unlit: { value: false }, ...glowOf({}, T),
     },
   });
   const mesh = new THREE.Mesh(geo, mat);
@@ -404,14 +492,14 @@ function mergePlain(list, T) {
   if (sigs) mesh.userData.pvs = pvsIndex(geo, sigs);
   return mesh;
 }
-function makeBspMeshes(groups, T) {
+function makeBspMeshes(groups, T, fades = false) { // fades: an entity that can be seen through (fadeOf)
   const meshes = [], plain = new Map();
   for (const g of groups) if (plainGroup(g)) { const a = g.area || 0; if (!plain.has(a)) plain.set(a, []); plain.get(a).push(g); }
-  if (!CULL) plain.clear();
+  if (!CULL || fades) plain.clear();
   for (const list of plain.values()) if (list.length > 1) meshes.push(mergePlain(list, T));
   for (const g of groups) {
     if (!g.positions.length) continue;
-    if (CULL && plainGroup(g) && plain.get(g.area || 0).length > 1) continue;
+    if (CULL && !fades && plainGroup(g) && plain.get(g.area || 0).length > 1) continue;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(g.positions, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(g.normals, 3));
@@ -421,30 +509,36 @@ function makeBspMeshes(groups, T) {
     geo.computeBoundingSphere();
     const m = g.mat;
     if (m.water) { meshes.push(makeWaterMesh(geo, g, T)); continue; }
+    if (m.refract) { const r = makeRefractMesh(geo, g, T); if (r) meshes.push(r); continue; }
     if (m.additive) {
-      if (m.tex >= 0) { const am = new THREE.Mesh(geo, additiveMaterial(T.texs[m.tex])); am.renderOrder = 3; am.userData.area = g.area || 0; meshes.push(am); }
+      if (m.tex >= 0) { const am = new THREE.Mesh(geo, m.glare ? glareMaterial(T.texs[m.tex], m, T) : additiveMaterial(T.texs[m.tex])); am.renderOrder = 3; am.userData.area = g.area || 0; meshes.push(am); }
       continue;
     }
-    const translucent = !!m.translucent;
+    if (m.mod2x && m.tex >= 0) { const am = new THREE.Mesh(geo, mod2xMaterial(T.texs[m.tex], m.nofog)); am.renderOrder = 2; am.userData.area = g.area || 0; if (g.sigs && CULL) am.userData.pvs = pvsIndex(geo, g.sigs); meshes.push(am); continue; }
+    const translucent = !!m.translucent, env = envUniforms(m, T);
     // Brush faces have one side, like in the game: drawing the back too made glass flush against a wall
     // flicker through it (its back face lies exactly on the wall). Fences and grates ($alphatest, often $nocull)
     // keep both sides.
     const mat = new THREE.ShaderMaterial({
       vertexShader: bspVertex, fragmentShader: bspFragment, side: m.alphatest ? THREE.DoubleSide : THREE.FrontSide,
-      transparent: translucent, depthWrite: !translucent,
+      transparent: translucent || fades, depthWrite: !translucent && !fades, defines: { ...(T.sunny && !m.unlit ? { SUN: '' } : {}), ...(env ? { ENVMAP: '' } : {}) },
       uniforms: {
-        map: { value: m.tex >= 0 ? T.texs[m.tex] : null }, hasMap: { value: m.tex >= 0 }, lightmap: { value: T.lm },
+        ...env, opaque: { value: !!m.opaque },
+        ...(T.sunny && !m.unlit ? sunUniforms : {}), solid: { value: fades && !translucent && !m.alphatest }, map: { value: m.tex >= 0 ? T.texs[m.tex] : null }, hasMap: { value: m.tex >= 0 }, lightmap: { value: T.lm },
         color: { value: new THREE.Vector3(...m.color) }, alphaTest: { value: !!m.alphatest }, kind: { value: patternOn() ? m.kind || 0 : 0 },
-        alpha: { value: m.tex < 0 ? (translucent ? 0.6 : 1) : m.alpha ?? 1 }, fogColor: uniforms.fogColor, fogRange: uniforms.fogRange,
+        alpha: { value: m.tex < 0 ? (translucent ? 0.6 : 1) : m.alpha ?? 1 }, fogColor: uniforms.fogColor, expo: uniforms.expo, fogRange: m.nofog ? NO_FOG : uniforms.fogRange,
+        tint: { value: new THREE.Vector3(...(m.tint || [1, 1, 1])) }, unlit: { value: !!m.unlit }, ...glowOf(m, T),
         map2: { value: g.blends && m.tex2 >= 0 ? T.texs[m.tex2] : null }, hasMap2: { value: !!(g.blends && m.tex2 >= 0) },
         detail: { value: m.detail >= 0 ? T.texs[m.detail] : null }, detailMode: { value: m.detail >= 0 ? m.detailMode : -1 },
-        detailScale: { value: m.detailScale || 4 }, detailFactor: { value: m.detailFactor ?? 1 },
+        detailScale: { value: detailScaleOf(m) }, detailLinear: { value: !!m.detailLinear }, detailFactor: { value: m.detailFactor ?? 1 },
+        scroll: { value: new THREE.Vector2(...(m.scroll || [0, 0])) }, time: WATER.time,
       },
     });
     if (g.decal) { mat.polygonOffset = true; mat.polygonOffsetFactor = -1; mat.polygonOffsetUnits = -4; }
     const mesh = new THREE.Mesh(geo, mat);
     if (g.sigs && CULL) mesh.userData.pvs = pvsIndex(geo, g.sigs);
-    if (translucent) mesh.renderOrder = g.decal ? 2 : 1;
+    if (translucent || fades) mesh.renderOrder = g.decal ? 2 : 1;
+    if (fades) mesh.userData.alpha = mat.uniforms.alpha.value;
     mesh.userData.area = g.area || 0;
     meshes.push(mesh);
   }
@@ -541,7 +635,7 @@ function makeWaterMesh(geo, g, T) {
       wFog: { value: v3(w.fogColor) }, wFogRange: { value: new THREE.Vector2(w.fogStart, w.fogEnd) },
       uFog: { value: v3(u.fogColor) }, uFogRange: { value: new THREE.Vector2(u.fogStart, u.fogEnd) }, uTint: { value: v3(u.refractTint || [1, 1, 1]) },
       refractAmt: { value: w.refract }, refrTint: { value: v3(w.refractTint) }, reflTint: { value: v3(w.reflectTint) }, env: { value: env },
-      fogColor: uniforms.fogColor, fogRange: uniforms.fogRange,
+      fogColor: uniforms.fogColor, expo: uniforms.expo, fogRange: uniforms.fogRange,
     },
   });
   const mesh = new THREE.Mesh(geo, mat);
@@ -554,6 +648,125 @@ function makeWaterMesh(geo, g, T) {
   return mesh;
 }
 // the frame without water → WATER.rt, then onto the screen with its depth, then the water
+// Refract materials: drawn in the water's pass, from the same copy of the scene. Before the water (renderOrder), so water
+// seen through a waterfall stays water. Where nothing is bent or tinted the sharp picture already there shows.
+const refractFragment = `
+  uniform sampler2D normalMap; uniform bool hasN; uniform sampler2D tintMap; uniform bool hasT; uniform vec3 tint; uniform float amount; uniform float blur; uniform bool fade;
+  uniform float time; uniform vec2 scroll; uniform sampler2D sceneTex; uniform sampler2D sceneDepth; uniform vec2 screenSize; uniform float cNear; uniform float cFar; uniform bool refractOn;
+  varying vec2 vUv; varying vec3 vWorld; varying vec3 vView;
+  float linDepth(float d) { float z = d * 2.0 - 1.0; return 2.0 * cNear * cFar / (cFar + cNear - z * (cFar - cNear)); }
+  void main() {
+    vec2 at = vUv + fract(scroll * time);
+    vec3 col = tint * (hasT ? 2.0 * texture(tintMap, at).rgb : vec3(1.0));
+    if (!refractOn) { // low quality has no copy of the scene: only the tint, thinly
+      gl_FragColor = vec4(min(col * 0.5, vec3(1.0)), hasT ? 0.5 : 0.0);
+      return;
+    }
+    vec4 n = hasN ? texture(normalMap, at) : vec4(0.5, 0.5, 1.0, 1.0);
+    vec3 face = normalize(cross(dFdx(vView), dFdy(vView)));
+    float k = fade ? pow(abs(dot(face, normalize(vView))), 3.0) : 1.0; // $fadeoutonsilhouette: nothing when seen edge on
+    vec2 uv = gl_FragCoord.xy / screenSize, off = (n.xy * 2.0 - 1.0) * n.a * amount, uv2 = uv + off;
+    if (linDepth(texture(sceneDepth, uv2).r) < -vView.z) uv2 = uv; // that spot is in front of it
+    vec3 c = texture(sceneTex, uv2).rgb;
+    if (blur > 0.5) { vec2 b = vec2(1.0 / 512.0); c = (c * 4.0 + texture(sceneTex, uv2 + b * vec2(1.0, 0.0)).rgb + texture(sceneTex, uv2 - b * vec2(1.0, 0.0)).rgb + texture(sceneTex, uv2 + b * vec2(0.0, 1.0)).rgb + texture(sceneTex, uv2 - b * vec2(0.0, 1.0)).rgb) / 8.0; }
+    float bent = smoothstep(0.3, 1.5, length(off * screenSize)), tinted = clamp(length(col - 1.0) * 20.0, 0.0, 1.0);
+    gl_FragColor = vec4(pow(pow(c, vec3(2.2)) * col, vec3(1.0 / 2.2)), k * max(bent, tinted));
+  }`;
+function makeRefractMesh(geo, g, T) {
+  const r = g.mat.refract, none = WATER.none || (WATER.none = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1));
+  if (r.normalTex < 0 && r.tintTex < 0 && r.tint.every((x) => x === 1)) return null; // nothing it would change
+  none.needsUpdate = true;
+  const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: waterVertex, fragmentShader: refractFragment, side: g.mat.nocull ? THREE.DoubleSide : THREE.FrontSide, transparent: true, depthWrite: false,
+    uniforms: { ...waterShared, normalMap: { value: r.normalTex >= 0 ? T.texs[r.normalTex] : none }, hasN: { value: r.normalTex >= 0 }, tintMap: { value: r.tintTex >= 0 ? T.texs[r.tintTex] : none }, hasT: { value: r.tintTex >= 0 },
+      tint: { value: new THREE.Vector3(...r.tint) }, amount: { value: r.amount }, blur: { value: r.blur }, fade: { value: r.fade }, scroll: { value: new THREE.Vector2(...(g.mat.scroll || [0, 0])) } } }));
+  mesh.layers.set(WATER_LAYER); mesh.renderOrder = 0;
+  if (g.sigs && CULL) mesh.userData.pvs = pvsIndex(geo, g.sigs);
+  mesh.userData.area = g.area || 0; mesh.userData.water = true; mesh.userData.refract = true;
+  WATER.meshes.push(mesh);
+  return mesh;
+}
+// Colour correction (colorcorrect.js): the finished picture, weapon included, looked up in the map's 32 x 32 x 32 colour tables, as the
+// game's last step (Engine_Post). It is drawn into a texture first then; with nothing to correct it goes straight to the screen.
+const CC = { screen: null, rt: null, quad: null, tables: new Map(), map: null };
+const ccOn = () => SET.cc !== false && Q().name !== QUALITY.low.name; // not at the low quality (the user's choice): a whole screen more to draw
+async function colorTable(file) {
+  const g = HOSTED.games.find((x) => x.id === 'tf'), n = ccPaths(file)[0].split('/').pop(), key = 'cc/' + n, st = HOSTED.store;
+  try { const r = await fetch(g.base + key); if (r.ok) { const u = new Uint8Array(await r.arrayBuffer()); if (st && hostedKeep()) st.putKept(key, u).catch(() => {}); return u; } if (r.status === 404) return null; } catch {}
+  return st ? await st.getKept(key).catch(() => null) : null;
+}
+function ccTable(file) {
+  if (CC.map !== S.map) { for (const t of CC.tables.values()) if (t.tex) t.tex.dispose(); CC.tables.clear(); CC.map = S.map; }
+  let t = CC.tables.get(file);
+  if (!t) {
+    CC.tables.set(file, t = { tex: null });
+    Promise.resolve((S.map.cc && S.map.cc[file]) || colorTable(file)).then((u) => {
+      if (!u || u.length !== 98304) { console.warn('no colour table', file); return; }
+      const d = new Uint8Array(131072).fill(255); for (let i = 0; i < 32768; i++) { d[i * 4] = u[i * 3]; d[i * 4 + 1] = u[i * 3 + 1]; d[i * 4 + 2] = u[i * 3 + 2]; }
+      const x = new THREE.Data3DTexture(d, 32, 32, 32); x.minFilter = x.magFilter = THREE.LinearFilter; x.unpackAlignment = 1; x.needsUpdate = true; t.tex = x;
+    }).catch((err) => console.warn('colour table', file, err));
+  }
+  return t.tex;
+}
+// CS:GO: the picture is measured before its colours are corrected, a few places of it ten times a second (exposure.js)
+var EXPO = { on: false, eye: null, rt: null, quad: null, buf: new Uint8Array(64 * 36 * 4), next: 0, busy: false };
+function setupExposure(map) {
+  EXPO.on = !!playing().exposure || !!map.hdr; EXPO.eye = null; if (EXPO.bloom) { EXPO.bloom.dispose(); EXPO.bloom = null; } uniforms.expo.value.set(1, EXPO.on ? 0 : 0.25, EXPO.on ? 1 : 1.6);
+  if (EXPO.on) import('./exposure.js').then((M) => { if (S.map === map) { EXPO.eye = new M.Exposure(map.entities); EXPO.every = M.EVERY; } }).catch((err) => console.warn('exposure', err));
+  if (map.hdr && !/[?&]nobloom\b/.test(location.search)) import('./bloom.js').then((M) => { if (S.map === map) EXPO.bloom = new M.Bloom(renderer, playing().id === 'css'); }).catch((err) => console.warn('bloom', err));
+}
+function applyExposure(dt) {
+  if (!EXPO.eye) return;
+  const k = uniforms.expo.value.x = EXPO.eye.step(dt);
+  if (S.sky) S.sky.traverse((o) => { if (o.material) o.material.color.setScalar(Math.pow(k, 1 / 2.2)); });
+}
+function measureExposure(pic) {
+  const now = performance.now() / 1000; if (!EXPO.eye || EXPO.busy || now < EXPO.next) return; EXPO.next = now + EXPO.every;
+  if (!EXPO.quad) {
+    EXPO.rt = new THREE.WebGLRenderTarget(64, 36, { depthBuffer: false });
+    const m = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { pic: { value: null } }, vertexShader: 'varying vec2 vUv; void main() { vUv = 0.5 + position.xy * vec2(0.45, 0.425); gl_Position = vec4(position.xy, 0.0, 1.0); }', // the middle 0.9 x 0.85 of it
+      fragmentShader: 'uniform sampler2D pic; varying vec2 vUv; void main() { gl_FragColor = texture2D(pic, vUv); }' });
+    const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m); q.frustumCulled = false; EXPO.quad = { scene: new THREE.Scene(), cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), m }; EXPO.quad.scene.add(q);
+  }
+  EXPO.quad.m.uniforms.pic.value = pic; renderer.setRenderTarget(EXPO.rt); renderer.render(EXPO.quad.scene, EXPO.quad.cam);
+  const eye = EXPO.eye, drawn = eye.scale; EXPO.busy = true;
+  renderer.readRenderTargetPixelsAsync(EXPO.rt, 0, 0, 64, 36, EXPO.buf).then(() => {
+    const b = EXPO.buf, l = []; for (let i = 0; i < b.length; i += 4) l.push(0.2125 * Math.pow(b[i] / 255, 2.2) + 0.7154 * Math.pow(b[i + 1] / 255, 2.2) + 0.0721 * Math.pow(b[i + 2] / 255, 2.2));
+    eye.measure(l, drawn);
+  }).catch(() => {}).finally(() => { EXPO.busy = false; });
+}
+function ccBegin() {
+  CC.screen = null;
+  const plain = EXPO.eye ? { own: 1, use: [] } : null; // measured: drawn into the texture also when nothing is corrected
+  const c = ccOn() ? ccWhat() || plain : plain; if (!c) return null;
+  const z = renderer.getDrawingBufferSize(new THREE.Vector2()), n = renderer.userData.msaa ? 4 : 0;
+  if (!CC.rt || CC.rt.width !== z.x || CC.rt.height !== z.y || CC.rt.samples !== n || CC.of !== renderer) { if (CC.rt) CC.rt.dispose(); CC.rt = new THREE.WebGLRenderTarget(z.x, z.y, { samples: n, depthBuffer: true }); CC.of = renderer; }
+  CC.screen = CC.rt; renderer.setRenderTarget(CC.rt);
+  return c;
+}
+function ccWhat() {
+  const a = S.ents.colors.at([S.pos.x, S.pos.y, S.pos.z], S.ents.time);
+  if (!a) return null;
+  let own = a.own; const use = [];
+  for (const [f, w] of a.list) { const t = ccTable(f); if (t) use.push([t, w]); else own += w; } // not here (yet): the picture as it is
+  if (!use.length) return null;
+  return { own, use };
+}
+function ccEnd(c) {
+  if (!c) return;
+  if (!CC.quad) {
+    const m = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false,
+      uniforms: { pic: { value: null }, glow: { value: null }, glows: { value: 0 }, own: { value: 1 }, w: { value: new THREE.Vector4() }, t0: { value: null }, t1: { value: null }, t2: { value: null }, t3: { value: null } },
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: `precision highp sampler3D; uniform sampler2D pic; uniform sampler2D glow; uniform float glows; uniform float own; uniform vec4 w; uniform sampler3D t0; uniform sampler3D t1; uniform sampler3D t2; uniform sampler3D t3; varying vec2 vUv;
+        void main() { vec3 c = texture2D(pic, vUv).rgb; if (glows > 0.0) c = min(c + texture2D(glow, vUv).rgb * glows, 1.0); vec3 a = c * (31.0 / 32.0) + 0.5 / 32.0, o = c * own; if (w.x > 0.0) o += texture(t0, a).rgb * w.x;
+          if (w.y > 0.0) o += texture(t1, a).rgb * w.y; if (w.z > 0.0) o += texture(t2, a).rgb * w.z; if (w.w > 0.0) o += texture(t3, a).rgb * w.w; gl_FragColor = vec4(o, 1.0); }` });
+    const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m); q.frustumCulled = false; CC.quad = { scene: new THREE.Scene(), cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), m }; CC.quad.scene.add(q);
+  }
+  const u = CC.quad.m.uniforms; u.pic.value = CC.rt.texture; u.own.value = c.own; u.w.value.set(...[0, 1, 2, 3].map((i) => (c.use[i] ? c.use[i][1] : 0))); for (let i = 0; i < 4; i++) u['t' + i].value = (c.use[i] || c.use[0] || [null])[0];
+  measureExposure(CC.rt.texture);
+  u.glows.value = EXPO.bloom && EXPO.eye ? EXPO.eye.bloom : 0; u.glow.value = u.glows.value > 0 ? EXPO.bloom.of(renderer, CC.rt.texture, CC.rt.width, CC.rt.height) : null;
+  CC.screen = null; renderer.setRenderTarget(null); renderer.render(CC.quad.scene, CC.quad.cam);
+}
 function renderWithWater() {
   const visible = WATER.meshes.some((m) => m.visible && m.parent && m.parent.visible !== false);
   const refract = visible && Q().name !== QUALITY.low.name;
@@ -588,7 +801,7 @@ function renderWithWater() {
   waterShared.cNear.value = camera.near; waterShared.cFar.value = camera.far;
   renderer.setRenderTarget(WATER.rt);
   renderView();
-  renderer.setRenderTarget(null);
+  renderer.setRenderTarget(CC.screen);
   if (msaa) renderView();
   else renderer.render(WATER.blit.scene, WATER.blit.cam);
   const bg = scene.background; scene.background = null;
@@ -601,7 +814,7 @@ function renderWithWater() {
 // under water: the whole view takes the murk of the water's underside
 function waterFog() {
   const under = S.waterWorld && S.waterWorld.boxHits([camera.position.x, camera.position.y, camera.position.z], [0.05, 0.05, 0.05]);
-  const w = under && WATER.meshes.length ? (WATER.meshes[0].userData.water.under || WATER.meshes[0].userData.water) : null;
+  const first = under && WATER.meshes.find((m) => !m.userData.refract), w = first ? first.userData.water.under || first.userData.water : null;
   if (!w) return null;
   const keep = { fog: fogNow(), bg: scene.background };
   setFog({ color: w.fogColor, start: 0, end: Math.max(220, w.fogEnd * 0.415), max: 0.922 }); // 85% murk at most
@@ -641,43 +854,6 @@ function makeSky(map, T) {
 const COLL_COLORS = { world: [0.29, 0.64, 1], clip: [1, 0.55, 0.19], disp: [0.25, 0.82, 0.75], prop: [0.49, 0.86, 0.29], body: [0.75, 0.45, 1],
   teleport: [1, 0.3, 0.7], hurt: [1, 0.18, 0.18], push: [1, 0.88, 0.2], trigger: [0.88, 0.9, 0.95] };
 const triggerKind = (cls) => (/^trigger_teleport/.test(cls) ? 'teleport' : cls === 'trigger_hurt' ? 'hurt' : /push$|catapult/.test(cls) ? 'push' : 'trigger');
-function brushPolys(br, onlyFirst) {
-  const polys = [];
-  const size = Math.max(64, ...[0, 1, 2].map((k) => br.max[k] - br.min[k])) * 4;
-  const c = [0, 1, 2].map((k) => (br.min[k] + br.max[k]) / 2);
-  const planes = br.planes;
-  for (let i = 0; i < (onlyFirst ? 1 : planes.length); i++) {
-    const { n, d } = planes[i];
-    const a = Math.abs(n[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
-    let u = [n[1] * a[2] - n[2] * a[1], n[2] * a[0] - n[0] * a[2], n[0] * a[1] - n[1] * a[0]];
-    const ul = Math.hypot(...u); u = u.map((x) => x / ul);
-    const v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
-    const dc = n[0] * c[0] + n[1] * c[1] + n[2] * c[2] - d;
-    const o = c.map((x, k) => x - n[k] * dc);
-    let poly = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([s, t]) => o.map((x, k) => x + (u[k] * s + v[k] * t) * size));
-    for (let j = 0; j < planes.length && poly.length >= 3; j++) {
-      if (j === i) continue;
-      const q = planes[j];
-      if (q.n[0] * n[0] + q.n[1] * n[1] + q.n[2] * n[2] > 0.9999) continue;
-      const next = [];
-      for (let k = 0; k < poly.length; k++) {
-        const P = poly[k], Q = poly[(k + 1) % poly.length];
-        const dp = q.n[0] * P[0] + q.n[1] * P[1] + q.n[2] * P[2] - q.d, dq = q.n[0] * Q[0] + q.n[1] * Q[1] + q.n[2] * Q[2] - q.d;
-        if (dp <= 0.01) next.push(P);
-        if ((dp < -0.01 && dq > 0.01) || (dp > 0.01 && dq < -0.01)) { const t = dp / (dp - dq); next.push(P.map((x, m) => x + (Q[m] - x) * t)); }
-      }
-      poly = next;
-    }
-    if (poly.length < 3) continue;
-    let area = 0;
-    for (let k = 1; k < poly.length - 1; k++) {
-      const e1 = poly[k].map((x, m) => x - poly[0][m]), e2 = poly[k + 1].map((x, m) => x - poly[0][m]);
-      area += Math.hypot(e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]) / 2;
-    }
-    if (area > 0.5) polys.push({ poly, n });
-  }
-  return polys;
-}
 function collisionMesh(brushes, kindOf, trigger = false) {
   const pos = [], col = [], lines = [];
   for (const br of brushes) {
@@ -708,12 +884,22 @@ function collisionMesh(brushes, kindOf, trigger = false) {
   }
   return g;
 }
+// loose props that push the player away (CS:S): their boxes, in the colour of moving things, drawn anew when one has moved
+function drawPushBoxes() {
+  const at = S.collObjs.indexOf(S.pushBoxes);
+  if (at >= 0) { S.collObjs.splice(at, 1); S.group.remove(S.pushBoxes); S.pushBoxes.traverse((o) => { if (o.geometry) { o.geometry.dispose(); o.material.dispose(); } }); }
+  S.pushBoxes = null;
+  const l = pushingProps(); if (!l.length) return;
+  S.pushBoxes = collisionMesh(l.map((p) => { const R = p.R, pl = []; for (let k = 0; k < 3; k++) { const n = [R[k], R[3 + k], R[6 + k]], d = n[0] * p.o[0] + n[1] * p.o[1] + n[2] * p.o[2]; pl.push({ n, d: d + p.max[k] }, { n: n.map((x) => -x), d: -(d + p.min[k]) }); } return { min: p.wmin, max: p.wmax, planes: pl }; }), () => 'body');
+  S.group.add(S.pushBoxes); S.collObjs.push(S.pushBoxes); S.pushBoxes.visible = S.collView;
+}
 function setCollisionView(on) {
   S.collView = on;
   if (on && !S.collObjs) {
     S.collObjs = [];
-    const world = collisionMesh(S.map.brushes, (br) => br.k || (br.prop ? 'prop' : 'world'));
+    const world = collisionMesh(allBrushes(S.map), (br) => br.k || (br.prop ? 'prop' : 'world'));
     S.group.add(world); S.collObjs.push(world);
+    drawPushBoxes();
     S.map.bodies.forEach((b, i) => {
       if (!b.solid || !S.bodyObjs[i]) return;
       const m = collisionMesh(b.brushes, () => 'body');
@@ -745,8 +931,27 @@ function showTriggers() {
 const propVertex = `
   attribute vec3 vlight;
   uniform vec2 fadeR; uniform float fadeScale;  // fade start and end distance (end 0: never fades)
-  varying vec3 vN; varying vec2 vUv; varying vec3 vView; varying vec3 vL; varying float vFade;
+  varying vec3 vN; varying vec2 vUv; varying vec3 vView; varying vec3 vL; varying float vFade; ${ENV_VERTEX}
+  #ifdef SUN
+  ${SUN_VERTEX}
+  #endif
+  #ifdef SUN
+  attribute float vsun; varying float vSun;
+  #endif
+  #ifdef OVER
+  attribute vec2 uvb; varying vec2 vOver;
+  #endif
   void main() {
+    #ifdef OVER
+    vOver = uvb;
+    #endif
+    ${ENV_VERTEX_MAIN}
+    #ifdef SUN
+    ${SUN_VERTEX_MAIN}
+    #endif
+    #ifdef SUN
+    vSun = vsun;
+    #endif
     vN = normalize(mat3(modelMatrix) * normal); vUv = uv; vL = vlight; vFade = 1.0;
     if (fadeR.y > 0.0) {
       float d = distance(cameraPosition, modelMatrix[3].xyz), e = fadeR.y * fadeScale, b = fadeR.x * fadeScale;
@@ -758,28 +963,55 @@ const propVertex = `
     gl_Position = projectionMatrix * mv;
   }`;
 const propFragment = `
-  uniform sampler2D map; uniform bool hasMap; uniform vec3 color; uniform vec3 tint; uniform bool alphaTest;
+  uniform sampler2D map; uniform bool hasMap; uniform vec3 color; uniform vec3 tint; uniform float tintMask; uniform bool unlit; uniform bool alphaTest;
+  uniform int glow; uniform vec3 glowTint; uniform sampler2D glowMask; // $selfillum: 0 none, 1 by the texture's alpha, 2 by its own picture
   uniform vec3 cube[6]; ${FOG_GLSL} uniform bool translucent; uniform bool baked;
   uniform vec3 dlDir[4]; uniform vec3 dlCol[4];  // world lights the model sees (direction toward the light, colour)
-  uniform bool useDl; uniform int kind;
+  uniform bool useDl; uniform int kind; uniform bool opaque; ${ENV_FRAGMENT}
+  #ifdef SUN
+  ${SUN_FRAGMENT}
+  #endif
+  #ifdef SUN
+  varying float vSun;
+  #endif
   varying vec3 vN; varying vec2 vUv; varying vec3 vL; varying float vFade;
   ${FADE_DITHER}
   ${PATTERN_GLSL}
+  #ifdef DETAIL
+  ${DETAIL_GLSL}
+  #endif
+  #ifdef OVER
+  ${OVER_GLSL}
+  #endif
   void main() {
     if (fadeKeep(vFade) < 0.5) discard;
     vec4 t = hasMap ? texture2D(map, vUv) : vec4(1.0);
     if (alphaTest && t.a < 0.5) discard;
-    vec3 albedo = (hasMap ? pow(t.rgb, vec3(2.2)) : color) * tint;
+    vec3 albedo = hasMap ? pow(t.rgb, vec3(2.2)) : color;
+    #ifdef DETAIL
+    albedo = detailed(albedo, vUv);
+    #endif
+    // painted by the texture's alpha: tintMask (0-1) is how far the paint replaces the texture instead of tinting it
+    albedo = tintMask < 0.0 || !hasMap ? albedo * tint : mix(albedo, mix(albedo * tint, tint, tintMask), t.a);
+    #ifdef OVER
+    albedo = overlaid(albedo);
+    #endif
     if (!hasMap && kind > 0) { vec2 fw = fwidth(vUv); albedo = mix(albedo, pattern(kind, vUv, albedo), 1.0 - smoothstep(0.004, 0.02, max(fw.x, fw.y))); }
     vec3 n = normalize(vN), n2 = n * n;
     vec3 light = n2.x * (n.x > 0.0 ? cube[0] : cube[1]) + n2.y * (n.y > 0.0 ? cube[2] : cube[3]) + n2.z * (n.z > 0.0 ? cube[4] : cube[5]);
     if (useDl) for (int i = 0; i < 4; i++) light += dlCol[i] * max(dot(n, dlDir[i]), 0.0);
     // baked vertex light (static props): gamma-space bytes at half scale (overbright 2), like the game's shader
     if (baked) light = pow(vL * 2.0, vec3(2.2));
-    vec3 c = albedo * light * 1.6;
-    c = c / (1.0 + c * 0.25);
-    c = pow(c, vec3(1.0 / 2.2));
-    gl_FragColor = vec4(withFog(c), translucent ? t.a : 1.0);
+    #ifdef SUN
+    light = sunLight(light, vSun);
+    #endif
+    vec3 c = albedo * light * expo.z * expo.x;
+    ${envAdd('0.0', 'light')}
+    c = c / (1.0 + c * expo.y);
+    if (unlit) c = albedo * expo.x;
+    if (glow > 0) c = mix(c, glowTint * albedo * expo.x, glow == 2 ? texture2D(glowMask, vUv).rgb : vec3(t.a));
+    c = pow(c + shine, vec3(1.0 / 2.2));
+    gl_FragColor = vec4(withFog(c), translucent && !opaque ? t.a : 1.0);
   }`;
 // ---------------------------------------------------------------- ropes (rope.js): ribbons that face the eye, one mesh an area.
 // Their textures are not among the files we have, so they are plain colours; round by shading alone.
@@ -824,7 +1056,7 @@ function ropeMeshes(map) {
     for (const [name, list] of [['position', g.pos], ['along', g.along], ['look', g.look], ['tint', g.tint]]) geo.setAttribute(name, new THREE.Float32BufferAttribute(list, 3));
     geo.setIndex(g.index); geo.computeBoundingSphere();
     const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: ropeVertex, fragmentShader: ropeFragment, side: THREE.DoubleSide, transparent: true, depthWrite: false,
-      uniforms: { fogColor: uniforms.fogColor, fogRange: uniforms.fogRange, screenH: { value: 720 } } }));
+      uniforms: { fogColor: uniforms.fogColor, expo: uniforms.expo, fogRange: uniforms.fogRange, screenH: { value: 720 } } }));
     m.onBeforeRender = (r) => { const t = r.getRenderTarget(); m.material.uniforms.screenH.value = t ? t.height : r.domElement.height; m.material.uniformsNeedUpdate = true; };
     m.userData.area = area; m.userData.ropes = true; m.renderOrder = 1;
     return m;
@@ -902,7 +1134,7 @@ function lightBatch(name, over, sky) {
   b = { t, n: 0, most, at: attr('aAt', 3), to: attr('aTo', 3), size: attr('aSize', 4), color: attr('aColor', 3) };
   b.mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: lightVertex, fragmentShader: lightFragment, side: THREE.DoubleSide, transparent: true, depthWrite: false, depthTest: !over,
     blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: t.linear ? THREE.OneMinusSrcColorFactor : THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
-    uniforms: { map: { value: t.tex }, linear: { value: !!t.linear }, fogColor: uniforms.fogColor, fogRange: uniforms.fogRange } }));
+    uniforms: { map: { value: t.tex }, linear: { value: !!t.linear }, fogColor: uniforms.fogColor, expo: uniforms.expo, fogRange: uniforms.fogRange } }));
   b.mesh.frustumCulled = false; b.mesh.renderOrder = over ? 7 : 6; b.mesh.userData.lights = true;
   if (sky) b.mesh.layers.set(SKY_LAYER);
   S.group.add(b.mesh); K.batches.set(key, b);
@@ -954,6 +1186,29 @@ function updateLights(dt) {
     if (b.n) for (const a of [b.at, b.to, b.size, b.color]) a.needsUpdate = true;
   }
 }
+// DecalModulate (decalmodulate_ps2x.fxc): what lies below times twice the picture, so that middle grey leaves it as it is; fog fades it to that
+function mod2xMaterial(tex, nofog) {
+  return new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.SrcColorFactor, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4,
+    uniforms: { map: { value: tex }, fogColor: uniforms.fogColor, expo: uniforms.expo, fogRange: nofog ? NO_FOG : uniforms.fogRange },
+    vertexShader: 'varying vec2 vUv; varying vec3 vView; void main() { vUv = uv; vec4 mv = modelViewMatrix * vec4(position, 1.0); vView = mv.xyz; gl_Position = projectionMatrix * mv; }',
+    fragmentShader: `uniform sampler2D map; varying vec2 vUv; ${FOG_GLSL} void main() { gl_FragColor = vec4(mix(texture2D(map, vUv).rgb, vec3(0.5), pow(clamp(fogAmount(), 0.0, 1.0), 0.4)), 1.0); }` });
+}
+// CS:GO: a light shaft or a glow as unlittwotexture_ps2x.fxc has it (public): the texture times a second one, times how the prop is painted and how
+// clear it is, by the eye's scale. The game adds in linear light; here the picture is already curved, where 1 - (1 - a)(1 - b) comes nearest.
+function glareMaterial(tex, m, T, tint = [1, 1, 1], clear = 1) {
+  const g = m.glare, two = g.tex2 >= 0 ? T.texs[g.tex2] : null;
+  return new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor, defines: two ? { TWO: '' } : {},
+    uniforms: { map: { value: tex }, map2: { value: two }, tint: { value: new THREE.Vector4(...tint, clear) }, scroll: { value: new THREE.Vector4(...(g.scroll || [0, 0]), ...(g.scroll2 || [0, 0])) }, time: WATER.time, expo: uniforms.expo },
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform sampler2D map, map2; uniform vec4 tint, scroll; uniform float time; uniform vec3 expo; varying vec2 vUv;
+      void main() {
+        vec4 t = texture2D(map, vUv + fract(scroll.xy * time)); vec3 c = pow(t.rgb, vec3(2.2)) * tint.rgb * tint.a * t.a;
+        #ifdef TWO
+        vec4 u = texture2D(map2, vUv + fract(scroll.zw * time)); c *= pow(u.rgb, vec3(2.2)) * u.a;
+        #endif
+        gl_FragColor = vec4(pow(clamp(c * expo.x, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+      }` });
+}
 function additiveMaterial(tex) {
   return new THREE.MeshBasicMaterial({ map: tex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide });
 }
@@ -980,12 +1235,15 @@ function moverMatrix({ rot: r, pivot: pv, offset: off }) {
   return t1.multiply(m).multiply(t0);
 }
 const meshMaterial = (model, skinRow, me) => model.materials[skinRow[me.texture] ?? me.texture] || model.materials[me.texture] || { color: [0.35, 0.35, 0.35], tex: -1 };
+// render colour times $color2, as the shaders take it: gamma to linear, except where it brightens
+const modelTint = (p, mat) => [0, 1, 2].map((k) => { const x = (p.color && !mat.notint ? p.color[k] / 255 : 1) * (mat.color2 ? mat.color2[k] : 1); return x > 1 ? x : Math.max(0, x) ** 2.2; });
 function makeProp(map, p, T, geoCache) {
   const obj = new THREE.Group();
   const m4 = angleMatrix4(p.angles);
+  if (p.scale) m4.scale(new THREE.Vector3(p.scale, p.scale, p.scale));
   m4.setPosition(p.origin[0], p.origin[1], p.origin[2]);
   obj.matrixAutoUpdate = false; obj.matrix.copy(m4);
-  obj.userData.base = m4.clone();
+  obj.userData.base = m4.clone(); if (p.noShadow) obj.userData.noShadow = true;
   const model = p.modelIndex >= 0 ? map.models[p.modelIndex] : null;
   if (!model) {
     const box = new THREE.Mesh(placeholderGeo, placeholderMat), edges = new THREE.LineSegments(placeholderEdges, placeholderLine);
@@ -1010,7 +1268,7 @@ function makeProp(map, p, T, geoCache) {
       geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(me.positions.slice(), 3));
       geo.setAttribute('normal', new THREE.BufferAttribute(me.normals.slice(), 3));
-      geo.setAttribute('uv', new THREE.BufferAttribute(me.uvs, 2));
+      geo.setAttribute('uv', new THREE.BufferAttribute(me.uvs, 2)); if (me.uv2s) geo.setAttribute('uvb', new THREE.BufferAttribute(me.uv2s, 2));
       geo.setIndex(new THREE.BufferAttribute(me.index, 1));
       if (p.item) geoCache.set(me, geo);
       (obj.userData.skin = obj.userData.skin || []).push({ me, geo });
@@ -1018,7 +1276,7 @@ function makeProp(map, p, T, geoCache) {
       geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(me.positions, 3));
       geo.setAttribute('normal', new THREE.BufferAttribute(me.normals, 3));
-      geo.setAttribute('uv', new THREE.BufferAttribute(me.uvs, 2));
+      geo.setAttribute('uv', new THREE.BufferAttribute(me.uvs, 2)); if (me.uv2s) geo.setAttribute('uvb', new THREE.BufferAttribute(me.uv2s, 2));
       geo.setIndex(new THREE.BufferAttribute(me.index, 1));
       geo.computeBoundingSphere();
       geoCache.set(me, geo);
@@ -1028,26 +1286,28 @@ function makeProp(map, p, T, geoCache) {
       // this prop's own baked light on the shared vertices
       const shared = geo;
       geo = new THREE.BufferGeometry();
-      for (const k of ['position', 'normal', 'uv']) geo.setAttribute(k, shared.attributes[k]);
+      for (const k of ['position', 'normal', 'uv', 'uvb']) if (shared.attributes[k]) geo.setAttribute(k, shared.attributes[k]);
       geo.setIndex(shared.index);
       geo.setAttribute('vlight', new THREE.BufferAttribute(vl, 3, true));
+      if (p.vsun) geo.setAttribute('vsun', new THREE.BufferAttribute(p.vsun[i], 1, true));
       geo.boundingSphere = shared.boundingSphere;
     }
     const mat = meshMaterial(model, skinRow, me);
     const tex = mat.tex >= 0 && T ? T.texs[mat.tex] : null;
     if (mat.additive) {
       // light shafts and glows add light; without their texture they would only be a dark blob
-      if (tex) { const m = new THREE.Mesh(geo, additiveMaterial(tex)); m.renderOrder = 3; obj.add(m); }
+      if (tex) { const m = new THREE.Mesh(geo, mat.glare ? glareMaterial(tex, mat, T, modelTint(p, mat.glare.notint ? { notint: true } : mat), p.clear ?? 1) : additiveMaterial(tex)); m.renderOrder = 3; obj.add(m); }
       return;
     }
-    const kind = tex ? 0 : modelKind(model, mat);
+    const kind = tex ? 0 : modelKind(model, mat), env = tex ? envUniforms(mat, T, p.cube ?? -1) : null;
     const sm = new THREE.ShaderMaterial({
+      defines: { ...(tex && hasOver(mat, me, T) ? { OVER: '' } : {}), ...(vl && p.vsun && map.sunCol ? { SUN: '' } : {}), ...(env ? { ENVMAP: '' } : {}), ...(tex && hasDetail(mat, T) ? { DETAIL: '' } : {}) },
       // the game draws a model's back faces only for $nocull materials: two-sided sheets (awnings, flags) are two layers
       // back to back, and drawing both sides of both lets them fight
       vertexShader: propVertex, fragmentShader: propFragment, side: mat.nocull ? THREE.DoubleSide : THREE.FrontSide,
-      uniforms: { map: { value: tex }, hasMap: { value: !!tex }, kind: { value: kind }, color: { value: new THREE.Vector3(...(kind ? KIND_COLOR[kind] : mat.color || [0.4, 0.4, 0.4])) },
-        tint: { value: new THREE.Vector3(...(p.color || [255, 255, 255]).map((c) => c / 255)) }, alphaTest: { value: !!mat.alphatest },
-        cube: { value: cube }, baked: { value: !!vl }, dlDir: { value: dlDir }, dlCol: { value: dlCol }, fogColor: uniforms.fogColor, fogRange: uniforms.fogRange, translucent: { value: !!(mat.translucent && tex) },
+      uniforms: { ...env, opaque: { value: !!mat.opaque }, map: { value: tex }, hasMap: { value: !!tex }, kind: { value: kind }, color: { value: new THREE.Vector3(...(kind ? KIND_COLOR[kind] : mat.color || [0.4, 0.4, 0.4])) },
+        ...(tex && hasOver(mat, me, T) ? overUniforms(mat, T) : {}), ...(vl && p.vsun && map.sunCol ? sunUniforms : {}), ...(tex && hasDetail(mat, T) ? detailUniforms(mat, T) : {}), tint: { value: new THREE.Vector3(...modelTint(p, mat)) }, tintMask: { value: mat.tintMask ?? -1 }, unlit: { value: !!mat.unlit }, ...glowOf(tex ? mat : {}, T), alphaTest: { value: !!mat.alphatest },
+        cube: { value: cube }, baked: { value: !!vl }, dlDir: { value: dlDir }, dlCol: { value: dlCol }, fogColor: uniforms.fogColor, expo: uniforms.expo, fogRange: mat.nofog ? NO_FOG : uniforms.fogRange, translucent: { value: !!(mat.translucent && tex) },
         fadeR: { value: new THREE.Vector2(...(p.fade || [0, 0])) }, fadeScale: uniforms.fadeScale, useDl: uniforms.useDl },
       transparent: !!(mat.translucent && tex), depthWrite: !(mat.translucent && tex),
     });
@@ -1063,23 +1323,60 @@ function makeProp(map, p, T, geoCache) {
 // sorted by signature once; when the camera moves into another cluster, the ranges whose clusters its PVS row
 // includes are copied into the drawn index buffer. Draw calls stay as they are; walls hide the rest anyway, so the
 // picture does not change, but enclosed places send far fewer triangles.
-function pvsIndex(geo, triSigs, idx) {
+// triPart (props drawn together): which prop each triangle is of; partFade(part) -> [x, y, z, distance] past which it is gone, or null
+function pvsIndex(geo, triSigs, idx, triPart = null, partFade = null) {
   const nt = triSigs.length, order = new Uint32Array(nt);
   for (let i = 0; i < nt; i++) order[i] = i;
-  order.sort((a, b) => triSigs[a] - triSigs[b]);
-  const IA = geo.attributes.position.count > 65535 ? Uint32Array : Uint16Array;
-  const all = new IA(nt * 3), sig = [], start = [], count = [];
+  order.sort((a, b) => triSigs[a] - triSigs[b] || (triPart ? triPart[a] - triPart[b] : 0) || a - b);
+  const pos = geo.attributes.position.array, IA = geo.attributes.position.count > 65535 ? Uint32Array : Uint16Array;
+  const all = new IA(nt * 3), sig = [], start = [], count = [], box = [], fade = [], parts = []; let part = -1;
   for (let k = 0; k < nt; k++) {
-    const t = order[k], sg = triSigs[t];
-    if (!sig.length || sig[sig.length - 1] !== sg) { sig.push(sg); start.push(k * 3); count.push(0); }
-    count[count.length - 1] += 3;
-    if (idx) { all[k * 3] = idx[t * 3]; all[k * 3 + 1] = idx[t * 3 + 1]; all[k * 3 + 2] = idx[t * 3 + 2]; }
-    else { all[k * 3] = t * 3; all[k * 3 + 1] = t * 3 + 1; all[k * 3 + 2] = t * 3 + 2; }
+    const t = order[k], sg = triSigs[t], pt = triPart ? triPart[t] : 0;
+    if (!sig.length || sig[sig.length - 1] !== sg || part !== pt) { part = pt; parts.push(pt); sig.push(sg); start.push(k * 3); count.push(0); box.push(Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity); if (partFade) fade.push(...(partFade(pt) || [0, 0, 0, Infinity])); }
+    count[count.length - 1] += 3; const b = box.length - 6;
+    for (let c = 0; c < 3; c++) {
+      const v = all[k * 3 + c] = idx ? idx[t * 3 + c] : t * 3 + c;
+      for (let x = 0; x < 3; x++) { const q = pos[v * 3 + x]; if (q < box[b + x]) box[b + x] = q; if (q > box[b + 3 + x]) box[b + 3 + x] = q; }
+    }
   }
-  const attr = new THREE.BufferAttribute(all.slice(), 1);
-  attr.setUsage(THREE.DynamicDrawUsage);
-  geo.setIndex(attr);
-  return { all, attr, sig: Int32Array.from(sig), start: Uint32Array.from(start), count: Uint32Array.from(count) };
+  geo.setIndex(new THREE.BufferAttribute(all, 1));
+  return { all, attr: null, sig: Int32Array.from(sig), start: Uint32Array.from(start), count: Uint32Array.from(count), box: Float32Array.from(box), part: triPart ? parts : null, fade: partFade ? Float32Array.from(fade) : null };
+}
+// Which runs of its triangles a mesh draws, chosen anew each frame without sending anything to the card: runs in view of this cluster (PVS), then
+// those in the picture. Many runs in one call need WEBGL_multi_draw; three draws a mesh that way when it says it is a BatchedMesh and has the lists.
+const MULTI = () => (MULTI.on ??= !NO_MULTI && !!renderer.extensions.get('WEBGL_multi_draw'));
+const NO_MULTI = /[?&]nomulti\b/.test(location.search); // for comparing pictures in tests
+const GAP = 768; // so few indices that are only out of the picture are drawn along rather than start a run of their own
+function multiMesh(m) {
+  const P = m.userData.pvs, n = P.sig.length; P.bytes = P.all.BYTES_PER_ELEMENT;
+  Object.assign(m, { isBatchedMesh: true, _multiDrawStarts: new Int32Array(n), _multiDrawCounts: new Int32Array(n), _multiDrawCount: 0, _multiDrawInstances: null, _matricesTexture: null, _indirectTexture: null, _colorsTexture: null, colorTexture: null });
+}
+const runView = { planes: new Float64Array(24), m: new THREE.Matrix4(), f: new THREE.Frustum(), last: new Float64Array(17), key: null };
+function updateRuns(seen, changed) {
+  const R = runView, c = camera.position, scale = uniforms.fadeScale.value; camera.updateMatrixWorld();
+  R.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); let same = !changed && R.last[16] === scale;
+  for (let k = 0; k < 16; k++) if (R.last[k] !== R.m.elements[k]) { R.last[k] = R.m.elements[k]; same = false; } R.last[16] = scale;
+  if (same) return;
+  R.f.setFromProjectionMatrix(R.m); R.f.planes.forEach((p, k) => { R.planes[k * 4] = p.normal.x; R.planes[k * 4 + 1] = p.normal.y; R.planes[k * 4 + 2] = p.normal.z; R.planes[k * 4 + 3] = p.constant; });
+  const F = R.planes; let tris = 0;
+  for (const m of S.pvsMeshes) {
+    const P = m.userData.pvs, { sig, start, count, box, fade } = P, starts = m._multiDrawStarts, counts = m._multiDrawCounts, still = m.parent === S.group; let n = 0, end = -1, clear = true, sum = 0;
+    for (let r = 0; r < sig.length; r++) {
+      const sg = sig[r]; if (sg >= 0 && seen && !seen[sg]) { clear = false; continue; } // clear: nothing hidden by the PVS since the last run drawn
+      if (still) { // what moves is only sorted by the PVS
+        let out = false; const b = r * 6;
+        if (fade) { const f = r * 4, dx = c.x - fade[f], dy = c.y - fade[f + 1], dz = c.z - fade[f + 2], far = fade[f + 3] * scale; out = dx * dx + dy * dy + dz * dz > far * far * 1.0001 + 1; }
+        for (let k = 0; !out && k < 24; k += 4) out = F[k] * box[F[k] > 0 ? b + 3 : b] + F[k + 1] * box[F[k + 1] > 0 ? b + 4 : b + 1] + F[k + 2] * box[F[k + 2] > 0 ? b + 5 : b + 2] + F[k + 3] < -0.5;
+        if (out) continue;
+      }
+      if (n && (start[r] === end || (clear && start[r] - end < GAP))) counts[n - 1] = start[r] + count[r] - starts[n - 1] / P.bytes;
+      else { starts[n] = start[r] * P.bytes; counts[n++] = count[r]; }
+      end = start[r] + count[r]; clear = true;
+    }
+    for (let k = 0; k < n; k++) sum += counts[k];
+    m._multiDrawCount = n; m.visible = n > 0; tris += sum / 3;
+  }
+  S.pvsTris = tris;
 }
 const NO_PVS = /[?&]nopvs\b/.test(location.search); // for comparing pictures in tests
 const NO_SKY3D = /[?&]nosky3d\b/.test(location.search); // likewise, without the 3D skybox
@@ -1185,27 +1482,28 @@ function updatePvs() {
   const changed = c !== S.pvsCluster;
   if (changed) { S.pvsCluster = c; S.pvsRow = c >= 0 ? pvsRow(V, c) : null; }
   pvsObjects(V, changed);
-  if (!changed || !S.pvsMeshes || !S.pvsMeshes.length) return;
-  let seen = null;
-  if (c >= 0) {
-    const row = S.pvsRow;
-    seen = new Uint8Array(V.sigs.length);
-    V.sigs.forEach((cl, s) => { for (const x of cl) if (row[x >> 3] & (1 << (x & 7))) { seen[s] = 1; break; } });
+  if (!S.pvsMeshes || !S.pvsMeshes.length || (!changed && !MULTI())) return;
+  if (changed) {
+    S.pvsSeen = null;
+    if (c >= 0) {
+      const row = S.pvsRow, seen = S.pvsSeen = new Uint8Array(V.sigs.length);
+      V.sigs.forEach((cl, s) => { for (const x of cl) if (row[x >> 3] & (1 << (x & 7))) { seen[s] = 1; break; } });
+    }
   }
+  const seen = S.pvsSeen;
+  if (MULTI()) { updateRuns(seen, changed); return; }
+  // without it: the runs in view are written together, for the meshes where they are not the same as before
   let tris = 0;
   for (const m of S.pvsMeshes) {
-    const P = m.userData.pvs, dst = P.attr.array;
-    let n = 0;
-    for (let r = 0; r < P.sig.length; r++) {
-      const sg = P.sig[r];
-      if (sg >= 0 && seen && !seen[sg]) continue;
-      dst.set(P.all.subarray(P.start[r], P.start[r] + P.count[r]), n);
-      n += P.count[r];
-    }
+    const P = m.userData.pvs, on = P.on || (P.on = new Int8Array(P.sig.length).fill(-1)); let n = 0, diff = false;
+    for (let r = 0; r < P.sig.length; r++) { const sg = P.sig[r], x = sg >= 0 && seen && !seen[sg] ? 0 : 1; if (on[r] !== x) { on[r] = x; diff = true; } if (x) n += P.count[r]; }
+    tris += n / 3; if (!diff) continue;
+    if (!P.attr) { P.attr = new THREE.BufferAttribute(P.all.slice(), 1); P.attr.setUsage(THREE.DynamicDrawUsage); m.geometry.setIndex(P.attr); }
+    const dst = P.attr.array; n = 0;
+    for (let r = 0; r < on.length; r++) if (on[r]) { dst.set(P.all.subarray(P.start[r], P.start[r] + P.count[r]), n); n += P.count[r]; }
     m.geometry.setDrawRange(0, n);
     P.attr.clearUpdateRanges(); P.attr.addUpdateRange(0, n); P.attr.needsUpdate = true;
     m.visible = n > 0;
-    tris += n / 3;
   }
   S.pvsTris = tris;
 }
@@ -1218,14 +1516,39 @@ function updatePvs() {
 const BATCH_CELL = 4096;
 const batchVertex = `
   attribute vec3 vlight;
+  #ifdef PAINT
+  attribute vec3 coat; varying vec3 vCoat;
+  #endif
   #ifdef FADE
-  attribute vec4 fadeC; attribute float fadeB; // centre + fade end, fade start
+  attribute float fadeId; uniform highp sampler2D fadeTex; // the prop's two dots there: centre + fade end, fade start
   uniform float fadeScale;
   #endif
-  varying vec2 vUv; varying vec3 vView; varying vec3 vL; varying float vFade;
+  varying vec2 vUv; varying vec3 vView; varying vec3 vL; varying float vFade; ${ENV_VERTEX}
+  #ifdef SUN
+  ${SUN_VERTEX}
+  #endif
+  #ifdef SUN
+  attribute float vsun; varying float vSun;
+  #endif
+  #ifdef OVER
+  attribute vec2 uvb; varying vec2 vOver;
+  #endif
   void main() {
-    vUv = uv; vL = vlight; vFade = 1.0;
+    #ifdef OVER
+    vOver = uvb;
+    #endif
+    vUv = uv; vL = vlight; vFade = 1.0; ${ENV_VERTEX_MAIN}
+    #ifdef SUN
+    ${SUN_VERTEX_MAIN}
+    #endif
+    #ifdef SUN
+    vSun = vsun;
+    #endif
+    #ifdef PAINT
+    vCoat = pow(coat, vec3(2.2));
+    #endif
     #ifdef FADE
+    int fi = int(fadeId + 0.5) * 2; vec4 fadeC = texelFetch(fadeTex, ivec2(fi % 1024, fi / 1024), 0); float fadeB = texelFetch(fadeTex, ivec2(fi % 1024 + 1, fi / 1024), 0).x;
     float d = distance(cameraPosition, fadeC.xyz), e = fadeC.w * fadeScale, b = fadeB * fadeScale;
     if (d > e) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
     vFade = clamp((e - d) / max(e - b, 1.0), 0.0, 1.0);
@@ -1235,19 +1558,51 @@ const batchVertex = `
     gl_Position = projectionMatrix * mv;
   }`;
 const batchFragment = `
-  uniform sampler2D map; uniform bool hasMap; uniform bool alphaTest; ${FOG_GLSL} uniform int kind;
+  uniform sampler2D map; uniform bool hasMap; uniform bool alphaTest; ${FOG_GLSL} uniform int kind; uniform bool unlit; uniform vec3 tint;
+  uniform int glow; uniform vec3 glowTint; uniform sampler2D glowMask; // $selfillum: 0 none, 1 by the texture's alpha, 2 by its own picture
   varying vec2 vUv; varying vec3 vL; varying float vFade;
+  #ifdef PAINT
+  varying vec3 vCoat; uniform float paint;
+  #endif
+  #ifdef DETAIL
+  ${DETAIL_GLSL}
+  #endif
   ${FADE_DITHER}
   ${PATTERN_GLSL}
+  ${ENV_FRAGMENT}
+  #ifdef SUN
+  ${SUN_FRAGMENT}
+  #endif
+  #ifdef SUN
+  varying float vSun;
+  #endif
+  #ifdef OVER
+  ${OVER_GLSL}
+  #endif
   void main() {
     if (fadeKeep(vFade) < 0.5) discard;
     vec4 t = hasMap ? texture2D(map, vUv) : vec4(1.0);
     if (alphaTest && t.a < 0.5) discard;
     vec3 albedo = hasMap ? pow(t.rgb, vec3(2.2)) : vec3(1.0);
+    #ifdef DETAIL
+    albedo = detailed(albedo, vUv);
+    #endif
     if (!hasMap && kind > 0) { vec2 fw = fwidth(vUv); albedo = mix(albedo, pattern(kind, vUv, albedo), 1.0 - smoothstep(0.004, 0.02, max(fw.x, fw.y))); }
-    vec3 c = albedo * pow(vL * 2.0, vec3(2.2)) * 1.6; // light (tint and untextured colour included), as the prop shader
-    c = c / (1.0 + c * 0.25);
-    c = pow(c, vec3(1.0 / 2.2));
+    #ifdef PAINT
+    albedo = paint < 0.0 ? albedo * vCoat : mix(albedo, mix(albedo * vCoat, vCoat, paint), t.a); // as the prop shader's tintMask
+    #endif
+    #ifdef OVER
+    albedo = overlaid(albedo);
+    #endif
+    vec3 light = pow(vL * 2.0, vec3(2.2));
+    #ifdef SUN
+    light = sunLight(light, vSun);
+    #endif
+    vec3 c = albedo * light * expo.z * expo.x; // light (tint and untextured colour included), as the prop shader
+    ${envAdd('0.0', 'light')}
+    c = unlit ? c / expo.z : c / (1.0 + c * expo.y);
+    if (glow > 0) c = mix(c, glowTint * albedo * tint * expo.x, glow == 2 ? texture2D(glowMask, vUv).rgb : vec3(t.a));
+    c = pow(c + shine, vec3(1.0 / 2.2));
     gl_FragColor = vec4(withFog(c), 1.0);
   }`;
 const NO_BATCH = /[?&]nobatch\b/.test(location.search); // for comparing pictures in tests
@@ -1257,7 +1612,7 @@ function canBatch(map, p) {
   const model = map.models[p.modelIndex];
   if (!model || model.anim) return false;
   const skinRow = model.skins[Math.min(p.skin || 0, model.skins.length - 1)] || [];
-  return model.meshes.every((me) => { const m = meshMaterial(model, skinRow, me); return !m.additive && !m.translucent; });
+  return model.meshes.every((me) => { const m = meshMaterial(model, skinRow, me); return !m.additive && !m.translucent && (m.tintMask === undefined || (map.version === 21 && !(m.color2 && Math.max(...m.color2) > 1))); });
 }
 function buildStaticBatches(map, T, list) {
   const batches = new Map(), mats = new Map();
@@ -1269,40 +1624,49 @@ function buildStaticBatches(map, T, list) {
     const cell = `${Math.floor(p.origin[0] / BATCH_CELL)},${Math.floor(p.origin[1] / BATCH_CELL)}`;
     model.meshes.forEach((me, k) => {
       const mat = meshMaterial(model, skinRow, me), tex = mat.tex >= 0 && T ? T.texs[mat.tex] : null;
-      const kind = tex ? 0 : modelKind(model, mat);
-      const mkey = `${tex ? tex.id : '-' + kind}|${mat.alphatest ? 1 : 0}|${mat.nocull ? 1 : 0}|${fade}`;
+      const kind = tex ? 0 : modelKind(model, mat), env = tex && mat.env ? (mat.env.near ? p.cube ?? -1 : mat.env.cube) : -1;
+      const sunlit = !!(map.sunCol && p.vsun && !mat.unlit), paint = mat.tintMask !== undefined && tex ? mat.tintMask : -1;
+      const det = tex && hasDetail(mat, T) ? mat : null, over = tex && hasOver(mat, me, T) ? mat : null;
+      const mkey = `${over ? `over${mat.over},${mat.overMode}|` : ''}${sunlit ? 'sun|' : ''}${paint < 0 ? '' : 'paint' + paint + '|'}${det ? `detail${mat.detail},${mat.detailScale},${mat.detailMode},${mat.detailFactor}|` : ''}${env < 0 ? '' : env + ':' + model.materials.indexOf(mat) + ':' + p.modelIndex}|${tex ? tex.id : '-' + kind}|${mat.alphatest ? 1 : 0}|${mat.nocull ? 1 : 0}|${fade}|${mat.unlit ? 1 : 0}|${mat.nofog ? 1 : 0}|${tex && mat.glow ? [mat.glow.mask, mat.glow.tint, modelTint(p, mat)].join() : ''}`;
       const key = `${mkey}|${p.area || 0}|${cell}`;
       let b = batches.get(key);
-      if (!b) batches.set(key, b = { mkey, tex, kind, alphaTest: !!mat.alphatest, nocull: !!mat.nocull, fade, area: p.area || 0, parts: [], nv: 0, ni: 0 });
-      b.parts.push({ p, me, k, mat, tex, kind });
+      if (!b) batches.set(key, b = { mkey, over, sunlit, paint, det, tex, kind, alphaTest: !!mat.alphatest, nocull: !!mat.nocull, unlit: !!mat.unlit, nofog: !!mat.nofog, glow: tex && mat.glow ? mat : null, env: env < 0 ? null : envUniforms(mat, T, env), tint: modelTint(p, mat), fade, area: p.area || 0, parts: [], nv: 0, ni: 0 });
+      b.parts.push({ p, i, me, k, mat, tex, kind });
       b.nv += me.positions.length / 3; b.ni += me.index.length;
     });
   }
   const out = [], n = new THREE.Vector3();
+  // where each prop fades with the distance, once a prop and not at every vertex (that took 117 MB in CS:GO's Dust 2)
+  const fadeData = new Float32Array(1024 * 4 * Math.max(1, Math.ceil(map.props.length / 512))), fadeTex = new THREE.DataTexture(fadeData, 1024, fadeData.length / 4096, THREE.RGBAFormat, THREE.FloatType);
+  map.props.forEach((p, i) => { if (p.fade) fadeData.set([p.origin[0], p.origin[1], p.origin[2], p.fade[1], p.fade[0]], i * 8); }); fadeTex.needsUpdate = true; if (S.mapTex) S.mapTex.push(fadeTex);
   for (const b of batches.values()) {
     const pos = new Float32Array(b.nv * 3), uv = new Float32Array(b.nv * 2), lit = new Uint8Array(b.nv * 3);
-    const idx = b.nv > 65535 ? new Uint32Array(b.ni) : new Uint16Array(b.ni), tsig = new Int32Array(b.ni / 3);
-    const fc = b.fade ? new Float32Array(b.nv * 4) : null, fb = b.fade ? new Float32Array(b.nv) : null;
+    const idx = b.nv > 65535 ? new Uint32Array(b.ni) : new Uint16Array(b.ni), tsig = new Int32Array(b.ni / 3), tpart = new Uint32Array(b.ni / 3);
+    const nrm = b.env || b.sunlit ? new Float32Array(b.nv * 3) : null, coat = b.paint < 0 && !b.sunlit ? null : new Uint8Array(b.nv * 3), vsun = b.sunlit ? new Uint8Array(b.nv) : null, uvb = b.over ? new Float32Array(b.nv * 2) : null;
+    const fid = b.fade ? new (map.props.length > 65535 ? Uint32Array : Uint16Array)(b.nv) : null;
     let v0 = 0, i0 = 0;
-    for (const { p, me, k, mat, tex, kind } of b.parts) {
-      const m4 = angleMatrix4(p.angles), e = m4.elements, o = p.origin;
+    for (const { p, i: pi, me, k, mat, tex, kind } of b.parts) {
+      const m4 = angleMatrix4(p.angles), e = m4.elements, o = p.origin, big = p.scale || 1;
       const P = me.positions, N = me.normals, nv = P.length / 3;
-      const tint = (p.color || [255, 255, 255]).map((c) => c / 255);
+      const tint = modelTint(p, mat);
       const col = tex ? [1, 1, 1] : kind ? KIND_COLOR[kind] : mat.color || [0.4, 0.4, 0.4];
-      const g = [0, 1, 2].map((c) => tint[c] * col[c]); // folded into the light: albedo is the texture alone
+      const g = coat ? col : [0, 1, 2].map((c) => tint[c] * col[c]); // folded into the light: albedo is the texture alone
       const vl = p.vlight && p.vlight[k];
       const cube = p.light ? [0, 1, 2, 3, 4, 5].map((f) => [p.light[f * 3], p.light[f * 3 + 1], p.light[f * 3 + 2]]) : DEFAULT_CUBE;
       const dls = [];
       if (p.dlights) for (let d = 0; d * 6 < p.dlights.length && d < 4; d++) dls.push(p.dlights.slice(d * 6, d * 6 + 6));
+      const plain = vl && !b.unlit && g[0] === 1 && g[1] === 1 && g[2] === 1; if (plain) lit.set(vl, v0 * 3);
       for (let v = 0; v < nv; v++) {
-        const x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2], w = v0 + v;
+        const x = P[v * 3] * big, y = P[v * 3 + 1] * big, z = P[v * 3 + 2] * big, w = v0 + v;
         pos[w * 3] = e[0] * x + e[4] * y + e[8] * z + o[0];
         pos[w * 3 + 1] = e[1] * x + e[5] * y + e[9] * z + o[1];
         pos[w * 3 + 2] = e[2] * x + e[6] * y + e[10] * z + o[2];
         uv[w * 2] = me.uvs[v * 2]; uv[w * 2 + 1] = me.uvs[v * 2 + 1];
-        for (let c = 0; c < 3; c++) {
+        if (nrm) { const a = N[v * 3], bb = N[v * 3 + 1], cc = N[v * 3 + 2], q = w * 3; nrm[q] = e[0] * a + e[4] * bb + e[8] * cc; nrm[q + 1] = e[1] * a + e[5] * bb + e[9] * cc; nrm[q + 2] = e[2] * a + e[6] * bb + e[10] * cc; }
+        if (!plain) for (let c = 0; c < 3; c++) {
           let L;
-          if (vl) L = Math.pow(vl[v * 3 + c] / 127.5, 2.2);
+          if (b.unlit) L = 1;
+          else if (vl) L = Math.pow(vl[v * 3 + c] / 127.5, 2.2);
           else {
             if (c === 0) {
               const a = N[v * 3], bb = N[v * 3 + 1], cc = N[v * 3 + 2];
@@ -1314,32 +1678,39 @@ function buildStaticBatches(map, T, list) {
           }
           lit[w * 3 + c] = enc(L * g[c]);
         }
-        if (fc) { fc[w * 4] = o[0]; fc[w * 4 + 1] = o[1]; fc[w * 4 + 2] = o[2]; fc[w * 4 + 3] = p.fade[1]; fb[w] = p.fade[0]; }
       }
+      if (fid) fid.fill(pi, v0, v0 + nv);
+      if (vsun) vsun.set(p.vsun[k], v0);
+      if (uvb) uvb.set(me.uv2s, v0 * 2);
+      if (coat) { const q = tint.map((x) => Math.round(Math.min(1, x) ** (1 / 2.2) * 255)); for (let v = v0; v < v0 + nv; v++) coat.set(q, v * 3); }
       const I = me.index;
       for (let t = 0; t < I.length; t++) idx[i0 + t] = I[t] + v0;
-      tsig.fill(p.sig ?? -1, i0 / 3, (i0 + I.length) / 3);
+      tsig.fill(p.sig ?? -1, i0 / 3, (i0 + I.length) / 3); tpart.fill(pi, i0 / 3, (i0 + I.length) / 3);
       v0 += nv; i0 += I.length;
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.setAttribute('vlight', new THREE.BufferAttribute(lit, 3, true));
-    if (fc) { geo.setAttribute('fadeC', new THREE.BufferAttribute(fc, 4)); geo.setAttribute('fadeB', new THREE.BufferAttribute(fb, 1)); }
+    if (nrm) geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+    if (vsun) geo.setAttribute('vsun', new THREE.BufferAttribute(vsun, 1, true));
+    if (uvb) geo.setAttribute('uvb', new THREE.BufferAttribute(uvb, 2));
+    if (coat) geo.setAttribute('coat', new THREE.BufferAttribute(coat, 3, true));
+    if (fid) geo.setAttribute('fadeId', new THREE.BufferAttribute(fid, 1));
     geo.setIndex(new THREE.BufferAttribute(idx, 1));
     geo.computeBoundingSphere();
     let sm = mats.get(b.mkey);
     if (!sm) {
       sm = new THREE.ShaderMaterial({
-        vertexShader: batchVertex, fragmentShader: batchFragment, side: b.nocull ? THREE.DoubleSide : THREE.FrontSide, defines: b.fade ? { FADE: '' } : {},
-        uniforms: { map: { value: b.tex }, hasMap: { value: !!b.tex }, kind: { value: b.kind || 0 }, alphaTest: { value: b.alphaTest },
-          fogColor: uniforms.fogColor, fogRange: uniforms.fogRange, fadeScale: uniforms.fadeScale },
+        vertexShader: batchVertex, fragmentShader: batchFragment, side: b.nocull ? THREE.DoubleSide : THREE.FrontSide, defines: { ...(uvb ? { OVER: '' } : {}), ...(vsun ? { SUN: '' } : {}), ...(b.det ? { DETAIL: '' } : {}), ...(coat ? { PAINT: '' } : {}), ...(b.fade ? { FADE: '' } : {}), ...(b.env ? { ENVMAP: '' } : {}) },
+        uniforms: { ...b.env, ...(coat ? { paint: { value: b.paint } } : {}), ...(uvb ? overUniforms(b.over, T) : {}), ...(vsun ? sunUniforms : {}), ...(b.det ? detailUniforms(b.det, T) : {}), map: { value: b.tex }, hasMap: { value: !!b.tex }, kind: { value: b.kind || 0 }, alphaTest: { value: b.alphaTest }, unlit: { value: b.unlit }, ...glowOf(b.glow || {}, T), tint: { value: new THREE.Vector3(...b.tint) },
+          fogColor: uniforms.fogColor, expo: uniforms.expo, fogRange: b.nofog ? NO_FOG : uniforms.fogRange, fadeScale: uniforms.fadeScale, ...(b.fade ? { fadeTex: { value: fadeTex } } : {}) },
       });
       mats.set(b.mkey, sm);
     }
     const mesh = new THREE.Mesh(geo, sm);
     mesh.userData.area = b.area;
-    if (map.vis && tsig.some((x) => x >= 0)) mesh.userData.pvs = pvsIndex(geo, tsig, idx);
+    if (map.vis && tsig.some((x) => x >= 0)) mesh.userData.pvs = pvsIndex(geo, tsig, idx, tpart, b.fade ? (i) => { const q = map.props[i]; return q.fade && [...q.origin, q.fade[1]]; } : null);
     out.push(mesh);
   }
   return out;
@@ -1382,24 +1753,32 @@ async function bytesToText(buf, name) {
 
 // opts (official maps): onNet({n, bytes}) while the worker downloads content, onDone(d) when the map is in,
 // onEnd(ok) when the worker stops (ok: the map loaded)
+// ?old and ?time: how long the map took, from having its file to standing in it, and what came down for it; stays until the next
+function showLoadTime(t0, bytes) {
+  let el = document.getElementById('loadTime');
+  if (!el) { el = document.createElement('div'); el.id = 'loadTime'; el.style.cssText = 'position:fixed;left:50%;bottom:10px;transform:translateX(-50%);z-index:60;padding:5px 12px;background:rgba(0,0,0,.75);color:#fff;font:14px sans-serif;pointer-events:none;white-space:nowrap'; document.body.append(el); }
+  el.textContent = `${OLD_LOAD ? L('옛 방식', 'Old way') : L('지금 방식', 'New way')} · ${L('여는 시간', 'opened in')} ${((performance.now() - t0) / 1000).toFixed(1)}${L('초', ' s')} · ${bytes ? L(`받은 게임 파일 ${mbStr(bytes)}`, `${mbStr(bytes)} of game files`) : L('게임 파일은 받아 둔 것', 'game files already here')}`;
+}
 function runWorker(msg, transfer, name, opts = {}) {
+  const t0 = performance.now(); let netBytes = 0;
   status(L(`${name} 처리 중…`, `Processing ${name}…`));
   progress(0);
+  warmAmbient(opts.game || (hostedGame(mapBase(name)) || { id: 'tf' }).id);
   const worker = new Worker('./worker.js', { type: 'module' });
   const end = (ok) => { worker.terminate(); if (opts.onEnd) opts.onEnd(ok); };
   worker.onmessage = (e) => {
     const d = e.data;
     if (d.type === 'progress') progress(d.p);
-    else if (d.type === 'net') { if (opts.onNet) opts.onNet(d); }
+    else if (d.type === 'net') { netBytes = d.bytes; if (opts.onNet) opts.onNet(d); }
     else if (d.type === 'warn') console.warn(d.message);
     else if (d.type === 'error') { status(L('오류: ', 'Error: ') + d.message.split('\n')[0]); progress(null); end(); }
     else if (d.type === 'done') {
-      end(true); progress(null); if (opts.game) d.map.csTeams = opts.game === 'css'; enterMap(d.map, name);
+      end(true); progress(null); d.map.game = opts.game || d.map.game || DEFAULT_GAME; enterMap(d.map, name); if (SHOW_TIME) showLoadTime(t0, netBytes);
       if (opts.onDone) opts.onDone(d); else if (d.used) keepMapContent(name, d.used);
     }
   };
   worker.onerror = (e) => { status(L('오류: ', 'Error: ') + e.message); progress(null); end(); };
-  worker.postMessage(msg, transfer);
+  worker.postMessage({ ...msg, name }, transfer);
   return worker;
 }
 function loadText(text, name) {
@@ -1409,10 +1788,10 @@ function loadText(text, name) {
   }
   runWorker({ text }, [], name);
 }
-async function loadBuffer(buf, name) {
+async function loadBuffer(buf, name, game = null) {
   const u8 = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
   if (u8[0] === 0x56 && u8[1] === 0x42 && u8[2] === 0x53 && u8[3] === 0x50) { // VBSP
-    await openBsp(buf, name);
+    await openBsp(buf, name, true, game);
     return;
   }
   loadText(await bytesToText(buf, name), name);
@@ -1421,6 +1800,7 @@ async function loadBuffer(buf, name) {
 // (hosted.js), unless turned off. keep: remember the map and what it read from the folder (not for example maps)
 // game: walk it by this game's rules instead of its spawns' (an example map listed under both games)
 async function openBsp(buf, name, keep = true, game = null) {
+  if (!keep) FILE_MAP.next = null;
   const fill = await fillFor(buf).catch((err) => { console.warn('fill', err); return null; });
   let worker = null;
   const end = () => { worker = null; $('dlCancel').style.display = 'none'; };
@@ -1444,13 +1824,13 @@ async function fillFor(buf) {
   if (!g) return null;
   if (g.more && !g.moreIx) {
     const st = g.store ? mod.hostedStore(g.ns + g.more) : null;
-    try { g.moreIx = await mod.fetchIndex(g.base + g.more); if (st) st.putIndex(g.moreIx).catch(() => {}); }
+    try { g.moreIx = await mod.fetchIndex(g.base + g.more, undefined, OLD_LOAD); if (st) st.putIndex(g.moreIx).catch(() => {}); }
     catch (err) { console.warn('hosted more', err); g.moreIx = st ? await st.getIndex().catch(() => null) : null; }
   }
   return { base: g.base, ns: g.ns, ...mod.allFiles(g.ix, g.moreIx, g.more), save: !!(g.store && hostedKeep()), folderLast: otherGame(g.id) };
 }
 // the linked folder is another game's than this map's (kept content can be of either)
-const otherGame = (id) => !!GAME.game && !GAME.stored && (GAME.game === 'cstrike') !== (id === 'css');
+const otherGame = (id) => !!GAME.game && !GAME.stored && GAME.game !== id;
 
 // PC browser with no game folder linked and nothing to fill in for it: say first that textures and footsteps will be
 // missing (1.12.3)
@@ -1470,21 +1850,65 @@ $('file').onchange = async () => {
   $('file').value = '';
   await openMapFile(f, f.name);
 };
-async function openMapFile(blob, name, fromCache = false) {
+// Which game a map opened from a file is played as. Its spawns say so; when they cannot (surf, bhop and kz maps are played in both
+// games, or it has spawns of both) a window asks, with the last choice for this map picked, and the pause menu can change it.
+// next: the file being opened; now: the one that is open (null: an official or community map, whose game is known)
+var FILE_MAP = { next: null, now: null };
+const GAMES_KEY = 'spawnpoint.games';
+$('gameSeg').innerHTML = GAME_LIST.map((g) => `<button data-g="${g.id}">${g.label}</button>`).join('');
+const readGames = () => { try { return JSON.parse(localStorage.getItem(GAMES_KEY)) || {}; } catch { return {}; } };
+function rememberGame(name, game) {
+  const all = readGames(), key = mapBase(name); delete all[key]; all[key] = game;
+  try { localStorage.setItem(GAMES_KEY, JSON.stringify(Object.fromEntries(Object.entries(all).slice(-200)))); } catch {}
+}
+/** the game to play it as, or null when the window was closed */
+async function gameForFile(buf, name) {
+  const mod = HOSTED.mod || await import('./hosted.js'), { game, both } = mod.gamesOfBsp(buf), last = readGames()[mapBase(name)];
+  if (!both && !/^(surf|bhop|b?kz)_/.test(mapBase(name))) return last || game;
+  return askGame(name, last || game);
+}
+// asked on the title, or over the pause menu (with more than two games to change to)
+const GAME_HOME = $('gamePop').parentElement;
+function askGame(name, pick) {
+  const over = S.paused ? $('pause') : GAME_HOME; if ($('gamePop').parentElement !== over) over.append($('gamePop'));
+  if (GAME_LIST.length > 2) $('gamePop').querySelector('.dl-msg').textContent = S.paused ? L('어느 게임으로 다시 열까요?', 'Which game should it open again as?') : L('여러 게임에서 쓰이는 맵 같습니다. 어느 게임으로 열까요?', 'This map seems to be played in more than one game. Which one should it open as?');
+  $('gameName').textContent = mapBase(name);
+  const seg = [...document.querySelectorAll('#gameSeg [data-g]')], show = () => { for (const b of seg) b.classList.toggle('on', b.dataset.g === pick); };
+  show();
+  openPop('gamePop'); $('gameGo').focus();
+  return new Promise((done) => {
+    const go = () => { rememberGame(name, pick); GAME_ASK = null; closePops(); done(pick); };
+    GAME_ASK = () => done(null); // any other way the window closes
+    for (const b of seg) { b.onclick = () => { pick = b.dataset.g; show(); $('gameGo').focus(); }; b.ondblclick = go; }
+    $('gameGo').onclick = go;
+  });
+}
+/** the open file again as another game: the only other one, or the one asked for */
+async function switchGame() {
+  const f = FILE_MAP.now, others = GAME_LIST.filter((g) => g !== playing());
+  if (!f) return;
+  const game = others.length === 1 ? others[0].id : await askGame(f.name, others[0].id);
+  if (!game) return;
+  rememberGame(f.name, game);
+  closePause(false); showTitle(); openMapFile(f.blob, f.name, f.fromCache, game);
+}
+async function openMapFile(blob, name, fromCache = false, game = null) {
   status(L(`${name} 읽는 중…`, `Reading ${name}…`) + ` (${(blob.size / 1048576).toFixed(1)} MB)`);
   CONTENT.mapBlob = /\.bsp$/i.test(name) && !fromCache ? blob : null;
-  if (/\.bsp$/i.test(name)) touchRecent(name);
-  try { await loadBuffer(await blob.arrayBuffer(), name); }
+  try {
+    const buf = await blob.arrayBuffer(), bsp = buf.byteLength > 1036 && new DataView(buf).getUint32(0, true) === 0x50534256; // "VBSP"
+    if (bsp && !game && !(game = await gameForFile(buf, name))) { status(L('취소했습니다', 'Cancelled')); return; }
+    if (/\.bsp$/i.test(name)) touchRecent(name);
+    FILE_MAP.next = bsp && !hostedGame(mapBase(name)) ? { blob, name, fromCache } : null;
+    await loadBuffer(buf, name, game);
+  }
   catch (err) { status(L('파일을 읽지 못했습니다: ', 'Could not read the file: ') + err.message); }
 }
 // ---------------------------------------------------------------- game content (VPK) the user links
 // Nothing is uploaded: the browser hands us only the files/folder the user picks, and we read them locally.
 // sound VPKs are kept apart (GAME.sound): the map loader does not need them, and they are not copied when remembering
-const GAME = { files: [], extra: [], sound: [], stored: false, game: null }; // game: 'tf' | 'cstrike', from the VPK names
+const GAME = { files: [], extra: [], sound: [], stored: false, game: null }; // game: one of games.js, from the VPK names
 const VPK_RE = VPK_NAME;
-// the games whose folder can be linked: their install folder name, and what only their own VPKs hold
-const GAMES = { tf: { name: 'Team Fortress 2', dir: 'tf', need: /^tf2_textures_dir/i, needName: 'tf2_textures' },
-  cstrike: { name: 'Counter-Strike: Source', dir: 'cstrike', need: /^cstrike_pak_dir/i, needName: 'cstrike_pak' } };
 const SOUND_VPK = /_sound_misc_/i;
 // picked files → VPKs plus loose models/materials (tf/custom, tf/download, loose tf, or an added content folder)
 function gameEntries(files, forcePrio) {
@@ -1513,18 +1937,18 @@ function setGame(entries, label, extra) {
     return;
   }
   GAME.game = vpkGame(vpks.map((f) => f.name)) || GAME.game;
-  const G = GAMES[GAME.game || 'tf'];
+  const G = GAMES[GAME.game || DEFAULT_GAME];
   const missing = [];
-  if (vpks.length && !has(G.need)) missing.push(G.needName);
+  if (vpks.length && !has(new RegExp(`^${G.need}_dir`, 'i'))) missing.push(G.need);
   if (vpks.length && !has(/^hl2_textures_dir/i)) missing.push(L('hl2 텍스처', 'hl2 textures'));
   // tf picked instead of its parent: hl2 is next to it, not inside
   const noHl2 = vpks.length && !has(/^hl2_/i) && !GAME.stored;
   el.className = noHl2 ? 'warn' : 'ok';
   el.textContent = `${label ? label + ' · ' : ''}` + L(`VPK ${vpks.length}개` + (loose ? ` · 낱개 파일 ${loose}개` : '') + ' 연결됨', `${vpks.length} VPKs` + (loose ? ` · ${loose} loose files` : '') + ' linked') +
     (missing.length ? L(` (없음: ${missing.join(', ')})`, ` (missing: ${missing.join(', ')})`) : '') +
-    (noHl2 ? L(` — hl2 폴더가 빠졌습니다. ${G.dir} 폴더 말고 그 위의 "${G.name}" 폴더를 다시 연결해 주세요.`, ` — the hl2 folder is missing. Link the "${G.name}" folder above ${G.dir}, not ${G.dir} itself.`) : '');
+    (noHl2 ? L(` — hl2 폴더가 빠졌습니다. ${G.dir} 폴더 말고 그 위의 "${G.title}" 폴더를 다시 연결해 주세요.`, ` — the hl2 folder is missing. Link the "${G.title}" folder above ${G.dir}, not ${G.dir} itself.`) : '');
   $('gameBtn').textContent = L('다른 폴더 고르기', 'Pick another folder');
-  gameLine(noHl2 ? L('hl2 폴더가 빠졌습니다 · 다시 연결해 주세요', 'The hl2 folder is missing · link again') : `✓ ${label && !extra ? label : G.name} ${L('연결됨', 'linked')}`, noHl2 ? 'warn' : 'ok');
+  gameLine(noHl2 ? L('hl2 폴더가 빠졌습니다 · 다시 연결해 주세요', 'The hl2 folder is missing · link again') : `✓ ${label && !extra ? label : G.title} ${L('연결됨', 'linked')}`, noHl2 ? 'warn' : 'ok');
 }
 // the short line under '게임 폴더 연결' on the title (the full text is in the folder window)
 function gameLine(t, cls = '') { const l = $('gameLine'); l.textContent = t; l.className = 'tl ' + cls; }
@@ -1746,6 +2170,19 @@ $('addDir').onchange = () => {
   $('addDir').value = '';
 };
 
+// all of S.toReady in a worker (four seconds' worth in CS:GO's Inferno); without one the page does it a little each frame, as before
+function readyBeside(map) {
+  const list = S.toReady; if (!list.length || typeof Worker === 'undefined') return;
+  if (S.readier) S.readier.terminate(); let w; try { w = S.readier = new Worker('./worker.js', { type: 'module' }); } catch { return; }
+  const end = () => { w.terminate(); if (S.readier === w) S.readier = null; };
+  S.toReady = [];
+  w.onmessage = (e) => {
+    if (S.map !== map || !e.data.sides) { end(); return; }
+    e.data.sides.forEach((q, k) => { const b = list[e.data.from + k]; if (!b._tp) b._tp = Array.from({ length: q.length / 4 }, (_, i) => [q[i * 4], q[i * 4 + 1], q[i * 4 + 2], q[i * 4 + 3]]); });
+  };
+  w.onerror = (e) => { console.warn('ready brushes', e.message); end(); if (S.map === map) S.toReady = list.filter((b) => !b._tp); };
+  w.postMessage({ ready: list.map((b) => ({ planes: b.planes, min: b.min, max: b.max })) });
+}
 function enterMap(map, name) {
   if (S.group) {
     S.group.traverse((o) => {
@@ -1760,16 +2197,24 @@ function enterMap(map, name) {
   ensureRenderer();
   S.map = map;
   S.mapName = name;
+  FILE_MAP.now = FILE_MAP.next && FILE_MAP.next.name === name ? FILE_MAP.next : null; FILE_MAP.next = null;
   applyAir();
-  S.autoHop = FINE_POINTER && modeOf() === 'bhop'; S.checkpoints = [];
+  S.autoHop = hopAuto(); S.checkpoints = [];
   applyRules();
-  KNIFE.state = null; ARMS.state = null; ARMS.key = 0; loadKnife();
+  KNIFE.state = null; ARMS.state = null; ARMS.key = 0; loadKnife(); loadMarks(); loadPhysics(map); S.marks = [];
   setTimeout(prepareSteps, 0); // the floor materials of this map: decode their footsteps ahead
-  S.world = new CollisionWorld(map.brushes);
+  S.world = new CollisionWorld(map.brushes, map.terrain);
   S.waterWorld = map.water && map.water.length ? new CollisionWorld(map.water) : null;
+  // hulls with many sides take a while to get ready: the slowest first, while the class is being picked, the rest between frames
+  S.toReady = map.brushes.concat(...map.bodies.map((b) => b.brushes)).filter((b) => b.planes.length > 12).sort((a, b) => a.planes.length - b.planes.length);
+  readyBeside(map);
   S.group = new THREE.Group();
   WATER.meshes = [];
   const T = map.kind === 'bsp' ? bspTextures(map) : null;
+  // the last map's: the sky, a detail or the hands may be the only ones to use some, and not every use is found above
+  for (const t of (S.mapTex || []).concat(S.cubeTex || [])) t.dispose();
+  S.mapTex = T ? [T.lm, ...T.texs, ...T.water.filter((w) => w.tex).map((w) => w.tex)] : [];
+  S.cubeTex = T ? T.cubes : [];
   const vmfMeshes = (r) => [makeMesh(r.opaque, false), makeMesh(r.translucent, true)].filter(Boolean);
   for (const m of map.kind === 'bsp' ? makeBspMeshes(map.groups, T) : vmfMeshes(map)) S.group.add(m);
   // brush entities that move or toggle
@@ -1777,11 +2222,12 @@ function enterMap(map, name) {
     if (b.kind === 'trigger') return null;
     const g = new THREE.Group();
     g.matrixAutoUpdate = false;
-    for (const m of map.kind === 'bsp' ? makeBspMeshes(b.groups, T) : (b.render ? vmfMeshes(b.render) : [])) g.add(m);
+    for (const m of map.kind === 'bsp' ? makeBspMeshes(b.groups, T, Number(map.entities[b.ent].kv.rendermode) > 0) : (b.render ? vmfMeshes(b.render) : [])) g.add(m);
     S.group.add(g);
     return g;
   });
   // sky (game folder or the map's own files), otherwise the plain colour
+  setupExposure(map);
   S.sky = map.sky && T ? makeSky(map, T) : null;
   if (S.sky) S.group.add(S.sky);
   // sky faces are not drawn: as in the game, the sky is only the background. What lies past them stays hidden by
@@ -1790,6 +2236,7 @@ function enterMap(map, name) {
   // props
   const geoCache = new Map(), batched = new Set();
   map.props.forEach((p, i) => { if (canBatch(map, p)) batched.add(i); });
+  asked.clear(); askShaders([...S.group.children]);
   const batchMeshes = buildStaticBatches(map, T, batched);
   for (const m of batchMeshes) S.group.add(m);
   S.batchCount = batchMeshes.length;
@@ -1803,12 +2250,14 @@ function enterMap(map, name) {
   setupSky3d(map);
   S.pvsMeshes = []; S.pvsCluster = -2; S.pvsRow = null; S.pvsObjs = null;
   S.group.traverse((o) => { if (o.userData.pvs && !o.userData.sky3d) S.pvsMeshes.push(o); }); // the sky room is drawn whole
-  // a CS:S map (T/CT spawns) walks by CS:S rules, any other by TF2's
+  if (map.vis && CULL && !NO_PVS && MULTI()) S.pvsMeshes.forEach(multiMesh); // before warmUp: it is another shader to three
+  // it walks by the rules of the game it is played as
   const classes = classList();
-  S.P = { ...newPlayer(), cls: classes.includes(S.P.cls) ? S.P.cls : classes === CS_CLASSES ? CS_CLASSES[0] : CLASSES[1] }; S.acc = 0;
+  S.P = { ...newPlayer(), cls: classes.includes(S.P.cls) ? S.P.cls : classes[playing().firstClass] }; S.acc = 0;
   map.officialTf = !HOSTED.opening && !!HOSTED.games.some((g) => g.id === 'tf' && g.ix.maps[mapBase(name)]); // TF2 measures the fog of its own maps all round the eye
   S.ents = new EntitySystem(map, {
-    teleport: (o, yaw) => { S.pos.set(o[0], o[1], o[2]); S.prevPos.copy(S.pos); S.vel.set(0, 0, 0); S.P.base = [0, 0, 0]; S.P.pushed = false; S.eyeZ = null; S.yaw = yaw; S.pitch = 0; S.gyroOffset = null; },
+    // the speed is kept, as in the game (triggers.cpp). yaw null: the view stays too
+    teleport: (o, yaw, pitch) => { S.pos.set(o[0], o[1], o[2]); S.prevPos.copy(S.pos); S.P.onGround = false; S.eyeZ = null; if (yaw !== null) { S.yaw = yaw; S.pitch = pitch; S.gyroOffset = null; } },
     // a trigger_push that kicks once; the others push in step()
     push: (dir, speed) => {
       if (S.mode !== 'walk') return;
@@ -1818,13 +2267,15 @@ function enterMap(map, name) {
     gravity: (g) => { S.P.gravity = g; },
     sound: (name) => breakSound(name),
     item: (what, p) => itemSound(what, p),
-    panes: (i, g) => cutPanes(S.bodyObjs[i], g),
+    panes: (i, g) => { for (const m of (S.marks || []).filter((x) => x.userData.mark.body === i)) dropMark(m); cutPanes(S.bodyObjs[i], g); },
     kill: () => { goSpawn(S.spawnIdx); toast(L('죽었어요! 스폰으로 돌아갑니다', 'You died! Back to spawn')); },
     message: (t) => toast(t, 4000),
     bodyChanged: (i, es) => {
       const o = S.bodyObjs[i]; if (!o) return;
       const b = es.bodies[i];
-      o.visible = b.visible;
+      const fade = fadeOf(es.ents[b.ent].kv);
+      o.visible = b.visible && fade > 0;
+      for (const m of o.children) if (m.userData.alpha !== undefined) m.material.uniforms.alpha.value = m.userData.alpha * fade;
       o.matrix.copy(moverMatrix(b));
       o.matrixWorldNeedsUpdate = true;
     },
@@ -1836,6 +2287,7 @@ function enterMap(map, name) {
   });
   S.ents.bodies.forEach((_, i) => S.ents.hooks.bodyChanged(i, S.ents));
   S.ents.start();
+  resetAmbient();
   findPortalWindows();
   setupLights(map, T);
   for (const sp of map.spawns) {
@@ -1844,7 +2296,10 @@ function enterMap(map, name) {
     mk.userData.spawn = true;
     S.group.add(mk);
   }
-  scene.add(S.group);
+  scene.add(S.group); S.group.updateMatrixWorld(true);
+  S.toWarm = S.group.children.filter((o) => !o.userData.spawn && (o.isMesh || o.children.length)).reverse();
+  askShaders(S.toWarm); setupSun(map);
+  { const first = firstOfKinds(S.toWarm), was = S.toWarm, on = new Set(first); S.toWarm = was.filter((o) => !on.has(o)).concat(first); warmUp(0, first.length); }
   if (map.sun) {
     const p = map.sun.pitch * DEG, y = map.sun.yaw * DEG;
     // light_environment pitch is negative when the sun points downwards
@@ -1907,9 +2362,10 @@ function goSpawn(i) {
   if (!list.length) return;
   S.spawnIdx = (i + list.length) % list.length;
   const sp = list[S.spawnIdx];
-  S.pos.set(sp.origin[0], sp.origin[1], sp.origin[2] + 1); S.eyeZ = null; S.P.placed = true; // a spawn in a floor gets the wide unstick once (movement.js)
+  S.pos.set(sp.origin[0], sp.origin[1], sp.origin[2] + 1); S.eyeZ = null;
   S.vel.set(0, 0, 0);
-  S.yaw = sp.yaw; S.pitch = 0; S.P = { ...newPlayer(), cls: S.P.cls }; S.P.eye = S.P.cls.eye; if (S.ents) { S.ents.player.name = ''; S.ents.fog.reset(); } S.prevPos.copy(S.pos); S.acc = 0;
+  S.yaw = sp.yaw; S.pitch = 0; S.P = { ...newPlayer(), cls: S.P.cls, placed: true }; S.P.eye = S.P.cls.eye; // placed: a spawn in a floor or a wall gets the wide unstick once (movement.js)
+  if (S.ents) { S.ents.player.name = ''; S.ents.fog.reset(); } S.prevPos.copy(S.pos); S.acc = 0;
   if (S.gyro) S.gyroOffset = null;
   return sp;
 }
@@ -1919,9 +2375,16 @@ function goSpawn(i) {
 const PICK_KEY = 'tfviewer.pick';
 const savedPick = () => { try { return JSON.parse(localStorage.getItem(PICK_KEY)) || {}; } catch { return {}; } };
 const teamOf = (n) => (n === 2 ? 'RED' : n === 3 ? 'BLU' : '');
-const classList = () => (S.map && S.map.csTeams ? CS_CLASSES : CLASSES);
-// what a team is called on screen: RED/BLU, or T/CT on a CS:S map (the same team slots inside)
-const teamLabel = (t) => (S.map && S.map.csTeams ? { RED: 'T', BLU: 'CT' }[t] || t : t);
+const classList = () => playing().classes;
+// what a team is called on screen
+const teamLabel = (t) => playing().teams[t] || t;
+// TF2: the map is seen from its welcome camera until a team and class are chosen
+function showWelcome() {
+  const w = playing().welcome ? S.ents.welcomeView() : null;
+  welcomeFov = w ? w.fov : 0; setFov();
+  if (!w) return;
+  camera.position.set(...w.pos); camera.quaternion.copy(anglesQuat(w.yaw, w.pitch));
+}
 function openPicker(onOpen) {
   const el = $('picker'), last = savedPick();
   const hasTeams = S.map.spawns.some((sp) => sp.team);
@@ -1942,6 +2405,7 @@ function openPicker(onOpen) {
   };
   const done = () => {
     el.style.display = 'none'; S.picking = false; S.pickDone = null;
+    if (welcomeFov) { welcomeFov = 0; setFov(); }
     autoFullscreen();
     const c = classes.find((x) => x.id === cls);
     const teamChanged = team !== S.team;
@@ -1962,6 +2426,7 @@ function openPicker(onOpen) {
   mark();
   if (document.pointerLockElement) document.exitPointerLock();
   S.keys.clear(); S.picking = true;
+  if (onOpen) showWelcome();
   el.style.display = 'flex';
 }
 
@@ -2168,7 +2633,7 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (S.settingsOpen) {
-    if (e.code === 'Escape') { e.preventDefault(); closeSettings(false, true); }
+    if (e.code === 'Escape') { e.preventDefault(); if (mixTipOn()) mixTip(false); else if ($('mixPop').classList.contains('on')) mixOpen(false); else closeSettings(false, true); }
     return;
   }
   if (S.paused) { pauseKey(e); return; }
@@ -2184,6 +2649,7 @@ addEventListener('keydown', (e) => {
     if (e.code === 'Tab') showScore(true);
   }
   if (!inMap()) return;
+  if (e.code === 'BracketLeft') changeFlySpeed(-1); if (e.code === 'BracketRight') changeFlySpeed(1);
   if (e.code === 'KeyF') toggleMode(); if (e.code === 'KeyR' && !e.repeat) restart(); if (e.code === 'KeyE') useAction();
   if (e.code === 'KeyV' && !e.repeat) toggleColl();
   if (e.code === 'Digit3' && !e.repeat) drawKnifeAgain();
@@ -2341,9 +2807,63 @@ function lookQuat() {
     const off = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), (S.yaw - S.gyroOffset) * DEG);
     return off.multiply(gyroQ.clone());
   }
+  return anglesQuat(S.yaw, S.pitch);
+}
+// a camera turned to Source's angles
+// Loose props (propphysics.js). Counter-Strike: Source has players and barrels push each other; nothing in TF2's public code does, so
+// there one walks through them.
+const pushingProps = () => (S.phys ? S.phys.items.filter((p) => p.push === 1 && !p.dead && S.ents.props[p.prop].visible !== false) : []);
+function loadPhysics(map) {
+  S.phys = null; S.pushBoxes = null;
+  if (!playing().push || !(map.loose || []).some((l) => l.push || (l.hit && !l.fixed))) return;
+  Promise.all([import('./propphysics.js'), import('./viewmodel.js')]).then(([M, V]) => {
+    if (S.map !== map) return;
+    S.world.bottom = map.bounds.min[2];
+    S.phys = new M.PropPhysics(map.loose, { tight: playing().id === 'csgo', world: S.world, bodies: () => S.ents.bodies, shown: (i) => S.ents.props[i].visible !== false, wet: (p) => !!S.waterWorld && S.waterWorld.boxHits(p, [0.05, 0.05, 0.05]), knock: knockSounds });
+    loadHits();
+    S.phys.V = V;
+  }).catch((err) => console.warn('prop physics', err));
+}
+const physM = new THREE.Matrix4();
+function movePropsBy(dt, walking) {
+  const P = S.phys; if (!P) return;
+  const c = walking ? hullCenter() : null;
+  P.update(dt, walking ? { c, h: hull(), speed: Math.hypot(S.vel.x, S.vel.y) } : null);
+  if (!P.moved.size) return;
+  const part = P.acc / (1 / 66.67), now = performance.now(); let still = true;
+  for (const it of P.moved) {
+    const o = S.propObjs[it.prop], rest = !it.body || it.body.sleepState === 2;
+    // drawn between the last two steps
+    const t = rest ? 1 : Math.min(1, part), q = new THREE.Quaternion(it.was.q.x, it.was.q.y, it.was.q.z, it.was.q.w).slerp(new THREE.Quaternion(it.q.x, it.q.y, it.q.z, it.q.w), t);
+    const m = new THREE.Vector3(...it.com).applyQuaternion(q), a = it.was.m, b = [0, 1, 2].map((k) => it.o[k] + it.R[k * 3] * it.com[0] + it.R[k * 3 + 1] * it.com[1] + it.R[k * 3 + 2] * it.com[2]);
+    physM.makeRotationFromQuaternion(q).setPosition(...[0, 1, 2].map((k) => a[k] + (b[k] - a[k]) * t - m.getComponent(k)));
+    o.matrix.copy(physM); o.userData.base = physM.clone(); o.matrixWorldNeedsUpdate = true;
+    if (it.dead) o.visible = false;
+    if (rest || !(now - it.litAt < 100)) { it.litAt = now; relightProp(o, it.c, P.V); }
+    if (rest) P.moved.delete(it); else still = false;
+  }
+  if (S.collView && (still || !(now - P.boxAt < 200))) { P.boxAt = now; drawPushBoxes(); }
+}
+// a model that moved takes the light of where it is now
+function relightProp(o, at, V) {
+  const l = V.eyeLight(S.map, S.map.vis ? S.map.vis.tree : S.map.areas, at, lightTrace); if (!l) return;
+  o.traverse((x) => {
+    const u = x.material && x.material.uniforms; if (!u || !u.cube) return;
+    u.cube.value.forEach((v, f) => v.set(l.cube[f * 3], l.cube[f * 3 + 1], l.cube[f * 3 + 2]));
+    for (let k = 0; k < 4; k++) { const d = l.dl[k]; if (d) { u.dlDir.value[k].fromArray(d.dir); u.dlCol.value[k].fromArray(d.col); } else u.dlCol.value[k].set(0, 0, 0); }
+  });
+}
+// the walking keys with what barrels and other loose props add to them (AvoidPushawayProps)
+function awayFromProps(inp) {
+  if (!S.phys || S.P.ladder) return inp;
+  const v = pushAway(pushingProps(), hullCenter(), hull()); if (!v) return inp;
+  const y = inp.yaw * DEG, p = inp.pitch * DEG, c = Math.cos(p);
+  return { ...inp, fwd: inp.fwd + (v[0] * Math.cos(y) * c + v[1] * Math.sin(y) * c - v[2] * Math.sin(p)) / INPUT_SPEED, side: inp.side + (v[0] * Math.sin(y) - v[1] * Math.cos(y)) / INPUT_SPEED };
+}
+function anglesQuat(yaw, pitch) {
   const q = new THREE.Quaternion();
   const m = new THREE.Matrix4();
-  const y = S.yaw * DEG, p = S.pitch * DEG;
+  const y = yaw * DEG, p = pitch * DEG;
   const fwd = new THREE.Vector3(Math.cos(y) * Math.cos(p), Math.sin(y) * Math.cos(p), -Math.sin(p));
   m.lookAt(new THREE.Vector3(), fwd, new THREE.Vector3(0, 0, 1));
   return q.setFromRotationMatrix(m);
@@ -2365,8 +2885,9 @@ function step(dt) {
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
 
   S.ents.update(dt, S.mode === 'walk' ? player : null);
+  movePropsBy(dt, S.mode === 'walk');
   if (S.mode === 'fly') {
-    const speed = 900 * (S.keys.has('ShiftLeft') ? 2.5 : 1);
+    const speed = SET.flySpeed * (S.keys.has('ShiftLeft') ? 2.5 : 1);
     const v = fwd.clone().multiplyScalar(my).add(right.clone().multiplyScalar(mx));
     if (up) v.z += 1; if (down) v.z -= 1;
     S.pos.addScaledVector(v, speed * dt);
@@ -2377,15 +2898,16 @@ function step(dt) {
 
   // walk: TF2 movement at a fixed 66.67 Hz tick; the camera is drawn between the last two ticks
   const fl = Math.hypot(fwd.x, fwd.y);
-  const inp = { fwd: Math.max(-1, Math.min(1, my)), side: Math.max(-1, Math.min(1, mx)), jump: up, duck: down,
+  const inp = { fwd: Math.max(-1, Math.min(1, my)), side: Math.max(-1, Math.min(1, mx)), jump: up, duck: down, walk: S.keys.has('ShiftLeft') || S.keys.has('ShiftRight'),
     yaw: fl > 1e-4 ? Math.atan2(fwd.y, fwd.x) / DEG : S.yaw, pitch: -Math.asin(Math.max(-1, Math.min(1, fwd.z))) / DEG };
   S.acc += dt;
   let ticks = 0;
   while (S.acc >= TICK && ticks < 10) {
     S.prevPos.copy(S.pos);
+    if (S.P.onGround) rideBelt(S.P, S.ents.belt(S.P.ground));
     baseVelocityTick(S.P, S.vel);
     moveEnv.baseVel = S.P.base;
-    playerTick(S.P, S.pos, S.vel, inp, moveEnv);
+    playerTick(S.P, S.pos, S.vel, awayFromProps(inp), moveEnv);
     setPush(S.P, S.pos, S.ents.pushes(player));
     S.acc -= TICK; ticks++;
   }
@@ -2443,7 +2965,7 @@ function findPortalWindows() {
     const t = S.ents.ents.find((x) => x.body >= 0 && x.name && x.name === name), o = t && S.bodyObjs[t.body];
     if (!o) continue;
     const meshes = [];
-    o.traverse((m) => { if (m.isMesh && m.material.uniforms && m.material.uniforms.alpha) { const x = m.material; m.material = new THREE.ShaderMaterial({ vertexShader: x.vertexShader, fragmentShader: x.fragmentShader, side: x.side, uniforms: { ...x.uniforms, alpha: { value: 1 } } }); m.renderOrder = 1; meshes.push(m); } });
+    o.traverse((m) => { if (m.isMesh && m.material.uniforms && m.material.uniforms.alpha) { const x = m.material; m.material = new THREE.ShaderMaterial({ vertexShader: x.vertexShader, fragmentShader: x.fragmentShader, side: x.side, defines: x.defines, uniforms: { ...x.uniforms, alpha: { value: 1 } } }); m.renderOrder = 1; meshes.push(m); } });
     S.portalWindows.push({ o, meshes, b: S.ents.bodies[t.body], start: n(e.kv.fadestartdist, 128), end: n(e.kv.fadedist, 512), least: n(e.kv.translucencylimit, 0) });
   }
 }
@@ -2478,10 +3000,11 @@ async function loadMapsIndex() {
   } catch {}
   renderMapList();
 }
+const GAME_MAPS = new RegExp(`(?:^|/)(?:${GAME_LIST.map((g) => g.dir).join('|')})/(download/)?maps/([^/]+\\.bsp)$`, 'i');
 function setFolderMaps(files) {
   const found = new Map();
   for (const f of files) {
-    const m = /(?:^|\/)(?:tf|cstrike)\/(download\/)?maps\/([^/]+\.bsp)$/i.exec(f.webkitRelativePath || '');
+    const m = GAME_MAPS.exec(f.webkitRelativePath || '');
     if (!m) continue;
     const key = m[2].toLowerCase(), dl = !!m[1];
     if (!found.has(key) || (found.get(key).dl && !dl)) found.set(key, { file: f, dl }); // tf/maps wins, like the game
@@ -2550,7 +3073,7 @@ $('maps').addEventListener('click', (e) => {
   if (!b) return;
   closePops();
   const { map, game } = b.dataset;
-  if (MAPS.mode === 'hosted') askDownload(map, map, () => openHosted(map), true);
+  if (MAPS.mode === 'hosted') askDownload(map, keptName(hostedGame(map, game), map), () => openHosted(map, game), true);
   else if (MAPS.mode === 'community') askDownload(map, COMMUNITY + map, () => openCommunity(map, game), true);
   else if (IN_ANDROID_APP) askDownload(map, null, () => openOfficial(map), true);
   else openMapByName(map);
@@ -2666,7 +3189,10 @@ if (IN_ANDROID_APP) {
 const HOSTED = { games: [], err: '', job: null, mod: null, store: null, kept: new Set(), ready: null, community: [] };
 var COMMUNITY = 'community/'; // where the example maps are in the bucket, and their prefix in the store
 const mapBase = (name) => mapKey(name).replace(/\.(bsp|vmf)$/, '');
-const hostedGame = (map) => HOSTED.games.find((g) => g.ix.maps[map]); // the bundle a map is in
+// the bundle a map is in. Two games can have a map of the same name (de_dust2): game says which one
+const hostedGame = (map, game = null) => HOSTED.games.find((g) => (!game || g.id === game) && g.ix.maps[map]);
+// a map's name in the browser's store and on the recent cards: TF2's and CS:S's plain, as they have always been
+const keptName = (g, map) => (['tf', 'css'].includes(g.id) ? map : g.ns + map);
 async function initHosted() {
   const mod = HOSTED.mod = await import('./hosted.js');
   let base = new URLSearchParams(location.search).get('hosted') || mod.HOSTED_DEFAULT;
@@ -2681,7 +3207,7 @@ async function initHosted() {
   const got = await Promise.all(mod.HOSTED_GAMES.map(async (def) => {
     const g = { ...def, base: base + def.dir, ix: null, store: canStore ? mod.hostedStore(def.ns) : null };
     try {
-      g.ix = await mod.fetchIndex(g.base);
+      g.ix = await mod.fetchIndex(g.base, undefined, OLD_LOAD);
       if (g.store) g.store.putIndex(g.ix).catch((err) => console.warn('hosted index keep', err));
     } catch (err) {
       g.err = err.message || String(err); console.warn('hosted index', def.id, err);
@@ -2757,8 +3283,7 @@ async function openCommunity(name, game) {
     let bytes = st ? await st.getMap(key, m.z).catch(() => null) : null;
     if (!bytes) {
       progress(0);
-      bytes = await mod.fetchMap(HOSTED.communityBase, name, m.z, (d, t) => { progress(d / t); status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal);
-      if (st && save) st.putMap(key, m.z, bytes).catch((err) => console.warn('community keep map', err)); // copied now
+      bytes = await mod.fetchMap(HOSTED.communityBase, name, m.z, (d, t) => { progress(d / t); status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal, (gz) => { if (st && save) st.putMap(key, m.z, gz).catch((err) => console.warn('community keep map', err)); });
     }
     if (ac.signal.aborted) throw new Error('aborted');
     CONTENT.mapBlob = null;
@@ -2789,7 +3314,7 @@ function renderHosted() {
     const all = Object.keys(g.ix.maps).sort(), shown = all.filter((n) => !q || n.includes(q));
     if (q && !shown.length) return '';
     return `<h3>${esc(g.name)} · ${L(`공식 맵 ${shown.length}${q ? ` / ${all.length}` : ''}개`, `${shown.length}${q ? ` / ${all.length}` : ''} official maps`)}</h3>` +
-      shown.map((n) => `<button data-map="${esc(n)}">${esc(n)}<small class="size">${HOSTED.kept.has(n) ? L('저장됨', 'saved') : mbStr(g.ix.maps[n].z)}</small></button>`).join('');
+      shown.map((n) => `<button data-map="${esc(n)}" data-game="${esc(g.id)}">${esc(n)}<small class="size">${HOSTED.kept.has(keptName(g, n)) ? L('저장됨', 'saved') : mbStr(g.ix.maps[n].z)}</small></button>`).join('');
   };
   $('mapAll').innerHTML = names.length
     ? HOSTED.games.map(section).join('') || `<h3>${L('찾는 맵이 없습니다', 'No maps found')}</h3>`
@@ -2805,8 +3330,8 @@ function touchHosted(touch, max) {
   w.onerror = (e) => end('hosted trim: ' + e.message);
   w.postMessage({ touch, max });
 }
-async function openHosted(name) {
-  const g = hostedGame(name), ix = g && g.ix, m = ix && ix.maps[name], mod = HOSTED.mod;
+async function openHosted(name, game = null) {
+  const g = hostedGame(name, game), ix = g && g.ix, m = ix && ix.maps[name], mod = HOSTED.mod;
   if (!m || HOSTED.job) return;
   const ac = new AbortController();
   let worker = null;
@@ -2818,21 +3343,21 @@ async function openHosted(name) {
     const st = g.store, save = hostedKeep();
     // ask once that the browser not clear kept maps when space runs low (it may decline; harmless)
     if (save && !IN_ANDROID_APP && !HOSTED.persistAsked && navigator.storage && navigator.storage.persist) { HOSTED.persistAsked = true; navigator.storage.persist().catch(() => false); }
-    let bytes = st ? await st.getMap(name, m.z).catch(() => null) : null;
+    let bytes = st ? await st.getMap(keptName(g, name), m.z, m.was).catch(() => null) : null;
     if (!bytes) {
       status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` 0 / ${mbStr(m.z)}`); progress(0);
-      bytes = await mod.fetchMap(g.base, name, m.z, (d, t) => { progress(d / t); status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal);
+      bytes = await mod.fetchMap(g.base, name, m.z, (d, t) => { progress(d / t); status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal, (gz) => { if (st && save) st.putMap(keptName(g, name), m.z, gz).catch((err) => console.warn('hosted keep map', err)); }, m.zst);
       if (ac.signal.aborted) return;
-      if (st && save) st.putMap(name, m.z, bytes).catch((err) => console.warn('hosted keep map', err)); // copied now
     }
     const files = mod.mapFiles(ix, name);
     const have = st ? await st.have(files).catch(() => []) : [];
-    const haveSet = new Set(have), total = files.reduce((a, f) => a + (haveSet.has(f[0]) ? 0 : f[1]), 0);
+    const haveSet = new Set(have), total = files.reduce((a, f) => a + (haveSet.has(f[0]) ? 0 : mod.netSize(f)), 0);
     worker = runWorker({ buffer: bytes.buffer, hosted: { base: g.base, ns: g.ns, files, packs: ix.packs || [], have, save: !!(st && save) }, ...texLimits(), vpks: [] }, [bytes.buffer], name + '.bsp', {
+      game: g.id,
       onNet: (d) => status(L(`${name}: 텍스처·모델 받는 중… ${d.n} / ${d.total}개`, `${name}: downloading textures and models… ${d.n} / ${d.total}`) + ` · ${mbStr(d.bytes)} / ${mbStr(total)}`),
       onDone: () => {
         if (!st || !save) return;
-        touchHosted(['m:' + name, ...files.concat(mod.stepFiles(ix)).map((f) => st.fileKey(f[0]))], mod.HOSTED_KEEP_MAX);
+        touchHosted(['m:' + keptName(g, name), ...files.concat(mod.stepFiles(ix)).map((f) => st.fileKey(f[0]))], mod.HOSTED_KEEP_MAX);
       },
       onEnd: () => { worker = null; done(); },
     });
@@ -2862,7 +3387,7 @@ async function contentFs() {
 // footsteps read only what they need (sound and misc VPKs, loose sounds and scripts), like before v1.10:
 // opening every texture VPK as well is slower and one more thing that can fail
 async function stepFs() {
-  const list = GAME.sound.concat(gameList().filter((f) => (f.path ? /^(sound|scripts)\//.test(f.path) : /_misc_|^cstrike_pak_/i.test(f.name))));
+  const list = GAME.sound.concat(gameList().filter((f) => (f.path ? /^(sound|scripts)\//.test(f.path) : isMiscVpk(f.name))));
   const g = stepGame();
   return list.length && !(g && SET.fill !== false && otherGame(g.id)) ? openVpks(list) : hostedStepFs();
 }
@@ -2870,7 +3395,7 @@ async function stepFs() {
 // needs them; the app keeps them with its maps, so they play offline too
 const stepGame = () => { // the bundle of the open map's game (by its spawns, so maps opened from a file too)
   const has = HOSTED.games.filter((g) => g.ix.steps && g.ix.steps.length);
-  return has.find((g) => g.id === (S.map && S.map.csTeams ? 'css' : 'tf')) || has[0] || null;
+  return has.find((g) => g.id === playing().id) || has[0] || null;
 };
 async function hostedStepFs() {
   const g = stepGame(), mod = HOSTED.mod;
@@ -2915,7 +3440,7 @@ async function playWater(st, ev) {
   if (!buf) return;
   const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
   src.buffer = buf; src.playbackRate.value = (s.pitch[0] + Math.random() * (s.pitch[1] - s.pitch[0])) / 100;
-  gain.gain.value = Math.min(1, ev.vol * 2) * SET.volume; // as loud beside the footsteps as in the game
+  gain.gain.value = ev.vol * fxVolume('Steps');
   src.connect(gain).connect(audioCtx.destination); src.start();
   (S.stepLog || (S.stepLog = [])).push({ type: ev.type, wave: w.split('/').pop() }); // for tests
 }
@@ -2923,19 +3448,20 @@ async function playWater(st, ev) {
 const ITEM_SOUNDS = { healthkit: 'sound/items/smallmedkit1.wav', ammopack: 'sound/items/gunpickup2.wav', back: 'sound/items/spawn_item.wav' };
 function itemSound(what, p) {
   (S.itemLog || (S.itemLog = [])).push(`${what} ${p.item}`); // for tests
-  if (!audioCtx || SET.volume <= 0) return;
+  if (!audioCtx || snd('volume') <= 0) return;
   const st = stepState(), file = ITEM_SOUNDS[what === 'back' ? 'back' : p.item];
   if (!st.fs) return;
-  // SNDLVL_75dB: full up to 202 units, then half for every doubling
-  const d = Math.hypot(p.origin[0] - S.pos.x, p.origin[1] - S.pos.y, p.origin[2] - S.pos.z), level = what === 'back' ? 0.25 * Math.min(1, 202 / Math.max(1, d)) : 1;
-  if (level * SET.volume < 0.004) return;
+  // SNDLVL_75dB
+  const d = Math.hypot(p.origin[0] - S.pos.x, p.origin[1] - S.pos.y, p.origin[2] - S.pos.z), level = what === 'back' ? 0.25 * distGain(75, d) : 1;
+  if (level * snd('volume') < 0.004) return;
   Promise.resolve(stepBuffer(st, file)).then((buf) => {
     if (!buf) return;
     const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
-    src.buffer = buf; gain.gain.value = level * SET.volume;
+    src.buffer = buf; gain.gain.value = level * fxVolume('Things');
     src.connect(gain).connect(audioCtx.destination); src.start();
   });
 }
+const stepWho = (type) => (type === 'land' ? 'land_' : S.team === 3 ? 'ct_' : 't_'); // whose footsteps, in CS:GO
 // decode ahead the sounds of every floor material in this map (and water), so the first step is not silent
 function prepareSteps() {
   const st = steps;
@@ -2945,8 +3471,9 @@ function prepareSteps() {
     if (b.surf) surfs.add(b.surf);
     if (b.surfs) for (const x of b.surfs) if (x) surfs.add(x);
   }
-  for (const surf of surfs) for (const side of [0, 1]) {
-    const e = st.table.sound(surf, side);
+  if (S.map.terrain) for (const x of S.map.terrain.names) if (x) surfs.add(x);
+  for (const who of st.table.sided ? [stepWho('step'), 'land_'] : ['']) for (const surf of surfs) for (const side of [0, 1]) {
+    const e = st.table.sound(surf, side, who);
     if (e) for (const w of e.waves) stepBuffer(st, w);
   }
   for (const side of [0, 1]) for (const w of st.table.last(side).waves) stepBuffer(st, w);
@@ -2966,14 +3493,14 @@ addEventListener('pointerdown', unlockAudio, true);
 const WATER_SOUNDS = { swim: { waves: [1, 2, 3, 4].map((i) => `sound/player/footsteps/wade${i}.wav`), pitch: [95, 105] },
   splash: { waves: [1, 2, 3].map((i) => `sound/ambient_mp3/water/water_splash${i}.mp3`), pitch: [85, 115] } };
 function playStep(ev) {
-  if (!audioCtx || SET.volume <= 0) return;
+  if (!audioCtx || snd('volume') <= 0) return;
   const st = stepState();
   if (WATER_SOUNDS[ev.type]) { playWater(st, ev); return; }
   if (!st.table) return;
   // a sound whose wav files are all missing (hl2 not linked, a partly kept copy) falls back to the default floor's, then to dirt
   let e = null;
   for (const surf of [ev.surf, null, 'last']) {
-    const c = surf === 'last' ? st.table.last(ev.side) : st.table.sound(surf, ev.side);
+    const c = surf === 'last' ? st.table.last(ev.side) : st.table.sound(surf, ev.side, stepWho(ev.type));
     if (c && c.waves.some((w) => st.bufs.get(w) !== null)) { e = c; break; }
   }
   if (!e) return;
@@ -2985,11 +3512,108 @@ function playStep(ev) {
   const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
   src.buffer = buf;
   src.playbackRate.value = (e.pitch[0] + Math.random() * (e.pitch[1] - e.pitch[0])) / 100;
-  gain.gain.value = Math.min(1, ev.vol * 2) * SET.volume; // twice the game's level, beside the weapon sounds
+  gain.gain.value = (e.gain ? e.gain[0] + Math.random() * (e.gain[1] - e.gain[0]) : ev.vol) * fxVolume('Steps');
   src.connect(gain).connect(audioCtx.destination);
   src.start();
   (S.stepLog || (S.stepLog = [])).push({ surf: ev.surf, type: ev.type, wave: w.split('/').pop() }); // for tests
   if (S.stepLog.length > 50) S.stepLog.shift();
+}
+
+// ---------------------------------------------------------------- ambient sounds (ambient.js)
+// Their files come down once the map is open (bucket ambient/ and css/ambient/: tools/tf/ambpack.mjs), none of them with the volume at 0.
+var AMB = { data: null, game: null, map: null, scapes: null, mixer: null, fs: null, trace: null }; // var: the title may run before this line
+const ambientOn = () => !!S.map && snd('ambient') > 0;
+const ambientVolume = () => 0.7 * snd('ambient'); // the game's level, on the same scale as fxVolume
+async function ambientData(game) {
+  await HOSTED.ready;
+  const g = HOSTED.games.find((x) => x.id === game), mod = HOSTED.mod;
+  if (!g) return null;
+  const st = HOSTED.store ? mod.hostedStore(g.ns + 'ambient/') : null;
+  let ix;
+  try { ix = await mod.fetchIndex(g.base + 'ambient/', undefined, true); if (st && hostedKeep()) st.putIndex(ix).catch(() => {}); } catch (err) { ix = st ? await st.getIndex().catch(() => null) : null; if (!ix) throw err; }
+  const have = st ? await st.have(ix.files).catch(() => []) : [];
+  return { ...ix, fs: mod.hostedFs(g.base, ix.files, ix.packs, null, 3, st, have, !!(st && hostedKeep()), true) };
+}
+// Got while the map is still being loaded: once it is drawn, a slow device leaves the network and the store so little time
+// that this alone took half a minute.
+function warmAmbient(game) {
+  if (AMB.data && AMB.game === game || !(SET[soundKey('ambient', game)] > 0)) return;
+  AMB.game = game;
+  const p = AMB.data = ambientData(game).catch((err) => { console.warn('ambient sounds', err); return null; });
+  p.then((d) => { if (!d && AMB.data === p) AMB.data = null; });
+}
+function resetAmbient() {
+  if (AMB.mixer) AMB.mixer.close();
+  AMB.mixer = AMB.scapes = AMB.map = null;
+  if (ambientOn()) openAmbient();
+}
+function openAmbient() {
+  const map = S.map, own = map.ambient || { scapes: {}, sounds: {}, files: {} };
+  AMB.map = map; warmAmbient(playing().id);
+  AMB.data.then((d) => {
+    if (S.map !== map) return;
+    d = d || { scapes: {}, sounds: {}, loop: {}, fs: null };
+    AMB.sounds = { ...d.sounds, ...own.sounds };
+    const scapes = { ...d.scapes, ...own.scapes };
+    AMB.read = async (p) => {
+      if (own.files[p]) return { u8: own.files[p] };
+      const e = d.fs && d.fs.get(p);
+      return e ? { u8: await e.read(), info: d.loop[p] } : null;
+    };
+    if (d.fs) d.fs.prefetch(ambientFiles(S.ents.ents, scapes, AMB.sounds).filter((p) => !own.files[p]));
+    AMB.scapes = new Soundscapes(S.ents, scapes, playing().id === 'csgo');
+  });
+}
+function ambientLevel() { if (AMB.mixer) { if (ambientOn()) AMB.mixer.level(ambientVolume()); else AMB.mixer.silence(); } }
+// another tab or app in front: everything stops where it is
+function ambientAway() { if (audioCtx) { if (pageAway()) audioCtx.suspend().catch(() => {}); else if (S.map) audioCtx.resume().catch(() => {}); } }
+// whether a zone's middle can be seen from the ear: solid brushes, glass, grates, models and water are in the way, clips are not
+function ambientSees(a, b) {
+  const door = { fraction: 1, normal: [0, 0, 1], startSolid: false, allSolid: false }, h = [0, 0, 0];
+  S.ents.traceBodies(a, b, h, door);
+  if (door.startSolid || door.fraction < 1) return false;
+  const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / 256)), p = (t) => [0, 1, 2].map((k) => a[k] + (b[k] - a[k]) * t);
+  for (let i = 0; i < n; i++) {
+    const s = p(i / n), e = p((i + 1) / n), mn = [0, 1, 2].map((k) => Math.min(s[k], e[k])), mx = [0, 1, 2].map((k) => Math.max(s[k], e[k]));
+    let hit = false;
+    for (const w of [S.world, S.waterWorld]) if (w && !hit) w.query(mn, mx, (br) => {
+      if (hit || br.k === 'clip') return;
+      const tr = { fraction: 1, normal: null, startSolid: false, allSolid: false };
+      clipBoxToBrush(br, s, e, h, tr); hit = tr.startSolid || tr.fraction < 1;
+    });
+    if (hit) return false;
+  }
+  return true;
+}
+// whether the map itself (not its props or doors) stands between the ear and a sound: the engine then plays it 2.7 dB lower
+function ambientHidden(ear, at) {
+  const n = Math.max(1, Math.ceil(Math.hypot(at[0] - ear[0], at[1] - ear[1], at[2] - ear[2]) / 256)), h = [0, 0, 0], p = (t) => [0, 1, 2].map((k) => ear[k] + (at[k] - ear[k]) * t * 0.99);
+  for (let i = 0; i < n; i++) {
+    const s = p(i / n), e = p((i + 1) / n); let hit = false;
+    S.world.query([0, 1, 2].map((k) => Math.min(s[k], e[k])), [0, 1, 2].map((k) => Math.max(s[k], e[k])), (br) => {
+      if (hit || br.k === 'clip' || br.prop) return;
+      const tr = { fraction: 1, normal: null, startSolid: false, allSolid: false };
+      clipBoxToBrush(br, s, e, h, tr); hit = tr.startSolid || tr.fraction < 1;
+    });
+    if (hit) return true;
+  }
+  return false;
+}
+function updateAmbient(dt) {
+  if (!audioCtx || audioCtx.state !== 'running' || !ambientOn()) return;
+  if (AMB.map !== S.map) openAmbient();
+  const Z = AMB.scapes;
+  if (!Z) return;
+  if (!AMB.mixer) AMB.mixer = new AmbientMixer(audioCtx, AMB.read, (FINE_POINTER ? 160 : 64) * 1048576, playing().id === 'csgo');
+  const M = AMB.mixer;
+  if (M.voices.size === 0) ambientLevel(); // back from the title
+  const c = camera.position, q = camera.quaternion, ear = [c.x, c.y, c.z], r = new THREE.Vector3(1, 0, 0).applyQuaternion(q).toArray(), f = new THREE.Vector3(0, 0, -1).applyQuaternion(q).toArray();
+  Z.update(Math.min(dt, 0.25), ear, r, f, ambientSees, S.mode === 'walk' ? { c: hullCenter(), h: hull() } : { c: ear, h: [1, 1, 1] });
+  M.hidden = ambientHidden;
+  const list = [];
+  for (const s of Z.list()) { s.mul = snd('mixZone'); list.push(s); }
+  for (const s of S.ents.sounds.list(AMB.sounds, S.ents)) { s.mul = snd(/\/music\//.test(s.wave) ? 'mixMusic' : 'mixMap'); list.push(s); }
+  M.update(list, ear, r);
 }
 
 // ---------------------------------------------------------------- speedometer and settings window
@@ -3008,14 +3632,16 @@ function updateSpeedo() {
 setSpeedo(SET.speedo);
 // Changes preview at once; 적용 saves, 확인 saves and closes, 취소 / X / Esc put back what was saved.
 let setSaved = { ...SET }, hopSaved = false;
-function applySettingEffects() { applyMusic(); setFov(); setSpeedo(SET.speedo, false); applyQuality(); showQuality(); for (const f of settingShows) f(); showAir(); }
+function applySettingEffects() { applyMusic(); ambientLevel(); setFov(); setSpeedo(SET.speedo, false); applyQuality(); showQuality(); for (const f of settingShows) f(); showAir(); }
 // sv_airaccelerate: surf, bhop and kz servers run about 150, the games themselves 10
-const airAccelAuto = () => (modeOf() ? 150 : 10);
+// what servers for these maps run (the user's choice); anything else: the game's own (10, CS:GO 12)
+const airAccelAuto = () => ({ surf: 150, bhop: 1000, kz: 100, bkz: 100 })[modeOf()] || (S.map && classList()[0].rules && classList()[0].rules.airAccel) || 10;
+const hopAuto = () => FINE_POINTER && /^(surf|bhop|bkz)$/.test(modeOf());
 function applyAir() { moveEnv.airAccel = SET.airAuto ? airAccelAuto() : SET.airAccel; }
 // how this map is played, by its name: bhop_ maps hop while jump is held (PC only), and CS:S's jump limits are off on
 // surf, bhop and kz maps, as on the servers that run them
 const modeOf = () => (/^(surf|bhop|b?kz)_/.exec(mapBase(S.mapName || '')) || [])[1] || '';
-function applyRules() { moveEnv.autoHop = S.autoHop; moveEnv.free = !!modeOf(); }
+function applyRules() { moveEnv.autoHop = S.autoHop; moveEnv.free = !!modeOf(); moveEnv.uncapped = /^(surf|bhop|bkz)$/.test(modeOf()); }
 function showAir() {
   applyAir();
   for (const b of document.querySelectorAll('#setAirMode [data-a]')) b.classList.toggle('on', (b.dataset.a === 'auto') === SET.airAuto);
@@ -3040,13 +3666,15 @@ $('setQuality').onclick = (e) => {
   SET.quality = b.dataset.q; RES.scale = 1; RES.good = 0;
   applyQuality(); showQuality();
 };
-function settingRow(key, min, max, step, onChange) {
-  const range = $('set_' + key + 'R'), numIn = $('set_' + key + 'N');
-  const show = () => { range.value = SET[key]; numIn.value = SET[key]; };
+var soundEdit = DEFAULT_GAME; // the game whose sound settings the window shows
+function settingRow(name, min, max, step, onChange) {
+  const id = () => (SOUND_KEYS.includes(name) ? soundKey(name, soundEdit) : name);
+  const range = $('set_' + name + 'R'), numIn = $('set_' + name + 'N');
+  const show = () => { range.value = SET[id()]; numIn.value = SET[id()]; };
   const apply = (raw) => {
     const n = Number(raw);
     if (!Number.isFinite(n)) return show();
-    SET[key] = Number(Math.min(max, Math.max(min, Math.round(n / step) * step)).toFixed(4));
+    SET[id()] = Number(Math.min(max, Math.max(min, Math.round(n / step) * step)).toFixed(4));
     onChange && onChange(); show();
   };
   range.min = numIn.min = min; range.max = numIn.max = max; range.step = numIn.step = step;
@@ -3055,13 +3683,22 @@ function settingRow(key, min, max, step, onChange) {
   show();
   return show;
 }
+const FLY_SPEED = [100, 5000, 100]; // noclip, units a second: least, most, step ([ and ] change it by one step)
+function changeFlySpeed(dir) {
+  const [min, max, step] = FLY_SPEED;
+  SET.flySpeed = Math.min(max, Math.max(min, SET.flySpeed + dir * step)); saveSettings();
+  toast(L(`노클립 속도 ${SET.flySpeed}`, `Noclip speed ${SET.flySpeed}`) + (SET.flySpeed === min ? L(' (최소)', ' (lowest)') : SET.flySpeed === max ? L(' (최대)', ' (highest)') : ''));
+}
 const settingShows = [
   settingRow('sens', 0.1, 10, 0.01),
   settingRow('touch', 0.2, 3, 0.05),
   settingRow('fov', 20, 90, 1, setFov),
-  settingRow('vmFov', 54, 70, 1),
+  settingRow('vmFov', 54, 90, 1),
+  settingRow('flySpeed', ...FLY_SPEED),
   settingRow('volume', 0, 1, 0.05),
   settingRow('music', 0, 1, 0.05, () => applyMusic()),
+  settingRow('ambient', 0, 1, 0.05, () => ambientLevel()),
+  ...MIX_KEYS.map((k) => settingRow(k, 0, 2, 0.05)),
 ];
 const airShow = settingRow('airAccel', 1, 1000, 1, applyAir);
 settingShows.push(airShow);
@@ -3084,14 +3721,50 @@ settingShows.push(() => { $('setFill').checked = SET.fill !== false; });
 $('setHop').onchange = (e) => { S.autoHop = e.target.checked; applyRules(); };
 settingShows.push(() => { if ($('setHop')) { $('setHop').checked = S.autoHop; $('setHop').disabled = !S.map; } }); // the row is gone on phones
 if (!FINE_POINTER) for (const el of document.querySelectorAll('.hopOnly')) el.remove();
+for (const b of document.querySelectorAll('#setCross [data-x]')) b.onclick = () => { SET.cross = b.dataset.x; showCross(); };
+function showCross() { for (const b of document.querySelectorAll('#setCross [data-x]')) b.classList.toggle('on', b.dataset.x === (SET.cross === 'off' ? 'off' : 'game')); }
+settingShows.push(showCross);
+$('setCc').onchange = (e) => { SET.cc = e.target.checked; };
+settingShows.push(() => { $('setCc').checked = SET.cc !== false; });
 $('setTitleMotion').onchange = (e) => { SET.titleMotion = e.target.checked; applyTitleMotion(); };
 settingShows.push(() => { $('setTitleMotion').checked = titleMotionOn(); });
 settingShows.push(() => { $('setPattern').checked = SET.patterns !== false; $('setFps').checked = SET.showFps; $('setPos').checked = SET.showPos; });
-$('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); S.autoHop = FINE_POINTER && modeOf() === 'bhop'; applyRules(); applySettingEffects(); applyTitleMotion(); };
+$('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); S.autoHop = hopAuto(); applyRules(); applySettingEffects(); applyTitleMotion(); };
 $('setApply').onclick = () => { saveSettings(); setSaved = { ...SET }; hopSaved = S.autoHop; };
 $('setOk').onclick = () => closeSettings(true, true);
 $('setCancel').onclick = () => closeSettings(true, false);
 $('setX').onclick = () => closeSettings(true, true);
+// the sound details, a small window over the settings: its changes are kept or dropped with theirs
+const mixOpen = (on) => { mixTip(false); $('mixPop').classList.toggle('on', on); (on ? $('mixOk') : $('mixBtn')).focus(); };
+$('mixBtn').onclick = () => mixOpen(true);
+$('setSndGame').innerHTML = GAME_LIST.map((g) => `<button data-g="${g.id}">${esc(g.label)}</button>`).join('');
+function showSoundGame() {
+  for (const b of document.querySelectorAll('#setSndGame [data-g]')) b.classList.toggle('on', b.dataset.g === soundEdit);
+  $('mixGame').textContent = GAMES[soundEdit].label;
+}
+for (const b of document.querySelectorAll('#setSndGame [data-g]')) b.onclick = () => { soundEdit = b.dataset.g; settingShows.forEach((f) => f()); };
+settingShows.push(showSoundGame);
+// how the two volumes go together: the ⓘ shows it while the mouse is on it; a finger taps it open, and anywhere shuts it
+const mixTip = (on) => {
+  const b = $('mixTipBtn'), t = $('mixTip');
+  t.classList.toggle('on', on); b.classList.toggle('on', on);
+  if (!on) return;
+  const win = b.closest('.vg').getBoundingClientRect(); // inside the window it belongs to
+  t.style.maxWidth = `${win.width - 16}px`;
+  const r = b.getBoundingClientRect(), w = t.offsetWidth, h = t.offsetHeight, under = r.bottom + 7;
+  t.style.left = `${Math.max(win.left + 8, Math.min(r.left - 46, win.right - w - 8))}px`;
+  t.style.top = `${under + h <= innerHeight - 8 ? under : Math.max(8, r.top - h - 7)}px`;
+};
+const mixTipOn = () => $('mixTip').classList.contains('on');
+$('mixTipBtn').onpointerenter = (e) => { if (e.pointerType === 'mouse') mixTip(true); };
+$('mixTipBtn').onpointerleave = (e) => { if (e.pointerType === 'mouse') mixTip(false); };
+$('mixTipBtn').onblur = () => mixTip(false);
+$('mixTipBtn').onclick = (e) => { if (e.pointerType !== 'mouse') mixTip(!mixTipOn()); }; // a finger, or Enter
+addEventListener('pointerdown', (e) => { if (mixTipOn() && !e.target.closest('#mixTipBtn')) mixTip(false); }, true);
+document.querySelector('#mixPop .vg-page').addEventListener('scroll', () => mixTip(false));
+$('mixOk').onclick = $('mixX').onclick = () => mixOpen(false);
+$('mixPop').onclick = (e) => { if (e.target === $('mixPop')) mixOpen(false); };
+$('mixReset').onclick = () => { for (const k of MIX_KEYS) SET[soundKey(k, soundEdit)] = 1; settingShows.forEach((f) => f()); };
 // tabs, like the old Valve options dialog: 마우스 (PC) or 터치, 화면 (with the HUD), 소리, 저장, 기타 (이동 · 콘텐츠 · 정보)
 let setTab = FINE_POINTER ? 'mouse' : 'video';
 function showTab(t) {
@@ -3105,6 +3778,7 @@ function openSettings() {
   if (document.pointerLockElement) document.exitPointerLock();
   S.keys.clear(); S.settingsOpen = true;
   setSaved = { ...SET }; hopSaved = S.autoHop;
+  if (S.map) soundEdit = playing().id; // the game being played comes first
   applySettingEffects();
   $('rawNote').style.display = FINE_POINTER && rawMouse === false ? '' : 'none';
   $('tabMouse').style.display = FINE_POINTER ? '' : 'none';
@@ -3124,7 +3798,7 @@ function openSettings() {
 // 확인, ✕ and Esc keep the changes (saved in this browser, so they survive a restart); only 취소 puts them back
 function closeSettings(relock = false, keep = true) {
   if (!S.settingsOpen) return;
-  S.settingsOpen = false;
+  S.settingsOpen = false; $('mixPop').classList.remove('on'); mixTip(false);
   if (!keep) { Object.assign(SET, setSaved); S.autoHop = hopSaved; applyRules(); }
   saveSettings();
   applySettingEffects();
@@ -3162,6 +3836,7 @@ function updateAnims() {
     const key = p.seq.index + ':' + (s.frames > 1 ? t.toFixed(3) : 0);
     if (o.userData.animKey === key) continue;
     o.userData.animKey = key;
+    for (const m of (S.marks || []).filter((x) => x.parent && x.parent.parent === o)) dropMark(m); // marks do not bend with a model that starts to move
     const pose = poseAt(a, p.seq.index, t, o.userData.pose);
     o.userData.pose = pose;
     for (const { me, geo } of o.userData.skin) {
@@ -3179,8 +3854,36 @@ function updateAnims() {
 // Drawn over the finished picture with its own field of view, placed at the camera and lit by the light there.
 // The mouse swings it only while the mouse is locked (PC); phones just see it.
 var KNIFE = { data: null, job: null, obj: null, state: null, sway: null, btn: 0, t: 0, light: null, lightAt: null, log: [] };
-const knifeOn = () => SET.knife !== false && !!S.map && !!S.map.csTeams;
+const knifeOn = () => SET.knife !== false && !!S.map && playing().hands === 'knife';
 // a bundle from the bucket (gzipped there), kept in the browser's store for offline if maps are
+// The crosshair of the game the map is played as (crosshair.js): TF2's follows the weapon in hand, and stays that of the last one in noclip.
+// Without the picture (offline, not there): the plain cross
+var CROSS = { mod: null, pic: undefined, now: '' };
+function updateCross() {
+  const el = $('cross'), off = SET.cross === 'off', cs = playing().cross !== 'weapon', key = ARMS.state ? ARMS.state.key : ARMS.key || (FINE_POINTER ? 1 : 3), dpr = window.devicePixelRatio || 1;
+  const want = off ? 'off' : cs ? `${playing().cross} ${innerWidth} ${innerHeight} ${dpr}` : `tf ${S.P.cls.id} ${key} ${dpr} ${CROSS.pic ? 1 : 0}`;
+  if (want === CROSS.now) return;
+  if (!CROSS.mod) { if (!CROSS.job) CROSS.job = import('./crosshair.js').then((m) => { CROSS.mod = m; }).catch((err) => console.warn('crosshair', err)); return; }
+  CROSS.now = want; el.style.display = off ? 'none' : '';
+  if (off) return;
+  if (!cs && CROSS.pic === undefined) { CROSS.pic = null; loadCross().catch((err) => console.warn('crosshair', err)); }
+  el.classList.toggle('plain', !cs && !CROSS.pic);
+  const c = el.firstElementChild;
+  if (cs) CROSS.mod.drawCs(c, innerWidth, innerHeight, dpr, playing().cross === 'go'); else if (CROSS.pic) CROSS.mod.drawTf(c, CROSS.pic, CROSS.mod.crossOf(S.P.cls.id, key), dpr);
+}
+async function loadCross() {
+  const file = CROSS.mod.CROSS_FILE; let u = null;
+  await HOSTED.ready;
+  if (SET.fill !== false && HOSTED.mod) {
+    const g = HOSTED.games.find((x) => x.id === 'tf'), st = HOSTED.store, key = 'cross/crosshairs.vtf';
+    if (g) {
+      try { const r = await fetch(g.base + key); if (r.ok) { u = new Uint8Array(await r.arrayBuffer()); if (st && hostedKeep()) st.putKept(key, u).catch(() => {}); } } catch {}
+      if (!u && st) u = await st.getKept(key).catch(() => null);
+    }
+  }
+  if (!u && GAME.game === 'tf' && gameList().length) { const e = (await openVpks(gameList())).get(file); if (e) u = await e.read(); }
+  if (u) CROSS.pic = (await import('./bsp.js')).decodeVtf(u, 256);
+}
 async function fetchKept(g, file) {
   const st = g.store, key = '#' + file; let gz = null;
   try { const r = await fetch(g.base + file); if (!r.ok) throw new Error(`HTTP ${r.status}`); gz = new Uint8Array(await r.arrayBuffer()); if (st && hostedKeep()) st.putKept(key, gz).catch(() => {}); }
@@ -3199,7 +3902,7 @@ async function loadKnife() {
         files = V.readBundle(await fetchKept(g, V.KNIFE_FILE));
       } catch (err) { console.warn('knife', err); }
     }
-    if (!files && GAME.game === 'cstrike' && gameList().length) {
+    if (!files && GAME.game === 'css' && gameList().length) {
       const fs = await openVpks(gameList()); files = new Map();
       for (const p of V.KNIFE_PATHS) { const e = fs.get(p); if (e) files.set(p, await e.read()); }
       if (!files.has(V.KNIFE_PATHS[0])) files = null;
@@ -3216,7 +3919,7 @@ function knifeObject() {
     tex.generateMipmaps = true; tex.needsUpdate = true;
     return tex;
   });
-  const obj = makeProp({ models: [K.model] }, { modelIndex: 0, origin: [0, 0, 0], angles: [0, 0, 0], light: new Array(18).fill(0.4), dlights: new Array(24).fill(0) }, { texs }, new Map());
+  const obj = makeProp({ models: [K.model] }, { modelIndex: 0, cube: 0, origin: [0, 0, 0], angles: [0, 0, 0], light: new Array(18).fill(0.4), dlights: new Array(24).fill(0) }, { texs, cubes: [new THREE.CubeTexture()] }, new Map());
   obj.traverse((o) => { o.frustumCulled = false; });
   knifeScene.add(obj);
   return obj;
@@ -3235,6 +3938,13 @@ function handLight(H, V, u, dt) {
     const vis = S.map.vis ? S.map.vis.tree : S.map.areas, l = S.map.kind === 'bsp' && V.eyeLight(S.map, vis, [p.x, p.y, p.z], lightTrace);
     if (l || first) H.light = l || { cube: DEFAULT_CUBE.flat(), dl: [] };
     if (first) H.snap = true;
+    const spots = S.map.cubeSpots || [], c = spots[nearestCube(spots, [p.x, p.y, p.z])];
+    H.near = c; if (!c || first) H.mirror = null;
+    if (c && c.cube >= 0) H.mirror = S.cubeTex[c.cube];
+    else if (c && c.raw) {
+      const raw = c.raw, into = S.cubeTex; c.raw = null; // the one seen last stays until this is unpacked
+      import('./bsp.js').then(async (B) => { const l = B.cubeLevels(await B.unpackZip(raw)); if (l.length && into === S.cubeTex) { c.cube = into.push(cubeTexture(l)) - 1; if (H.near === c) H.mirror = into[c.cube]; } }).catch((err) => console.warn('cube map', err));
+    }
   }
   // it fades over about a tenth of a second instead of jumping
   const L = H.light, a = H.snap ? 1 : 1 - Math.exp(-dt * 12); H.snap = false;
@@ -3245,16 +3955,156 @@ function handLight(H, V, u, dt) {
     u.dlCol.value[k].lerp(d ? new THREE.Vector3(...d.col) : new THREE.Vector3(), a);
   }
 }
-// does a swing from the eye along f meet something solid within reach? (MASK_SOLID: player clips do not count)
+// shiny weapons mirror the cube map nearest to the player, and nothing on a map without any
+function handMirror(H, scene) {
+  scene.traverse((o) => {
+    const u = o.material && o.material.uniforms; if (!u || !u.envCube) return;
+    u.envTint.own = u.envTint.own || u.envTint.value.clone();
+    u.envCube.value = H.mirror || null;
+    if (H.mirror) u.envTint.value.copy(u.envTint.own); else u.envTint.value.set(0, 0, 0);
+  });
+}
+// does a swing from the eye along f meet something solid within reach? (MASK_SOLID: player clips do not count, loose props do)
+// the other team's spawn walls stop only players (func_respawnroom.cpp ShouldCollide)
+const swingPast = () => new Set(S.ents.bodies.flatMap((b, i) => (b.teamBlock && !b.solid ? [i] : [])));
+function swingTrace(from, to, h) {
+  const tr = moveEnv.trace([from[0], from[1], from[2] - h[2]], [to[0], to[1], to[2] - h[2]], h, swingPast(), true);
+  const mn = [0, 1, 2].map((k) => Math.min(from[k], to[k]) - h[k]), mx = [0, 1, 2].map((k) => Math.max(from[k], to[k]) + h[k]);
+  for (const it of S.phys ? S.phys.items : S.map.loose || []) { // these are no walls (moveEnv does not know them)
+    if (!it.hit || it.dead || S.ents.props[it.prop].visible === false) continue;
+    const R = it.R, local = (p) => { const d = p.map((x, k) => x - it.o[k]); return [0, 1, 2].map((k) => R[k] * d[0] + R[3 + k] * d[1] + R[6 + k] * d[2]); };
+    it.solid = it.solid || it.hulls.map((q) => ({ planes: q.planes, min: [0, 1, 2].map((k) => Math.min(...q.points.map((x) => x[k]))), max: [0, 1, 2].map((k) => Math.max(...q.points.map((x) => x[k]))), surf: it.surf }));
+    if (it.wmin && [0, 1, 2].some((k) => mx[k] < it.wmin[k] || mn[k] > it.wmax[k])) continue;
+    const was = tr.normal, a = local(from), b = local(to);
+    for (const br of it.solid) clipBoxToBrush(br, a, b, h, tr, R);
+    if (tr.normal !== was) { const n = tr.normal; tr.normal = [0, 1, 2].map((k) => R[k * 3] * n[0] + R[k * 3 + 1] * n[1] + R[k * 3 + 2] * n[2]); tr.item = it; tr.body = undefined; }
+  }
+  return tr;
+}
 const swingHits = (f) => (reach, box) => {
-  const h = box || [0, 0, 0], p = camera.position, low = [p.x, p.y, p.z - h[2]]; // moveEnv traces from the feet
-  const d = [f.x, f.y, f.z], tr = moveEnv.trace(low, low.map((x, i) => x + d[i] * reach), h, null, true);
-  return tr.fraction < 1 ? { body: tr.body, at: [p.x, p.y, p.z].map((x, i) => x + d[i] * reach * tr.fraction) } : null;
+  // from the eye itself: the camera may still be gliding up a stair
+  const p = [S.pos.x, S.pos.y, S.pos.z + S.P.eye], d = [f.x, f.y, f.z], on = (l) => p.map((x, i) => x + d[i] * l), none = [0, 0, 0], end = (tr, to) => p.map((x, i) => x + (to[i] - x) * tr.fraction);
+  let tr = swingTrace(p, on(reach), box || none); if (tr.fraction >= 1) return null;
+  let at = on(reach * tr.fraction), met = box ? null : tr;
+  if (box && !tr.item && !(tr.brush && tr.brush.k === 'prop')) {
+    // only the box touched the map: the nearest point of it, sought straight on and towards the corners of a crouching player's box
+    // (tf_weaponbase.cpp FindHullIntersection). Counter-Strike: Source's own is not public; taken to be the same
+    const far = on(reach * tr.fraction * 2), h = hullOf({ ...S.P, ducking: true }); let best = 1e6;
+    for (const c of [null, ...[-1, 1].flatMap((x) => [-1, 1].flatMap((y) => [0, 2].map((z) => [x * h[0], y * h[1], z * h[2]])))]) {
+      const to = c ? far.map((x, k) => x + c[k]) : far, t = swingTrace(p, to, none); if (t.fraction >= 1) continue;
+      const q = end(t, to), away = Math.hypot(...q.map((x, k) => x - p[k])); if (away < best) { best = away; met = tr = t; at = q; }
+      if (!c) break;
+    }
+  } else if (box) {
+    // a model: its mark is where the line of sight meets it a little further on (fx_impact.cpp Impact: 8 units, a tenth more)
+    const to = on((reach * tr.fraction + 8) * 1.1), t = swingTrace(p, to, none); if (t.fraction < 1 && t.item === tr.item && t.body === tr.body) { met = t; at = end(t, to); }
+  }
+  return { body: tr.body, item: tr.item, dir: d, at, surf: surfaceOf(tr), mark: met && met.brush ? { at, n: met.normal, surf: surfaceOf(met), model: !!met.item || met.brush.k === 'prop' } : null };
 };
 // what a swing met takes its damage: glass, crates and walls made to break do, buttons made to be hit are pressed
 function strike(hands) {
-  const s = hands.struck; hands.struck = null;
-  if (s && s.hit.body !== undefined) S.ents.hurt(s.hit.body, s.damage, s.type, s.hit.at);
+  const s = hands.struck; hands.struck = null; if (!s) return;
+  impact(s.hit, s.type === 'club' ? 'club' : 'slash');
+  if (s.hit.body !== undefined) S.ents.hurt(s.hit.body, s.damage, s.type, s.hit.at);
+  // Counter-Strike's knife: not public. As the public Half-Life 2: Deathmatch has it (takedamageinfo.cpp CalculateMeleeDamageForce): 75 kg pushed
+  // 4 inches a second for each point of damage. Nothing moves in TF2 maps here (loadPhysics)
+  if (s.hit.item && S.phys) S.phys.hit(s.hit.item, s.hit.at, s.hit.dir.map((x) => x * s.damage * 75 * 4));
+}
+
+// ---------------------------------------------------------------- the marks hits leave (marks.js)
+var MARKS = { mod: null, data: {}, job: null, bufs: new Map(), log: [] };
+function loadMarks() {
+  const id = playing().id; if (MARKS.data[id] || MARKS.job || !['weapons', 'knife', 'go'].includes(playing().hands)) return;
+  MARKS.job = (async () => {
+    const [M, V] = await Promise.all([import('./marks.js'), import('./viewmodel.js')]); await HOSTED.ready;
+    const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === id); if (!g) return;
+    const files = V.readBundle(await fetchKept(g, M.MARK_FILE)); MARKS.mod = M; MARKS.data[id] = { files, texs: new Map(), table: new M.MarkTable(JSON.parse(new TextDecoder().decode(files.get('marks.json')))) };
+  })().catch((err) => console.warn('marks', err)).finally(() => { MARKS.job = null; });
+}
+function impact(hit, type) {
+  const D = MARKS.data[playing().id]; if (!D) return;
+  const e = hit.body !== undefined ? S.map.entities[S.map.bodies[hit.body].ent] : null;
+  if (type === 'club') {
+    if (e && Number(e.kv.teamnum) >= 2 && Number(e.kv.teamnum) === S.team) return; // nothing on one's own team's things (tf_weaponbase_melee.cpp)
+    const s = D.table.sound(hit.surf); if (s) playMaterial({ ...s, at: hit.at }, D.files, MARKS.bufs, 'Hit', MARKS.log);
+  }
+  MARKS.last = { surf: hit.surf, mark: hit.mark && hit.mark.surf, body: hit.body, item: hit.item && hit.item.prop }; // for tests
+  const t = performance.now(); if (hit.mark) addMark(hit.mark, type, e ? Number(e.kv.rendermode) || 0 : 0, hit, D); MARKS.ms = +(performance.now() - t).toFixed(1);
+}
+const markVertex = `
+  attribute vec3 lit; varying vec2 vUv; varying vec3 vLit; varying vec3 vView; varying float vGone; uniform vec4 fade; uniform float fadeScale;
+  void main() { vUv = uv; vLit = lit; vec4 w = modelMatrix * vec4(position, 1.0), mv = viewMatrix * w; vView = mv.xyz; vGone = fade.w > 0.0 && distance(cameraPosition, fade.xyz) > fade.w * fadeScale ? 1.0 : 0.0; gl_Position = projectionMatrix * mv; }`;
+// DecalModulate: the picture times two over what is there, in fog towards the grey that changes nothing (decalmodulate_ps2x.fxc). The others are
+// lit like the surface they are on: by the lightmap (lit.xy) or by the model's light
+const markFragment = `
+  uniform sampler2D map; uniform sampler2D lightmap; uniform int how; ${FOG_GLSL} varying vec2 vUv; varying vec3 vLit; varying float vGone;
+  void main() {
+    if (vGone > 0.5) discard;
+    vec4 t = texture2D(map, vUv);
+    if (how == 0) {
+      float f = fogRange.z <= 0.0 ? 0.0 : clamp(min(fogRange.z, ((fogRange.w > 0.5 ? length(vView) : -vView.z) - fogRange.x) * fogRange.y), 0.0, 1.0);
+      gl_FragColor = vec4(mix(t.rgb, vec3(0.5), pow(f, 0.8)), 1.0); return;
+    }
+    vec3 light = how == 1 ? pow(texture2D(lightmap, vLit.xy).rgb, vec3(2.2)) * 4.0 : pow(vLit * 2.0, vec3(2.2)), c = pow(t.rgb, vec3(2.2)) * light * expo.z * expo.x;
+    gl_FragColor = vec4(withFog(pow(c / (1.0 + c * expo.y), vec3(1.0 / 2.2))), t.a);
+  }`;
+const markM = new THREE.Matrix4(), markV = new THREE.Vector3();
+function addMark(m, type, see, hit, D) {
+  const M = MARKS.mod, R = 13; // the largest picture's reach
+  // what is drawn there: the closest surface facing the same way
+  const own = hit.item ? [S.propObjs[hit.item.prop]] : S.group.children; let best = null, of = m.model ? 16 : 1.5; // a model's collision is only roughly its shape: the mark goes on what is drawn behind it
+  const parts = []; // [owner (what it stays on), mesh, kind, its triangles near]
+  for (const top of own) {
+    if (!top.visible || top.userData.spawn || top.userData.mark || top === S.sky) continue;
+    if (hit.body !== undefined && S.bodyObjs[hit.body] !== top && S.bodyObjs.includes(top)) continue;
+    top.updateWorldMatrix(true, true);
+    top.traverse((o) => {
+      const u = o.isMesh && o.visible && !o.userData.mark && o.material.uniforms, G = o.geometry; if (!u || o.userData.sky3d || !G.attributes.position || o.material.polygonOffset) return;
+      const kind = u.lightmap && G.attributes.uv2 ? 'world' : u.cube && G.attributes.normal ? 'prop' : G.attributes.vlight ? 'batch' : null; if (!kind || (m.model && kind === 'world')) return;
+      markM.copy(o.matrixWorld).invert(); const p = markV.set(...m.at).applyMatrix4(markM).toArray(), n = markV.set(...m.n).transformDirection(markM).toArray(), b = G.boundingSphere;
+      if (b && Math.hypot(p[0] - b.center.x, p[1] - b.center.y, p[2] - b.center.z) > b.radius + R) return;
+      const part = { top: top.isMesh ? kind : top, holder: top.isMesh ? S.group : o, o, kind, p, n, tris: [] };
+      M.near(G.attributes.position.array, o.userData.pvs ? o.userData.pvs.all : G.index && G.index.array, p, R, (ix, tn, at) => {
+        const face = tn[0] * n[0] + tn[1] * n[1] + tn[2] * n[2]; if (face < 0.3) return;
+        part.tris.push([ix, tn, at]); const off = m.model ? M.through(p, n, tn, at) : face > 0.7 ? M.offBy(p, tn, at) : Infinity; if (off < of) { of = off; best = { part, n: tn, p: m.model ? p.map((x, k) => x - n[k] * off) : p }; }
+      });
+      if (part.tris.length) parts.push(part);
+    });
+  }
+  if (!best) return;
+  const { part, n, p } = best, world = part.kind === 'world', pic = D.table.pick(type, m.surf, see, !world); if (!pic) return;
+  if (!D.texs.has(pic.file)) {
+    const t = new THREE.DataTexture(D.files.get(pic.file), pic.pw, pic.ph, THREE.RGBAFormat); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; D.texs.set(pic.file, t);
+  }
+  const lights = [], fade = new THREE.Vector4();
+  for (const q of parts) {
+    if (q.top !== part.top || q.kind !== part.kind) continue;
+    const A = q.o.geometry.attributes, u = q.o.material.uniforms;
+    if (q === part && u.fadeR && u.fadeR.value.y > 0) fade.set(...new THREE.Vector3().setFromMatrixPosition(q.o.matrixWorld).toArray(), u.fadeR.value.y);
+    if (q === part && A.fadeId) fade.fromArray(u.fadeTex.value.image.data, A.fadeId.array[q.tris[0][0][0]] * 8);
+    for (const [ix, tn, at] of q.tris) lights.push(at.map((x, k) => [...x, ...(world ? [A.uv2.array[ix[k] * 2], A.uv2.array[ix[k] * 2 + 1], 0] : A.vlight ? [0, 1, 2].map((c) => A.vlight.array[ix[k] * 3 + c] / 255) : lightAlong(u, tn, q.o))]));
+  }
+  const { v, uv } = M.lay(lights, p, n, pic.w, pic.h); if (!v.length) return;
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(v.flatMap((c) => c.slice(0, 3)), 3)); geo.setAttribute('lit', new THREE.Float32BufferAttribute(v.flatMap((c) => c.slice(3)), 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.computeBoundingSphere();
+  const mat = new THREE.ShaderMaterial({ vertexShader: markVertex, fragmentShader: markFragment, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8,
+    uniforms: { map: { value: D.texs.get(pic.file) }, lightmap: { value: world ? part.o.material.uniforms.lightmap.value : null }, how: { value: !pic.lit ? 0 : world ? 1 : 2 }, fogColor: uniforms.fogColor, expo: uniforms.expo, fogRange: uniforms.fogRange, fade: { value: fade }, fadeScale: uniforms.fadeScale } });
+  if (!pic.lit) Object.assign(mat, { blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
+  const mesh = new THREE.Mesh(geo, mat); mesh.renderOrder = 2.5; mesh.userData.mark = { file: pic.file, holder: part.holder, p, n, r: Math.max(pic.w, pic.h) / 2, body: hit.body };
+  mesh.layers.mask = part.o.layers.mask; part.holder.add(mesh);
+  // culled with what it lies on: by itself on the map (an object's go with the object)
+  if (part.holder === S.group) { mesh.userData.area = part.o.userData.area || 0; if (S.areaObjs) S.areaObjs.push(mesh); if (S.pvsObjs) S.pvsObjs.push(mesh); }
+  const list = S.marks = (S.marks || []).filter((x) => x.parent);
+  // one over another: past the fourth the oldest goes, as the engine's r_decal_overlap_count has it (how it measures that is not public)
+  const over = list.filter(({ userData: { mark: x } }) => x.holder === part.holder && Math.hypot(...x.p.map((c, k) => c - p[k])) < Math.min(x.r, mesh.userData.mark.r) * 0.6);
+  if (over.length > 3) dropMark(over[0]); else if (list.length >= M.MOST) dropMark(list[0]);
+  S.marks.push(mesh);
+}
+function dropMark(m) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); for (const l of [S.marks, S.areaObjs, S.pvsObjs]) { const i = l ? l.indexOf(m) : -1; if (i >= 0) l.splice(i, 1); } }
+// a model's light on a side facing n (its own space), as the prop shader has it, kept as its square-root-like byte value
+function lightAlong(u, n, o) {
+  const w = markV.set(...n).transformDirection(o.matrixWorld).toArray(), q = w.map((x) => x * x), C = u.cube.value, l = ['x', 'y', 'z'].map((c) => q[0] * C[w[0] > 0 ? 0 : 1][c] + q[1] * C[w[1] > 0 ? 2 : 3][c] + q[2] * C[w[2] > 0 ? 4 : 5][c]);
+  if (u.useDl.value) u.dlCol.value.forEach((c, i) => { const d = u.dlDir.value[i], k = Math.max(0, d.x * w[0] + d.y * w[1] + d.z * w[2]); l[0] += c.x * k; l[1] += c.y * k; l[2] += c.z * k; });
+  return l.map((x) => Math.pow(Math.max(0, x), 1 / 2.2) / 2);
 }
 // glass broken pane by pane (entities.js _crack): the window's own triangles, cut to the panes still there
 function cutPanes(obj, g) {
@@ -3296,14 +4146,48 @@ const loadBreaks = () => BREAKS.job = BREAKS.job || (async () => {
 })().catch((err) => { console.warn('break sounds', err); BREAKS.job = null; return null; });
 async function breakSound(name) {
   BREAKS.log.push(name); if (BREAKS.log.length > 50) BREAKS.log.shift(); // for tests
-  if (!audioCtx || SET.volume <= 0) return;
+  if (!audioCtx || snd('volume') <= 0) return;
   const b = await loadBreaks(), l = b && b.A.BREAKS[name]; if (!l) return;
   const w = l[Math.floor(Math.random() * l.length)], u8 = b.files.get(w), bufs = BREAKS.bufs;
   if (!bufs.has(w)) bufs.set(w, u8 ? audioCtx.decodeAudioData(u8.slice().buffer).catch(() => null) : Promise.resolve(null));
   const buf = await bufs.get(w); if (!buf) return;
   const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
-  src.buffer = buf; src.playbackRate.value = Math.random() < 1 / 3 ? 1 : 0.95 + Math.random() * 0.34; gain.gain.value = SET.volume * (0.3 + Math.random() * 0.1); // the game's 0.75 to 1, brought down with the wall hits
+  src.buffer = buf; src.playbackRate.value = Math.random() < 1 / 3 ? 1 : 0.95 + Math.random() * 0.34; const low = /[.](mat|computer)/.test(name) ? 0.75 : 0.85; gain.gain.value = fxVolume('Things') * (low + Math.random() * (1 - low)); // hit 0.75 to 1, broken 0.85 to 1 (func_break.cpp)
   src.connect(gain).connect(audioCtx.destination); src.start();
+}
+// loose props knocking against things (hits.js): the game's own sounds, out of one bundle fetched when a map has such props
+var HITS = { data: null, game: null, job: null, bufs: new Map(), log: [] };
+function loadHits() {
+  const game = playing().id === 'csgo' ? 'csgo' : 'css'; // the same names are other sounds in CS:GO
+  if (HITS.game !== game) Object.assign(HITS, { game, data: null, job: null, bufs: new Map() });
+  if (HITS.data || HITS.job || snd('volume') <= 0) return;
+  const job = HITS.job = (async () => {
+    const [M, V] = await Promise.all([import('./hits.js'), import('./viewmodel.js')]); await HOSTED.ready;
+    const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === game); if (!g) return;
+    const files = V.readBundle(await fetchKept(g, M.HIT_FILE)); if (HITS.game !== game) return; HITS.data = { files, hits: new M.Hits(JSON.parse(new TextDecoder().decode(files.get('hits.json')))) };
+  })().catch((err) => console.warn('knock sounds', err)).finally(() => { if (HITS.job === job) HITS.job = null; });
+}
+function knockSounds(list, now) {
+  if (!HITS.data) return;
+  for (const s of HITS.data.hits.step(list, now)) {
+    playMaterial(s, HITS.data.files, HITS.bufs, 'Things', HITS.log);
+  }
+}
+// a material's sound { wave, volume, pitch, level, at } where it is made
+function playMaterial(s, files, bufs, kind, log) {
+  log.push(`${s.wave.split('/').pop()} ${s.volume.toFixed(2)}`); if (log.length > 80) log.shift(); // for tests
+  const d = s.at.map((x, k) => x - camera.position.getComponent(k)), far = Math.hypot(...d), g = s.volume * (s.go ? s.go * Math.max(0, Math.min(1, (600 - far) / 480)) : distGain(s.level, far)); // CS:GO: CS_update_physics, from 120 to 600 units
+  if (!audioCtx || g * snd('volume') < 0.004) return;
+  const u8 = files.get(s.wave);
+  if (!bufs.has(s.wave)) bufs.set(s.wave, u8 ? audioCtx.decodeAudioData(u8.slice().buffer).catch(() => null) : Promise.resolve(null));
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), pan = far > 1 ? (d[0] * right.x + d[1] * right.y + d[2] * right.z) / far : 0;
+  bufs.get(s.wave).then((buf) => {
+    if (!buf) return;
+    const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), p = audioCtx.createStereoPanner ? audioCtx.createStereoPanner() : null;
+    src.buffer = buf; src.playbackRate.value = Math.max(0.1, s.pitch / 100); gain.gain.value = g * fxVolume(kind);
+    if (p) { p.pan.value = pan * 0.8; src.connect(gain).connect(p).connect(audioCtx.destination); } else src.connect(gain).connect(audioCtx.destination);
+    src.start();
+  });
 }
 function drawKnife(dt) {
   if (!KNIFE.data || !knifeOn() || S.mode !== 'walk' || S.picking) { if (KNIFE.state && S.mode !== 'walk') KNIFE.state = null; return; }
@@ -3327,7 +4211,7 @@ function drawKnife(dt) {
   const m = new THREE.Matrix4().makeBasis(f, right.clone().negate(), upv).multiply(angleMatrix4([-b.v * 0.4, -b.l * 0.3, b.v * 0.5]));
   const at = camera.position.clone().addScaledVector(f, b.v * 0.1).addScaledVector(right, b.l * 0.8).add(new THREE.Vector3(...b.drag)); at.z += b.v * 0.1;
   KNIFE.obj.matrix.copy(m).setPosition(at); KNIFE.obj.matrixWorldNeedsUpdate = true;
-  handLight(KNIFE, V, KNIFE.obj.children[0].material.uniforms, dt);
+  handLight(KNIFE, V, KNIFE.obj.children[0].material.uniforms, dt); handMirror(KNIFE, knifeScene);
   renderHands(knifeScene, V.KNIFE_FOV);
 }
 // over the finished picture, with its own field of view (fov: horizontal on a 4:3 screen)
@@ -3346,10 +4230,11 @@ var KEYS = { on: false, till: null, due: false };
 function showKeys(on, till = null) {
   KEYS.on = on; KEYS.till = on ? till : null;
   if (on) {
-    const cs = S.map.csTeams, rows = [...(cs && knifeOn() ? [[L('클릭', 'Click'), L('베기 · 찌르기', 'Slash · stab')], ['3', L('칼 꺼내기', 'Draw the knife')]] : []),
-      ...(cs || !armsOn() ? [] : [[L('클릭', 'Click'), L('근접 무기 휘두르기', 'Swing the melee weapon')], [`1–${Math.max(3, ...(ARMS.set ? ARMS.set.slots.map((x) => x.key) : []))} · ${L('휠', 'wheel')}`, L('무기 바꾸기', 'Switch weapons')]]),
-      ...(cs ? [] : [[',', L('병과 변경', 'Change class')]]),
-      ['F', L('노클립', 'Noclip')], ['R', L('다시 시작', 'Restart')], ['Q', L('체크포인트 저장', 'Save a checkpoint')], ['T / G', L('최근 / 그 전 체크포인트', 'Last / earlier checkpoint')],
+    const rows = [...(knifeOn() ? [[L('클릭', 'Click'), L('베기 · 찌르기', 'Slash · stab')], ['3', L('칼 꺼내기', 'Draw the knife')]] : []),
+      ...(!armsOn() ? [] : [[L('클릭', 'Click'), L('근접 무기 휘두르기', 'Swing the melee weapon')], [`1–${Math.max(3, ...(ARMS.set ? ARMS.set.slots.map((x) => x.key) : []))} · ${L('휠', 'wheel')}`, L('무기 바꾸기', 'Switch weapons')]]),
+      ...(S.P.cls.rules && S.P.cls.rules.walk ? [['Shift', L('조용히 걷기', 'Walk quietly')]] : []),
+      ...(classList().length < 2 ? [] : [[',', L('병과 변경', 'Change class')]]),
+      ['F', L('노클립', 'Noclip')], ['[ / ]', L('노클립 속도 -100 / +100', 'Noclip speed -100 / +100')], ['R', L('다시 시작', 'Restart')], ['Q', L('체크포인트 저장', 'Save a checkpoint')], ['T / G', L('최근 / 그 전 체크포인트', 'Last / earlier checkpoint')],
       ['E', L('사용', 'Use')], ['Tab', L('맵 정보', 'Map info')], ['Esc', L('메뉴', 'Menu')], ['H', L('이 안내 켜기 · 끄기', 'Show / hide this')]];
     $('keyHelp').innerHTML = rows.map(([k, v]) => `<b>${esc(k)}</b><span>${esc(v)}</span>`).join('');
   }
@@ -3357,7 +4242,7 @@ function showKeys(on, till = null) {
 }
 function knifeSound(name) {
   KNIFE.log.push(name); if (KNIFE.log.length > 50) KNIFE.log.shift(); // for tests
-  if (!audioCtx || SET.volume <= 0) return;
+  if (!audioCtx || snd('volume') <= 0) return;
   const { V, files, bufs } = KNIFE.data, s = V.KNIFE_SOUNDS[name], w = s.waves[Math.floor(Math.random() * s.waves.length)];
   if (!bufs.has(w)) bufs.set(w, files.has(w) ? audioCtx.decodeAudioData(files.get(w).slice().buffer).catch((err) => { console.warn('knife', w, err); return null; }) : Promise.resolve(null));
   const turn = KNIFE.turn = (KNIFE.turn || 0) + 1;
@@ -3366,7 +4251,7 @@ function knifeSound(name) {
     if (KNIFE.src) try { KNIFE.src.stop(); } catch {} // one weapon sound at a time, like the game's channel
     const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
     src.buffer = buf; src.playbackRate.value = (s.pitch[0] + Math.random() * (s.pitch[1] - s.pitch[0])) / 100;
-    gain.gain.value = SET.volume * (name === 'wall' ? 0.3 : 0.7); // a wall hit as loud as a running step
+    gain.gain.value = fxVolume(name === 'deploy' ? 'Draw' : 'Hit') * 0.7;
     src.connect(gain).connect(audioCtx.destination); src.start(); KNIFE.src = src;
   });
 }
@@ -3380,17 +4265,20 @@ if (FINE_POINTER) {
 // Lit like the game's phong materials (public SDK, skin_ps20b): half-Lambert through the material's light warp, highlights
 // and rim light. No cube-map reflections.
 var ARMS = { set: null, job: null, state: null, sway: null, t: 0, key: 0, objs: new Map(), bufs: new Map(), log: [], u: null };
-const armsOn = () => SET.knife !== false && !!S.map && !S.map.csTeams && !!S.P.cls.id;
+const armsOn = () => SET.knife !== false && !!S.map && ['weapons', 'go'].includes(playing().hands) && !!S.P.cls.id;
+const goHands = () => playing().hands === 'go';
+const armsWho = () => (goHands() ? ARMS.go ? ARMS.go.whoOf(mapBase(S.mapName || ''), S.team) : '' : S.P.cls.id); // a class, or a side's soldier
 const armsReady = () => !!ARMS.state && armsOn() && S.mode === 'walk' && !S.picking && !S.paused && !S.settingsOpen;
 const armsScene = new THREE.Scene();
 const armVertex = `
-  varying vec3 vN; varying vec2 vUv; varying vec3 vP;
-  void main() { vN = normalize(mat3(modelMatrix) * normal); vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+  varying vec3 vN; varying vec2 vUv; varying vec3 vP; ${ENV_VERTEX}
+  void main() { ${ENV_VERTEX_MAIN}
+    vN = normalize(mat3(modelMatrix) * normal); vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
 const armFragment = `
   uniform sampler2D map, bumpMap, expMap, warpMap, pwarpMap; uniform bool hasMap, hasBump, hasExp, hasWarp, hasPwarp;
   uniform vec3 cube[6]; uniform vec3 dlDir[4]; uniform vec3 dlCol[4];
   uniform bool phong, halfLambert, maskInBase, invertMask, albedoTint, rim, rimMask, translucent, additive, alphaTest;
-  uniform float exponent, exponentFactor, boost, rimExponent, rimBoost; uniform vec3 fresnel;
+  uniform float exponent, exponentFactor, boost, rimExponent, rimBoost, albedoBoost; uniform vec3 fresnel, phongTint; uniform vec3 expo; ${ENV_FRAGMENT}
   varying vec3 vN; varying vec2 vUv; varying vec3 vP;
   vec3 amb(vec3 n) { vec3 q = n * n; return q.x * (n.x > 0.0 ? cube[0] : cube[1]) + q.y * (n.y > 0.0 ? cube[2] : cube[3]) + q.z * (n.z > 0.0 ? cube[4] : cube[5]); }
   void main() {
@@ -3424,7 +4312,7 @@ const armFragment = `
     }
     vec3 c = albedo * light;
     if (phong) {
-      vec3 tint = albedoTint ? mix(vec3(boost), boost * albedo, ex.g) : vec3(boost);
+      vec3 tint = albedoTint ? mix(vec3(boost), (albedoBoost > 0.0 ? albedoBoost : boost) * albedo, ex.g) : vec3(boost) * phongTint;
       spec *= mask * tint * (hasPwarp ? 1.0 : fres);
       if (rim) {
         float m = (rimMask ? ex.a : 1.0) * f * f;
@@ -3432,21 +4320,25 @@ const armFragment = `
       }
       c += spec;
     }
-    c *= 1.6; c = pow(c / (1.0 + c * 0.25), vec3(1.0 / 2.2));
+    #ifdef ENVMAP
+    c += mirrored(vUv, t.a, 0.0, vec3(1.0));
+    #endif
+    c *= expo.z * expo.x; c = pow(c / (1.0 + c * expo.y), vec3(1.0 / 2.2));
     gl_FragColor = vec4(c, translucent ? t.a : 1.0);
   }`;
-function loadArms(cls = S.P.cls.id) {
+function loadArms(cls = armsWho()) {
+  if (armsOn() && goHands() && !ARMS.go) { import('./goweapons.js').then((A) => { ARMS.go = A; loadArms(); }).catch((err) => console.warn('weapons', err)); return; }
   if (!armsOn() || (ARMS.set && ARMS.set.cls === cls) || (ARMS.job && ARMS.job.cls === cls)) return;
   const job = ARMS.job = { cls }; // another class picked meanwhile: this one is dropped
   (async () => {
-    const [A, V] = await Promise.all([import('./weapons.js'), import('./viewmodel.js')]);
+    const [A, V] = await Promise.all([goHands() ? ARMS.go : import('./weapons.js'), import('./viewmodel.js')]), game = playing().id;
     if (!A.HANDS[cls]) return;
     await HOSTED.ready;
-    const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === 'tf');
+    const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === game);
     let vpk = null;
-    const files = await Promise.all((FINE_POINTER ? ['melee', 'guns'] : ['melee']).map(async (part) => {
+    const files = await Promise.all((A.PARTS || (FINE_POINTER ? ['melee', 'guns'] : ['melee'])).map(async (part) => {
       if (g) try { return [part, V.readBundle(await fetchKept(g, A.bundleFile(cls, part)))]; } catch (err) { console.warn('weapons', err); }
-      if (GAME.game !== 'tf' || !gameList().length) return null;
+      if (GAME.game !== game || !gameList().length) return null;
       const fs = await (vpk = vpk || openVpks(gameList()));
       return [part, await A.collect(cls, part, async (p) => { const e = fs.get(p); return e ? e.read() : null; })];
     }));
@@ -3483,10 +4375,11 @@ function armObject(model) {
     geo.setAttribute('uv', new THREE.BufferAttribute(me.uvs, 2)); geo.setIndex(new THREE.BufferAttribute(me.index, 1));
     const T = { map: armTexture(m.tex), bumpMap: armTexture(m.bump), expMap: armTexture(m.exponentTex), warpMap: armTexture(m.warp, true), pwarpMap: armTexture(m.phongWarp, true) };
     const v = { ...T, hasMap: !!T.map, hasBump: !!T.bumpMap, hasExp: !!T.expMap, hasWarp: !!T.warpMap, hasPwarp: !!T.pwarpMap, phong: !!m.phong, halfLambert: !!m.halflambert, maskInBase: !!m.maskInBase, invertMask: !!m.invertMask,
-      albedoTint: !!m.albedoTint, rim: !!m.rim, rimMask: !!m.rimMask, translucent: !!m.translucent, additive: !!m.additive, alphaTest: !!m.alphatest, exponent: m.exponent ?? 5, exponentFactor: m.exponentFactor || 0, boost: m.boost ?? 1,
+      albedoTint: !!m.albedoTint, rim: !!m.rim, rimMask: !!m.rimMask, translucent: !!m.translucent, additive: !!m.additive, alphaTest: !!m.alphatest, exponent: m.exponent ?? 5, exponentFactor: m.exponentFactor || 0, boost: m.boost ?? 1, albedoBoost: m.albedoBoost ?? 1, phongTint: new THREE.Vector3(...(m.phongTint || [1, 1, 1])),
       rimExponent: m.rimExponent ?? 4, rimBoost: m.rimBoost ?? 1, fresnel: new THREE.Vector3(...(m.fresnel || [0, 0.5, 1])) };
-    const clear = !!(m.translucent || m.additive), mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: armVertex, fragmentShader: armFragment, side: m.nocull ? THREE.DoubleSide : THREE.FrontSide,
-      transparent: clear, depthWrite: !clear, blending: m.additive ? THREE.AdditiveBlending : THREE.NormalBlending, uniforms: { ...Object.fromEntries(Object.entries(v).map(([k, x]) => [k, { value: x }])), ...u } }));
+    const clear = !!(m.translucent || m.additive), E = m.env && T.map ? envUniforms({ env: { ...m.env, near: true, cube: -1, bump: T.bumpMap ? 1 : 0, normal: m.bump, normal2: -1, picture: -1 } }, { texs: ARMS.texs, cubes: [new THREE.CubeTexture()] }, 0) : null;
+    const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ defines: E ? { ENVMAP: '' } : {}, vertexShader: armVertex, fragmentShader: armFragment, side: m.nocull ? THREE.DoubleSide : THREE.FrontSide,
+      transparent: clear, depthWrite: !clear, blending: m.additive ? THREE.AdditiveBlending : THREE.NormalBlending, uniforms: { ...Object.fromEntries(Object.entries(v).map(([k, x]) => [k, { value: x }])), ...E, ...u, expo: uniforms.expo } }));
     mesh.frustumCulled = false; o.add(mesh); o.userData.skin.push({ me, geo });
   }
   armsScene.add(o); ARMS.objs.set(key, o);
@@ -3494,7 +4387,7 @@ function armObject(model) {
 }
 function pickWeapon(key) { if (armsReady() && ARMS.set.slots.some((x) => x.key === key)) ARMS.state.draw(key, ARMS.t); }
 function drawArms(dt) {
-  if (!ARMS.set || !armsOn() || S.mode !== 'walk' || S.picking || ARMS.set.cls !== S.P.cls.id) { if (ARMS.state && S.mode !== 'walk') { ARMS.key = ARMS.state.key; ARMS.state = null; } return; }
+  if (!ARMS.set || !armsOn() || S.mode !== 'walk' || S.picking || ARMS.set.cls !== armsWho()) { if (ARMS.state && S.mode !== 'walk') { ARMS.key = ARMS.state.key; ARMS.state = null; } return; }
   const { A, V } = ARMS;
   ARMS.t += dt;
   if (!ARMS.state) { ARMS.t = 0; ARMS.state = new A.Hands(ARMS.set, ARMS.key || (FINE_POINTER ? 1 : 3)); ARMS.sway = new V.Sway(); ARMS.lightAt = null; }
@@ -3507,7 +4400,7 @@ function drawArms(dt) {
   const m = new THREE.Matrix4().makeBasis(f, right.clone().negate(), upv).multiply(angleMatrix4([-b.v * 0.4, -b.l * 0.3, b.v * 0.5]));
   const at = camera.position.clone().addScaledVector(f, b.v * 0.4).addScaledVector(right, b.l * 0.2); at.z += b.v * 0.1;
   m.setPosition(at);
-  const pose = st.pose(), show = [[ARMS.set.arms, pose.arms], [st.weapon.model, pose.weapon]].filter(([x, p]) => x && p).map(([x, p]) => [armObject(x), p]);
+  const pose = st.pose(), show = (pose.parts || [[ARMS.set.arms, pose.arms], [st.weapon.model, pose.weapon]]).filter(([x, p]) => x && p).map(([x, p]) => [armObject(x), p]);
   for (const o of armsScene.children) o.visible = false;
   for (const [o, p] of show) {
     for (const { me, geo } of o.userData.skin) {
@@ -3516,51 +4409,122 @@ function drawArms(dt) {
     }
     o.visible = true; o.matrix.copy(m); o.matrixWorldNeedsUpdate = true;
   }
-  handLight(ARMS, V, ARMS.u, dt);
-  renderHands(armsScene, SET.vmFov);
+  handLight(ARMS, V, ARMS.u, dt); handMirror(ARMS, armsScene);
+  renderHands(armsScene, goHands() ? 54 : SET.vmFov); // viewmodel_fov
 }
 function armSound(name) {
   ARMS.log.push(name); if (ARMS.log.length > 50) ARMS.log.shift(); // for tests
-  const s = ARMS.A.SOUNDS[name]; if (!s || !audioCtx || SET.volume <= 0) return;
+  const s = ARMS.A.SOUNDS[name]; if (!s || !audioCtx || snd('volume') <= 0) return;
   const w = s.waves[Math.floor(Math.random() * s.waves.length)], u8 = ARMS.set.files.get(w), bufs = ARMS.bufs;
   if (!bufs.has(w)) bufs.set(w, u8 ? audioCtx.decodeAudioData(u8.slice().buffer).catch((err) => { console.warn('weapon sound', w, err); return null; }) : Promise.resolve(null));
   const turn = s.channel ? ARMS.turn = (ARMS.turn || 0) + 1 : 0;
   bufs.get(w).then((buf) => {
     if (!buf || (s.channel && turn !== ARMS.turn)) return;
     if (s.channel && ARMS.src) try { ARMS.src.stop(); } catch {}
-    const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), p = s.pitch || [100, 100];
-    src.buffer = buf; src.playbackRate.value = (p[0] + Math.random() * (p[1] - p[0])) / 100; gain.gain.value = SET.volume * s.vol;
+    const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), p = s.pitch || [100, 100], vol = (Array.isArray(s.vol) ? s.vol[0] + Math.random() * (s.vol[1] - s.vol[0]) : s.vol) * (goHands() ? 1 / 0.72 : 1); // CS:GO: weapons at 1 in its table (ambient.js goMix)
+    src.buffer = buf; src.playbackRate.value = (p[0] + Math.random() * (p[1] - p[0])) / 100; gain.gain.value = fxVolume(/[.](miss|hitworld)$|^(slash|wall)$/.test(name) ? 'Hit' : 'Draw') * vol;
+    if (AMB.mixer && vol >= 0.15) AMB.mixer.duck(50, buf.duration / src.playbackRate.value);
     src.connect(gain).connect(audioCtx.destination); src.start(); if (s.channel) ARMS.src = src;
   });
 }
 
 // ---------------------------------------------------------------- loop
 let last = performance.now(), fpsT = 0, frames = 0, fps = 0;
+// Everything of the map goes to the graphics card ahead of being seen, a little each frame: sent when it first comes into view, it
+// made every new room stutter. Drawn once into a few pixels nobody sees.
+const WARM = { cam: new THREE.PerspectiveCamera(90, 1, 1, 10), rt: null };
+WARM.cam.layers.enableAll();
+// CS:GO's drawn sun shadows (sunshadow.js): everything solid that is drawn stops the sun, except what the map says throws none
+function setupSun(map) {
+  if (S.sunShadow) { S.sunShadow.dispose(); S.sunShadow = null; }
+  if (!map.sunny || !map.sunCol || NO_SUN) return;
+  const b = map.bounds, size = b ? Math.hypot(...[0, 1, 2].map((k) => b.max[k] - b.min[k])) : 20000, X = S.sunShadow = new SunShadow(map.sunTo, map.sunCol, map.sunDark, shadowReach(map.entities), size, Math.min(renderer.capabilities.maxTextureSize, IS_IOS || !FINE_POINTER ? 2048 : 4096));
+  const walk = (o, dark) => {
+    const u = o.userData; if (u.sky3d || u.spawn || u.water) return; dark = dark || !!u.noShadow;
+    const m = o.material; if (u.ropes) { X.add(o, null, true); return; }
+    if (o.isMesh && !dark && m && m.isShaderMaterial && m.uniforms && (m.uniforms.lightmap || m.uniforms.cube || o.geometry.attributes.vlight) && !m.transparent && !m.polygonOffset && !(m.uniforms.unlit && m.uniforms.unlit.value && !m.uniforms.lightmap)) {
+      const P = o.isBatchedMesh ? u.pvs : null; if (P && P.part && !P.dark) P.dark = P.part.map((i) => (map.props[i] && map.props[i].noShadow ? 1 : 0));
+      X.add(o, P, !!P || (o.parent === S.group && !u.moves));
+    }
+    for (const c of o.children) walk(c, dark);
+  };
+  for (const o of S.group.children) walk(o, false);
+  updateSun();
+}
+const NO_SUN = /[?&]nosun\b/.test(location.search); // for comparing pictures in tests
+function updateSun() {
+  const X = S.sunShadow; if (!X) return;
+  if (Q().name === QUALITY.low.name) { sunUniforms.sunFar.value.set(0, 0); return; } // those of the map alone
+  X.update(renderer, camera.position, X.moved(performance.now()));
+}
+// one mesh of every kind of shader: these are sent before the map is shown, as making a shader is the longest stop of all
+function firstOfKinds(list, had = new Set()) {
+  const first = [];
+  for (const o of list) {
+    let fresh = false;
+    o.traverse((x) => { for (const m of x.material ? [x.material].flat() : []) {
+      const k = [m.type, m.vertexShader, m.fragmentShader, m.side, m.transparent, m.alphaTest > 0, !!m.map, !!m.alphaMap, !!m.vertexColors, m.fog, !!x.isBatchedMesh, !!x.isInstancedMesh, !!x.isSprite, JSON.stringify(m.defines || 0), Object.keys((x.geometry && x.geometry.attributes) || {}).join()].join('|');
+      if (!had.has(k)) { had.add(k); fresh = true; }
+    } });
+    if (fresh) first.push(o);
+  }
+  return first;
+}
+// Asks for the shaders of these without waiting: the browser makes several at a time while the page goes on
+const asked = new Set();
+function askShaders(list) {
+  const rt = WARM.rt || (WARM.rt = new THREE.WebGLRenderTarget(4, 4)), keep = renderer.getRenderTarget(); renderer.setRenderTarget(rt);
+  for (const o of firstOfKinds(list, asked)) { const p = o.parent; try { renderer.compile(o, WARM.cam); } catch (err) { console.warn('shaders', err); } if (p && o.parent !== p) p.add(o); }
+  renderer.setRenderTarget(keep);
+}
+function warmUp(ms, least = 0) {
+  const list = S.toWarm;
+  if (!list || !list.length) return;
+  const t = performance.now(), rt = WARM.rt || (WARM.rt = new THREE.WebGLRenderTarget(4, 4)), keep = renderer.getRenderTarget(), info = renderer.autoClear;
+  renderer.setRenderTarget(rt); renderer.autoClear = false;
+  do {
+    const o = list.pop(), hid = [];
+    if (!o.parent) continue;
+    // one triangle of each: its vertices, textures and shader are sent all the same, and a slow card has nothing to draw
+    o.traverse((x) => { const d = x.geometry && x.geometry.drawRange; hid.push([x, x.visible, x.frustumCulled, d && d.start, d && d.count, x._multiDrawCount, x.isBatchedMesh && x._multiDrawCounts[0], x.isBatchedMesh && x._multiDrawStarts[0]]); x.visible = true; x.frustumCulled = false; if (d) x.geometry.setDrawRange(0, 3); if (x.isBatchedMesh) { x._multiDrawCount = 1; x._multiDrawCounts[0] = 3; x._multiDrawStarts[0] = 0; } });
+    renderer.render(o, WARM.cam);
+    for (const [x, v, f, from, n, runs, c0, s0] of hid.reverse()) { x.visible = v; x.frustumCulled = f; if (n !== undefined) x.geometry.setDrawRange(from, n); if (x.isBatchedMesh) { x._multiDrawCount = runs; x._multiDrawCounts[0] = c0; x._multiDrawStarts[0] = s0; } }
+  } while (list.length && (--least > 0 || performance.now() - t < ms));
+  renderer.setRenderTarget(keep); renderer.autoClear = info;
+}
 function frame(now) {
   requestAnimationFrame(frame);
   const realDt = (now - last) / 1000, dt = Math.min(0.05, realDt); last = now;
   if (!S.map || $('hud').style.display === 'none') return;
   autoResolution(realDt);
   if (!S.picking) step(dt);
+  warmUp(S.picking ? 12 : 2);
+  if (S.toReady && S.toReady.length) { const t = performance.now(), most = S.picking ? 12 : 1.5; do readyBrush(S.toReady.pop()); while (S.toReady.length && performance.now() - t < most); }
   if (SET.speedo) updateSpeedo();
+  updateCross();
   for (const o of S.group.children) if (o.userData.spawn) o.visible = SET.markers && o.position.distanceToSquared(S.pos) > 140 * 140;
   if (S.sky) S.sky.position.copy(camera.position);
   updateAreas();
   updatePortalWindows();
   updatePvs();
-  updateAnims();
+  updateAnims(); updateSun();
   WATER.time.value = now / 1000;
   setFog(S.ents.fog.at(S.ents.time, viewForward()));
-  updateLights(dt);
-  const fogKeep = waterFog();
+  updateLights(dt); updateAmbient(realDt);
+  applyExposure(dt); const fogKeep = waterFog(), colors = ccBegin();
   if (WATER.meshes.length) renderWithWater(); else renderView();
   if (S.collView) showTriggers();
-  drawKnife(dt); drawArms(dt); attackUi();
+  drawKnife(dt); drawArms(dt); ccEnd(colors); attackUi();
   if (S.note && S.note.length && !S.picking) showMapNote();
   if (KEYS.due && !S.picking) { KEYS.due = false; showKeys(true, now + 10000); }
   if (KEYS.till && now > KEYS.till) showKeys(false);
   if (fogKeep) { fogBack(fogKeep.fog); scene.background = fogKeep.bg; }
-  if (S.map && now - THUMB.t > 8000) grabThumb(now);
+  // the recent card's picture: reading the screen back stops everything for a moment, so while in the map it is taken once only, the first time
+  // nothing moves; after that when the menu opens and when the map is left (the user's choice)
+  if (THUMB.due) { THUMB.due = false; grabThumb(now); }
+  if (!THUMB.first) { const c = camera.position, q = camera.quaternion, v = THUMB.view || (THUMB.view = { p: c.clone(), q: q.clone(), at: now });
+    if (v.p.distanceToSquared(c) > 0.01 || Math.abs(v.q.dot(q)) < 0.999999) { v.p.copy(c); v.q.copy(q); v.at = now; }
+    if (now - THUMB.t > 8000 && now - v.at > 1500) { THUMB.first = true; grabThumb(now); } }
   frames++; fpsT += realDt; // real time: dt is capped, which would hide frame rates under 20
   if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; }
   showPos();
@@ -3574,11 +4538,14 @@ requestAnimationFrame(frame);
 function updatePauseUi() {
   if (!S.map) return;
   const team = teamOf(S.team);
-  $('pClass').textContent = `${team ? team + ' · ' : ''}${S.P.cls.name}${FINE_POINTER ? ' · ,' : ''}`;
+  $('pClass').textContent = `${team ? teamLabel(team) + ' · ' : ''}${S.P.cls.name}${FINE_POINTER ? ' · ,' : ''}`;
   const n = S.map.spawns.length;
   const g = spawnGroupOf(S.spawnIdx);
   $('pSpawn').textContent = n ? `${L('지금', 'Now')}: ${g ? g.shown : L('스폰', 'spawn')}${FINE_POINTER ? L(' · R: 다음', ' · R: next') : ''}` : L('스폰 지점 없음', 'No spawn points');
   const ONOFF = (on) => (on ? L('켬', 'on') : L('끔', 'off'));
+  $('pGameItem').style.display = FILE_MAP.now ? '' : 'none';
+  $('pGame').textContent = playing().label;
+  { const o = GAME_LIST.filter((g) => g !== playing()); $('pGameTl').textContent = o.length === 1 ? L(`${o[0].label}로 다시 열기`, `Open again as ${o[0].label}`) : L('다른 게임으로 다시 열기', 'Open again as another game'); }
   $('pMode').textContent = ONOFF(S.mode !== 'walk');
   $('pModeTl').textContent = `${L('벽 통과, 중력 없이 날기', 'Fly through walls, no gravity')}${FINE_POINTER ? ' · F' : ''}`;
   $('qNoclip').classList.toggle('on', S.mode !== 'walk');
@@ -3597,7 +4564,7 @@ function openPause() {
   if (document.pointerLockElement) document.exitPointerLock();
   S.keys.clear(); S.move.x = S.move.y = 0; S.up = S.down = false;
   showScore(false, false, true);
-  S.paused = true;
+  S.paused = THUMB.due = true;
   updatePauseUi();
   $('pause').classList.add('on');
   selectPause(0);
@@ -3614,10 +4581,10 @@ function selectPause(i) {
   const items = pauseItems();
   items.forEach((el, k) => el.classList.toggle('sel', k === Math.max(0, Math.min(items.length - 1, i))));
 }
-const CONTROLS_PC = EN ? [['W A S D', 'Move'], ['Space', 'Jump'], ['C or Ctrl', 'Crouch'], ['Shift', 'Faster in noclip'], ['E', 'Use (the button or door you aim at)'], ['Mouse', 'Look around (click the screen to lock the mouse)'], ['Left / right click', 'Swing the melee weapon · Counter-Strike: slash / stab'], ['1–5, wheel', 'Switch weapons (TF2) · 3 draws the knife again (Counter-Strike)'],
-  ['F', 'Noclip on/off'], ['R', 'Restart from your team\'s first spawn'], ['Q', 'Save a checkpoint (on the ground)'], ['T', 'Back to the last checkpoint'], ['G', 'Back to the checkpoint before it'], [',', 'Change class'], ['V', 'Collision view'], ['M', 'Markers (spawn points, boxes for props with missing models)'], ['Tab', 'Map info (while held)'], ['P', 'Speedometer'], ['H', 'Show or hide the key list'], ['Esc', 'Menu'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Hold Esc', 'Leave full screen']] : [])]
-  : [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'], ['왼쪽 · 오른쪽 클릭', '근접 무기 휘두르기 · 카운터 스트라이크는 베기 · 찌르기'], ['1~5 · 휠', '무기 바꾸기 (팀포 2) · 3은 칼 다시 꺼내기 (카운터 스트라이크)'],
-  ['F', '노클립 켜기·끄기'], ['R', '다시 시작 (팀의 첫 스폰으로)'], ['Q', '체크포인트 저장 (땅에서만)'], ['T', '최근 체크포인트로'], ['G', '한 단계 이전 체크포인트로'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['H', '키 안내 켜기·끄기'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
+const CONTROLS_PC = EN ? [['W A S D', 'Move'], ['Space', 'Jump'], ['C or Ctrl', 'Crouch'], ['Shift', 'Faster in noclip · walk quietly (Counter-Strike)'], ['E', 'Use (the button or door you aim at)'], ['Mouse', 'Look around (click the screen to lock the mouse)'], ['Left / right click', 'Swing the melee weapon · Counter-Strike: slash / stab'], ['1–5, wheel', 'Switch weapons (TF2) · 3 draws the knife again (Counter-Strike)'],
+  ['F', 'Noclip on/off'], ['[ / ]', 'Noclip speed down / up by 100'], ['R', 'Restart from your team\'s first spawn'], ['Q', 'Save a checkpoint (on the ground)'], ['T', 'Back to the last checkpoint'], ['G', 'Back to the checkpoint before it'], [',', 'Change class'], ['V', 'Collision view'], ['M', 'Markers (spawn points, boxes for props with missing models)'], ['Tab', 'Map info (while held)'], ['P', 'Speedometer'], ['H', 'Show or hide the key list'], ['Esc', 'Menu'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Hold Esc', 'Leave full screen']] : [])]
+  : [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게 · 조용히 걷기 (카운터 스트라이크)'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'], ['왼쪽 · 오른쪽 클릭', '근접 무기 휘두르기 · 카운터 스트라이크는 베기 · 찌르기'], ['1~5 · 휠', '무기 바꾸기 (팀포 2) · 3은 칼 다시 꺼내기 (카운터 스트라이크)'],
+  ['F', '노클립 켜기·끄기'], ['[ / ]', '노클립 속도 100씩 줄이기 / 늘리기'], ['R', '다시 시작 (팀의 첫 스폰으로)'], ['Q', '체크포인트 저장 (땅에서만)'], ['T', '최근 체크포인트로'], ['G', '한 단계 이전 체크포인트로'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['H', '키 안내 켜기·끄기'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
 const CONTROLS_TOUCH = EN ? [['Left half', 'Where you press is the joystick center: drag to move'], ['Right half', 'Drag to look around'], ['Jump / Crouch', 'Up / down in noclip'], ['Noclip · Spawn · Settings', 'Top left, next to the menu button'],
   ['Use', 'Use the button or door you aim at'], ['Attack', 'Swing the melee weapon in hand'], ['☰', 'Menu'], ['Gyro', 'Turn it on in the menu to look around by tilting the phone']]
   : [['왼쪽 절반', '누른 자리가 조이스틱 중심: 끌어서 이동'], ['오른쪽 절반', '끌어서 둘러보기'], ['점프 / 앉기', '노클립 중에는 위로 / 아래로'], ['노클립 · 스폰 · 설정', '왼쪽 위, 메뉴 버튼 옆'],
@@ -3642,6 +4609,7 @@ const PAUSE_ACTIONS = {
     $('spawnGo').onclick = go;
     openPop('spawnPop');
   },
+  game: () => switchGame(),
   mode: () => toggleMode(),
   coll: () => toggleColl(),
   markers: () => setMarkers(!SET.markers),
@@ -3773,13 +4741,13 @@ const RECENT_KEY = 'spawnpoint.recent', THUMB_KEY = 'spawnpoint.thumb:';
 // the bundled sample map is gone (1.12.3): its old cards are dropped
 const readRecent = () => { try { return (JSON.parse(localStorage.getItem(RECENT_KEY)) || []).filter((r) => r.src !== 'demo'); } catch { return []; } };
 function noteRecent(name) {
-  const key = mapKey(name), base = key.replace(/\.(bsp|vmf)$/, '');
-  const hosted = hostedGame(base) && !MAPS.folder.has(key);
+  const file = mapKey(name), base = file.replace(/\.(bsp|vmf)$/, ''), from = hostedGame(base, S.map.game), hosted = from && !MAPS.folder.has(file);
+  const key = hosted ? keptName(from, file) : file;
   const official = IN_ANDROID_APP && OFFICIAL.sc && OFFICIAL.sc.maps().some((m) => m.name === base);
   const community = HOSTED.opening && HOSTED.opening.name === base && HOSTED.opening;
   HOSTED.opening = null;
   const src = community ? 'community' : hosted ? 'hosted' : official ? 'official' : 'file';
-  const list = [{ key, label: base, src, ...(community ? { game: community.game } : {}) }, ...readRecent().filter((r) => r.key !== key)];
+  const list = [{ key, label: base, src, ...(community ? { game: community.game } : hosted ? { game: from.id } : {}) }, ...readRecent().filter((r) => r.key !== key)];
   for (const r of list.slice(6)) localStorage.removeItem(THUMB_KEY + r.key);
   try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 6))); } catch {}
   THUMB.key = key;
@@ -3799,7 +4767,7 @@ function grabThumb(now) {
 function renderRecent() {
   if (!TITLE) return; // called from the map list before this section ran
   const list = readRecent();
-  const avail = (r) => r.src === 'community' ? !!communityMap(r.label) : r.src === 'official' ? !!(OFFICIAL.sc || hostedGame(r.label)) : r.src === 'hosted' ? !!hostedGame(r.label) || MAPS.folder.has(r.key) : IN_ANDROID_APP ? false : MAPS.folder.has(r.key) || !!MAPS.index.cache[r.key];
+  const avail = (r) => r.src === 'community' ? !!communityMap(r.label) : r.src === 'official' ? !!(OFFICIAL.sc || hostedGame(r.label)) : r.src === 'hosted' ? !!hostedGame(r.label, r.game) || MAPS.folder.has(r.key) : IN_ANDROID_APP ? false : MAPS.folder.has(r.key) || !!MAPS.index.cache[r.key];
   $('tRecent').innerHTML = list.length ? '<span class="rl">Recent</span>' + list.map((r) => {
     const th = localStorage.getItem(THUMB_KEY + r.key);
     return `<div class="rc${avail(r) ? '' : ' off'}" data-key="${esc(r.key)}" title="${avail(r) ? '' : esc(IN_ANDROID_APP ? L('파일로 연 맵은 맵 파일 열기로 다시 고르세요', 'Maps opened from a file: pick it again with Open map file') : L('게임 폴더를 다시 연결하면 열 수 있습니다', 'Link the game folder again to open it'))}">` +
@@ -3810,7 +4778,7 @@ $('tRecent').addEventListener('click', (e) => {
   const c = e.target.closest('.rc'); if (!c) return;
   const r = readRecent().find((x) => x.key === c.dataset.key); if (!r) return;
   if (r.src === 'community') askDownload(r.label, COMMUNITY + r.label, () => openCommunity(r.label, r.game));
-  else if ((r.src === 'official' || r.src === 'hosted') && hostedGame(r.label) && !MAPS.folder.has(r.key)) askDownload(r.label, r.label, () => openHosted(r.label));
+  else if ((r.src === 'official' || r.src === 'hosted') && hostedGame(r.label, r.game) && !MAPS.folder.has(r.key)) askDownload(r.label, keptName(hostedGame(r.label, r.game), r.label), () => openHosted(r.label, r.game));
   else if (r.src === 'official') askDownload(r.label, null, () => openOfficial(r.label));
   else if (IN_ANDROID_APP) status(L(`${r.label}: 파일로 연 맵입니다. 맵 파일 열기로 다시 골라 주세요.`, `${r.label} was opened from a file. Pick it again with Open map file.`));
   else openMapByName(r.key);
@@ -3878,7 +4846,7 @@ function applyTitleMotion() { for (const el of $('tBg').children) el.classList.t
 const titleShown = () => $('start').style.display !== 'none';
 function leaveTitle(name) {
   noteRecent(name);
-  THUMB.t = performance.now() - 5000; // first picture about 3 s in
+  THUMB.t = performance.now() - 5000; THUMB.first = THUMB.due = false; THUMB.view = null; // first picture about 3 s in
   closePops();
   $('start').style.display = 'none';
   clearTimeout(BG.timer);
@@ -3889,6 +4857,7 @@ function showTitle() {
   if (S.paused) closePause(false);
   showScore(false, false, true);
   if (S.map) { renderView(); grabThumb(performance.now()); } // the view as it was left
+  if (AMB.mixer) AMB.mixer.silence();
   $('hud').style.display = 'none';
   $('start').style.display = '';
   document.body.classList.remove('inmap');
@@ -3897,8 +4866,9 @@ function showTitle() {
 }
 
 // popups (map list, game folder)
+var GAME_ASK = null; // the game window is open: what to do if it closes without an answer
 function openPop(id) { closePops(); $(id).classList.add('on'); }
-function closePops() { for (const p of document.querySelectorAll('.tpop.on')) p.classList.remove('on'); }
+function closePops() { if (GAME_ASK) { const f = GAME_ASK; GAME_ASK = null; f(); } for (const p of document.querySelectorAll('.tpop.on')) p.classList.remove('on'); }
 for (const p of document.querySelectorAll('.tpop')) p.addEventListener('click', (e) => { if (e.target === p || e.target.closest('[data-close]')) { closePops(); if ($('pause').classList.contains('quick')) closePause(false); } });
 
 const ACTIONS = {
@@ -3967,8 +4937,8 @@ const wakeMusic = () => {
   applyMusic();
 };
 addEventListener('pointerdown', wakeMusic, true);
-document.addEventListener('visibilitychange', applyMusic);
-addEventListener('blur', applyMusic); addEventListener('focus', applyMusic);
+document.addEventListener('visibilitychange', () => { applyMusic(); ambientAway(); });
+addEventListener('blur', () => { applyMusic(); ambientAway(); }); addEventListener('focus', () => { applyMusic(); ambientAway(); });
 // the app's file picker covers the page: fade out before it opens
 $('openBtn').addEventListener('click', () => { if (IN_ANDROID_APP && TITLE.music.playing) TITLE.music.stop(0.15); });
 $('file').addEventListener('cancel', applyMusic);
@@ -4015,6 +4985,8 @@ renderRecent(); pushIn(); selectTitle(0);
 // back to the ones before. Its back button asks __appBack: 1 when something was closed or opened, 0 on the bare title.
 if (IN_ANDROID_APP) {
   window.__appBack = () => {
+    if (mixTipOn()) { mixTip(false); return 1; }
+    if ($('mixPop').classList.contains('on')) { mixOpen(false); return 1; }
     if (S.settingsOpen) { closeSettings(false, false); return 1; }
     if (document.querySelector('.tpop.on')) { closePops(); if ($('pause').classList.contains('quick')) closePause(false); return 1; }
     if (S.paused) { closePause(false); return 1; }
@@ -4023,13 +4995,27 @@ if (IN_ANDROID_APP) {
     return 0;
   };
   const ask = async (p) => { const r = await fetch(p); return r.ok ? (await r.text()).split(' ') : []; };
-  setTimeout(() => ask('/app/ok').catch(() => {}), 500);
-  // new files that need a newer app than this one: say so on the title
-  setTimeout(() => ask('/app/info').then((x) => {
-    if (x[3] !== 'shell') return;
-    const a = $('appPromo'); a.classList.remove('web-only'); a.style.display = ''; a.removeAttribute('download'); a.href = 'https://kimangel1210.github.io/bspsrc/VmfViewer.apk';
-    a.querySelector('.k').textContent = L('새 앱 받기', 'Get the new app'); a.querySelector('.tl').textContent = L('이번 업데이트는 앱을 새로 설치해야 합니다', 'This update needs the app installed again');
-  }).catch(() => {}), 20000);
+  const say = (t, ms) => { $('appUpd').textContent = t; $('appUpd').classList.add('on'); if (ms) setTimeout(() => $('appUpd').classList.remove('on'), ms); };
+  const RAN_KEY = 'spawnpoint.appFiles'; // the number of the files that ran last time
+  setTimeout(() => ask('/app/ok').then(([n]) => {
+    if (!(Number(n) > 0)) return;
+    const was = Number(localStorage.getItem(RAN_KEY));
+    if (was && Number(n) > was) say(L('업데이트됨', 'Updated'), 8000);
+    localStorage.setItem(RAN_KEY, n);
+  }).catch(() => {}), 500);
+  // newer files come down in the background from a few seconds after the start (Updater.java): say when they are ready,
+  // or that they need a newer app than this one
+  const look = (waits) => setTimeout(() => ask('/app/info').then((x) => {
+    if (x[3] === 'ready' && Number(x[2]) >= 2) { // this shell can start again by itself (MainActivity /app/apply)
+      say(''); const b = document.createElement('button'); b.textContent = L('업데이트 준비됨 · 지금 적용', 'Update ready · apply now');
+      b.onclick = () => { b.disabled = true; fetch('/app/apply').catch(() => {}); }; $('appUpd').append(b);
+    } else if (x[3] === 'ready') say(L('업데이트 준비됨 · 앱을 껐다 켜면 적용돼요', 'Update ready · restart the app to apply it'));
+    else if (x[3] === 'shell') {
+      const a = $('appPromo'); a.classList.remove('web-only'); a.style.display = ''; a.removeAttribute('download'); a.href = 'https://kimangel1210.github.io/bspsrc/VmfViewer.apk';
+      a.querySelector('.k').textContent = L('새 앱 받기', 'Get the new app'); a.querySelector('.tl').textContent = L('이번 업데이트는 앱을 새로 설치해야 합니다', 'This update needs the app installed again');
+    } else if (waits.length > 1) look(waits.slice(1));
+  }).catch(() => {}), waits[0] * 1000);
+  look([6, 3, 4, 6, 10, 15, 30, 60, 120]);
 }
 
-window.__viewer = { S, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, BREAKS, KEYS, RES, updatePvs };
+window.__viewer = { S, get HITS() { return HITS; }, get MARKS() { return MARKS; }, get EXPO() { return EXPO; }, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, BREAKS, KEYS, RES, updatePvs, AMB, SET, get actx() { return audioCtx; } };

@@ -39,7 +39,7 @@ public class MainActivity extends Activity {
     private static final String OFFICIAL_MAPS = "pub-d6aafcb9e8fb403f9cadba48f9bc9d1b.r2.dev"; // hosted.js HOSTED_DEFAULT
     private static final String SITE = "https://kimangel1210.github.io/bspsrc/";
     /** What this APK offers the page. Raise it with a change here that the page depends on; update.txt names the one it needs. */
-    private static final int SHELL = 1;
+    private static final int SHELL = 2; // 2: /app/apply
     private static final long COME_UP_MS = 25000;
     private static final int PICK_FILE = 1;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -83,6 +83,10 @@ public class MainActivity extends Activity {
                 if (path.equals("/relay") || path.equals("/relay-ws")) return relay.handle(u); // official maps (Steam)
                 if (path.equals("/app/ok")) { cameUp(); return text(updater.info()); }
                 if (path.equals("/app/info")) return text(updater.info());
+                if (path.equals("/app/apply")) { // the page's button: start again, on the files that are ready
+                    main.post(new Runnable() { @Override public void run() { if (!isFinishing()) recreate(); } });
+                    return text("ok");
+                }
                 if (path.contains("..")) return empty(404, "Not Found");
                 try {
                     InputStream in = updater.open(path.substring(1));
@@ -219,6 +223,15 @@ public class MainActivity extends Activity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) hideBars();
+    }
+
+    // the page goes with its window (started again by /app/apply, or closed)
+    @Override
+    protected void onDestroy() {
+        main.removeCallbacks(watch);
+        if (web.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) web.getParent()).removeView(web);
+        web.destroy();
+        super.onDestroy();
     }
 
     @Override

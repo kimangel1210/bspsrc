@@ -1,6 +1,8 @@
 // VMF (Hammer map source) parser, brush/displacement mesh builder and collision world.
 // Pure JavaScript with no dependencies, so it also runs in Node for tests.
 
+import { Terrain } from './terrain.js';
+
 // ---------------------------------------------------------------- KeyValues
 export function parseKeyValues(text) {
   const root = { name: 'root', kv: {}, pairs: [], children: [] };
@@ -148,26 +150,30 @@ export function materialStyle(mat) {
 
 // ---------------------------------------------------------------- entities (shared with bsp.js)
 // zones the game never draws (InitTrigger, EF_NODRAW in the public SDK), whatever texture they were left with
-const RENDER_SKIP_CLASS = /^(trigger_|dispenser_touch_trigger$|func_nav_|func_tfbot_hint$|func_passtime_|func_powerupvolume$|func_proprespawnzone$|func_respawnflag$|func_flag_alert$|func_achievement$|func_buyzone|func_hostage_rescue|func_escapezone|func_vip_safetyzone|func_footstep_control|func_dustcloud|func_areaportal|func_occluder|func_viscluster|func_respawnroom$|func_regenerate|func_nobuild|func_clip_vphysics|func_capturezone|func_flagdetectionzone|func_upgradestation|func_bomb_target|func_ladder|func_nogrenades|func_forcefield|func_croc|func_suggested_build|func_dustmotes|func_smokevolume|func_precipitation|env_)/;
-const NONSOLID_CLASS = /^(trigger_|func_flag_alert$|func_achievement$|dispenser_touch_trigger$|func_croc$|func_passtime_|func_powerupvolume$|func_nav_|func_tfbot_hint$|func_proprespawnzone$|func_respawnflag$|func_illusionary|func_areaportal|func_occluder|func_viscluster|func_respawnroom$|func_regenerate|func_nobuild|func_capturezone|func_flagdetectionzone|func_upgradestation|func_ladder|func_nogrenades|func_dustmotes|func_smokevolume|func_precipitation|func_respawnroomvisualizer|func_suggested_build|env_|func_bomb_target|func_buyzone|func_hostage_rescue|func_escapezone|func_vip_safetyzone|func_footstep_control|func_dustcloud)/;
+const RENDER_SKIP_CLASS = /^(fog_volume$|func_precipitation|func_clip_vphysics$|func_detail_blocker$|func_fish_pool$|func_no_defuse$|func_survival_|trigger_|dispenser_touch_trigger$|func_nav_|func_tfbot_hint$|func_passtime_|func_powerupvolume$|func_proprespawnzone$|func_respawnflag$|func_flag_alert$|func_achievement$|func_buyzone|func_hostage_rescue|func_escapezone|func_vip_safetyzone|func_footstep_control|func_dustcloud|func_areaportal|func_occluder|func_viscluster|func_respawnroom$|func_regenerate|func_nobuild|func_clip_vphysics|func_capturezone|func_flagdetectionzone|func_upgradestation|func_bomb_target|func_ladder|func_nogrenades|func_forcefield|func_croc|func_suggested_build|func_dustmotes|func_smokevolume|func_precipitation|env_)/;
+const NONSOLID_CLASS = /^(fog_volume$|func_precipitation|func_clip_vphysics$|func_detail_blocker$|func_fish_pool$|func_no_defuse$|func_survival_|trigger_|func_flag_alert$|func_achievement$|dispenser_touch_trigger$|func_croc$|func_passtime_|func_powerupvolume$|func_nav_|func_tfbot_hint$|func_proprespawnzone$|func_respawnflag$|func_illusionary|func_areaportal|func_occluder|func_viscluster|func_respawnroom$|func_regenerate|func_nobuild|func_capturezone|func_flagdetectionzone|func_upgradestation|func_ladder|func_nogrenades|func_dustmotes|func_smokevolume|func_precipitation|func_respawnroomvisualizer|func_suggested_build|env_|func_bomb_target|func_buyzone|func_hostage_rescue|func_escapezone|func_vip_safetyzone|func_footstep_control|func_dustcloud)/;
 // brush entities that move, toggle or detect the player get their own body
 const MOVER_CLASS = /^(func_door|func_door_rotating|func_button|func_rot_button|func_movelinear|func_rotating|func_water_analog|func_tracktrain)$/;
 const TOGGLE_CLASS = /^(func_brush|func_wall_toggle|func_illusionary|func_breakable|func_wall|func_physbox|func_reflective_glass|func_lod)$/;
-const TRIGGER_BODY = /^(trigger_teleport|trigger_multiple|trigger_once|trigger_push|trigger_hurt|trigger_capture_area)$/;
+const TRIGGER_BODY = /^(trigger_teleport|trigger_multiple|trigger_once|trigger_push|trigger_hurt|trigger_capture_area|trigger_soundscape)$/;
 export { RENDER_SKIP_CLASS, NONSOLID_CLASS };
 const NONSOLID_ONLY = /^(func_areaportal|func_occluder|func_viscluster|func_nav_|func_ladder)/;
 
+/** C_BaseEntity::ComputeFxBlend: how much of a brush entity is seen, 0 to 1. renderamt counts in every render mode but the normal one */
+export const fadeOf = (kv) => { const m = Number(kv.rendermode) || 0, a = Number(kv.renderamt); return m === 0 || !Number.isFinite(a) ? 1 : Math.max(0, Math.min(255, a)) / 255; };
 export function bodyKind(cls, kv) {
   if (TRIGGER_BODY.test(cls)) return 'trigger';
   if (cls === 'func_respawnroomvisualizer') return 'teamwall'; // solid only for the other team
   if (MOVER_CLASS.test(cls)) return 'mover';
+  if (cls === 'func_conveyor') return 'toggle'; // who stands on it must know it
   if (kv.parentname && !NONSOLID_ONLY.test(cls)) return 'toggle'; // follows its parent (a train's walls, a door's handle)
   if (cls === 'func_breakable_surf' || (cls === 'func_breakable' && Number(kv.health) > 0 && !(Number(kv.spawnflags) & 1))) return 'toggle'; // a hit breaks it
   if (TOGGLE_CLASS.test(cls) && (kv.targetname || kv.startdisabled === '1' || (cls === 'func_wall_toggle' && (Number(kv.spawnflags) & 1)))) return 'toggle';
+  if (fadeOf(kv) < 1) return 'toggle'; // drawn on its own, partly or not at all
   return null;
 }
 export function isSolidEntity(cls, kv) {
-  return !NONSOLID_CLASS.test(cls) && !(cls === 'func_brush' && kv.solidity === '1');
+  return !NONSOLID_CLASS.test(cls) && !(cls === 'func_brush' && kv.solidity === '1') && !(cls === 'func_conveyor' && (Number(kv.spawnflags) & 2));
 }
 // Outputs: "target,input,param,delay,times" (comma or ESC separated)
 export function parseOutput(event, value) {
@@ -350,13 +356,14 @@ export function registerPointEntity(out, e) {
   if (/^info_player_(teamspawn|start|deathmatch|terrorist|counterterrorist)$/.test(cls)) {
     // CS:S spawns have no teamnum: the class says the team, and its number is the same slot (2 T, 3 CT) as RED and BLU
     const tn = cls === 'info_player_terrorist' ? '2' : cls === 'info_player_counterterrorist' ? '3' : kv.teamnum;
-    if (tn && cls.endsWith('terrorist')) out.csTeams = true;
+    if (tn && cls.endsWith('terrorist')) out.game = out.version === 21 ? 'csgo' : 'css'; // played as it unless told otherwise (games.js)
     out.spawns.push({ origin: e.origin, yaw: e.angles[1] || 0, team: tn === '2' ? 'RED' : tn === '3' ? 'BLU' : '', name: kv.targetname || '',
       off: kv.startdisabled === '1', rounds: { RED: (kv.round_redspawn || '').toLowerCase(), BLU: (kv.round_bluespawn || '').toLowerCase() } }); // the round each team spawns here in
   } else if ((cls === 'info_teleport_destination' || cls === 'info_target' || cls === 'info_landmark') && kv.targetname) {
-    out.destinations[kv.targetname.toLowerCase()] = { origin: e.origin, yaw: e.angles[1] || 0 };
+    out.destinations[kv.targetname.toLowerCase()] = { origin: e.origin, yaw: e.angles[1] || 0, pitch: e.angles[0] || 0 };
   } else if (cls === 'light_environment' && !out.sun) {
-    out.sun = { pitch: kv.pitch !== undefined ? Number(kv.pitch) : e.angles[0], yaw: e.angles[1] || 0,
+    const hdr = String(kv._lightHDR ?? '').trim().split(/\s+/).map(Number);
+    out.sun = { colorHDR: hdr.length > 3 && hdr.every(Number.isFinite) ? hdr : null, scaleHDR: Number(kv._lightscaleHDR ?? 1) || 1, pitch: kv.pitch !== undefined ? Number(kv.pitch) : e.angles[0], yaw: e.angles[1] || 0,
       color: nums(kv._light || '255 255 255 200'), ambient: nums(kv._ambient || '150 150 180 80') };
   }
 }
@@ -408,12 +415,17 @@ function buildDisplacement(w, plane, disp) {
 
 // ---------------------------------------------------------------- collision
 export class CollisionWorld {
-  constructor(brushes, cell = 256) {
+  /** terrain: a bsp's map.terrain; its slabs are counted in between the brushes, where bsp.js puts them */
+  constructor(brushes, terrain = null, cell = 256) {
     this.brushes = brushes;
     this.cell = cell;
     this.grid = new Map();
-    brushes.forEach((b, idx) => this._insert(b, idx));
-    this.stamp = new Uint32Array(brushes.length);
+    const g = this.ground = terrain ? new Terrain(terrain) : null; this.g0 = g ? g.at : Infinity; this.g1 = g ? g.at + g.count : Infinity;
+    brushes.forEach((b, i) => { if (i < this.g0) this._insert(b, i); });
+    if (g) { const R = this.rough = new Float32Array(g.count * 6); // their boxes, a hair larger: most of what is near is turned away by these alone
+      for (let i = 0; i < g.count; i++) if (g.box(i)) { this._insert(g, g.at + i); for (let k = 0; k < 3; k++) { R[i * 6 + k] = g.min[k] - 0.02; R[i * 6 + 3 + k] = g.max[k] + 0.02; } }
+      for (let i = g.at; i < brushes.length; i++) this._insert(brushes[i], i + g.count); }
+    this.stamp = new Uint32Array(brushes.length + (g ? g.count : 0));
     this.tick = 0;
   }
   _key(x, y) { return x * 73856093 ^ y * 19349663; }
@@ -436,9 +448,12 @@ export class CollisionWorld {
       for (const i of a) {
         if (this.stamp[i] === this.tick) continue;
         this.stamp[i] = this.tick;
-        const b = this.brushes[i];
+        // of the ground first only the box: the slab itself is made if it is met
+        const land = i >= this.g0 && i < this.g1;
+        if (land) { const o = (i - this.g0) * 6, R = this.rough; if (R[o + 5] < mn[2] || R[o + 2] > mx[2] || R[o + 3] < mn[0] || R[o] > mx[0] || R[o + 4] < mn[1] || R[o + 1] > mx[1]) continue; this.ground.box(i - this.g0); }
+        const b = land ? this.ground : this.brushes[i < this.g0 ? i : i - this.ground.count];
         if (b.max[2] < mn[2] || b.min[2] > mx[2] || b.max[0] < mn[0] || b.min[0] > mx[0] || b.max[1] < mn[1] || b.min[1] > mx[1]) continue;
-        fn(b);
+        fn(land ? this.ground.get(i - this.g0) : b);
       }
     }
   }
@@ -454,21 +469,62 @@ export class CollisionWorld {
       for (const i of a) {
         if (this.stamp[i] === this.tick) continue;
         this.stamp[i] = this.tick;
-        if (boxInBrush(this.brushes[i], c, h)) return true;
+        const land = i >= this.g0 && i < this.g1; if (land) { const o = (i - this.g0) * 6, R = this.rough; if (c[0] + h[0] <= R[o] || c[0] - h[0] >= R[o + 3] || c[1] + h[1] <= R[o + 1] || c[1] - h[1] >= R[o + 4] || c[2] + h[2] <= R[o + 2] || c[2] - h[2] >= R[o + 5]) continue; }
+        if (boxInBrush(land ? this.ground.get(i - this.g0) : this.brushes[i < this.g0 ? i : i - this.ground.count], c, h)) return true;
       }
     }
     return false;
   }
 }
 
-export function boxInBrush(b, c, h, eps = 0.03) {
+/** reach: for a turned brush, how far the box goes along a plane's normal (movement.js boxReach); h is then what the box spans in the brush's space */
+export function boxInBrush(b, c, h, eps = 0.03, reach = null) {
   if (c[0] + h[0] <= b.min[0] + eps || c[0] - h[0] >= b.max[0] - eps) return false;
   if (c[1] + h[1] <= b.min[1] + eps || c[1] - h[1] >= b.max[1] - eps) return false;
   if (c[2] + h[2] <= b.min[2] + eps || c[2] - h[2] >= b.max[2] - eps) return false;
   for (const p of b.planes) {
     const n = p.n;
-    const r = Math.abs(n[0]) * h[0] + Math.abs(n[1]) * h[1] + Math.abs(n[2]) * h[2];
+    const r = reach ? reach(n) : Math.abs(n[0]) * h[0] + Math.abs(n[1]) * h[1] + Math.abs(n[2]) * h[2];
     if (dot(n, c) - r >= p.d - eps) return false;
   }
   return true;
+}
+
+/** the faces of a brush, out of its planes: [{ poly, n }] */
+export function brushPolys(br, onlyFirst) {
+  const polys = [];
+  const size = Math.max(64, ...[0, 1, 2].map((k) => br.max[k] - br.min[k])) * 4;
+  const c = [0, 1, 2].map((k) => (br.min[k] + br.max[k]) / 2);
+  const planes = br.planes;
+  for (let i = 0; i < (onlyFirst ? 1 : planes.length); i++) {
+    const { n, d } = planes[i];
+    const a = Math.abs(n[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+    let u = [n[1] * a[2] - n[2] * a[1], n[2] * a[0] - n[0] * a[2], n[0] * a[1] - n[1] * a[0]];
+    const ul = Math.hypot(...u); u = u.map((x) => x / ul);
+    const v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+    const dc = n[0] * c[0] + n[1] * c[1] + n[2] * c[2] - d;
+    const o = c.map((x, k) => x - n[k] * dc);
+    let poly = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([s, t]) => o.map((x, k) => x + (u[k] * s + v[k] * t) * size));
+    for (let j = 0; j < planes.length && poly.length >= 3; j++) {
+      if (j === i) continue;
+      const q = planes[j];
+      if (q.n[0] * n[0] + q.n[1] * n[1] + q.n[2] * n[2] > 0.9999) continue;
+      const next = [];
+      for (let k = 0; k < poly.length; k++) {
+        const P = poly[k], Q = poly[(k + 1) % poly.length];
+        const dp = q.n[0] * P[0] + q.n[1] * P[1] + q.n[2] * P[2] - q.d, dq = q.n[0] * Q[0] + q.n[1] * Q[1] + q.n[2] * Q[2] - q.d;
+        if (dp <= 0.01) next.push(P);
+        if ((dp < -0.01 && dq > 0.01) || (dp > 0.01 && dq < -0.01)) { const t = dp / (dp - dq); next.push(P.map((x, m) => x + (Q[m] - x) * t)); }
+      }
+      poly = next;
+    }
+    if (poly.length < 3) continue;
+    let area = 0;
+    for (let k = 1; k < poly.length - 1; k++) {
+      const e1 = poly[k].map((x, m) => x - poly[0][m]), e2 = poly[k + 1].map((x, m) => x - poly[0][m]);
+      area += Math.hypot(e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]) / 2;
+    }
+    if (area > 0.5) polys.push({ poly, n });
+  }
+  return polys;
 }

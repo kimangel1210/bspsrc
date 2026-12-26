@@ -1,7 +1,8 @@
 // Source studio model loader (MDL v44-v49 + VVD + VTX, LOD 0).
 // Returns triangle meshes in model (bind pose) space with the material names they use; models with more than
 // one bone also get each vertex's bone weights and their skeleton and sequences (see anim.js for posing).
-// A model with a single bone is posed here once: its vertices are moved by that bone (first sequence, first frame).
+// A model with a single bone that never moves is posed here once: its vertices are moved by that bone (first sequence,
+// first frame). One whose bone does move (Halloween's health kits turn on theirs) is animated like the others.
 import { poseAt } from './anim.js';
 
 const cstr = (u8, o) => { let e = o; while (e < u8.length && u8[e]) e++; return new TextDecoder('latin1').decode(u8.subarray(o, e)); };
@@ -48,20 +49,11 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0, only = null) {
       if (lod >= 0) for (let k = 0; k < n; k++) order.push(src + k);
     }
   }
+  // CS:GO's models may carry more at the end: u32 count, u32 bytes, then (type, offset, bytes a vertex) each; type 1: a second pair of texture coordinates
+  let uv2At = 0;
+  { const e = v.getInt32(60, true) + v.getInt32(16, true) * 16; if (version >= 49 && v.getInt32(60, true) > 0 && e + 8 <= vvd.byteLength) { const n = v.getInt32(e, true), size = v.getInt32(e + 4, true); if (n > 0 && n < 9 && e + size <= vvd.byteLength) for (let i = 0; i < n; i++) if (v.getInt32(e + 8 + i * 12, true) === 1 && v.getInt32(e + 16 + i * 12, true) === 8) uv2At = e + v.getInt32(e + 12 + i * 12, true); } }
   const numBones = i32(156);
   const skinned = numBones > 1 || !!only; // only: a model whose bones will follow another's, however few it has
-  const weights = (i) => {
-    const o = vertStart + (order ? order[i] : i) * 48, n = v.getUint8(o + 15);
-    const w = [0, 0, 0], b = [0, 0, 0];
-    for (let k = 0; k < Math.min(3, n); k++) { w[k] = v.getFloat32(o + k * 4, true); b[k] = v.getUint8(o + 12 + k); }
-    return [w, b];
-  };
-  const vert = (i) => {
-    const o = vertStart + (order ? order[i] : i) * 48;
-    return [v.getFloat32(o + 16, true), v.getFloat32(o + 20, true), v.getFloat32(o + 24, true),
-      v.getFloat32(o + 28, true), v.getFloat32(o + 32, true), v.getFloat32(o + 36, true),
-      v.getFloat32(o + 40, true), v.getFloat32(o + 44, true)];
-  };
   const totalVerts = order ? order.length : lod0Count;
 
   // ---- VTX
@@ -92,28 +84,35 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0, only = null) {
       const material = i32(meo), meshVertOfs = i32(meo + 12);
       const xm = xMeshOfs + mi * 9;
       const nSG = xi(xm), sgOfs = xm + xi(xm + 4);
-      const pos = [], nrm = [], uv = [], idx = [], bw = [], bi = [];
+      // counted first and written straight to where they stay: big models (CS:GO's Dust 2) went through a gigabyte of lists here
+      let allV = 0, allI = 0;
+      for (let g = 0; g < nSG; g++) { const sg = sgOfs + g * sgSize; allV += xi(sg); allI += Math.floor(Math.max(0, xi(sg + 8)) / 3) * 3; }
+      if (!allI) continue;
+      const pos = new Float32Array(allV * 3), nrm = new Float32Array(allV * 3), uv = new Float32Array(allV * 2), idx = new Uint32Array(allI), uv2 = uv2At ? new Float32Array(allV * 2) : null, bw = skinned && new Float32Array(allV * 3), bi = skinned && new Uint8Array(allV * 3);
+      let nv = 0, ni = 0;
       for (let g = 0; g < nSG; g++) {
         const sg = sgOfs + g * sgSize;
         const nV = xi(sg), vOfs = sg + xi(sg + 4), nI = xi(sg + 8), iOfs = sg + xi(sg + 12);
-        const baseV = pos.length / 3;
-        for (let k = 0; k < nV; k++) {
+        const baseV = nv;
+        for (let k = 0; k < nV; k++, nv++) {
           const orig = x.getUint16(vOfs + k * 9 + 4, true);
           const vi = vertexIndex + meshVertOfs + orig;
-          if (vi >= totalVerts) { pos.push(0, 0, 0); nrm.push(0, 0, 1); uv.push(0, 0); if (skinned) { bw.push(0, 0, 0); bi.push(0, 0, 0); } continue; }
-          const d = vert(vi);
-          pos.push(d[0], d[1], d[2]); nrm.push(d[3], d[4], d[5]); uv.push(d[6], d[7]);
-          if (skinned) { const [w, b] = weights(vi); bw.push(...w); bi.push(...b); }
+          if (vi >= totalVerts) { nrm[nv * 3 + 2] = 1; continue; }
+          const o = vertStart + (order ? order[vi] : vi) * 48;
+          for (let c = 0; c < 3; c++) { pos[nv * 3 + c] = v.getFloat32(o + 16 + c * 4, true); nrm[nv * 3 + c] = v.getFloat32(o + 28 + c * 4, true); }
+          uv[nv * 2] = v.getFloat32(o + 40, true); uv[nv * 2 + 1] = v.getFloat32(o + 44, true);
+          if (uv2) { const q = uv2At + (order ? order[vi] : vi) * 8; uv2[nv * 2] = v.getFloat32(q, true); uv2[nv * 2 + 1] = v.getFloat32(q + 4, true); }
+          if (skinned) for (let c = 0; c < Math.min(3, v.getUint8(o + 15)); c++) { bw[nv * 3 + c] = v.getFloat32(o + c * 4, true); bi[nv * 3 + c] = v.getUint8(o + 12 + c); }
         }
         for (let k = 0; k + 2 < nI; k += 3) {
           // Source uses clockwise front faces; swap to counter-clockwise for WebGL
-          idx.push(baseV + x.getUint16(iOfs + k * 2, true), baseV + x.getUint16(iOfs + (k + 2) * 2, true), baseV + x.getUint16(iOfs + (k + 1) * 2, true));
+          idx[ni++] = baseV + x.getUint16(iOfs + k * 2, true); idx[ni++] = baseV + x.getUint16(iOfs + (k + 2) * 2, true); idx[ni++] = baseV + x.getUint16(iOfs + (k + 1) * 2, true);
         }
       }
-      if (!idx.length) continue;
-      const me = { positions: new Float32Array(pos), normals: new Float32Array(nrm), uvs: new Float32Array(uv), index: new Uint32Array(idx), texture: material,
+      const me = { positions: pos, normals: nrm, uvs: uv, index: idx, texture: material,
         studioMesh: chosenBase + mi };
-      if (skinned) { me.weights = new Float32Array(bw); me.bones = new Uint8Array(bi); }
+      if (uv2) me.uv2s = uv2;
+      if (skinned) { me.weights = bw; me.bones = bi; }
       meshes.push(me);
     }
   }
@@ -122,8 +121,19 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0, only = null) {
   if (skinned) { try { anim = parseSkeleton(mdl, m, only); } catch (err) { anim = null; } }
   // one bone: the engine still draws every vertex through it. Usually it is identity, but some models (Badwater's
   // pit lid) are built standing and laid flat by their bone
-  if (numBones === 1 && !skinned) { try { bakeBone(meshes, poseAt(parseSkeleton(mdl, m), 0, 0)); } catch (err) { /* keep bind pose */ } }
-  return { meshes, textures, cdtextures, skins, surfaceprop, hullMin: valid(hullMin) ? hullMin : viewMin, hullMax: valid(hullMax) ? hullMax : viewMax, illum: illum.every(Number.isFinite) ? illum : null, version, anim, checksum: m.getUint32(8, true) };
+  if (numBones === 1 && !skinned) {
+    try {
+      const sk = parseSkeleton(mdl, m);
+      if (boneMoves(sk)) {
+        anim = sk;
+        for (const me of meshes) { const n = me.positions.length; me.weights = new Float32Array(n); for (let i = 0; i < n; i += 3) me.weights[i] = 1; me.bones = new Uint8Array(n); }
+      } else bakeBone(meshes, poseAt(sk, 0, 0));
+    } catch (err) { /* keep bind pose */ }
+  }
+  // the model's key values: "prop_data" says how it behaves as a loose object (pushaway.js)
+  let propData = null;
+  { const o = m.getInt32(312, true), n = m.getInt32(316, true); if (n > 0 && o > 0 && o + n <= m.byteLength) { const t = /prop_data"?\s*\{([^}]*)\}/i.exec(new TextDecoder('latin1').decode(new Uint8Array(m.buffer, m.byteOffset + o, n))); if (t) propData = Object.fromEntries([...t[1].matchAll(/"([^"]+)"\s+"([^"]*)"/g)].map((x) => [x[1].toLowerCase(), x[2]])); } }
+  return { meshes, textures, cdtextures, skins, surfaceprop, propData, hullMin: valid(hullMin) ? hullMin : viewMin, hullMax: valid(hullMax) ? hullMax : viewMax, illum: illum.every(Number.isFinite) ? illum : null, version, anim, checksum: m.getUint32(8, true) };
 }
 
 function bakeBone(meshes, M) {
@@ -151,11 +161,18 @@ function bakeBone(meshes, M) {
 const ANIM_RAWPOS = 0x01, ANIM_RAWROT = 0x02, ANIM_ANIMPOS = 0x04, ANIM_ANIMROT = 0x08, ANIM_DELTA = 0x10, ANIM_RAWROT2 = 0x20;
 const MAX_ANIM_FLOATS = 4 << 20; // per model; past this the remaining sequences stay in the rest pose
 
+// one bone: does any frame of any sequence put it elsewhere than the first one does?
+function boneMoves(sk) {
+  const first = sk.seqs.length && sk.seqs[0].data;
+  return !!first && sk.seqs.some((s) => { for (let i = 0; s.data && i < s.data.length; i++) if (Math.abs(s.data[i] - first[i % 7]) > 1e-3) return true; return false; });
+}
+
 /** a model file with nothing but bones and sequences (the arms' c_*_animations.mdl); only(name): which to decode */
-export const parseAnimations = (mdl, only = null) => parseSkeleton(mdl, new DataView(mdl.buffer, mdl.byteOffset, mdl.byteLength), only);
+/** ani: the file beside it that holds the frames, when they are not in the model itself */
+export const parseAnimations = (mdl, only = null, ani = null) => parseSkeleton(mdl, new DataView(mdl.buffer, mdl.byteOffset, mdl.byteLength), only, ani);
 const EV_SOUND = 5004; // AE_CL_PLAYSOUND
 
-function parseSkeleton(u8, m, only = null) {
+function parseSkeleton(u8, m, only = null, ani = null) {
   const i32 = (o) => m.getInt32(o, true), f32 = (o) => m.getFloat32(o, true);
   const vec3 = (o) => [f32(o), f32(o + 4), f32(o + 8)];
   const nb = i32(156), boneIdx = i32(160);
@@ -177,7 +194,17 @@ function parseSkeleton(u8, m, only = null) {
       const o = animIdx + ai * 100;
       const fps = f32(o + 8), flags = i32(o + 12), frames = Math.max(1, i32(o + 16));
       const block = i32(o + 52), index = i32(o + 56), sectionFrames = i32(o + 84), sectionIdx = i32(o + 80);
-      if (block === 0 && frames * nb * 7 <= budget) {
+      if (flags & STUDIO_FRAMEANIM && (ani || block === 0) && frames * nb * 7 <= budget) {
+        budget -= frames * nb * 7;
+        const data = new Float32Array(frames * nb * 7), am = ani && new DataView(ani.buffer, ani.byteOffset, ani.byteLength);
+        for (let fr = 0; fr < frames; fr++) {
+          let blk = block, at = index, local = fr;
+          if (sectionFrames > 0 && sectionIdx) { const sec = Math.floor(fr / sectionFrames), so = o + sectionIdx + sec * 8; blk = i32(so); at = i32(so + 4); local = fr - sec * sectionFrames; }
+          if (blk && !ani) continue;
+          if (blk) frameAnim(am, i32(i32(356) + blk * 8) + at, local, bones, data, fr * nb * 7); else frameAnim(m, o + at, local, bones, data, fr * nb * 7);
+        }
+        r = { fps: fps > 0 ? fps : 30, frames, data, delta: (flags & 0x4) !== 0 };
+      } else if (block === 0 && frames * nb * 7 <= budget) {
         budget -= frames * nb * 7;
         const data = new Float32Array(frames * nb * 7);
         for (let fr = 0; fr < frames; fr++) {
@@ -209,6 +236,26 @@ function parseSkeleton(u8, m, only = null) {
   return { bones, seqs };
 }
 
+// CS:GO: a frame after another, each all its bones (worked out from the files: the sizes the flags give are the sizes the headers say). The header:
+// where the values that stay are, where the frames begin, how long one is, three unused; then a byte of flags per bone
+const STUDIO_FRAMEANIM = 0x40, F_POS = 0x01, F_ROT = 0x02, F_ANIMPOS = 0x04, F_ANIMROT = 0x08, F_FULLPOS = 0x10, F_ROT2 = 0x40, F_ANIMROT2 = 0x80;
+function frameAnim(m, at, frame, bones, out, ofs) {
+  let c = at + m.getInt32(at, true), f = at + m.getInt32(at + 4, true) + frame * m.getInt32(at + 8, true);
+  bones.forEach((bo, b) => {
+    const q = ofs + b * 7, fl = m.getUint8(at + 24 + b), pos16 = (p) => { for (let k = 0; k < 3; k++) out[q + k] = half(m.getUint16(p + k * 2, true)); };
+    for (let k = 0; k < 3; k++) out[q + k] = bo.pos[k]; for (let k = 0; k < 4; k++) out[q + 3 + k] = bo.quat[k];
+    if (fl & F_ROT2) { quat48s(m, c, out, q + 3); c += 6; } else if (fl & F_ROT) { quat48(m, c, out, q + 3); c += 6; }
+    if (fl & F_POS) { pos16(c); c += 6; }
+    if (fl & F_ANIMROT2) { quat48s(m, f, out, q + 3); f += 6; } else if (fl & F_ANIMROT) { quat48(m, f, out, q + 3); f += 6; }
+    if (fl & F_ANIMPOS) { pos16(f); f += 6; } else if (fl & F_FULLPOS) { for (let k = 0; k < 3; k++) out[q + k] = m.getFloat32(f + k * 4, true); f += 12; }
+  });
+}
+// the three smallest of a quaternion's four, 15 bits each; the top bits say which is left out, and its sign
+function quat48s(m, o, out, q) {
+  const a = m.getUint16(o, true), b = m.getUint16(o + 2, true), c = m.getUint16(o + 4, true), i = (a >> 15) * 2 + (b >> 15), v = [a, b, c].map((x) => ((x & 0x7fff) - 16384) / 23168);
+  out[q + i] = v[0]; out[q + (i + 1) % 4] = v[1]; out[q + (i + 2) % 4] = v[2];
+  const d = Math.sqrt(Math.max(0, 1 - v[0] * v[0] - v[1] * v[1] - v[2] * v[2])); out[q + (i + 3) % 4] = c & 0x8000 ? -d : d;
+}
 // the bone's rest pose, overwritten by whatever the animation stores for frame `frame`
 function decodeFrame(m, u8, at, frame, bones, out, ofs) {
   const nb = bones.length;
@@ -279,7 +326,7 @@ function half(h) {
   return s * (1 + f / 1024) * Math.pow(2, e - 15);
 }
 
-function guessStripGroupSize(x, bodyOfs) {
+export function guessStripGroupSize(x, bodyOfs) {
   try {
     const bp = bodyOfs, mo = bp + x.getInt32(bp + 4, true), lod = mo + x.getInt32(mo + 4, true);
     const mesh = lod + x.getInt32(lod + 4, true);

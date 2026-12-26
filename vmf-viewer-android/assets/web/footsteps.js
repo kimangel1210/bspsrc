@@ -18,6 +18,15 @@ function pitchRange(p) {
   return [v[0], v.length > 1 ? v[1] : v[0]];
 }
 
+// CS:GO: how loud, from the script's volume, the sums of its sound operators (scripts/sound_operator_stacks.txt) and its mixer table
+// (scripts/soundmixers.txt), on the scale of the other sounds (ambient.js goMix): one's own steps 0.13, what goes as physics (landings) 0.8
+const range = (v) => { const a = String(v ?? 1).split(',').map(Number); return a.every(Number.isFinite) ? [a[0], a[1] ?? a[0]] : [1, 1]; };
+function goGain(node) {
+  const up = (node.children.find((c) => c.name === 'operator_stacks') || { children: [] }).children.find((c) => c.name === 'update_stack');
+  const steps = !up || !/physics/i.test(up.kv.import_stack || ''), more = up && up.children.find((c) => c.name === 'volume_accumulate'), k = more ? more.kv : {};
+  const f = (steps ? Number(k.input1 ?? 0.8) * 0.13 : Number(k.input7 ?? 1) * 0.8) / 0.72; return range(node.kv.volume).map((v) => v * f);
+}
+
 /**
  * Build the footstep table. readText(path) -> Promise<string|null> reads a game file.
  * Returns { sound(surf, side) -> {waves: string[], pitch: [lo, hi]} | null, files: every script and wav it may use }
@@ -52,15 +61,22 @@ export async function loadStepTable(readText) {
       if (sounds.has(node.name) || !/\.step(left|right)$/.test(node.name)) continue; // the first definition wins
       const waves = node.pairs.filter(([k]) => k.toLowerCase() === 'wave').map(([, v]) => v);
       for (const c of node.children) if (c.name === 'rndwave') waves.push(...c.pairs.filter(([k]) => k.toLowerCase() === 'wave').map(([, v]) => v));
-      if (waves.length) sounds.set(node.name, { waves: waves.map(wavePath), pitch: pitchRange(node.kv.pitch) });
+      if (waves.length) sounds.set(node.name, { waves: waves.map(wavePath), pitch: pitchRange(node.kv.pitch), ...(/^(ct|t|land)_/.test(node.name) ? { gain: goGain(node) } : {}) });
     }
   }
   const ok = props.size && sounds.size;
   const fallback = { left: { waves: FALLBACK.left.map((w) => 'sound/player/footsteps/' + w), pitch: [100, 100] },
     right: { waves: FALLBACK.right.map((w) => 'sound/player/footsteps/' + w), pitch: [100, 100] } };
-  // Source: step side 1 plays stepleft, 0 stepright
-  const sound = (surf, side) => {
+  // CS:GO's floors name Concrete.StepLeft, its sounds are CT_Concrete.StepLeft, T_Concrete.StepLeft and, for a landing, Land_Concrete.StepLeft
+  // (only the left one); a floor without one of these makes the default floor's
+  const sided = sounds.has('ct_default.stepleft');
+  // Source: step side 1 plays stepleft, 0 stepright. who: CS:GO's 'ct_', 't_' or 'land_'
+  const sound = (surf, side, who = 'ct_') => {
     if (!ok) return side ? fallback.left : fallback.right;
+    if (sided) {
+      const k = side || who === 'land_' ? 'stepleft' : 'stepright', at = (s) => { const n = prop(s, k); return n && sounds.get(who + n); };
+      return at(surf || 'default') || at('default') || null;
+    }
     const key = side ? 'stepleft' : 'stepright';
     const name = prop(surf || 'default', key) || prop('default', key);
     return (name && sounds.get(name)) || sounds.get(prop('default', key)) || null;
@@ -71,5 +87,5 @@ export async function loadStepTable(readText) {
   // the last resort when a floor's own sounds are not there (tf linked without hl2, whose VPKs hold most of them):
   // TF2 keeps its own dirt steps
   const last = (side) => (side ? fallback.left : fallback.right);
-  return { sound, last, scripted: !!ok, files: files.concat([...waves]) };
+  return { sound, last, sided, scripted: !!ok, files: files.concat([...waves]) };
 }

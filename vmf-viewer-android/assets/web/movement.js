@@ -9,16 +9,24 @@ export const DUCK_EYE = 45;
 // (32 x 32 x 72, ducked 54; sv_accelerate 5, sv_stopspeed 75, jump 57 units high, ducked walk 0.34 x speed;
 // no TF2 back-pedal limit or air-duck limit; a jump cuts the speed to 1.1 x the top speed (sv_enablebunnyhopping 0)
 // and leaves the player tired: stamina, which lowers the next jump and slows walking until it recovers.
-// env.free lifts both, as surf, bhop and kz servers do)
+// env.free lifts both, as surf, bhop and kz servers do). env.uncapped: TF2's jumps cut nothing either (its own limit is 1.2 x)
 export const RULES = {
   tf: { tf: true, hull: HULL, duckEye: DUCK_EYE, accel: 10, stopSpeed: 100, jump: 289, airJump: 268.3281573, bunnyCap: 1.2, backClamp: true, airDucks: 2,
     duckSpeed: 1 / 3, nonJump: 250, duckTime: 0.2, unduckTime: 0.2, waterJumpUp: 300, waterJumpReach: 30, floors: { gravel: 0.4 } },
-  cs: { ladders: true, hull: { stand: [16, 16, 36], duck: [16, 16, 27] }, duckEye: 46, accel: 5, stopSpeed: 75, jump: Math.sqrt(2 * 800 * 57),
+  cs: { walk: 0.52, steps: { quiet: 0.52 }, ladders: true, hull: { stand: [16, 16, 36], duck: [16, 16, 27] }, duckEye: 46, accel: 5, stopSpeed: 75, jump: Math.sqrt(2 * 800 * 57),
     bunnyCap: 1.1, stamina: { max: 100, jump: 25, recover: 19 }, backClamp: false, airDucks: Infinity, duckSpeed: 0.34, nonJump: 140, duckTime: 0.4, unduckTime: 0.2,
     waterJumpUp: 256, waterJumpReach: 24, floors: {} },
+  // CS:GO: its cvars, printed by the game itself (2026-12). What is not a cvar is not public: the box, the eye, the 1.1 x speed cut and the time a
+  // duck takes are taken to be CS:S's; how tiredness is counted (below) is what its cvars suggest, and gives the 185 the game showed after a running jump
+  csgo: { ladders: true, hull: { stand: [16, 16, 36], duck: [16, 16, 27] }, duckEye: 46, accel: 5.5, friction: 5.2, stopSpeed: 80, airAccel: 12, jump: 301.993377,
+    bunnyCap: 1.1, tired: { max: 80, jump: 0.08, land: 0.05, recover: 60 }, backClamp: false, airDucks: Infinity, duckSpeed: 0.34, nonJump: 140, duckTime: 0.4, unduckTime: 0.2, duckWait: 0.4,
+    ladder: 0.78, waterJumpUp: 256, waterJumpReach: 24, floors: {},
+    walk: 0.52, // held Shift, on the ground and standing: Counter-Strike: Source's (its update of August 2010: 0.52 of the running speed), presumed here
+    steps: { every: 0.3, quiet: 0.52 } }, // counted in the game: 16 in 5 s with the knife (the SDK's 0.3 s), none when walking (0.52 of the speed) or crouched; that all below the walk is silent is presumed
 };
 // CS:S maps: one player, knife out (250; guns are 210-250)
 export const CS_CLASSES = [{ id: 'cs', name: '칼', speed: 250, eye: 64, rules: RULES.cs }];
+export const CSGO_CLASSES = [{ id: 'cs', name: '칼', speed: 250, eye: 64, rules: RULES.csgo }];
 export const CLASSES = [
   { id: 'scout', name: '스카웃', speed: 400, eye: 65, doubleJump: true },
   { id: 'soldier', name: '솔저', speed: 240, eye: 68 },
@@ -31,10 +39,10 @@ export const CLASSES = [
   { id: 'spy', name: '스파이', speed: 320, eye: 75 },
 ];
 
-const GRAVITY = 800, FRICTION = 4, AIR_ACCEL = 10, MAX_VELOCITY = 3500;
+const GRAVITY = 800, AIR_ACCEL = 10, MAX_VELOCITY = 3500;
 const STEP = 18, AIR_SPEED_CAP = 30, WALKABLE = 0.7;
 const BACK_SPEED = 0.9, BACK_SPEED_MIN = 100;           // tf_clamp_back_speed(_min): backpedalling is slower
-const INPUT_SPEED = 450;                                 // cl_forwardspeed / cl_sidespeed
+export const INPUT_SPEED = 450;                                 // cl_forwardspeed / cl_sidespeed
 const DIST_EPS = 0.03125;
 // ducking (TF2): 0.2 s down, 0.2 s up on the ground, instant in the air; 0.3 s before ducking again; 2 air ducks per jump
 const DUCK_RETRY = 0.3;
@@ -54,11 +62,15 @@ const RISING_FRICTION = 0.25; // m_surfaceFriction while rising through the air:
 
 // ---------------------------------------------------------------- swept box against convex brushes
 // trace = { fraction, normal, startSolid, allSolid }
-function brushPlanes(b) {
+// ray: a sweep of no size needs only the brush's own sides, and those of its bounds to turn it away early
+function brushPlanes(b, ray) {
   if (b._tp) return b._tp;
-  const tp = b.planes.map((p) => [p.n[0], p.n[1], p.n[2], p.d]);
+  if (ray && b._rp) return b._rp;
+  const tp = [];
   // its bounding box sides (a plain box brush is only its bounds), then the bevels
+  for (const p of b.planes) tp.push([p.n[0], p.n[1], p.n[2], p.d]);
   tp.push([1, 0, 0, b.max[0]], [-1, 0, 0, -b.min[0]], [0, 1, 0, b.max[1]], [0, -1, 0, -b.min[1]], [0, 0, 1, b.max[2]], [0, 0, -1, -b.min[2]]);
+  if (ray) { b._rp = tp; return tp; }
   addBevels(tp);
   b._tp = tp;
   return tp;
@@ -69,17 +81,37 @@ function brushPlanes(b) {
  * pushed-out sides meet in sharp corners that stick out past the real shape, and a box sliding over a seam
  * catches on them.
  */
-function addBevels(tp) {
+const CROSS_AT = new Float64Array(4096);
+export function addBevels(tp) {
   const E = 0.01, n0 = tp.length;
-  const verts = [];
-  for (let i = 0; i < n0; i++) for (let j = i + 1; j < n0; j++) for (let k = j + 1; k < n0; k++) {
-    const a = tp[i], b = tp[j], c = tp[k];
-    const bc = cross(b, c), det = a[0] * bc[0] + a[1] * bc[1] + a[2] * bc[2];
-    if (Math.abs(det) < 1e-9) continue;
-    const ca = cross(c, a), ab = cross(a, b);
-    const v = [0, 1, 2].map((q) => (a[3] * bc[q] + b[3] * ca[q] + c[3] * ab[q]) / det);
-    if (tp.every((p) => p[0] * v[0] + p[1] * v[1] + p[2] * v[2] <= p[3] + E) &&
-        !verts.some((w) => Math.abs(w[0] - v[0]) + Math.abs(w[1] - v[1]) + Math.abs(w[2] - v[2]) < E)) verts.push(v);
+  if (n0 > CROSS_AT.length) return;
+  // the brush's edges: the line two sides meet in, cut by all the others; its corners are their ends. (Trying every three
+  // sides against all of them took up to half a second for one prop's hull, in the middle of a frame.)
+  const verts = [], edges = [], order = Array.from({ length: n0 }, (_, i) => i);
+  const corner = (x, y, z) => { for (const w of verts) if (Math.abs(w[0] - x) + Math.abs(w[1] - y) + Math.abs(w[2] - z) < E) return w; const v = [x, y, z]; verts.push(v); return v; };
+  for (let i = 0; i < n0; i++) for (let j = i + 1; j < n0; j++) {
+    const a = tp[i], b = tp[j], dx = a[1] * b[2] - a[2] * b[1], dy = a[2] * b[0] - a[0] * b[2], dz = a[0] * b[1] - a[1] * b[0], l2 = dx * dx + dy * dy + dz * dz;
+    if (l2 < 1e-12) continue;
+    // the point of the line nearest the origin
+    const ox = (a[3] * (b[1] * dz - b[2] * dy) + b[3] * (dy * a[2] - dz * a[1])) / l2, oy = (a[3] * (b[2] * dx - b[0] * dz) + b[3] * (dz * a[0] - dx * a[2])) / l2, oz = (a[3] * (b[0] * dy - b[1] * dx) + b[3] * (dx * a[1] - dy * a[0])) / l2;
+    // how far along it every side is kept to, within E. Most pairs are no edge: the sides that showed it for the last ones are tried first
+    let lo = -Infinity, hi = Infinity, atLo = 0, atHi = 0;
+    const l = Math.sqrt(l2), ts = CROSS_AT;
+    for (let q = 0; q < n0; q++) {
+      const k = order[q];
+      if (k === i || k === j) continue;
+      const c = tp[k], run = (c[0] * dx + c[1] * dy + c[2] * dz) / l, over = c[0] * ox + c[1] * oy + c[2] * oz - c[3];
+      if (Math.abs(run) < 1e-9) { if (over > E) { hi = -Infinity; atLo = atHi = q; break; } continue; }
+      const t = (E - over) / run;
+      if (run > 0) { if (t < hi) { hi = t; atHi = q; } } else if (t > lo) { lo = t; atLo = q; }
+      if (hi < lo) break;
+    }
+    if (!(hi >= lo)) { for (const q of atLo < atHi ? [atLo, atHi] : [atHi, atLo]) if (q > 1) { const k = order[q], to = q >> 1; order[q] = order[to]; order[to] = k; } continue; }
+    // the crossings in that stretch are corners
+    for (let k = 0; k < n0; k++) { const c = tp[k], run = (c[0] * dx + c[1] * dy + c[2] * dz) / l; ts[k] = k === i || k === j || Math.abs(run) < 1e-9 ? NaN : (c[3] - c[0] * ox - c[1] * oy - c[2] * oz) / run; }
+    let p = null, two = false;
+    for (let k = 0; k < n0; k++) if (ts[k] >= lo && ts[k] <= hi) { const v = corner(ox + dx / l * ts[k], oy + dy / l * ts[k], oz + dz / l * ts[k]); if (!p) p = v; else if (v !== p) two = true; }
+    if (two) edges.push([i, j, p]);
   }
   if (verts.length < 4) return;
   const has = (n, d) => tp.some((p) => p[0] * n[0] + p[1] * n[1] + p[2] * n[2] > 1 - 1e-5 && Math.abs(p[3] - d) < E);
@@ -89,10 +121,7 @@ function addBevels(tp) {
     const d = support(n);
     if (!has(n, d)) tp.push([n[0], n[1], n[2], d]);
   }
-  for (let i = 0; i < n0; i++) for (let j = i + 1; j < n0; j++) {
-    const on = verts.filter((v) => Math.abs(tp[i][0] * v[0] + tp[i][1] * v[1] + tp[i][2] * v[2] - tp[i][3]) < E &&
-                                   Math.abs(tp[j][0] * v[0] + tp[j][1] * v[1] + tp[j][2] * v[2] - tp[j][3]) < E);
-    if (on.length < 2) continue; // the two sides only meet at a corner, not along an edge
+  for (const [i, j, p] of edges) {
     let e = cross(tp[i], tp[j]); const el = Math.hypot(e[0], e[1], e[2]);
     if (el < 1e-6) continue;
     e = [e[0] / el, e[1] / el, e[2] / el];
@@ -102,7 +131,7 @@ function addBevels(tp) {
       if (nl < 1e-3) continue; // edge runs along this axis: the axial bevels cover it
       n = [n[0] / nl, n[1] / nl, n[2] / nl];
       for (const s of [1, -1]) {
-        const m = [n[0] * s, n[1] * s, n[2] * s], p = on[0];
+        const m = [n[0] * s, n[1] * s, n[2] * s];
         const d = m[0] * p[0] + m[1] * p[1] + m[2] * p[2];
         if (support(m) > d + E) continue; // the plane through this edge would cut the brush
         if (!has(m, d)) tp.push([m[0], m[1], m[2], d]);
@@ -122,12 +151,20 @@ export function surfaceOf(tr) {
   b.planes.forEach((p, i) => { const d = p.n[0] * tr.normal[0] + p.n[1] * tr.normal[1] + p.n[2] * tr.normal[2]; if (d > best) { best = d; s = b.surfs[i]; } });
   return s;
 }
-export function clipBoxToBrush(b, s, e, h, tr) {
+/** the sides a player's sweep needs, worked out ahead of the first touch */
+export const readyBrush = (b) => { brushPlanes(b); };
+export const sidesOf = (b) => brushPlanes(b);
+/** how far a box reaches along a plane's normal; rot: how the brush is turned (s and e are in its own space, the box is not turned) */
+export function boxReach(p, h, rot) {
+  if (!rot) return Math.abs(p[0]) * h[0] + Math.abs(p[1]) * h[1] + Math.abs(p[2]) * h[2];
+  return Math.abs(rot[0] * p[0] + rot[1] * p[1] + rot[2] * p[2]) * h[0] + Math.abs(rot[3] * p[0] + rot[4] * p[1] + rot[5] * p[2]) * h[1] + Math.abs(rot[6] * p[0] + rot[7] * p[1] + rot[8] * p[2]) * h[2];
+}
+export function clipBoxToBrush(b, s, e, h, tr, rot = null) {
   let enter = -1, leave = 1, clip = null, clipI = -1, startOut = false, getOut = false;
-  const tp = brushPlanes(b);
+  const tp = brushPlanes(b, h[0] === 0 && h[1] === 0 && h[2] === 0);
   for (let i = 0; i < tp.length; i++) {
     const p = tp[i];
-    const dist = p[3] + Math.abs(p[0]) * h[0] + Math.abs(p[1]) * h[1] + Math.abs(p[2]) * h[2];
+    const dist = p[3] + boxReach(p, h, rot);
     const d1 = p[0] * s[0] + p[1] * s[1] + p[2] * s[2] - dist;
     const d2 = p[0] * e[0] + p[1] * e[1] + p[2] * e[2] - dist;
     if (d2 > 0) getOut = true;
@@ -189,6 +226,11 @@ export function baseVelocityTick(P, vel, dt = TICK) {
   P.pushed = false;
 }
 /** After each tick (CTriggerPush::Touch): push = EntitySystem.pushes(). */
+/** CheckMovingGround: a conveyor belt under the feet (its velocity, or null) carries like a push. Before baseVelocityTick */
+export function rideBelt(P, belt) {
+  if (!belt) return;
+  P.base = P.pushed ? P.base.map((x, k) => x + belt[k]) : belt; P.pushed = true;
+}
 export function setPush(P, pos, push) {
   if (P.water < 2) P.base[2] = 0; // StartGravity has used the upward part
   if (!push) return;
@@ -199,7 +241,7 @@ export function setPush(P, pos, push) {
 /**
  * One movement tick.
  * P    player state (see newPlayer), pos {x,y,z} and vel {x,y,z} are THREE.Vector3-like
- * inp  { fwd: -1..1, side: -1..1 (right +), jump: bool, duck: bool, yaw, pitch (deg, + looks down) }
+ * inp  { fwd: -1..1, side: -1..1 (right +), jump: bool, duck: bool, walk: bool (Shift, where the game has it), yaw, pitch (deg, + looks down) }
  * env  { trace(fromFeet, toFeet, half, skip, noClip: through player clips) -> {fraction, normal, startSolid, allSolid}, inWater(p) -> bool, baseVel: [x,y,z],
  *        airAccel (sv_airaccelerate, default 10), autoHop (holding jump jumps again on every landing),
  *        free (CS:S: no speed cut and no stamina) }
@@ -217,13 +259,15 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   const yaw = inp.yaw * Math.PI / 180, pitch = inp.pitch * Math.PI / 180;
   const fwd = [Math.cos(yaw), Math.sin(yaw), 0], right = [Math.sin(yaw), -Math.cos(yaw), 0];
   const maxSpeed = P.cls.speed;
-  const R = rulesOf(P), HULL = R.hull, STOP_SPEED = R.stopSpeed, ACCEL = R.accel, JUMP_SPEED = R.jump;
+  const R = rulesOf(P), HULL = R.hull, STOP_SPEED = R.stopSpeed, ACCEL = R.accel, FRICTION = R.friction ?? 4, JUMP_SPEED = R.jump;
   const DUCK_TIME = R.duckTime, UNDUCK_TIME = R.unduckTime, AIR_DUCKS = R.airDucks, NON_JUMP_VELOCITY = R.nonJump;
   const DUCK_LIFT = HULL.stand[2] * 2 - HULL.duck[2] * 2; // TF2 20, CS:S 18: ducking in the air pulls the feet up
   const jumpPressed = inp.jump && (!P.oldJump || (env.autoHop && P.onGround)); // on the ground only: a scout's air jump stays a press
-  const tired = R.stamina && !env.free ? R.stamina : null;
+  const tired = R.stamina && !env.free ? R.stamina : null, weary = R.tired && !env.free ? R.tired : null; // CS:S, CS:GO
   P.oldJump = inp.jump;
   const TF = !!R.tf;
+  const worn = P.stamina || 0; if (weary) P.stamina = Math.max(0, worn - weary.recover * dt);
+  const maxNow = () => (weary ? maxSpeed * (1 - worn / 100) ** 2 : maxSpeed); // in hundredths, as it was before this tick's rest: that is what gives 185 (64 ticks)
   let crop = 1; // ducked on the ground when the tick began: slower (HandleDuckingSpeedCrop, before the duck itself)
 
   // ---- stuck inside something: just placed at a spawn, a wide search (the viewer's own); otherwise the engine's
@@ -237,7 +281,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   P.stepTime = Math.max(0, P.stepTime - dt);
   P.swimTime = Math.max(0, P.swimTime - dt);
   const waterWas = P.water, fallWas = v[2], leaping = P.waterJump > 0;
-  P.stamina = tired ? Math.max(0, P.stamina - tired.recover * dt) : 0;
+  if (!weary) P.stamina = tired ? Math.max(0, P.stamina - tired.recover * dt) : 0;
   decayPunch();
   if (v[2] > 250) P.onGround = false;
   if (P.ladder) categorizePosition(); // PlayerMove does this first for anyone not walking
@@ -277,11 +321,12 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     const t = env.trace(o, [0, 1, 2].map((k) => o[k] + to[k] * LADDER_REACH), hullOf(P), null, true);
     if (t.fraction === 1 || !t.brush || !(t.brush.ladder || /^(wood)?ladder$/.test(surfaceOf(t)))) return false; // the contents, or a climbable surface
     const n = t.normal;
+    if (n[2] > 0.999) return false; // the top of one, met from above by who looks down: there is no way up it, and they would hang there for good
     P.ladder = n; P.gravity = 1; // SetGravity(0) reads as normal gravity once off it
     if (inp.jump) { P.ladder = null; v = n.map((x) => x * LADDER_JUMP); return true; }
     const below = [o[0], o[1], o[2] - 1], onFloor = P.onGround || env.trace(below, below, [0, 0, 0]).startSolid;
-    const climb = CLIMB_SPEED * (P.ducking ? R.duckSpeed : 1); // crouched: slower, and silent (stepSound)
-    const fs = inp.fwd * climb, ss = inp.side * climb; // the keys (a phone's stick by how far it is pushed)
+    const climb = CLIMB_SPEED * (R.ladder ?? 1) * (P.ducking ? R.duckSpeed : 1); // crouched: slower, and silent (stepSound)
+    const key = (x) => Math.max(-1, Math.min(1, x)), fs = key(inp.fwd) * climb, ss = key(inp.side) * climb; // the keys (a phone's stick by how far it is pushed)
     if (!fs && !ss) { v = [0, 0, 0]; return true; }
     const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     const w = mix(fs, ss), pl = Math.hypot(n[0], n[1]) || 1, perp = [-n[1] / pl, n[0] / pl, 0], up = cross(n, perp);
@@ -345,12 +390,13 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
       return;
     }
     const spd = Math.hypot(v[0], v[1], v[2]), cap = R.bunnyCap * maxSpeed;
-    if ((TF || !env.free) && spd > cap) for (let k = 0; k < 3; k++) v[k] *= cap / spd;
+    if (!(TF ? env.uncapped : env.free) && spd > cap) for (let k = 0; k < 3; k++) v[k] *= cap / spd;
     P.onGround = false;
     // on top of the half tick of gravity already taken (while ducking it is set instead); then the other half:
     // TF2 50 units standing, 52.2 for a crouch jump; CS:S 54.7 standing, not the 57 its formula is named after
     v[2] = (P.inTrans || P.ducking ? 0 : v[2]) + JUMP_SPEED * (P.surf === 'slipperyslime' ? 0.7 : 1);
     if (tired) { v[2] *= 1 - P.stamina / tired.max; P.stamina = tired.jump; }
+    if (weary) { v[2] *= 1 - P.stamina / 100; P.stamina = Math.min(weary.max, P.stamina + weary.jump * JUMP_SPEED); }
     v[2] -= GRAVITY * P.gravity * 0.5 * dt;
     stepEvent('jump', 1);
   }
@@ -375,7 +421,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
       }
       if (!t) { P.onGround = false; if (v[2] > 0) P.fric = RISING_FRICTION; return; }
     }
-    P.onGround = true;
+    P.onGround = true; P.ground = t.body ?? -1; // the entity stood on, for conveyor belts
     P.surf = surfaceOf(t);
     P.fric = Math.min(1, (R.floors[P.surf] ?? FLOORS[P.surf] ?? 0.8) * 1.25);
     P.waterJump = 0; P.airDashed = false; P.airDucks = 0;
@@ -512,7 +558,8 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
       w = [f3[0] * f + right[0] * s, f3[1] * f + right[1] * s, f3[2] * f];
     } else w = [fwd[0] * f + right[0] * s, fwd[1] * f + right[1] * s, 0];
     let speed = Math.hypot(w[0], w[1], w[2]);
-    let cap = maxSpeed;
+    let cap = P.onGround ? maxNow() : maxSpeed;
+    if (inp.walk && R.walk && P.onGround && !P.ducking) cap *= R.walk;
     w = w.map((x) => x * crop); speed *= crop; cap *= crop;
     const f1 = f * crop * (speed > cap ? cap / speed : 1); // forward part, as CheckParameters leaves it
     const dir = speed > 0 ? [w[0] / speed, w[1] / speed, w[2] / speed] : [0, 0, 0];
@@ -554,7 +601,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   }
   function walkMove() {
     const { dir, speed } = wish(false);
-    if (P.stamina > 0) { const k = Math.pow(1 - P.stamina / tired.max, dt * 70); v[0] *= k; v[1] *= k; } // CS:S, per 1/70 s
+    if (tired && P.stamina > 0) { const k = Math.pow(1 - P.stamina / tired.max, dt * 70); v[0] *= k; v[1] *= k; } // CS:S, per 1/70 s
     v[2] = 0;
     // TF2: a wish speed too low to beat friction gets just enough acceleration to creep forward
     let accel = ACCEL;
@@ -565,6 +612,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     accelerate(dir, speed, accel);
     v[2] = 0;
     if (TF) capSpeed(); // CS:S only lets friction slow a player who lands fast
+    if (weary) { const sp = Math.hypot(v[0], v[1]), top = maxNow() * crop; if (sp > top) { v[0] *= top / sp; v[1] *= top / sp; } } // CS:GO cuts at once: measured, a running jump lands at 185
     // TF2: moving backwards is limited to 90% of max speed (not below 100, so slow classes keep theirs)
     if (R.backClamp && Math.hypot(v[0], v[1]) > BACK_SPEED_MIN) {
       const back = v[0] * fwd[0] + v[1] * fwd[1];
@@ -585,7 +633,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   }
   function airMove() {
     const { dir, speed } = wish(false);
-    airAccelerate(dir, speed, env.airAccel || AIR_ACCEL);
+    airAccelerate(dir, speed, env.airAccel || R.airAccel || AIR_ACCEL);
     v[0] += bv[0]; v[1] += bv[1];
     tryPlayerMove();
     v[0] -= bv[0]; v[1] -= bv[1];
@@ -599,8 +647,9 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     if (TF && P.duckTimer > 0 && ground) want = false;                    // a short wait after standing up
     if (TF && P.ducking && P.inTrans) want = false;                        // no re-duck while standing up
     if (!ground && P.airDucks >= AIR_DUCKS) want = false;            // two air ducks per jump
+    if (R.duckWait && want && !P.oldDuck && !P.ducking && P.clock - (P.duckAt ?? -9) < R.duckWait) want = false; // sv_timebetweenducks
     const pressed = want && !P.oldDuck, released = !want && P.oldDuck;
-    P.oldDuck = want;
+    P.oldDuck = want; if (pressed) P.duckAt = P.clock;
     if (P.ducking && ground) crop = R.duckSpeed;
     if (!want && !P.inTrans && !P.ducking) return;
     if (want) {
@@ -651,6 +700,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   // Source CheckFalling + PlayerRoughLandingEffects (TF2: scouts only for falls that would hurt)
   function checkFalling() {
     if (!P.onGround || P.fallVel <= 0) return;
+    if (weary) P.stamina = Math.min(weary.max, P.stamina + weary.land * P.fallVel);
     if (P.fallVel >= FALL_PUNCH) {
       let vol = 0.5;
       if (P.water === 0) { if (P.fallVel > MAX_SAFE_FALL) vol = 1; else if (P.fallVel > MAX_SAFE_FALL / 2) vol = 0.85; }
@@ -682,10 +732,11 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     const walkV = maxSpeed * (P.ducking ? 0.25 : 0.3), runV = maxSpeed * (P.ducking ? 0.3 : 0.8);
     if (speed < walkV || ground2 <= 0.0001) return;
     const walking = speed < runV;
+    const own = R.steps; if (own && (P.ducking || speed <= maxSpeed * own.quiet + 1)) return;
     const wet = wetness();
     if (wet === 'wade') { P.stepTime = 0.6; stepEvent('step', 0.65, 'wade'); return; }
     if (wet === 'water') { P.stepTime = walking ? 0.4 : 0.3; stepEvent('step', walking ? 0.2 : 0.5, 'water'); return; }
-    P.stepTime = (400 - 200 * Math.min(1, Math.max(0, (maxSpeed - 200) / 250))) / 1000 + (walking ? 0.1 : 0) + (P.ducking ? 0.1 : 0);
+    P.stepTime = own && own.every ? own.every : (400 - 200 * Math.min(1, Math.max(0, (maxSpeed - 200) / 250))) / 1000 + (own && own.every ? 0 : walking ? 0.1 : 0) + (P.ducking ? 0.1 : 0);
     stepEvent('step', walking ? 0.25 : 0.55);
   }
   function wetness() {
