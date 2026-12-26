@@ -32,7 +32,7 @@
 - **이동(movement.js `RULES.csgo`, 2026-12-25).** 값은 사용자가 게임 콘솔에서 뽑아 준 것(sv_accelerate 5.5, sv_friction 5.2, sv_stopspeed 80, sv_airaccelerate 12, sv_jump_impulse 301.993377, 피로 80·0.08·0.05·60, 사다리 0.78, sv_timebetweenducks 0.4). 피로가 속도를 줄이는 방법(속도 한도 × (1−피로/100)², 착지 뒤 곧바로 자름)은 사용자가 게임에서 잰 185로 확인(우리도 185). **아직 추정:** 점프 높이가 피로로 줄어드는 것(× (1−피로/100)), 점프 때 1.1배 제한, 앉는 시간, 상자와 눈높이(카스: 소스 것). `tools/csgo/gomove.mjs`의 숫자를 게임의 cl_showpos 1과 비교할 것. 게임 서버는 64틱, 우리는 66.67틱.
 - **조준선**: crosshair.js `goLines`. 게임 기본값(style 2, size 5, thickness 0.5, gap 1, dot, outline)을 1440p 캡처에서 잰 크기로 그린다. 다른 해상도는 같은 비율로 추정. 값을 다시 뽑을 때: 값 이름만 적은 cfg를 `exec`(cvarlist는 소수점을 자른다).
 - **칼자국은 ManhackCut이 맞다**(사용자의 글옵 캡처로 확인. 카스: 소스도 같다고 봐도 됨).
-- **글옵 환경음과 물건 소리(2026-12-26, 만듦, R2와 사이트에는 아직).**
+- **v1.17.2 배포함(2026-12-26): 글옵 환경음과 물건 소리.** R2 `csgo/ambient/`(12MB), `csgo/hits.bin.gz`. 기다리는 것: 사용자가 발소리 크기를 게임과 비교한 결과.
   - **환경음:** `ambient.js` 그대로 쓰고 글옵 규칙만 더함(`go`): 대본의 `origin`(맵 속 위치), `fadetime`(바뀌는 시간), 섞는 비율 `goMix`(soundmixers.txt: 환경음 0.25, 라디오 0.2, 목소리 0.1, 나머지 1), 눌림 없음(`snd_ducking_off 1`). 만들기: `tools/csgo/amblist.mjs`(맵이 쓰는 소리만 골라 복사) → `tools/css/ambencode.mjs` → `tools/tf/ambpack.mjs <mp3> <csgo/scripts> <출력> ambient/pack-1.bin`. 세 맵 126개, 12MB. 맵을 더 넣으면 다시 만들 것. 실내 울림(`dsp`)은 다른 게임처럼 아직 없음.
   - **부딪히는 소리:** `tools/css/hitpack.mjs <csgo> <csgo> <encoder> <출력> csgo` → `csgo/hits.bin.gz`(0.7MB). 크기 0.8, 120부터 줄어 600에서 0(CS_update_physics). **추정:** 줄어드는 모양은 직선으로 봄(`input_curve_amount 0.1`의 뜻은 비공개).
   - **발소리 크기를 원작 값으로**(footsteps.js `goGain`): 내 발소리 = 대본 크기 × 소리 계산식(0.8, 콘크리트 0.9) × 섞는 비율 0.13, 착지는 0.8. 전(0.55)보다 네 배쯤 작다. **추정:** 엔진이 발소리에 따로 곱하는 값은 없다고 봄. 칼 소리도 같은 표(무기 1.0)로.
