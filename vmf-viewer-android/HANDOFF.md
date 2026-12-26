@@ -32,6 +32,7 @@
 - **이동(movement.js `RULES.csgo`, 2026-12-25).** 값은 사용자가 게임 콘솔에서 뽑아 준 것(sv_accelerate 5.5, sv_friction 5.2, sv_stopspeed 80, sv_airaccelerate 12, sv_jump_impulse 301.993377, 피로 80·0.08·0.05·60, 사다리 0.78, sv_timebetweenducks 0.4). 피로가 속도를 줄이는 방법(속도 한도 × (1−피로/100)², 착지 뒤 곧바로 자름)은 사용자가 게임에서 잰 185로 확인(우리도 185). **아직 추정:** 점프 높이가 피로로 줄어드는 것(× (1−피로/100)), 점프 때 1.1배 제한, 앉는 시간, 상자와 눈높이(카스: 소스 것). `tools/csgo/gomove.mjs`의 숫자를 게임의 cl_showpos 1과 비교할 것. 게임 서버는 64틱, 우리는 66.67틱.
 - **조준선**: crosshair.js `goLines`. 게임 기본값(style 2, size 5, thickness 0.5, gap 1, dot, outline)을 1440p 캡처에서 잰 크기로 그린다. 다른 해상도는 같은 비율로 추정. 값을 다시 뽑을 때: 값 이름만 적은 cfg를 `exec`(cvarlist는 소수점을 자른다).
 - **칼자국은 ManhackCut이 맞다**(사용자의 글옵 캡처로 확인. 카스: 소스도 같다고 봐도 됨).
+- **v1.17.1 배포함(2026-12-26, 번호는 사용자가 정함).** 글옵 맵을 zstd로(v1.17.0-1), 지형을 숫자로 두고 부딪힘 계산(terrain.js), 여는 메모리와 시간 줄임. 자세한 것은 OPTIMIZE.md. 기다리는 것: 사용자가 실제 휴대폰에서 더스트 2를 열어 본 결과. 다음: 글옵 환경음, 물건 부딪히는 소리.
 - **v1.17.0 배포함(2026-12-25, 번호는 사용자가 정함).** R2 `csgo/`에 24개 파일 338MB 올림(다시 받아 대조함). 사이트 파일도 대조함. 휴대폰 크기 화면에서 더스트 2를 열 때 메모리 최대 약 2.3GB(이탈리아 0.7, viaduct 0.9): 메모리 적은 휴대폰에서 닫힐 수 있음, 실제 기기 확인 필요. 남은 것: 환경음, 물건 부딪히는 소리.
 - **글옵 묶음(v1.17.0).** 글옵 맵 3개(더스트 2·이탈리아·오피스). R2 `csgo/`에 있는 것: `maps/`, `packs/`, `index.json.gz`, `index3.json.gz`, `hands/`, `marks.bin.gz` = 약 338MB.
   - 만드는 순서: `tools/csgo/goexport.mjs <csgo_*.zip 푼 폴더> <출력> <맵.bsp…>` → 출력 폴더를 `python3 -m http.server`로 띄우고 `tools/repack.mjs <그 주소>/ <폴더> <stamp>` → `handpack.mjs` → `tools/tf/markpack.mjs csgo <폴더> x - <출력>` → `r2upload.mjs --prefix csgo/`.
