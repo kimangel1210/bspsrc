@@ -5,6 +5,7 @@ import { parseModel, modelMaterials } from './mdl.js';
 import { parsePhy } from './phy.js';
 import { lightTextures } from './lights.js';
 import { mapAmbient } from './ambient.js';
+import { wavBack } from './flac.js';
 import { ccPaths } from './colorcorrect.js';
 import { propMode } from './pushaway.js';
 import { Terrain } from './terrain.js';
@@ -1727,13 +1728,14 @@ export async function unpackZip({ method, size, data }) {
   if (method === 14) return lzmaDecode(data, 9, data[4], size); // LZMA: version(2) propSize(2) props(5) stream
   if (method === 8) return new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
   if (method === DXT_APART) return blocksTogether(data, size);
+  if (method === WAV_FLAC) return wavBack(data, size);
   throw new Error('unsupported zip method ' + method);
 }
 /** a texture tools/slimmap.mjs took its biggest levels from: its first size, kept in bytes the format does not use ('SLIM' at 44) */
 const slimmed = (b) => (b[44] === 83 && b[45] === 76 && b[46] === 73 && b[47] === 77 ? [b[28] | (b[29] << 8), b[30] | (b[31] << 8)] : null);
 /** Ours (tools/slimmap.mjs): a DXT texture with the colours of all its blocks in a row, then their patterns, which packs a tenth smaller.
  *  u32 bytes before the blocks (+ 2^31: blocks of 16 bytes), those bytes, up to a multiple of 4, then the rows */
-export const DXT_APART = 0x5350;
+export const DXT_APART = 0x5350, WAV_FLAC = 0x5351; // the other: a sound kept as FLAC (flac.js)
 export function blocksTogether(d, size) {
   if (d.byteOffset & 3) d = d.slice();
   const h = new DataView(d.buffer, d.byteOffset).getUint32(0, true), wide = h >= 0x80000000, st = h & 0x7fffffff, bs = wide ? 16 : 8, n = (size - st) / bs;

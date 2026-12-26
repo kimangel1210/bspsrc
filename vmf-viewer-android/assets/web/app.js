@@ -3340,7 +3340,7 @@ async function openHosted(name, game = null) {
     const st = g.store, save = hostedKeep();
     // ask once that the browser not clear kept maps when space runs low (it may decline; harmless)
     if (save && !IN_ANDROID_APP && !HOSTED.persistAsked && navigator.storage && navigator.storage.persist) { HOSTED.persistAsked = true; navigator.storage.persist().catch(() => false); }
-    let bytes = st ? await st.getMap(keptName(g, name), m.z).catch(() => null) : null;
+    let bytes = st ? await st.getMap(keptName(g, name), m.z, m.was).catch(() => null) : null;
     if (!bytes) {
       status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` 0 / ${mbStr(m.z)}`); progress(0);
       bytes = await mod.fetchMap(g.base, name, m.z, (d, t) => { progress(d / t); status(L(`${name} 받는 중…`, `Downloading ${name}…`) + ` ${mbStr(d)} / ${mbStr(t)}`); }, ac.signal, (gz) => { if (st && save) st.putMap(keptName(g, name), m.z, gz).catch((err) => console.warn('hosted keep map', err)); }, m.zst);

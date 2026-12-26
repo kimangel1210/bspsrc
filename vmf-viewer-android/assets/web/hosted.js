@@ -42,8 +42,9 @@ export async function fetchIndex(base, signal, plain = false) {
   const j = JSON.parse(new TextDecoder().decode(await gunzipBytes(new Uint8Array(await r.arrayBuffer()))));
   if (![1, 2, 3].includes(j.v)) throw new Error(L('목록 형식이 맞지 않습니다', 'The list is in an unknown format'));
   // a map with q is there as .bsp.zst too, that many bytes (tools/slimmap.mjs); z is the .gz, which older apps go on reading
+  // was: the sizes of its earlier files, as one kept on the device is still the same map (getMap)
   // s: smaller still, with textures laid out in a way older apps do not know, as .s.zst
-  for (const m of Object.values(j.maps || {})) if (m.s || m.q) { m.z = m.s || m.q; m.zst = m.s ? 's' : true; }
+  for (const m of Object.values(j.maps || {})) if (m.s || m.q) { m.was = [m.z, m.q]; m.z = m.s || m.q; m.zst = m.s ? 's' : true; }
   return j;
 }
 
@@ -259,8 +260,8 @@ export function hostedStore(ns = '') {
   const get = (store, k) => tx([store], 'readonly', (s) => s.get(k));
   return {
     // maps are kept packed as they came (earlier ones unpacked: gunzipBytes passes those through, and zstd ones)
-    async getMap(name, z) {
-      const m = await get('meta', 'm:' + name); if (!m || m.z !== z) return null;
+    async getMap(name, z, was = []) {
+      const m = await get('meta', 'm:' + name); if (!m || (m.z !== z && !was.includes(m.z))) return null;
       if (!m.parts) { const u8 = await get('data', 'm:' + name); return u8 ? gunzipBytes(u8) : null; }
       const all = new Uint8Array(m.s); for (let i = 0; i < m.parts; i++) { const u = await get('data', partKey('m:' + name, i)); if (!u) return null; all.set(u, i * PART); } return gunzipBytes(all);
     },
