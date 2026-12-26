@@ -60,7 +60,7 @@ export function pvsRow(vis, c) {
 
 export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const maxTex = opts.maxTex || 1024;
-  buffer = unpackLumps(buffer, opts.oldLzma);
+  buffer = unpackLumps(buffer, opts.oldLzma, !!opts.hdr);
   const dv = new DataView(buffer);
   const version = dv.getInt32(4, true);
   const lump = (i) => ({ ofs: dv.getInt32(8 + i * 16, true), len: dv.getInt32(12 + i * 16, true), ver: dv.getInt32(16 + i * 16, true) });
@@ -95,7 +95,9 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
 
   // LDR when present, otherwise HDR
   let facesL = lump(L.FACES), lightL = lump(L.LIGHT);
-  if (!lightL.len && lump(L.LIGHT_HDR).len) { lightL = lump(L.LIGHT_HDR); if (lump(L.FACES_HDR).len) facesL = lump(L.FACES_HDR); }
+  // opts.hdr: the light of the high range instead, as the game draws with it on (a map without it: the plain one)
+  const hdr = !!opts.hdr && version !== 21 && lump(L.LIGHT_HDR).len > 0;
+  if ((hdr || !lightL.len) && lump(L.LIGHT_HDR).len) { lightL = lump(L.LIGHT_HDR); if (lump(L.FACES_HDR).len) facesL = lump(L.FACES_HDR); }
   const face = (i) => {
     const o = facesL.ofs + i * 56;
     return { pl: dv.getUint16(o, true), side: u8[o + 2], fe: dv.getInt32(o + 4, true), ne: dv.getInt16(o + 8, true), ti: dv.getInt16(o + 10, true), disp: dv.getInt16(o + 12, true),
@@ -110,7 +112,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const entL = lump(L.ENT);
   const entText = new TextDecoder('latin1').decode(u8.subarray(entL.ofs, entL.ofs + entL.len)).replace(/\0+$/, '');
   const out = {
-    kind: 'bsp', version, groups: [], textures: [], lightmap: null, brushes: [], bodies: [], entities: [], props: [], models: [],
+    kind: 'bsp', version, hdr, groups: [], textures: [], lightmap: null, brushes: [], bodies: [], entities: [], props: [], models: [],
     spawns: [], destinations: {}, sun: null,
     stats: { faces: 0, displacements: 0, entities: 0, textures: 0, brushes: 0, props: 0, models: 0, missingModels: 0, extTextures: 0, phyHulls: 0, nodrawFaces: 0, overlays: 0, decals: 0, warnings: [] },
     missing: { models: [], materials: [], textures: [] }, sky: null, skyFaces: null, water: [], waterTex: [], cubes: [],
@@ -1010,7 +1012,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const own = sun && ext && ext.get(`sun/${(opts.name || '').toLowerCase().replace(/\.bsp$/, '')}.bin`), suns = own ? await own.read().then(sunFile).catch(() => null) : null;
   for (const p of out.props) {
     if (!p.isStatic || p.modelIndex < 0) continue;
-    const e = pak.get(`sp_${p.spIndex}.vhv`) || pak.get(`sp_hdr_${p.spIndex}.vhv`); // CS:GO only has the HDR one
+    const e = (hdr && pak.get(`sp_hdr_${p.spIndex}.vhv`)) || pak.get(`sp_${p.spIndex}.vhv`) || pak.get(`sp_hdr_${p.spIndex}.vhv`); // CS:GO only has the HDR one
     if (!e) continue;
     try { p.vlight = vertexLighting(await e.view(), out.models[p.modelIndex], sun, suns && suns.get(p.spIndex)); } catch (err) { p.vlight = null; }
     if (p.vlight && p.vlight[0] && p.vlight[0].sun) { p.vsun = p.vlight.map((c) => { const q = c.sun; delete c.sun; return q; }); if (!suns && !p.vsun.some((q) => q.some((x) => x))) delete p.vsun; }
@@ -1413,7 +1415,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
 
   function lightProps() {
   // CS:GO has only HDR light, and a list of the other kind with nothing but zeros in it
-  const ldr = lump(52).len && !(lump(55).len && blank(u8, lump(56))), ambIdx = lump(ldr ? 52 : 51), ambLight = lump(ldr ? 56 : 55);
+  const ldr = !(hdr && lump(51).len && lump(55).len) && lump(52).len && !(lump(55).len && blank(u8, lump(56))), ambIdx = lump(ldr ? 52 : 51), ambLight = lump(ldr ? 56 : 55);
   const headNode = nModels ? model(0).head : 0;
   const findLeaf = (p) => {
     let n = headNode;
@@ -1459,7 +1461,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   }
   // ---- direct light for models without baked vertex light. The game adds the strongest few world lights
   // (seen from the model) on top of the leaf ambient cube; the rest it folds into the cube.
-  const wlL = lump(15).len ? lump(15) : lump(54);
+  const wlL = lump(15).len && !(hdr && lump(54).len) ? lump(15) : lump(54);
   const wlSize = wlL.ver >= 1 ? 100 : 88, lights = [];
   for (let i = 0; i < Math.floor(wlL.len / wlSize); i++) {
     const o = wlL.ofs + i * wlSize, sh = wlSize === 100 ? 12 : 0;
@@ -1599,13 +1601,13 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
 export const blank = (u8, l) => { for (let i = l.ofs, e = l.ofs + l.len; i < e; i++) if (u8[i]) return false; return true; };
 export const READ_LUMPS = new Set([...Object.values(L), 15, 35, 51, 52, 54, 55, 56]);
 export const INSTEAD = [[L.LIGHT, L.LIGHT_HDR], [L.LIGHT, L.FACES_HDR], [52, 51], [56, 55], [15, 54]];
-function unpackLumps(buffer, old = null) { // old: everything, by the older decoder (?old)
+function unpackLumps(buffer, old = null, hdr = false) { // old: everything, by the older decoder (?old)
   const size = buffer.byteLength, u8 = new Uint8Array(buffer), dv = new DataView(buffer);
   const extra = [];
   let bad = false, end = (size + 3) & ~3;
   // packed lumps nothing reads are left out (as if empty): the second set of light alone took a second
   const has = (i) => { const o = dv.getInt32(8 + i * 16, true), n = dv.getInt32(12 + i * 16, true); return o >= 0 && n > 0 && o + n <= size; };
-  const unread = new Set(INSTEAD.filter(([a]) => has(a)).map(([, b]) => b));
+  const unread = new Set(hdr && has(L.LIGHT_HDR) ? [L.LIGHT, L.FACES, 52, 56, 15].filter((i) => has({ [L.LIGHT]: L.LIGHT_HDR, [L.FACES]: L.FACES_HDR, 52: 51, 56: 55, 15: 54 }[i])) : INSTEAD.filter(([a]) => has(a)).map(([, b]) => b));
   for (let i = 0; i < 64; i++) {
     const h = 8 + i * 16, ofs = dv.getInt32(h, true); let len = dv.getInt32(h + 4, true);
     // a file a few bytes short (tr_walkway_rc2: the zero that ends its entity list): what is there still counts

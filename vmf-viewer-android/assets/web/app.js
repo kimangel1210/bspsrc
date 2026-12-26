@@ -110,7 +110,8 @@ const QUALITY = {
 };
 const qualityKey = () => (QUALITY[SET.quality] ? SET.quality : 'mid');
 const Q = () => (OPTIMIZE ? QUALITY[qualityKey()] : FULL);
-const texLimits = () => ({ maxTex: Math.min(IS_IOS ? 512 : 1024, Q().tex), maxExtTex: Math.min(IS_IOS ? 256 : 512, Q().extTex), old: OLD_LOAD, packed: !NO_PACKED && renderer.extensions.has('WEBGL_compressed_texture_s3tc') });
+const HDR = /[?&]hdr\b/.test(location.search); // being tried: the high range light and the eye's own scale in TF2 and CS:S too, as the game draws them
+const texLimits = () => ({ maxTex: Math.min(IS_IOS ? 512 : 1024, Q().tex), maxExtTex: Math.min(IS_IOS ? 256 : 512, Q().extTex), old: OLD_LOAD, hdr: HDR, packed: !NO_PACKED && renderer.extensions.has('WEBGL_compressed_texture_s3tc') });
 const OLD_LOAD = /[?&]old\b/.test(location.search), SHOW_TIME = OLD_LOAD || /[?&]time\b/.test(location.search); // ?old: maps open as up to v1.16.10-2, to compare; ?time: only says how long it took
 const NO_PACKED = OLD_LOAD || /[?&]nopacked\b/.test(location.search); // for comparing pictures in tests
 
@@ -740,7 +741,7 @@ function ccTable(file) {
 // CS:GO: the picture is measured before its colours are corrected, a few places of it ten times a second (exposure.js)
 var EXPO = { on: false, eye: null, rt: null, quad: null, buf: new Uint8Array(64 * 36 * 4), next: 0, busy: false };
 function setupExposure(map) {
-  EXPO.on = !!playing().exposure; EXPO.eye = null; uniforms.expo.value.set(1, EXPO.on ? 0 : 0.25, EXPO.on ? 1 : 1.6);
+  EXPO.on = !!playing().exposure || !!map.hdr; EXPO.eye = null; uniforms.expo.value.set(1, EXPO.on ? 0 : 0.25, EXPO.on ? 1 : 1.6);
   if (EXPO.on) import('./exposure.js').then((M) => { if (S.map === map) { EXPO.eye = new M.Exposure(map.entities); EXPO.every = M.EVERY; } }).catch((err) => console.warn('exposure', err));
 }
 function applyExposure(dt) {
