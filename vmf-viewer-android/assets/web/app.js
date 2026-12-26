@@ -276,8 +276,8 @@ function makeMesh(buf, translucent) {
 
 // BSP: real textures + baked lightmaps
 // Bumps in the light baked on walls: three pictures of it, each from one direction, weighed by how much the bump faces that way: the squares of the three
-// cosines (Valve's 2007 paper), over their sum. A self-shadowed map ($ssbump) holds the weights themselves, and comes out up to 1.73 times brighter than
-// the plain light, as the game's do (the developer wiki on $ssbumpmathfix). The sum, and bsp.js's scaling, are from memory of the public SDK: no page to check them on
+// cosines, over their sum (read off the game's compiled lightmappedgeneric). A self-shadowed map ($ssbump) holds the weights themselves, and comes out up to 1.73 times brighter than
+// the plain light, as the game's do (the developer wiki on $ssbumpmathfix). bsp.js's scaling is from memory of the public SDK: no page to check it on
 const NO_BUMPS = /[?&]nobumps\b/.test(location.search); // for comparing pictures in tests
 const BUMP_GLSL = `
   #ifdef BUMPLIT
@@ -741,8 +741,9 @@ function ccTable(file) {
 // CS:GO: the picture is measured before its colours are corrected, a few places of it ten times a second (exposure.js)
 var EXPO = { on: false, eye: null, rt: null, quad: null, buf: new Uint8Array(64 * 36 * 4), next: 0, busy: false };
 function setupExposure(map) {
-  EXPO.on = !!playing().exposure || !!map.hdr; EXPO.eye = null; uniforms.expo.value.set(1, EXPO.on ? 0 : 0.25, EXPO.on ? 1 : 1.6);
+  EXPO.on = !!playing().exposure || !!map.hdr; EXPO.eye = null; if (EXPO.bloom) { EXPO.bloom.dispose(); EXPO.bloom = null; } uniforms.expo.value.set(1, EXPO.on ? 0 : 0.25, EXPO.on ? 1 : 1.6);
   if (EXPO.on) import('./exposure.js').then((M) => { if (S.map === map) { EXPO.eye = new M.Exposure(map.entities); EXPO.every = M.EVERY; } }).catch((err) => console.warn('exposure', err));
+  if (map.hdr && !/[?&]nobloom\b/.test(location.search)) import('./bloom.js').then((M) => { if (S.map === map) EXPO.bloom = new M.Bloom(renderer, playing().id === 'css'); }).catch((err) => console.warn('bloom', err));
 }
 function applyExposure(dt) {
   if (!EXPO.eye) return;
@@ -785,15 +786,16 @@ function ccEnd(c) {
   if (!c) return;
   if (!CC.quad) {
     const m = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false,
-      uniforms: { pic: { value: null }, own: { value: 1 }, w: { value: new THREE.Vector4() }, t0: { value: null }, t1: { value: null }, t2: { value: null }, t3: { value: null } },
+      uniforms: { pic: { value: null }, glow: { value: null }, glows: { value: 0 }, own: { value: 1 }, w: { value: new THREE.Vector4() }, t0: { value: null }, t1: { value: null }, t2: { value: null }, t3: { value: null } },
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-      fragmentShader: `precision highp sampler3D; uniform sampler2D pic; uniform float own; uniform vec4 w; uniform sampler3D t0; uniform sampler3D t1; uniform sampler3D t2; uniform sampler3D t3; varying vec2 vUv;
-        void main() { vec3 c = texture2D(pic, vUv).rgb, a = c * (31.0 / 32.0) + 0.5 / 32.0, o = c * own; if (w.x > 0.0) o += texture(t0, a).rgb * w.x;
+      fragmentShader: `precision highp sampler3D; uniform sampler2D pic; uniform sampler2D glow; uniform float glows; uniform float own; uniform vec4 w; uniform sampler3D t0; uniform sampler3D t1; uniform sampler3D t2; uniform sampler3D t3; varying vec2 vUv;
+        void main() { vec3 c = texture2D(pic, vUv).rgb; if (glows > 0.0) c = min(c + texture2D(glow, vUv).rgb * glows, 1.0); vec3 a = c * (31.0 / 32.0) + 0.5 / 32.0, o = c * own; if (w.x > 0.0) o += texture(t0, a).rgb * w.x;
           if (w.y > 0.0) o += texture(t1, a).rgb * w.y; if (w.z > 0.0) o += texture(t2, a).rgb * w.z; if (w.w > 0.0) o += texture(t3, a).rgb * w.w; gl_FragColor = vec4(o, 1.0); }` });
     const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m); q.frustumCulled = false; CC.quad = { scene: new THREE.Scene(), cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), m }; CC.quad.scene.add(q);
   }
   const u = CC.quad.m.uniforms; u.pic.value = CC.rt.texture; u.own.value = c.own; u.w.value.set(...[0, 1, 2, 3].map((i) => (c.use[i] ? c.use[i][1] : 0))); for (let i = 0; i < 4; i++) u['t' + i].value = (c.use[i] || c.use[0] || [null])[0];
   measureExposure(CC.rt.texture);
+  u.glows.value = EXPO.bloom && EXPO.eye ? EXPO.eye.bloom : 0; u.glow.value = u.glows.value > 0 ? EXPO.bloom.of(renderer, CC.rt.texture, CC.rt.width, CC.rt.height) : null;
   CC.screen = null; renderer.setRenderTarget(null); renderer.render(CC.quad.scene, CC.quad.cam);
 }
 function renderWithWater() {

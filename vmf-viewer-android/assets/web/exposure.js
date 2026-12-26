@@ -8,12 +8,12 @@ const num = (v, d) => (Number.isFinite(parseFloat(v)) ? parseFloat(v) : d);
 export class Exposure {
   /** entities: the map's; what its logic_auto tells the env_tonemap_controller at the start is taken */
   constructor(entities = []) {
-    this.min = 0.5; this.max = 2; this.target = 60; this.bright = 2; this.least = 3; this.rate = 1; this.scale = 1; this.goal = 1; this.last = [];
+    this.min = 0.5; this.max = 2; this.target = 60; this.bright = 2; this.least = 3; this.rate = 1; this.scale = 1; this.goal = 1; this.bloom = 1; this.last = [];
     const names = new Set(entities.filter((e) => e.cls === 'env_tonemap_controller').map((e) => e.name));
     for (const e of entities) if (e.cls === 'logic_auto') for (const o of e.outputs) if (names.has((o.target || '').toLowerCase()) || /^env_tonemap_controller$/i.test(o.target || '')) this.input(o.input, o.param);
   }
   input(name, v) {
-    const k = { setautoexposuremin: 'min', setautoexposuremax: 'max', settonemappercenttarget: 'target', settonemappercentbrightpixels: 'bright', settonemapminavglum: 'least', settonemaprate: 'rate' }[(name || '').toLowerCase()];
+    const k = { setautoexposuremin: 'min', setautoexposuremax: 'max', settonemappercenttarget: 'target', settonemappercentbrightpixels: 'bright', settonemapminavglum: 'least', settonemaprate: 'rate', setbloomscale: 'bloom' }[(name || '').toLowerCase()];
     if (k) this[k] = num(v, this[k]); return !!k;
   }
   // where the brightest pct % of the picture begins, 0 to 1; snap: when that falls in the same bin as the target, it is the target
