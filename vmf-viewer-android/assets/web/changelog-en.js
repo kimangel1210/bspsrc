@@ -1,6 +1,11 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.17.1': [
+    'Maps open faster, most of all those with a lot of terrain such as Dust 2 of CS:GO',
+    'Opening a map takes less memory: at its highest, 1.7 GB instead of 2.3 for Dust 2 of CS:GO',
+    'Moving about takes less work on maps with a lot of terrain. It feels the same as before',
+  ],
   '1.17.0': [
     'A new game: Counter-Strike: Global Offensive maps open too. Dust 2, Italy and Office are among the official maps',
     'In CS:GO maps you move as in CS:GO: running, jumping, slowing down after a landing, and its crosshair',
