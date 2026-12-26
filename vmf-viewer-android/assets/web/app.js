@@ -4454,7 +4454,7 @@ function setupSun(map) {
 const NO_SUN = /[?&]nosun\b/.test(location.search); // for comparing pictures in tests
 function updateSun() {
   const X = S.sunShadow; if (!X) return;
-  if (Q().name === QUALITY.low.name) { sunUniforms.sunFar.value.set(0, 0); return; } // those of the map alone
+  if (Q().name === QUALITY.low.name) { sunUniforms.sunFar.value.set(0, 0); X.blank(renderer); return; } // those of the map alone
   X.update(renderer, camera.position, X.moved(performance.now()));
 }
 // one mesh of every kind of shader: these are sent before the map is shown, as making a shader is the longest stop of all
