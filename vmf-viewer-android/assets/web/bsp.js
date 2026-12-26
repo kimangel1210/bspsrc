@@ -228,7 +228,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       decalScale: isFinite(parseFloat(kv.$decalscale)) ? parseFloat(kv.$decalscale) : 1, // infodecal size: texture × this
       alpha: isFinite(parseFloat(kv.$alpha)) ? parseFloat(kv.$alpha) : 1,
       // light shafts, glows, sprites: added on top of what is behind, never solid black
-      additive: kv.$additive === '1', unlit: /^(unlitgeneric|sprite|spritecard|unlittwotexture)$/.test(shader),
+      additive: kv.$additive === '1', unlit: /^(unlitgeneric|sprite|spritecard|unlittwotexture)$/.test(shader), second: version === 21 && shader === 'unlittwotexture' && kv.$texture2 ? { tex: norm(kv.$texture2), scroll: scrollOf(root, /^\$texture2transform$/i) } : null,
       refract: shader === 'refract' ? refractParams(kv) : false, scroll: scrollOf(root), ...tints(kv, root), nofog: kv.$nofog === '1', notint: Number(kv.$notint) > 0 || kv.$allowdiffusemodulation === '0', env: envKeys(kv),
       // $selfillum: the texture's alpha, or a picture of its own, says where it shines without any light
       glow: Number(kv.$selfillum) > 0 ? { tint: tintOf(kv.$selfillumtint) || [1, 1, 1], mask: kv.$selfillummask ? norm(kv.$selfillummask) : null } : null };
@@ -252,9 +252,9 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       tint: w.refractTint, blur: kv.$bluramount !== undefined ? +kv.$bluramount || 0 : 1, fade: kv.$fadeoutonsilhouette !== '0' };
   }
   // the TextureScroll proxy: how fast the texture runs over the surface, [u, v] a second
-  function scrollOf(root) {
+  function scrollOf(root, of = /^\$(basetexturetransform|bumptransform)$/i) {
     const px = root.children.find((c) => c.name === 'proxies'), t = px && px.children.find((c) => c.name === 'texturescroll'), n = (k, d) => (t && isFinite(parseFloat(t.kv[k])) ? parseFloat(t.kv[k]) : d);
-    if (!t || !/^\$(basetexturetransform|bumptransform)$/i.test(t.kv.texturescrollvar || '')) return null;
+    if (!t || !of.test(t.kv.texturescrollvar || '')) return null;
     const rate = n('texturescrollrate', 1), a = n('texturescrollangle', 0) * Math.PI / 180;
     return rate ? [rate * Math.cos(a), rate * Math.sin(a)] : null;
   }
@@ -426,6 +426,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           if (!r.glow.mask || (t && t.idx >= 0)) { m.glow = { tint: r.glow.tint, mask: t ? t.idx : -1 }; m.translucent = false; } // its alpha is no opacity then
           else missing.textures.add(r.glow.mask);
         }
+        if (m.tex >= 0 && m.additive && version === 21) { m.glare = { scroll: r.scroll, notint: !!r.notint }; if (r.second) { const t = await loadTexture(r.second.tex); if (t.idx >= 0) Object.assign(m.glare, { tex2: t.idx, scroll2: r.second.scroll }); } }
         if (m.tex >= 0 && !r.water && !m.additive) { const e = await envMaterial(r); if (e) m.env = e; }
         // extra layers draw only on top of a real base texture
         if (m.tex >= 0 && r.detail && r.detailMode <= 2 && r.detailFactor > 0) {
@@ -1983,7 +1984,7 @@ function readStaticProps(dv, u8, ofs, len, ver, out) {
     const fade = ver >= 4 && size >= 44 ? fadeRange(f(o + 36), f(o + 40)) : null;
     const first = dv.getUint16(o + 26, true), cnt = dv.getUint16(o + 28, true);
     const leaves = first + cnt <= nLeaf && cnt ? Array.from(leafList.subarray(first, first + cnt)) : null;
-    out.props.push({ model: names[type], origin, angles, skin, solid, ent: -1, hidden: false, color: go && size >= 68 ? [u8[o + 64], u8[o + 65], u8[o + 66]] : [255, 255, 255], lightingOrigin, isStatic: true, spIndex: i, fade, leaves });
+    out.props.push({ model: names[type], origin, angles, skin, solid, ent: -1, hidden: false, color: go && size >= 68 ? [u8[o + 64], u8[o + 65], u8[o + 66]] : [255, 255, 255], ...(go && size >= 68 && u8[o + 67] < 255 ? { clear: u8[o + 67] / 255 } : {}), lightingOrigin, isStatic: true, spIndex: i, fade, leaves });
     if (go && ver >= 11 && size >= 80) { const s = f(o + 76); if (s > 0 && Math.abs(s - 1) > 1e-4) out.props.at(-1).scale = s; } // "uniformscale"
   }
 }

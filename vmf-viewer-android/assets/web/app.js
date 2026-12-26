@@ -177,7 +177,7 @@ const uniforms = {
   sunColor: { value: new THREE.Vector3(1, 0.95, 0.88) },
   ambient: { value: new THREE.Vector3(0.75, 0.75, 0.82) },
   fogColor: { value: new THREE.Vector3() },
-  expo: { value: new THREE.Vector2(1, 0.25) }, // how bright all is drawn (exposure.js), and how much bright light is squeezed (0: as the game, cut off at white)
+  expo: { value: new THREE.Vector3(1, 0.25, 1.6) }, // how bright all is drawn (exposure.js), how much bright light is squeezed (0: as the game, cut off at white), and what light counts for (1 with the eye's own scale, as the game; 1.6 with the squeeze)
   fogRange: { value: new THREE.Vector4(0, 0, 0, 0) }, // start, 1 / (end - start), most density (0: no fog), 1 = measured all round the eye
   alpha: { value: 1 },
   fadeScale: { value: 1 }, // quality level scale on prop fade distances
@@ -199,7 +199,7 @@ function applyQuality() {
 // what a shiny material mirrors, on top of its own light and squeezed by the same curve as that
 const envAdd = (blend, light = 'vec3(1.0)') => `vec3 shine = vec3(0.0);
     #ifdef ENVMAP
-    { vec3 m = mirrored(vUv, t.a, ${blend}, ${light}) * 1.6 * expo.x; shine = unlit ? m : (c + m) / (1.0 + (c + m) * expo.y) - c / (1.0 + c * expo.y); }
+    { vec3 m = mirrored(vUv, t.a, ${blend}, ${light}) * expo.z * expo.x; shine = unlit ? m : (c + m) / (1.0 + (c + m) * expo.y) - c / (1.0 + c * expo.y); }
     #endif`;
 // the uniforms of a material's reflection, or null; near: the cube map nearest to the model
 function envUniforms(m, T, near = -1) {
@@ -209,7 +209,7 @@ function envUniforms(m, T, near = -1) {
 }
 const NO_ENV = /[?&]noenvmap\b/.test(location.search); // for comparing pictures in tests
 const FOG_GLSL = `
-  uniform vec3 fogColor; uniform vec4 fogRange; uniform vec2 expo; varying vec3 vView;
+  uniform vec3 fogColor; uniform vec4 fogRange; uniform vec3 expo; varying vec3 vView;
   vec3 withFog(vec3 c) {
     if (fogRange.z <= 0.0) return c;
     float f = clamp(min(fogRange.z, ((fogRange.w > 0.5 ? length(vView) : -vView.z) - fogRange.x) * fogRange.y), 0.0, 1.0);
@@ -391,7 +391,7 @@ const bspFragment = `
     if (detailMode >= 0 && detailLinear && hasMap) albedo = detailed(albedo, vUv);
     if (hasMap) albedo *= tint;
     vec3 light = pow(texture2D(lightmap, vUv2).rgb, vec3(2.2)) * 4.0;
-    vec3 c = albedo * light * 1.6 * expo.x;
+    vec3 c = albedo * light * expo.z * expo.x;
     ${envAdd('clamp(vBlend, 0.0, 1.0)', 'light')}
     c = c / (1.0 + c * expo.y);
     if (unlit) c = albedo * expo.x; // UnlitGeneric: the texture as it is
@@ -490,7 +490,7 @@ function makeBspMeshes(groups, T, fades = false) { // fades: an entity that can 
     if (m.water) { meshes.push(makeWaterMesh(geo, g, T)); continue; }
     if (m.refract) { const r = makeRefractMesh(geo, g, T); if (r) meshes.push(r); continue; }
     if (m.additive) {
-      if (m.tex >= 0) { const am = new THREE.Mesh(geo, additiveMaterial(T.texs[m.tex])); am.renderOrder = 3; am.userData.area = g.area || 0; meshes.push(am); }
+      if (m.tex >= 0) { const am = new THREE.Mesh(geo, m.glare ? glareMaterial(T.texs[m.tex], m, T) : additiveMaterial(T.texs[m.tex])); am.renderOrder = 3; am.userData.area = g.area || 0; meshes.push(am); }
       continue;
     }
     const translucent = !!m.translucent, env = envUniforms(m, T);
@@ -688,7 +688,7 @@ function ccTable(file) {
 // CS:GO: the picture is measured before its colours are corrected, a few places of it ten times a second (exposure.js)
 var EXPO = { on: false, eye: null, rt: null, quad: null, buf: new Uint8Array(64 * 36 * 4), next: 0, busy: false };
 function setupExposure(map) {
-  EXPO.on = !!playing().exposure; EXPO.eye = null; uniforms.expo.value.set(1, EXPO.on ? 0 : 0.25);
+  EXPO.on = !!playing().exposure; EXPO.eye = null; uniforms.expo.value.set(1, EXPO.on ? 0 : 0.25, EXPO.on ? 1 : 1.6);
   if (EXPO.on) import('./exposure.js').then((M) => { if (S.map === map) { EXPO.eye = new M.Exposure(map.entities); EXPO.every = M.EVERY; } }).catch((err) => console.warn('exposure', err));
 }
 function applyExposure(dt) {
@@ -948,7 +948,7 @@ const propFragment = `
     if (useDl) for (int i = 0; i < 4; i++) light += dlCol[i] * max(dot(n, dlDir[i]), 0.0);
     // baked vertex light (static props): gamma-space bytes at half scale (overbright 2), like the game's shader
     if (baked) light = pow(vL * 2.0, vec3(2.2));
-    vec3 c = albedo * light * 1.6 * expo.x;
+    vec3 c = albedo * light * expo.z * expo.x;
     ${envAdd('0.0')}
     c = c / (1.0 + c * expo.y);
     if (unlit) c = albedo * expo.x;
@@ -1129,6 +1129,22 @@ function updateLights(dt) {
     if (b.n) for (const a of [b.at, b.to, b.size, b.color]) a.needsUpdate = true;
   }
 }
+// CS:GO: a light shaft or a glow as unlittwotexture_ps2x.fxc has it (public): the texture times a second one, times how the prop is painted and how
+// clear it is, by the eye's scale. The game adds in linear light; here the picture is already curved, where 1 - (1 - a)(1 - b) comes nearest.
+function glareMaterial(tex, m, T, tint = [1, 1, 1], clear = 1) {
+  const g = m.glare, two = g.tex2 >= 0 ? T.texs[g.tex2] : null;
+  return new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor, defines: two ? { TWO: '' } : {},
+    uniforms: { map: { value: tex }, map2: { value: two }, tint: { value: new THREE.Vector4(...tint, clear) }, scroll: { value: new THREE.Vector4(...(g.scroll || [0, 0]), ...(g.scroll2 || [0, 0])) }, time: WATER.time, expo: uniforms.expo },
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform sampler2D map, map2; uniform vec4 tint, scroll; uniform float time; uniform vec3 expo; varying vec2 vUv;
+      void main() {
+        vec4 t = texture2D(map, vUv + fract(scroll.xy * time)); vec3 c = pow(t.rgb, vec3(2.2)) * tint.rgb * tint.a * t.a;
+        #ifdef TWO
+        vec4 u = texture2D(map2, vUv + fract(scroll.zw * time)); c *= pow(u.rgb, vec3(2.2)) * u.a;
+        #endif
+        gl_FragColor = vec4(pow(clamp(c * expo.x, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+      }` });
+}
 function additiveMaterial(tex) {
   return new THREE.MeshBasicMaterial({ map: tex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide });
 }
@@ -1215,7 +1231,7 @@ function makeProp(map, p, T, geoCache) {
     const tex = mat.tex >= 0 && T ? T.texs[mat.tex] : null;
     if (mat.additive) {
       // light shafts and glows add light; without their texture they would only be a dark blob
-      if (tex) { const m = new THREE.Mesh(geo, additiveMaterial(tex)); m.renderOrder = 3; obj.add(m); }
+      if (tex) { const m = new THREE.Mesh(geo, mat.glare ? glareMaterial(tex, mat, T, modelTint(p, mat.glare.notint ? { notint: true } : mat), p.clear ?? 1) : additiveMaterial(tex)); m.renderOrder = 3; obj.add(m); }
       return;
     }
     const kind = tex ? 0 : modelKind(model, mat), env = tex ? envUniforms(mat, T, p.cube ?? -1) : null;
@@ -1483,9 +1499,9 @@ const batchFragment = `
     #ifdef PAINT
     albedo = mix(albedo, mix(albedo * vCoat, vCoat, PAINT), t.a); // as the prop shader's tintMask
     #endif
-    vec3 c = albedo * pow(vL * 2.0, vec3(2.2)) * 1.6 * expo.x; // light (tint and untextured colour included), as the prop shader
+    vec3 c = albedo * pow(vL * 2.0, vec3(2.2)) * expo.z * expo.x; // light (tint and untextured colour included), as the prop shader
     ${envAdd('0.0')}
-    c = unlit ? c / 1.6 : c / (1.0 + c * expo.y);
+    c = unlit ? c / expo.z : c / (1.0 + c * expo.y);
     if (glow > 0) c = mix(c, glowTint * albedo * tint * expo.x, glow == 2 ? texture2D(glowMask, vUv).rgb : vec3(t.a));
     c = pow(c + shine, vec3(1.0 / 2.2));
     gl_FragColor = vec4(withFog(c), 1.0);
@@ -3923,7 +3939,7 @@ const markFragment = `
       float f = fogRange.z <= 0.0 ? 0.0 : clamp(min(fogRange.z, ((fogRange.w > 0.5 ? length(vView) : -vView.z) - fogRange.x) * fogRange.y), 0.0, 1.0);
       gl_FragColor = vec4(mix(t.rgb, vec3(0.5), pow(f, 0.8)), 1.0); return;
     }
-    vec3 light = how == 1 ? pow(texture2D(lightmap, vLit.xy).rgb, vec3(2.2)) * 4.0 : pow(vLit * 2.0, vec3(2.2)), c = pow(t.rgb, vec3(2.2)) * light * 1.6 * expo.x;
+    vec3 light = how == 1 ? pow(texture2D(lightmap, vLit.xy).rgb, vec3(2.2)) * 4.0 : pow(vLit * 2.0, vec3(2.2)), c = pow(t.rgb, vec3(2.2)) * light * expo.z * expo.x;
     gl_FragColor = vec4(withFog(pow(c / (1.0 + c * expo.y), vec3(1.0 / 2.2))), t.a);
   }`;
 const markM = new THREE.Matrix4(), markV = new THREE.Vector3();
@@ -4156,7 +4172,7 @@ const armFragment = `
   uniform sampler2D map, bumpMap, expMap, warpMap, pwarpMap; uniform bool hasMap, hasBump, hasExp, hasWarp, hasPwarp;
   uniform vec3 cube[6]; uniform vec3 dlDir[4]; uniform vec3 dlCol[4];
   uniform bool phong, halfLambert, maskInBase, invertMask, albedoTint, rim, rimMask, translucent, additive, alphaTest;
-  uniform float exponent, exponentFactor, boost, rimExponent, rimBoost, albedoBoost; uniform vec3 fresnel, phongTint; uniform vec2 expo; ${ENV_FRAGMENT}
+  uniform float exponent, exponentFactor, boost, rimExponent, rimBoost, albedoBoost; uniform vec3 fresnel, phongTint; uniform vec3 expo; ${ENV_FRAGMENT}
   varying vec3 vN; varying vec2 vUv; varying vec3 vP;
   vec3 amb(vec3 n) { vec3 q = n * n; return q.x * (n.x > 0.0 ? cube[0] : cube[1]) + q.y * (n.y > 0.0 ? cube[2] : cube[3]) + q.z * (n.z > 0.0 ? cube[4] : cube[5]); }
   void main() {
@@ -4201,7 +4217,7 @@ const armFragment = `
     #ifdef ENVMAP
     c += mirrored(vUv, t.a, 0.0, vec3(1.0));
     #endif
-    c *= 1.6 * expo.x; c = pow(c / (1.0 + c * expo.y), vec3(1.0 / 2.2));
+    c *= expo.z * expo.x; c = pow(c / (1.0 + c * expo.y), vec3(1.0 / 2.2));
     gl_FragColor = vec4(c, translucent ? t.a : 1.0);
   }`;
 function loadArms(cls = armsWho()) {
