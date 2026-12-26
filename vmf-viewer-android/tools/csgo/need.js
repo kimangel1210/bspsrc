@@ -50,7 +50,7 @@ class Need {
       this.blocks = new Map(); this.shut = [];
       for (const p of this.all || []) if (/^scripts\/(soundscapes[^/]*\.(txt|vsc)|game_sounds_(ambient|world|physics|music|ambient_generic)[^/]*\.txt)$/.test(p)) {
         const t = lat.decode(await this.get(p)); if ((t.match(/"/g) || []).length < 4) { this.shut.push(p); continue; }
-        for (let d = 0, i = 0, name = '', from = 0; i < t.length; i++) { const c = t[i]; if (c === '/' && t[i + 1] === '/') { while (i < t.length && t[i] !== '\n') i++; } else if (c === '"') { const e = t.indexOf('"', i + 1); if (e < 0) break; if (!d) name = t.slice(i + 1, e).toLowerCase(); i = e; } else if (c === '{') { if (!d++) from = i; } else if (c === '}' && !--d) this.blocks.set(name, t.slice(from, i)); }
+        for (let d = 0, i = 0, name = '', from = 0; i < t.length; i++) { const c = t[i]; if (c === '/' && t[i + 1] === '/') { while (i < t.length && t[i] !== '\n') i++; } else if (c === '"') { const e = t.indexOf('"', i + 1); if (e < 0) break; if (!d) name = t.slice(i + 1, e).toLowerCase(); i = e; } else if (c === '{') { if (!d++) from = i; } else if (c === '}' && !--d) this.blocks.set(name, (this.blocks.get(name) || '') + t.slice(from, i)); } // two scripts may have the same name (de_nuke, old and new): all of them
       }
     }
     const done = new Set(), go = (n) => { n = n.toLowerCase(); if (done.has(n)) return; done.add(n); const b = this.blocks.get(n); if (!b) return;

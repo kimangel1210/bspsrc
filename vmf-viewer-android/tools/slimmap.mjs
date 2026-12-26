@@ -2,7 +2,7 @@
 // zstd. The result is still a .bsp for this viewer (not for the game). The map is opened before and after and what comes out is compared.
 // usage: node slimmap.mjs <map.bsp> <out.bsp.zst> [folder with the game files, for the comparison] [zstd level: 19]
 import fs from 'fs'; import path from 'path'; import zlib from 'zlib'; const c = zlib.constants;
-const W = new URL('../assets/web/', import.meta.url), { loadBsp, READ_LUMPS, INSTEAD } = await import(new URL('bsp.js', W)), { decompress } = await import(new URL('fzstd.js', W));
+const W = new URL('../assets/web/', import.meta.url), { loadBsp, READ_LUMPS, INSTEAD, blank } = await import(new URL('bsp.js', W)), { decompress } = await import(new URL('fzstd.js', W));
 const [src, out, dir, level = '19'] = process.argv.slice(2), b = fs.readFileSync(src), log = {};
 const at = (i) => [b.readInt32LE(8 + i * 16), b.readInt32LE(12 + i * 16)];
 if (b.readInt32LE(8 + 40 * 16) > 0) { const [o, n] = at(0); if (b.toString('latin1', o, o + 4) === 'LZMA') throw new Error('its parts are packed already (TF2): not for this tool'); }
@@ -38,7 +38,8 @@ function repack([o, n]) {
   const cd = Buffer.concat(dirs), end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(q, 16); return Buffer.concat([...parts, cd, end]);
 }
 // ---- the map with only the lumps that are read
-const has = (i) => at(i)[1] > 0, unread = new Set(INSTEAD.filter(([x]) => has(x)).map(([, y]) => y)), head = Buffer.from(b.subarray(0, 1036)), body = []; let end = 1036; const [glo, gln] = at(35);
+const has = (i) => at(i)[1] > 0, unread = new Set(INSTEAD.filter(([x]) => has(x)).map(([, y]) => y)), empty = has(56) && has(55) && blank(b, { ofs: at(56)[0], len: at(56)[1] }), head = Buffer.from(b.subarray(0, 1036)), body = []; let end = 1036; const [glo, gln] = at(35);
+if (empty) { for (const i of [51, 55]) unread.delete(i); for (const i of [52, 56]) unread.add(i); } // CS:GO: the light around is only in the HDR one
 for (const i of [...Array(64).keys()].sort((x, y) => at(x)[0] - at(y)[0])) {
   const [o, n] = at(i); if (!n) continue; let d = b.subarray(o, o + n);
   if (!READ_LUMPS.has(i) || unread.has(i)) { log['lumps not read'] ??= [0, 0, 0]; log['lumps not read'][0]++; log['lumps not read'][1] += n; head.writeInt32LE(0, 8 + i * 16); head.writeInt32LE(0, 12 + i * 16); continue; }

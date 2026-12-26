@@ -1343,7 +1343,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   }
 
   function lightProps() {
-  const ambIdx = lump(52).len ? lump(52) : lump(51), ambLight = lump(56).len ? lump(56) : lump(55);
+  // CS:GO has only HDR light, and a list of the other kind with nothing but zeros in it
+  const ldr = lump(52).len && !(lump(55).len && blank(u8, lump(56))), ambIdx = lump(ldr ? 52 : 51), ambLight = lump(ldr ? 56 : 55);
   const headNode = nModels ? model(0).head : 0;
   const findLeaf = (p) => {
     let n = headNode;
@@ -1525,6 +1526,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
 
 /** Unpack LZMA-compressed lumps (and drop lumps that point outside the file) into a new buffer. */
 // The lumps loadBsp reads. Of what a map has twice, for the plain and the high range light, it takes one: [read, instead of]
+/** nothing but zeros in a part of the file? */
+export const blank = (u8, l) => { for (let i = l.ofs, e = l.ofs + l.len; i < e; i++) if (u8[i]) return false; return true; };
 export const READ_LUMPS = new Set([...Object.values(L), 15, 35, 51, 52, 54, 55, 56]);
 export const INSTEAD = [[L.LIGHT, L.LIGHT_HDR], [L.LIGHT, L.FACES_HDR], [52, 51], [56, 55], [15, 54]];
 function unpackLumps(buffer, old = null) { // old: everything, by the older decoder (?old)
