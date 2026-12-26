@@ -134,6 +134,18 @@ export class EntitySystem {
         st.locked = (f & 2048) !== 0;
         break;
       }
+      case 'prop_door_rotating': { // props.cpp CBasePropDoor, CPropDoorRotating
+        const f = sf(e), b = this.bodies[e.body], at = num(kv.spawnpos, 0), y = e.angles[1] * DEG;
+        if (!b) break;
+        st.axis = [0, 0, 1]; st.dist = Math.abs(num(kv.distance, 90)) || 90; st.speed = num(kv.speed, 100) || 100; st.wait = num(kv.returndelay, -1); st.kind = 'rotate';
+        st.locked = (f & 2048) !== 0;
+        // IsHingeOnLeft: the corner farthest from the hinge lies to the door's right. "Forward" is a turn to the right, then to the left
+        const lo = [b.min[0] - e.origin[0], b.min[1] - e.origin[1]], hi = [b.max[0] - e.origin[0], b.max[1] - e.origin[1]], far = Math.hypot(...lo) > Math.hypot(...hi) ? lo : hi;
+        st.forward = far[0] * Math.sin(y) - far[1] * Math.cos(y) > 0 ? 1 : -1; st.sign = st.forward; st.pos = st.target = 0;
+        if (f & 1 || at === 1) st.pos = st.target = 1; else if (at === 2) { st.pos = st.target = 1; st.sign = -st.forward; }
+        else if (at === 3 && kv.ajarangles) { const d = ((vec(kv.ajarangles)[1] - e.angles[1] + 540) % 360) - 180; st.sign = d < 0 ? -1 : 1; st.pos = st.target = Math.min(1, Math.abs(d) / st.dist); }
+        break;
+      }
       case 'func_movelinear': {
         st.dir = angleDir(vec(kv.movedir));
         st.dist = num(kv.movedistance, 100);
@@ -496,6 +508,11 @@ export class EntitySystem {
     if (input === 'lock') { st.locked = true; return; }
     if (input === 'unlock') { st.locked = false; return; }
     if (input === 'setspeed') { st.speed = num(param, st.speed); return; }
+    if (e.cls === 'prop_door_rotating') {
+      const open = input === 'open' || input === 'openawayfrom' || (input === 'toggle' && st.target === 0), from = input === 'openawayfrom' && this._targets(param, null, activator)[0];
+      if (open ? !st.locked : input === 'close' || input === 'toggle') this._propDoor(e, open, activator, from ? (from.cls === 'player' ? this._toucher && this._toucher.center() : from.origin) : null);
+      return;
+    }
     if (e.cls === 'func_movelinear') {
       if (input === 'open') this._moveTo(e, 1, activator);
       else if (input === 'close') this._moveTo(e, 0, activator);
@@ -814,6 +831,19 @@ export class EntitySystem {
     st.target = target; st.activator = activator; st.returnAt = null;
   }
 
+  /** a prop door and those of its name (or its slavename) go together. away: a place to open away from; without one it opens forward */
+  _propDoor(e, open, activator, away = null) {
+    const name = (e.kv.slavename || e.name || '').toLowerCase(), all = new Set([e, ...(name ? this.byName.get(name) || [] : [])]);
+    for (const d of all) {
+      const st = d.st; if (d.cls !== 'prop_door_rotating' || !d.alive || st.kind !== 'rotate' || (open ? st.target === 1 : st.target === 0)) continue;
+      if (open && st.pos === 0) {
+        const way = num(d.kv.opendir, 0), y = d.angles[1] * DEG, front = away && Math.cos(y) * (away[0] - d.origin[0]) + Math.sin(y) * (away[1] - d.origin[1]) > 0;
+        st.sign = way === 2 || (way === 0 && front) ? -st.forward : st.forward;
+      }
+      this.fire(d, open ? 'onopen' : 'onclose', activator); st.rate = st.speed; this._moveTo(d, open ? 1 : 0, activator);
+    }
+  }
+
   /** player pressed a button or door ("use" / shot it / touched it) */
   press(e, activator, forced = false) {
     const st = e.st;
@@ -824,6 +854,13 @@ export class EntitySystem {
       this.fire(e, 'onpressed', activator);
       this.fire(e, 'ondamaged', activator);
       this._moveTo(e, 1, activator);
+      return;
+    }
+    if (e.cls === 'prop_door_rotating') { // CBasePropDoor::OnUse
+      const shut = st.pos === 0 && st.target === 0, open = st.pos === 1 && st.target === 1, closes = sf(e) & 8192, away = this._toucher ? this._toucher.center() : null;
+      if (sf(e) & 32768) return;
+      if (shut || (open && closes)) { if (st.locked) this.fire(e, 'onlockeduse', activator); else this._propDoor(e, shut, activator, away); }
+      else if (st.target === 1 && st.pos < 1) { if (closes) this._propDoor(e, false, activator); } else if (!open) this._propDoor(e, true, activator, away);
       return;
     }
     if (e.cls === 'func_door' || e.cls === 'func_door_rotating') {
@@ -950,7 +987,8 @@ export class EntitySystem {
       this._updateBounds(b);
       this.hooks.bodyChanged(e.body, this);
     } else if (pf) e.frame = pf;
-    if (e.prop >= 0 && pf) { this.props[e.prop].frame = pf; this.hooks.propChanged(e.prop, this); }
+    if (e.prop >= 0 && b && e.cls === 'prop_door_rotating') { this.props[e.prop].frame = this._frame(e); this.hooks.propChanged(e.prop, this); }
+    else if (e.prop >= 0 && pf) { this.props[e.prop].frame = pf; this.hooks.propChanged(e.prop, this); }
     for (const c of this.children.get(e) || []) this._place(c);
   }
   _anim(p) { const m = p.modelIndex >= 0 && this.map.models ? this.map.models[p.modelIndex] : null; return m && m.anim && m.anim.seqs.length ? m.anim : null; }
@@ -1093,7 +1131,7 @@ export class EntitySystem {
       const b = this.bodies[i];
       if (!b.active || b.kind !== 'mover') continue;
       const e = this.ents[b.ent];
-      if (!/^func_(button|rot_button|door|door_rotating)$/.test(e.cls)) continue;
+      if (!/^(func_(button|rot_button|door|door_rotating)|prop_door_rotating)$/.test(e.cls)) continue;
       const lo = this.toLocal(b, origin), ld = this.dirToLocal(b, dir);
       for (const br of b.brushes) {
         const t = rayBrush(br, lo, ld, bestT);

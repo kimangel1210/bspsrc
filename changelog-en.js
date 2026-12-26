@@ -1,6 +1,11 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.17.6': [
+    'CS:GO maps look as they do in the game: the sun on props, their own colours and sizes, surface detail, reflections, brightness, light shafts and the knife',
+    'Sharp sun shadows in CS:GO maps, as in the game. Off at the low quality',
+    'Hinged doors no longer let you walk through them: use (E) opens and shuts them, on Nuke, Militia, Lake, Assault and others',
+  ],
   '1.17.5': [
     'Smoother: what is outside the picture is no longer drawn, which helps most in the big CS:GO maps. Everything looks the same',
     'Fewer sudden stops while moving around',

@@ -362,7 +362,8 @@ export function registerPointEntity(out, e) {
   } else if ((cls === 'info_teleport_destination' || cls === 'info_target' || cls === 'info_landmark') && kv.targetname) {
     out.destinations[kv.targetname.toLowerCase()] = { origin: e.origin, yaw: e.angles[1] || 0, pitch: e.angles[0] || 0 };
   } else if (cls === 'light_environment' && !out.sun) {
-    out.sun = { pitch: kv.pitch !== undefined ? Number(kv.pitch) : e.angles[0], yaw: e.angles[1] || 0,
+    const hdr = String(kv._lightHDR ?? '').trim().split(/\s+/).map(Number);
+    out.sun = { colorHDR: hdr.length > 3 && hdr.every(Number.isFinite) ? hdr : null, scaleHDR: Number(kv._lightscaleHDR ?? 1) || 1, pitch: kv.pitch !== undefined ? Number(kv.pitch) : e.angles[0], yaw: e.angles[1] || 0,
       color: nums(kv._light || '255 255 255 200'), ambient: nums(kv._ambient || '150 150 180 80') };
   }
 }

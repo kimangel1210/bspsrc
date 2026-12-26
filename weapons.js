@@ -116,7 +116,7 @@ export function buildModel(path, files, tex) {
     const flag = (k) => num(kv[k], 0) !== 0;
     return { name: t, env: kv.env && kv.env.cube === 'env_cubemap' ? kv.env : null, tex: at('$basetexture'), bump: at('$bumpmap'), exponentTex: at('$phongexponenttexture'), warp: at('$lightwarptexture'), phongWarp: at('$phongwarptexture'),
       translucent: flag('$translucent'), alphatest: flag('$alphatest'), additive: flag('$additive'), nocull: flag('$nocull'),
-      phong: flag('$phong'), halflambert: flag('$halflambert') || (flag('$phong') && !flag('$phongdisablehalflambert')), albedoBoost: num(kv.$phongalbedoboost, 1), phongTint: vec(kv.$phongtint, [1, 1, 1]), exponent: num(kv.$phongexponent, kv.$phongexponenttexture ? -1 : 5), exponentFactor: num(kv.$phongexponentfactor, 0), boost: num(kv.$phongboost, 1),
+      phong: flag('$phong'), halflambert: flag('$halflambert') || (flag('$phong') && !flag('$phongdisablehalflambert')), albedoBoost: num(kv.$phongalbedoboost, 0), phongTint: vec(kv.$phongtint, [1, 1, 1]), exponent: num(kv.$phongexponent, kv.$phongexponenttexture ? -1 : 5), exponentFactor: num(kv.$phongexponentfactor, 0), boost: num(kv.$phongboost, 1),
       fresnel: vec(kv.$phongfresnelranges, [0, 0.5, 1]), maskInBase: flag('$basemapalphaphongmask'), invertMask: flag('$invertphongmask'), albedoTint: flag('$phongalbedotint'),
       rim: flag('$rimlight'), rimExponent: num(kv.$rimlightexponent, 4), rimBoost: num(kv.$rimlightboost, 1), rimMask: flag('$rimmask') };
   });

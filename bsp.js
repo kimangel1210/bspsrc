@@ -97,8 +97,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   if (!lightL.len && lump(L.LIGHT_HDR).len) { lightL = lump(L.LIGHT_HDR); if (lump(L.FACES_HDR).len) facesL = lump(L.FACES_HDR); }
   const face = (i) => {
     const o = facesL.ofs + i * 56;
-    return { fe: dv.getInt32(o + 4, true), ne: dv.getInt16(o + 8, true), ti: dv.getInt16(o + 10, true), disp: dv.getInt16(o + 12, true),
-      style0: u8[o + 16], lofs: dv.getInt32(o + 20, true), lmin: [dv.getInt32(o + 28, true), dv.getInt32(o + 32, true)],
+    return { pl: dv.getUint16(o, true), side: u8[o + 2], fe: dv.getInt32(o + 4, true), ne: dv.getInt16(o + 8, true), ti: dv.getInt16(o + 10, true), disp: dv.getInt16(o + 12, true),
+      style0: u8[o + 16], styles: u8[o + 17] === 255 ? 1 : u8[o + 18] === 255 ? 2 : u8[o + 19] === 255 ? 3 : 4, lofs: dv.getInt32(o + 20, true), lmin: [dv.getInt32(o + 28, true), dv.getInt32(o + 32, true)],
       lsize: [dv.getInt32(o + 36, true), dv.getInt32(o + 40, true)] };
   };
   const modelsL = lump(L.MODELS);
@@ -228,8 +228,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       decalScale: isFinite(parseFloat(kv.$decalscale)) ? parseFloat(kv.$decalscale) : 1, // infodecal size: texture × this
       alpha: isFinite(parseFloat(kv.$alpha)) ? parseFloat(kv.$alpha) : 1,
       // light shafts, glows, sprites: added on top of what is behind, never solid black
-      additive: kv.$additive === '1', unlit: /^(unlitgeneric|sprite|spritecard|unlittwotexture)$/.test(shader),
-      refract: shader === 'refract' ? refractParams(kv) : false, scroll: scrollOf(root), ...tints(kv, root), nofog: kv.$nofog === '1', env: envKeys(kv),
+      additive: kv.$additive === '1', unlit: /^(unlitgeneric|sprite|spritecard|unlittwotexture)$/.test(shader), second: version === 21 && shader === 'unlittwotexture' && kv.$texture2 ? { tex: norm(kv.$texture2), scroll: scrollOf(root, /^\$texture2transform$/i) } : null,
+      refract: shader === 'refract' ? refractParams(kv) : false, scroll: scrollOf(root), ...tints(kv, root), nofog: kv.$nofog === '1', notint: Number(kv.$notint) > 0 || kv.$allowdiffusemodulation === '0', env: envKeys(kv),
       // $selfillum: the texture's alpha, or a picture of its own, says where it shines without any light
       glow: Number(kv.$selfillum) > 0 ? { tint: tintOf(kv.$selfillumtint) || [1, 1, 1], mask: kv.$selfillummask ? norm(kv.$selfillummask) : null } : null };
   }
@@ -252,9 +252,9 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       tint: w.refractTint, blur: kv.$bluramount !== undefined ? +kv.$bluramount || 0 : 1, fade: kv.$fadeoutonsilhouette !== '0' };
   }
   // the TextureScroll proxy: how fast the texture runs over the surface, [u, v] a second
-  function scrollOf(root) {
+  function scrollOf(root, of = /^\$(basetexturetransform|bumptransform)$/i) {
     const px = root.children.find((c) => c.name === 'proxies'), t = px && px.children.find((c) => c.name === 'texturescroll'), n = (k, d) => (t && isFinite(parseFloat(t.kv[k])) ? parseFloat(t.kv[k]) : d);
-    if (!t || !/^\$(basetexturetransform|bumptransform)$/i.test(t.kv.texturescrollvar || '')) return null;
+    if (!t || !of.test(t.kv.texturescrollvar || '')) return null;
     const rate = n('texturescrollrate', 1), a = n('texturescrollangle', 0) * Math.PI / 180;
     return rate ? [rate * Math.cos(a), rate * Math.sin(a)] : null;
   }
@@ -279,9 +279,11 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   }
   // the extra texture layers of a vmt: $detail and the second texture of WorldVertexTransition.
   // full: fill in Source's defaults; otherwise only what the keys set (for patch materials)
+  // "4" or "[4 2]" (CS:GO: across and down; the older shaders take the first)
+  const scaleOf = (v) => { const n = String(v ?? '').replace(/[[\]{}"]/g, ' ').trim().split(/[\s,]+/).map(Number); return v === undefined || !n.length || !n.every(Number.isFinite) ? undefined : version === 21 && n.length > 1 ? n.slice(0, 2) : n[0]; };
   function layers(kv, full) {
     const num = (k, d) => (kv[k] !== undefined && isFinite(+kv[k]) ? +kv[k] : full ? d : undefined);
-    return { detail: kv.$detail ? norm(kv.$detail) : full ? null : undefined, detailScale: num('$detailscale', 4),
+    return { detail: kv.$detail ? norm(kv.$detail) : full ? null : undefined, detailScale: scaleOf(kv.$detailscale) ?? (full ? 4 : undefined),
       detailMode: num('$detailblendmode', 0), detailFactor: num('$detailblendfactor', 1),
       base2: kv.$basetexture2 ? norm(kv.$basetexture2) : full ? null : undefined };
   }
@@ -367,12 +369,12 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   }
   // a material's reflection with its pictures loaded; without one that says where it shines it stays dull
   async function envMaterial(r) {
-    const e = r.env && envOf(r.env, r.shader, norm); if (!e) return null;
+    const e = r.env && envOf(r.env, r.shader, norm, version === 21); if (!e) return null;
     const near = e.cube === 'env_cubemap', cube = near ? -1 : await cubeTex(e.cube);
     if (near ? !cubeSpots.length && !cubeDefault : cube < 0) return null;
     const pic = async (t) => (has(t) ? (await loadTexture(t)).idx : -1), bump = e.bump ? await pic(e.bump) : -1, picture = e.picture ? await pic(e.picture) : -1, bump2 = e.bump2 && bump >= 0 ? await pic(e.bump2) : -1;
     if ((e.picture && picture < 0) || (bump < 0 && (e.mask === MASK.NORMAL || e.mask === MASK.NORMAL_INV))) return null;
-    return { near, cube, bump: bump < 0 ? 0 : e.ss ? 2 : 1, normal: bump, normal2: bump2, mixes: e.mixes, picture, mask: e.mask, tint: e.tint, contrast: e.contrast, saturation: e.saturation, fresnel: e.fresnel, ranges: e.ranges };
+    return { near, cube, bump: bump < 0 ? 0 : e.ss ? 2 : 1, normal: bump, normal2: bump2, mixes: e.mixes, picture, mask: e.mask, tint: e.tint, contrast: e.contrast, saturation: e.saturation, fresnel: e.fresnel, ranges: e.ranges, light: e.light, edge: e.edge, curve: e.curve };
   }
   async function waterMaterial(w) {
     const out2 = { ...w, normalTex: w.normal ? await waterFrames(w.normal) : -1, envTex: w.envmap ? await cubeFaces(w.envmap) : -1, under: null };
@@ -398,7 +400,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         const both = [0, 1, 2].map((k) => (r.color1 ? r.color1[k] : 1) * (r.color2 ? r.color2[k] : 1));
         if (both.some((x) => x !== 1)) m.tint = both.map((x) => (/^(lightmapped|worldvertex|worldtwotexture)/.test(r.shader) || x > 1 ? x : Math.max(0, x) ** 2.2));
         if (r.color2) m.color2 = r.color2;
-        if (r.color2 && r.tintMask >= 0) m.tintMask = r.tintMask;
+        if (r.tintMask >= 0 && (r.color2 || version === 21)) m.tintMask = r.tintMask;
+        if (version === 21 && r.notint) m.notint = true;
         m.decalScale = r.decalScale ?? 1; if (r.alpha !== undefined && r.alpha < 1) { m.alpha = r.alpha; m.translucent = true; }
         if (r.water) { m.color = [0.16, 0.32, 0.42]; m.translucent = true; m.water = await waterMaterial(r.water); }
         if (r.scroll) m.scroll = r.scroll;
@@ -414,8 +417,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           // $translucent leaves, wheat, fences whose alpha is really on/off (or that are $alphatest too): drawn as
           // cut-outs that write depth. Blended faces are drawn a whole mesh at a time, not sorted face by face like
           // the game, so these showed what lies behind them (water through wheat, far leaves over near ones).
-          const e = r.env && !r.water ? envOf(r.env, r.shader, norm) : null;
-          if (e && e.mask === MASK.BASE_INV && !e.phong) { m.opaque = true; if (!(m.alpha < 1)) m.translucent = false; } // its alpha says where it shines, not where it can be seen through
+          const e = r.env && !r.water ? envOf(r.env, r.shader, norm, version === 21) : null;
+          if (e && (e.mask === MASK.BASE_INV || e.mask === MASK.BASE_CURVE) && !e.phong) { m.opaque = true; if (!(m.alpha < 1)) m.translucent = false; } // its alpha says where it shines, not where it can be seen through
           if (m.translucent && !r.water && !(m.alpha < 1) && (m.alphatest || t.cutout)) { m.translucent = false; m.alphatest = true; }
         }
         if (m.tex >= 0 && r.glow && !m.unlit && !r.water) {
@@ -423,11 +426,12 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           if (!r.glow.mask || (t && t.idx >= 0)) { m.glow = { tint: r.glow.tint, mask: t ? t.idx : -1 }; m.translucent = false; } // its alpha is no opacity then
           else missing.textures.add(r.glow.mask);
         }
+        if (m.tex >= 0 && m.additive && version === 21) { m.glare = { scroll: r.scroll, notint: !!r.notint }; if (r.second) { const t = await loadTexture(r.second.tex); if (t.idx >= 0) Object.assign(m.glare, { tex2: t.idx, scroll2: r.second.scroll }); } }
         if (m.tex >= 0 && !r.water && !m.additive) { const e = await envMaterial(r); if (e) m.env = e; }
         // extra layers draw only on top of a real base texture
         if (m.tex >= 0 && r.detail && r.detailMode <= 2 && r.detailFactor > 0) {
           const t = await loadTexture(r.detail);
-          if (t.idx >= 0) Object.assign(m, { detail: t.idx, detailScale: r.detailScale, detailMode: r.detailMode, detailFactor: r.detailFactor });
+          if (t.idx >= 0) Object.assign(m, { detail: t.idx, detailScale: r.detailScale, detailMode: r.detailMode, detailFactor: r.detailFactor, detailLinear: version === 21 });
         }
         if (m.tex >= 0 && r.base2 && r.shader === 'worldvertextransition') {
           const t = await loadTexture(r.base2);
@@ -675,17 +679,42 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const lofs0 = lightL.ofs;
   const exps = new Float32Array(256);
   for (let i = 0; i < 256; i++) exps[i] = Math.pow(2, (i << 24 >> 24)) / 255;
+  // CS:GO's maps made for drawn shadows (map flags, lump 59): after a face's light four bytes a dot, the first how much sun is in it (sunshadow.js)
+  // The flags are not in our smaller copies of the maps, so it is read off how far the faces' light lies apart.
+  let sunny = false;
+  if (version === 21) {
+    const F = items.filter((it) => it.ti && it.f.lofs >= 0 && it.f.style0 !== 255 && it.f.lsize[0] >= 0).map((it) => [it.f.lofs, (it.f.lsize[0] + 1) * (it.f.lsize[1] + 1), it.ti.flags & 0x800 ? 4 : 1, it.f.styles]).sort((a, b) => a[0] - b[0]);
+    let yes = 0, all = 0; for (let i = 1; i < F.length && all < 400; i++) { const [o, n, k, s] = F[i - 1], gap = F[i][0] - o; if (gap <= 0) continue; all++; if (gap === (n * k * 4 + 4) * s + n * 4 * s) yes++; }
+    sunny = yes > all * 0.6;
+  }
+  out.sunny = sunny;
+  // How much sun the map's light really has, against what its light_environment says (0.85 to 1 of it), and how light the shade is: read off
+  // dots of one face three apart, one in full sun and one in none. A few per cent wrong, and taking the sun out leaves the shade without its red.
+  if (sunny && sunOf(out.sun)) {
+    const c = sunOf(out.sun), y = out.sun.yaw * Math.PI / 180, q = out.sun.pitch * Math.PI / 180, to = out.sunTo = [-Math.cos(y) * Math.cos(q), -Math.sin(y) * Math.cos(q), -Math.sin(q)], K = [[], [], []], D = [[], [], []], pls = lump(L.PLANES);
+    for (const it of items) {
+      const f = it.f; if (!it.ti || f.disp >= 0 || f.lofs < 0 || f.styles !== 1 || f.style0 !== 0) continue;
+      const w = f.lsize[0] + 1, h = f.lsize[1] + 1, po = pls.ofs + f.pl * 20, d = Math.abs([0, 1, 2].reduce((s, k) => s + dv.getFloat32(po + k * 4, true) * to[k], 0)); if (d < 0.3 || w < 4 || w * h < 30) continue;
+      const lo = lightL.ofs + f.lofs, so = lo + w * h * 4 * (it.ti.flags & 0x800 ? 4 : 1), full = d * (1 + d) / 2 * 255, val = (k, ch) => u8[lo + k * 4 + ch] * Math.pow(2, u8[lo + k * 4 + 3] << 24 >> 24) / 255;
+      for (let yy = 0; yy < h; yy++) for (let xx = 0; xx + 3 < w; xx++) {
+        const k = yy * w + xx, a = u8[so + k * 4] / full, z = u8[so + (k + 3) * 4] / full; if (Math.abs(a - z) < 0.9) continue;
+        const hi = a > z ? k : k + 3, dark = a > z ? k + 3 : k; for (let ch = 0; ch < 3; ch++) { const v = val(dark, ch); K[ch].push((val(hi, ch) - v) / (c[ch] * d * Math.abs(a - z))); D[ch].push(v); }
+      }
+      if (K[0].length > 4000) break;
+    }
+    const mid = (l) => l.sort((a, b) => a - b)[l.length >> 1], n = K[0].length; out.sunCol = c.map((x, ch) => x * (n >= 100 ? Math.min(1.15, Math.max(0.75, mid(K[ch]))) : 0.93)); out.sunDark = n >= 100 ? D.map((l) => mid(l) * 0.7) : [0.08, 0.09, 0.11];
+  }
   items.forEach((it, i) => {
     const p = packed.pos[i];
     if (!p) return;
-    const w = it.f.lsize[0] + 1, h = it.f.lsize[1] + 1;
+    const w = it.f.lsize[0] + 1, h = it.f.lsize[1] + 1, sunAt = sunny && it.ti ? lofs0 + it.f.lofs + w * h * 4 * (it.ti.flags & 0x800 ? 4 : 1) * it.f.styles : -1;
     for (let yy = -1; yy <= h; yy++) for (let xx = -1; xx <= w; xx++) {
       const sx = Math.min(w - 1, Math.max(0, xx)), sy = Math.min(h - 1, Math.max(0, yy));
       const o = lofs0 + it.f.lofs + (sy * w + sx) * 4;
       if (o + 4 > lofs0 + lightL.len) continue;
       const e = exps[u8[o + 3]];
       const a = ((p[1] + 1 + yy) * ATW + (p[0] + 1 + xx)) * 4;
-      atlas[a] = lightToByte(u8[o] * e); atlas[a + 1] = lightToByte(u8[o + 1] * e); atlas[a + 2] = lightToByte(u8[o + 2] * e); atlas[a + 3] = 255;
+      atlas[a] = lightToByte(u8[o] * e); atlas[a + 1] = lightToByte(u8[o + 1] * e); atlas[a + 2] = lightToByte(u8[o + 2] * e); atlas[a + 3] = sunAt < 0 ? 255 : Math.min(254, u8[sunAt + (sy * w + sx) * 4]); // 255: not known
     }
   });
   out.lightmap = { w: ATW, h: ATH, data: atlas };
@@ -954,29 +983,32 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   }
   // baked per-vertex lighting of static props (sp_<index>.vhv in the pakfile, written by vrad): used instead of
   // the ambient cube when it matches the model (checksum) and its meshes
+  const sun = out.sunCol || (version === 21 ? sunOf(out.sun) : null);
+  const own = sun && ext && ext.get(`sun/${(opts.name || '').toLowerCase().replace(/\.bsp$/, '')}.bin`), suns = own ? await own.read().then(sunFile).catch(() => null) : null;
   for (const p of out.props) {
     if (!p.isStatic || p.modelIndex < 0) continue;
     const e = pak.get(`sp_${p.spIndex}.vhv`) || pak.get(`sp_hdr_${p.spIndex}.vhv`); // CS:GO only has the HDR one
     if (!e) continue;
-    try { p.vlight = vertexLighting(await e.view(), out.models[p.modelIndex]); } catch (err) { p.vlight = null; }
+    try { p.vlight = vertexLighting(await e.view(), out.models[p.modelIndex], sun, suns && suns.get(p.spIndex)); } catch (err) { p.vlight = null; }
+    if (p.vlight && p.vlight[0] && p.vlight[0].sun) { p.vsun = p.vlight.map((c) => { const q = c.sun; delete c.sun; return q; }); if (!suns && !p.vsun.some((q) => q.some((x) => x))) delete p.vsun; }
     if (p.vlight) out.stats.bakedProps = (out.stats.bakedProps || 0) + 1;
   }
   // solid static props block the player with their (rotated) hull box
   for (const p of out.props) {
     if (!p.isStatic || !p.solid || p.modelIndex < 0) continue;
     const m = out.models[p.modelIndex];
-    const R = angleMatrix(p.angles);
+    const size = p.scale || 1, R = angleMatrix(p.angles), RS = R.map((x) => x * size); // a scaled prop's hulls: taken to grow with it (not in public code)
     if (p.solid === 6 && noPhy.has(p.modelIndex)) continue;
     const hulls = p.solid === 6 && phyOf.get(p.modelIndex);
     if (hulls) {
       // the model's own collision hulls, like the game (a doorframe stays open in the middle)
-      const xf = (q) => [0, 1, 2].map((k) => R[k * 3] * q[0] + R[k * 3 + 1] * q[1] + R[k * 3 + 2] * q[2] + p.origin[k]);
+      const xf = (q) => [0, 1, 2].map((k) => RS[k * 3] * q[0] + RS[k * 3 + 1] * q[1] + RS[k * 3 + 2] * q[2] + p.origin[k]);
       for (const h of hulls) {
         const pts = h.points.map(xf);
         const min = [0, 1, 2].map((k) => Math.min(...pts.map((q) => q[k]))), max = [0, 1, 2].map((k) => Math.max(...pts.map((q) => q[k])));
         const planes = h.planes.map(({ n, d }) => {
           const nn = [0, 1, 2].map((k) => R[k * 3] * n[0] + R[k * 3 + 1] * n[1] + R[k * 3 + 2] * n[2]);
-          return { n: nn, d: d + nn[0] * p.origin[0] + nn[1] * p.origin[1] + nn[2] * p.origin[2] };
+          return { n: nn, d: d * size + nn[0] * p.origin[0] + nn[1] * p.origin[1] + nn[2] * p.origin[2] };
         });
         // axial bevels keep the box test tight on rotated hulls
         for (let k = 0; k < 3; k++) {
@@ -992,7 +1024,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     for (let i = 0; i < 8; i++) {
       const q = [i & 1 ? m.hullMax[0] : m.hullMin[0], i & 2 ? m.hullMax[1] : m.hullMin[1], i & 4 ? m.hullMax[2] : m.hullMin[2]];
       for (let k = 0; k < 3; k++) {
-        const w = R[k * 3] * q[0] + R[k * 3 + 1] * q[1] + R[k * 3 + 2] * q[2] + p.origin[k];
+        const w = RS[k * 3] * q[0] + RS[k * 3 + 1] * q[1] + RS[k * 3 + 2] * q[2] + p.origin[k];
         mn[k] = Math.min(mn[k], w); mx[k] = Math.max(mx[k], w);
       }
     }
@@ -1003,6 +1035,19 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     out.brushes.push({ prop: p.model, surf: m.surf || null, min: mn, max: mx, planes: [
       { n: [1, 0, 0], d: mx[0] }, { n: [-1, 0, 0], d: -mn[0] }, { n: [0, 1, 0], d: mx[1] },
       { n: [0, -1, 0], d: -mn[1] }, { n: [0, 0, 1], d: mx[2] }, { n: [0, 0, -1], d: -mn[2] }] });
+  }
+  // prop_door_rotating: the model's hulls, as placed (shut), are a body of their own that the entity turns
+  for (const e of out.entities) {
+    const p = e.cls === 'prop_door_rotating' && e.prop >= 0 ? out.props[e.prop] : null; if (!p || p.modelIndex < 0 || e.body >= 0) continue;
+    const m = out.models[p.modelIndex], R = angleMatrix(p.angles), turn = (n) => [0, 1, 2].map((k) => R[k * 3] * n[0] + R[k * 3 + 1] * n[1] + R[k * 3 + 2] * n[2]), brushes = [];
+    const box = () => { const a = m.hullMin, b = m.hullMax; return [{ points: Array.from({ length: 8 }, (_, i) => [i & 1 ? b[0] : a[0], i & 2 ? b[1] : a[1], i & 4 ? b[2] : a[2]]), planes: [0, 1, 2].flatMap((k) => [1, -1].map((s) => { const n = [0, 0, 0]; n[k] = s; return { n, d: s > 0 ? b[k] : -a[k] }; })) }]; };
+    for (const h of phyOf.get(p.modelIndex) || box()) {
+      const pts = h.points.map((q) => turn(q).map((x, k) => x + p.origin[k])), min = [0, 1, 2].map((k) => Math.min(...pts.map((q) => q[k]))), max = [0, 1, 2].map((k) => Math.max(...pts.map((q) => q[k])));
+      brushes.push({ min, max, planes: h.planes.map(({ n, d }) => { const w = turn(n); return { n: w, d: d + dot3(w, p.origin) }; }), surf: m.surf || null });
+    }
+    if (!brushes.length) continue;
+    e.body = out.bodies.length;
+    out.bodies.push({ ent: e.id, kind: 'mover', solid: true, groups: [], brushes, min: [0, 1, 2].map((k) => Math.min(...brushes.map((b) => b.min[k]))), max: [0, 1, 2].map((k) => Math.max(...brushes.map((b) => b.max[k]))) });
   }
   try { out.stats.settled = settleProps(out, phyOf); } catch (err) { out.stats.warnings.push('settle props: ' + err.message); }
   out.loose = looseProps(out, phyOf, massOf);
@@ -1363,7 +1408,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     if (p.lightingOrigin) return p.lightingOrigin;
     const mdl = p.modelIndex >= 0 ? out.models[p.modelIndex] : null;
     const c = !mdl ? [0, 0, 8] : mdl.illum || [0, 1, 2].map((a) => (mdl.hullMin[a] + mdl.hullMax[a]) / 2);
-    const R = angleMatrix(p.angles || [0, 0, 0]);
+    const R = angleMatrix(p.angles || [0, 0, 0]).map((x) => x * (p.scale || 1));
     const w = [0, 1, 2].map((r) => R[r * 3] * c[0] + R[r * 3 + 1] * c[1] + R[r * 3 + 2] * c[2]);
     return [p.origin[0] + w[0], p.origin[1] + w[1], p.origin[2] + Math.max(w[2], 4)];
   };
@@ -1951,6 +1996,7 @@ function decodeDxt(src, w, h, fmt, out) {
 }
 
 function readStaticProps(dv, u8, ofs, len, ver, out) {
+  const go = out.version === 21; // CS:GO: a colour and (version 11) a size for each
   let o = ofs;
   const nDict = dv.getInt32(o, true); o += 4;
   const names = [];
@@ -1978,7 +2024,9 @@ function readStaticProps(dv, u8, ofs, len, ver, out) {
     const fade = ver >= 4 && size >= 44 ? fadeRange(f(o + 36), f(o + 40)) : null;
     const first = dv.getUint16(o + 26, true), cnt = dv.getUint16(o + 28, true);
     const leaves = first + cnt <= nLeaf && cnt ? Array.from(leafList.subarray(first, first + cnt)) : null;
-    out.props.push({ model: names[type], origin, angles, skin, solid, ent: -1, hidden: false, color: [255, 255, 255], lightingOrigin, isStatic: true, spIndex: i, fade, leaves });
+    out.props.push({ model: names[type], origin, angles, skin, solid, ent: -1, hidden: false, color: go && size >= 68 ? [u8[o + 64], u8[o + 65], u8[o + 66]] : [255, 255, 255], ...(go && size >= 68 && u8[o + 67] < 255 ? { clear: u8[o + 67] / 255 } : {}), lightingOrigin, isStatic: true, spIndex: i, fade, leaves });
+    if (go && size >= 76 && dv.getUint32(o + 72, true) & 1) out.props.at(-1).noShadow = true; // (flag 0x10 is for the older shadows: Nuke's wires have it and throw one)
+    if (go && ver >= 11 && size >= 80) { const s = f(o + 76); if (s > 0 && Math.abs(s - 1) > 1e-4) out.props.at(-1).scale = s; } // "uniformscale"
   }
 }
 
@@ -1989,15 +2037,27 @@ function readStaticProps(dv, u8, ofs, len, ver, out) {
  * mesh of the loaded model (in its vertex order), or null if the file does not fit the model.
  */
 const LIN = Float32Array.from({ length: 256 }, (_, i) => Math.pow(i / 255, 2.2));
-function vertexLighting(bytes, model) {
+// CS:GO: the light baked for props is without the sun, which the game draws as it goes; how much of it reaches a vertex is the fourth byte:
+// 85 times d * (1 + d) / 2 for a vertex turned by d (cosine) to the sun, the same on every map (sunshadow.js; lightmaps have three times as much)
+const SUN_SHARE = Float32Array.from({ length: 256 }, (_, v) => Math.min(1, (Math.sqrt(1 + 8 * v / 85) - 1) / 2));
+/** the sun's light on a surface that faces it, linear, as the lightmaps have it */
+const sunOf = (s) => { const c = s && (s.colorHDR && s.colorHDR[0] >= 0 && s.colorHDR.length > 3 ? s.colorHDR : s.color); return c && c.length > 3 ? [0, 1, 2].map((k) => (c[k] / 255) ** 2.2 * c[3] / 255 * (c === s.colorHDR ? s.scaleHDR : 1)) : null; };
+/** tools/csgo/sunpack.mjs: the fourth bytes, which the maps in the bucket are without: static prop -> a byte a vertex */
+function sunFile(u8) {
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), n = dv.getUint32(4, true), m = new Map(); if (dv.getUint32(0, true) !== 0x314e5553) return null;
+  for (let k = 0, at = 8 + n * 8; k < n; k++) { const len = dv.getUint32(12 + k * 8, true); m.set(dv.getUint32(8 + k * 8, true), u8.subarray(at, at + len)); at += len; }
+  return m;
+}
+function vertexLighting(bytes, model, sun = null, sunBytes = null) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const version = dv.getInt32(0, true), checksum = dv.getUint32(4, true), vsize = dv.getUint32(12, true), nMesh = dv.getInt32(20, true);
   if (version !== 2 || vsize < 3 || (model.checksum !== undefined && checksum !== model.checksum)) return null;
-  const lod0 = [];
+  const lod0 = []; let first = 0;
   for (let k = 0; k < nMesh; k++) {
     const o = 40 + k * 28;
-    if (dv.getUint32(o, true) === 0) lod0.push({ count: dv.getUint32(o + 4, true), offset: dv.getUint32(o + 8, true) });
+    if (dv.getUint32(o, true) === 0) { const count = dv.getUint32(o + 4, true); lod0.push({ count, offset: dv.getUint32(o + 8, true), first }); first += count; }
   }
+  if (sunBytes && sunBytes.length !== first) sunBytes = null;
   const out = [];
   for (const me of model.meshes) {
     // vrad lights LOD 0 vertex by vertex in strip group order, the same order the mesh was built in
@@ -2009,6 +2069,11 @@ function vertexLighting(bytes, model) {
       if (vsize < 12) { rgb[i * 3] = bytes[o + 2]; rgb[i * 3 + 1] = bytes[o + 1]; rgb[i * 3 + 2] = bytes[o]; continue; }
       // CS:GO: three colours, the light from the three directions of a bump map's basis. Their mean is the light on the plain surface
       for (let c = 0; c < 3; c++) rgb[i * 3 + c] = Math.round(255 * Math.pow((LIN[bytes[o + 2 - c]] + LIN[bytes[o + 6 - c]] + LIN[bytes[o + 10 - c]]) / 3, 1 / 2.2));
+    }
+    if (sun) rgb.sun = new Uint8Array(n);
+    if (sun && (vsize === 12 || sunBytes)) for (let i = 0; i < n; i++) {
+      const v = vsize === 12 ? bytes[h.offset + i * 12 + 3] : sunBytes[h.first + i], s = SUN_SHARE[v]; if (!s) continue; rgb.sun[i] = Math.min(254, v * 3);
+      for (let c = 0; c < 3; c++) { const q = i * 3 + c; rgb[q] = Math.min(255, Math.round(127.5 * (LIN[rgb[q]] * 2 ** 2.2 + sun[c] * s) ** (1 / 2.2))); } // a byte is the light's root, 127.5 for 1
     }
     out.push(rgb);
   }
