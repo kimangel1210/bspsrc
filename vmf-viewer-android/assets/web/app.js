@@ -1559,7 +1559,7 @@ const batchFragment = `
   uniform int glow; uniform vec3 glowTint; uniform sampler2D glowMask; // $selfillum: 0 none, 1 by the texture's alpha, 2 by its own picture
   varying vec2 vUv; varying vec3 vL; varying float vFade;
   #ifdef PAINT
-  varying vec3 vCoat;
+  varying vec3 vCoat; uniform float paint;
   #endif
   #ifdef DETAIL
   ${DETAIL_GLSL}
@@ -1586,7 +1586,7 @@ const batchFragment = `
     #endif
     if (!hasMap && kind > 0) { vec2 fw = fwidth(vUv); albedo = mix(albedo, pattern(kind, vUv, albedo), 1.0 - smoothstep(0.004, 0.02, max(fw.x, fw.y))); }
     #ifdef PAINT
-    albedo = PAINT < 0.0 ? albedo * vCoat : mix(albedo, mix(albedo * vCoat, vCoat, PAINT), t.a); // as the prop shader's tintMask
+    albedo = paint < 0.0 ? albedo * vCoat : mix(albedo, mix(albedo * vCoat, vCoat, paint), t.a); // as the prop shader's tintMask
     #endif
     #ifdef OVER
     albedo = overlaid(albedo);
@@ -1652,14 +1652,15 @@ function buildStaticBatches(map, T, list) {
       const cube = p.light ? [0, 1, 2, 3, 4, 5].map((f) => [p.light[f * 3], p.light[f * 3 + 1], p.light[f * 3 + 2]]) : DEFAULT_CUBE;
       const dls = [];
       if (p.dlights) for (let d = 0; d * 6 < p.dlights.length && d < 4; d++) dls.push(p.dlights.slice(d * 6, d * 6 + 6));
+      const plain = vl && !b.unlit && g[0] === 1 && g[1] === 1 && g[2] === 1; if (plain) lit.set(vl, v0 * 3);
       for (let v = 0; v < nv; v++) {
         const x = P[v * 3] * big, y = P[v * 3 + 1] * big, z = P[v * 3 + 2] * big, w = v0 + v;
         pos[w * 3] = e[0] * x + e[4] * y + e[8] * z + o[0];
         pos[w * 3 + 1] = e[1] * x + e[5] * y + e[9] * z + o[1];
         pos[w * 3 + 2] = e[2] * x + e[6] * y + e[10] * z + o[2];
         uv[w * 2] = me.uvs[v * 2]; uv[w * 2 + 1] = me.uvs[v * 2 + 1];
-        if (nrm) for (let c = 0; c < 3; c++) nrm[w * 3 + c] = e[c] * N[v * 3] + e[4 + c] * N[v * 3 + 1] + e[8 + c] * N[v * 3 + 2];
-        for (let c = 0; c < 3; c++) {
+        if (nrm) { const a = N[v * 3], bb = N[v * 3 + 1], cc = N[v * 3 + 2], q = w * 3; nrm[q] = e[0] * a + e[4] * bb + e[8] * cc; nrm[q + 1] = e[1] * a + e[5] * bb + e[9] * cc; nrm[q + 2] = e[2] * a + e[6] * bb + e[10] * cc; }
+        if (!plain) for (let c = 0; c < 3; c++) {
           let L;
           if (b.unlit) L = 1;
           else if (vl) L = Math.pow(vl[v * 3 + c] / 127.5, 2.2);
@@ -1698,8 +1699,8 @@ function buildStaticBatches(map, T, list) {
     let sm = mats.get(b.mkey);
     if (!sm) {
       sm = new THREE.ShaderMaterial({
-        vertexShader: batchVertex, fragmentShader: batchFragment, side: b.nocull ? THREE.DoubleSide : THREE.FrontSide, defines: { ...(uvb ? { OVER: '' } : {}), ...(vsun ? { SUN: '' } : {}), ...(b.det ? { DETAIL: '' } : {}), ...(coat ? { PAINT: b.paint.toFixed(3) } : {}), ...(b.fade ? { FADE: '' } : {}), ...(b.env ? { ENVMAP: '' } : {}) },
-        uniforms: { ...b.env, ...(uvb ? overUniforms(b.over, T) : {}), ...(vsun ? sunUniforms : {}), ...(b.det ? detailUniforms(b.det, T) : {}), map: { value: b.tex }, hasMap: { value: !!b.tex }, kind: { value: b.kind || 0 }, alphaTest: { value: b.alphaTest }, unlit: { value: b.unlit }, ...glowOf(b.glow || {}, T), tint: { value: new THREE.Vector3(...b.tint) },
+        vertexShader: batchVertex, fragmentShader: batchFragment, side: b.nocull ? THREE.DoubleSide : THREE.FrontSide, defines: { ...(uvb ? { OVER: '' } : {}), ...(vsun ? { SUN: '' } : {}), ...(b.det ? { DETAIL: '' } : {}), ...(coat ? { PAINT: '' } : {}), ...(b.fade ? { FADE: '' } : {}), ...(b.env ? { ENVMAP: '' } : {}) },
+        uniforms: { ...b.env, ...(coat ? { paint: { value: b.paint } } : {}), ...(uvb ? overUniforms(b.over, T) : {}), ...(vsun ? sunUniforms : {}), ...(b.det ? detailUniforms(b.det, T) : {}), map: { value: b.tex }, hasMap: { value: !!b.tex }, kind: { value: b.kind || 0 }, alphaTest: { value: b.alphaTest }, unlit: { value: b.unlit }, ...glowOf(b.glow || {}, T), tint: { value: new THREE.Vector3(...b.tint) },
           fogColor: uniforms.fogColor, expo: uniforms.expo, fogRange: b.nofog ? NO_FOG : uniforms.fogRange, fadeScale: uniforms.fadeScale, ...(b.fade ? { fadeTex: { value: fadeTex } } : {}) },
       });
       mats.set(b.mkey, sm);
@@ -2232,6 +2233,7 @@ function enterMap(map, name) {
   // props
   const geoCache = new Map(), batched = new Set();
   map.props.forEach((p, i) => { if (canBatch(map, p)) batched.add(i); });
+  asked.clear(); askShaders([...S.group.children]);
   const batchMeshes = buildStaticBatches(map, T, batched);
   for (const m of batchMeshes) S.group.add(m);
   S.batchCount = batchMeshes.length;
@@ -2293,7 +2295,7 @@ function enterMap(map, name) {
   }
   scene.add(S.group); S.group.updateMatrixWorld(true);
   S.toWarm = S.group.children.filter((o) => !o.userData.spawn && (o.isMesh || o.children.length)).reverse();
-  setupSun(map);
+  askShaders(S.toWarm); setupSun(map);
   { const first = firstOfKinds(S.toWarm), was = S.toWarm, on = new Set(first); S.toWarm = was.filter((o) => !on.has(o)).concat(first); warmUp(0, first.length); }
   if (map.sun) {
     const p = map.sun.pitch * DEG, y = map.sun.yaw * DEG;
@@ -4453,8 +4455,8 @@ function updateSun() {
   X.update(renderer, camera.position, X.moved(performance.now()));
 }
 // one mesh of every kind of shader: these are sent before the map is shown, as making a shader is the longest stop of all
-function firstOfKinds(list) {
-  const had = new Set(), first = [];
+function firstOfKinds(list, had = new Set()) {
+  const first = [];
   for (const o of list) {
     let fresh = false;
     o.traverse((x) => { for (const m of x.material ? [x.material].flat() : []) {
@@ -4464,6 +4466,13 @@ function firstOfKinds(list) {
     if (fresh) first.push(o);
   }
   return first;
+}
+// Asks for the shaders of these without waiting: the browser makes several at a time while the page goes on
+const asked = new Set();
+function askShaders(list) {
+  const rt = WARM.rt || (WARM.rt = new THREE.WebGLRenderTarget(4, 4)), keep = renderer.getRenderTarget(); renderer.setRenderTarget(rt);
+  for (const o of firstOfKinds(list, asked)) { const p = o.parent; try { renderer.compile(o, WARM.cam); } catch (err) { console.warn('shaders', err); } if (p && o.parent !== p) p.add(o); }
+  renderer.setRenderTarget(keep);
 }
 function warmUp(ms, least = 0) {
   const list = S.toWarm;
