@@ -3,6 +3,11 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.17.3', date: '2026-12-26', items: [
+    '글옵 공식 맵이 5개 늘었습니다: 인페르노, 미라지, 뉴크, 오버패스, 버티고',
+    '글옵 맵의 그늘에서 손과 칼이 새까맣게 보이던 문제를 고쳤습니다. 너무 어둡던 물건들도 제 밝기로 보입니다',
+    '물건을 칼로 쳤을 때 화면이 잠깐 멈추던 문제를 줄였습니다',
+  ] },
   { v: '1.17.2', date: '2026-12-26', items: [
     '글옵 맵에 환경음이 생겼습니다. 더스트 2의 바람과 새소리, 이탈리아의 라디오, 오피스의 사무실 소음이 장소마다 바뀝니다',
     '글옵 맵에서 칼로 모니터나 상자를 치면 밀려나고, 부딪히면 재질에 맞는 소리가 납니다',
