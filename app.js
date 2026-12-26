@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CollisionWorld, fadeOf, brushPolys } from './vmf.js';
+import { allBrushes } from './terrain.js';
 import { EntitySystem } from './entities.js';
 import { loosePath, openVpks, VPK_NAME, vpkGame, isMiscVpk } from './vpk.js';
 import { GAMES, GAME_LIST, DEFAULT_GAME } from './games.js';
@@ -859,7 +860,7 @@ function setCollisionView(on) {
   S.collView = on;
   if (on && !S.collObjs) {
     S.collObjs = [];
-    const world = collisionMesh(S.map.brushes, (br) => br.k || (br.prop ? 'prop' : 'world'));
+    const world = collisionMesh(allBrushes(S.map), (br) => br.k || (br.prop ? 'prop' : 'world'));
     S.group.add(world); S.collObjs.push(world);
     drawPushBoxes();
     S.map.bodies.forEach((b, i) => {
@@ -1989,7 +1990,7 @@ function enterMap(map, name) {
   applyRules();
   KNIFE.state = null; ARMS.state = null; ARMS.key = 0; loadKnife(); loadMarks(); loadPhysics(map); S.marks = [];
   setTimeout(prepareSteps, 0); // the floor materials of this map: decode their footsteps ahead
-  S.world = new CollisionWorld(map.brushes);
+  S.world = new CollisionWorld(map.brushes, map.terrain);
   S.waterWorld = map.water && map.water.length ? new CollisionWorld(map.water) : null;
   // hulls with many sides take a while to get ready: the slowest first, while the class is being picked, the rest between frames
   S.toReady = map.brushes.concat(...map.bodies.map((b) => b.brushes)).filter((b) => b.planes.length > 12).sort((a, b) => a.planes.length - b.planes.length);
@@ -3251,6 +3252,7 @@ function prepareSteps() {
     if (b.surf) surfs.add(b.surf);
     if (b.surfs) for (const x of b.surfs) if (x) surfs.add(x);
   }
+  if (S.map.terrain) for (const x of S.map.terrain.names) if (x) surfs.add(x);
   for (const who of st.table.sided ? [stepWho('step'), 'land_'] : ['']) for (const surf of surfs) for (const side of [0, 1]) {
     const e = st.table.sound(surf, side, who);
     if (e) for (const w of e.waves) stepBuffer(st, w);

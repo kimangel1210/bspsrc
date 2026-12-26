@@ -7,6 +7,7 @@ import { lightTextures } from './lights.js';
 import { mapAmbient } from './ambient.js';
 import { ccPaths } from './colorcorrect.js';
 import { propMode } from './pushaway.js';
+import { Terrain } from './terrain.js';
 import { envKeys, envOf, nearestCube, halfFace, MASK } from './envmap.js';
 import { lzmaDecode, isValveLzma, decodeValveLzma } from './lzma.js';
 
@@ -483,11 +484,11 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         for (const n of b.sideMats) { const r = await surfOfMaterial(n); surfs.push((r && r.s1) || null); }
         if (surfs.some((x) => x)) b.surfs = surfs;
         delete b.sideMats;
-      } else if (b.surfMat) {
-        const r = await surfOfMaterial(b.surfMat[0]);
-        b.surf = (r && (b.surfMat[1] ? r.s2 || r.s1 : r.s1)) || null;
-        delete b.surfMat;
       }
+    }
+    if (out.terrain) {
+      for (const [n, second] of out.terrain.mats) { const r = await surfOfMaterial(n); out.terrain.names.push((r && (second ? r.s2 || r.s1 : r.s1)) || null); }
+      delete out.terrain.mats;
     }
     for (const w of out.water) delete w.sideMats;
   }
@@ -785,7 +786,6 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       for (let k = 1; k < poly.length - 1; k++) emit(poly[0], poly[k + 1], poly[k], poly[0], poly[k + 1], poly[k]);
     }
   }
-  out.dispTris = new Float32Array(dispColl);
   try { await buildDecals(); } catch (err) { out.stats.warnings.push('overlays: ' + err.message); }
   try { await loadSky(); } catch (err) { out.stats.warnings.push('sky: ' + err.message); }
   for (const g of groups.values()) {
@@ -875,17 +875,17 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       }
     }
   }
-  for (let i = 0; i < out.dispTris.length; i += 9) {
-    const t = out.dispTris, a = [t[i], t[i + 1], t[i + 2]], b = [t[i + 3], t[i + 4], t[i + 5]], c = [t[i + 6], t[i + 7], t[i + 8]];
-    const pr = triPrism(a, b, c, 12);
-    if (pr) { pr.k = 'disp'; pr.surfMat = dispMat[i / 9]; out.brushes.push(pr); }
+  if (dispMat.length) { // the ground: numbers only (terrain.js); mats: the materials, names comes from them (assignSurfaces)
+    const mats = new Map(), surf = new Uint16Array(dispMat.length);
+    dispMat.forEach((m, i) => { const k = m[0] + '|' + m[1]; if (!mats.has(k)) mats.set(k, [mats.size, m]); surf[i] = mats.get(k)[0]; });
+    out.terrain = { tris: new Float32Array(dispColl), surf, names: [], at: out.brushes.length, mats: [...mats.values()].map((x) => x[1]) };
   }
   for (const b of out.bodies) {
     b.min = [Infinity, Infinity, Infinity]; b.max = [-Infinity, -Infinity, -Infinity];
     for (const br of b.brushes) for (let k = 0; k < 3; k++) { b.min[k] = Math.min(b.min[k], br.min[k]); b.max[k] = Math.max(b.max[k], br.max[k]); }
     if (!b.brushes.length) { b.min = [0, 0, 0]; b.max = [0, 0, 0]; }
   }
-  out.stats.brushes = out.brushes.length;
+  out.stats.brushes = out.brushes.length + (out.terrain ? out.terrain.surf.length : 0);
 
   // ---- static props (game lump "sprp")
   const gl = lump(35);
@@ -916,7 +916,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     const base = modelBase(name);
     const es = [get(base + '.mdl'), get(base + '.vvd'), get(base + '.dx90.vtx') || get(base + '.vtx') || get(base + '.dx80.vtx'), get(base + '.phy')];
     if (!es[0] || !es[1] || !es[2]) return Promise.resolve(null);
-    return Promise.all(es.map((e) => (e ? e.read().catch(() => null) : null)));
+    return Promise.all(es.map((e) => (e ? (e.view ? e.view() : e.read()).catch(() => null) : null)));
   };
   const readModel = (name) => {
     const i = modelNames.indexOf(name);
@@ -957,7 +957,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     if (!p.isStatic || p.modelIndex < 0) continue;
     const e = pak.get(`sp_${p.spIndex}.vhv`) || pak.get(`sp_hdr_${p.spIndex}.vhv`); // CS:GO only has the HDR one
     if (!e) continue;
-    try { p.vlight = vertexLighting(await e.read(), out.models[p.modelIndex]); } catch (err) { p.vlight = null; }
+    try { p.vlight = vertexLighting(await e.view(), out.models[p.modelIndex]); } catch (err) { p.vlight = null; }
     if (p.vlight) out.stats.bakedProps = (out.stats.bakedProps || 0) + 1;
   }
   // solid static props block the player with their (rotated) hull box
@@ -1051,16 +1051,20 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   return out;
 
   // grid coords (s along start->previous corner, t along start->next) of world point q on a displacement
-  function dispST(it, q) {
+  // (plain numbers: with a list for every step this alone went through six gigabytes in CS:GO's Dust 2)
+  function bilinear(it, s, t, to) {
     const [c0, c1, c2, c3] = it.disp.c, o = it.origin;
-    const B = (s, t) => lerp3(lerp3(c0, c1, t), lerp3(c3, c2, t), s).map((x, k) => x + o[k]);
-    let s = 0.5, t = 0.5;
+    for (let k = 0; k < 3; k++) { const l = c0[k] + (c1[k] - c0[k]) * t, r = c3[k] + (c2[k] - c3[k]) * t; to[k] = l + (r - l) * s + o[k]; }
+  }
+  function dispST(it, q) {
+    const e = 1e-3; let s = 0.5, t = 0.5;
     for (let n = 0; n < 8; n++) { // Gauss-Newton on the bilinear base quad
-      const r = sub3(B(s, t), q), e = 1e-3;
-      const ds = sub3(B(s + e, t), B(s, t)).map((x) => x / e), dt = sub3(B(s, t + e), B(s, t)).map((x) => x / e);
-      const a = dot3(ds, ds), b = dot3(ds, dt), d = dot3(dt, dt), det = a * d - b * b;
+      bilinear(it, s, t, ST0); bilinear(it, s + e, t, ST1); bilinear(it, s, t + e, ST2);
+      const r0 = ST0[0] - q[0], r1 = ST0[1] - q[1], r2 = ST0[2] - q[2];
+      const s0 = (ST1[0] - ST0[0]) / e, s1 = (ST1[1] - ST0[1]) / e, s2 = (ST1[2] - ST0[2]) / e, t0 = (ST2[0] - ST0[0]) / e, t1 = (ST2[1] - ST0[1]) / e, t2 = (ST2[2] - ST0[2]) / e;
+      const a = s0 * s0 + s1 * s1 + s2 * s2, b = s0 * t0 + s1 * t1 + s2 * t2, d = t0 * t0 + t1 * t1 + t2 * t2, det = a * d - b * b;
       if (Math.abs(det) < 1e-9) break;
-      const gs = dot3(ds, r), gt = dot3(dt, r);
+      const gs = s0 * r0 + s1 * r1 + s2 * r2, gt = t0 * r0 + t1 * r1 + t2 * r2;
       s -= (d * gs - b * gt) / det; t -= (a * gt - b * gs) / det;
     }
     return [s, t];
@@ -1618,11 +1622,12 @@ function settleProps(out, phyOf) {
     }
     return enter < leave && leave > 0 ? Math.max(0, enter) : Infinity;
   };
-  const solid = [...out.brushes.filter((b) => b.k !== 'clip'), ...out.bodies.filter((b) => b.solid).flatMap((b) => b.brushes)], MOST = 1024; let n = 0;
+  const solid = [...out.brushes.filter((b) => b.k !== 'clip'), ...out.bodies.filter((b) => b.solid).flatMap((b) => b.brushes)], ground = out.terrain && new Terrain(out.terrain), MOST = 1024; let n = 0;
   for (const l of loose) {
     const mn = [0, 1].map((k) => Math.min(...l.shape.map((h) => h.min[k]))), mx = [0, 1].map((k) => Math.max(...l.shape.map((h) => h.max[k]))), top = Math.max(...l.shape.map((h) => h.max[2]));
     const under = (b) => b.min[0] < mx[0] && b.max[0] > mn[0] && b.min[1] < mx[1] && b.max[1] > mn[1] && b.min[2] < top && b.max[2] > l.bottom - MOST;
     const near = solid.filter(under); let d = Infinity;
+    if (ground) for (let i = 0; i < ground.count; i++) if (ground.box(i) && under(ground)) near.push(ground.get(i));
     for (const h of l.shape) {
       // its corners, and a slimmer box for what is too narrow for them to meet
       const c = [0, 1].map((k) => (h.min[k] + h.max[k]) / 2), half = [0, 1].map((k) => (h.max[k] - h.min[k]) * 0.35), t = Math.min(1, (h.max[2] - h.min[2]) / 2);
@@ -1653,23 +1658,7 @@ function looseProps(out, phyOf, massOf) {
   return list;
 }
 
-/** solid slab under a triangle (front = its winding's normal), thickness t; null for slivers */
-function triPrism(a, b, c, t) {
-  const nr = cross3(sub3(b, a), sub3(c, a)), l = Math.hypot(nr[0], nr[1], nr[2]);
-  if (l < 1e-4) return null;
-  const n = [nr[0] / l, nr[1] / l, nr[2] / l];
-  const planes = [{ n, d: dot3(n, a) }, { n: [-n[0], -n[1], -n[2]], d: -dot3(n, a) + t }];
-  for (const [p, q, r] of [[a, b, c], [b, c, a], [c, a, b]]) {
-    let s = cross3(sub3(q, p), n); const sl = Math.hypot(s[0], s[1], s[2]);
-    if (sl < 1e-6) return null;
-    s = [s[0] / sl, s[1] / sl, s[2] / sl];
-    if (dot3(s, r) > dot3(s, p)) s = [-s[0], -s[1], -s[2]];
-    planes.push({ n: s, d: dot3(s, p) });
-  }
-  const pts = [a, b, c].flatMap((p) => [p, [p[0] - n[0] * t, p[1] - n[1] * t, p[2] - n[2] * t]]);
-  const min = [0, 1, 2].map((k) => Math.min(...pts.map((p) => p[k]))), max = [0, 1, 2].map((k) => Math.max(...pts.map((p) => p[k])));
-  return { min, max, planes };
-}
+const ST0 = [0, 0, 0], ST1 = [0, 0, 0], ST2 = [0, 0, 0]; // loadBsp's dispST works in these
 const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -1720,6 +1709,8 @@ function readZip(buffer, l) {
         return { method, size: usize, data: u8.slice(start, start + csize) };
       },
       read() { return unpackZip(this.raw()); },
+      // to read through at once and not keep: the map's own bytes when they lie there unpacked
+      async view() { if (method) return this.read(); const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true); return u8.subarray(start, start + csize); },
     });
   }
   return files;

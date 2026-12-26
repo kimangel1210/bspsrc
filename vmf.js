@@ -1,6 +1,8 @@
 // VMF (Hammer map source) parser, brush/displacement mesh builder and collision world.
 // Pure JavaScript with no dependencies, so it also runs in Node for tests.
 
+import { Terrain } from './terrain.js';
+
 // ---------------------------------------------------------------- KeyValues
 export function parseKeyValues(text) {
   const root = { name: 'root', kv: {}, pairs: [], children: [] };
@@ -412,12 +414,17 @@ function buildDisplacement(w, plane, disp) {
 
 // ---------------------------------------------------------------- collision
 export class CollisionWorld {
-  constructor(brushes, cell = 256) {
+  /** terrain: a bsp's map.terrain; its slabs are counted in between the brushes, where bsp.js puts them */
+  constructor(brushes, terrain = null, cell = 256) {
     this.brushes = brushes;
     this.cell = cell;
     this.grid = new Map();
-    brushes.forEach((b, idx) => this._insert(b, idx));
-    this.stamp = new Uint32Array(brushes.length);
+    const g = this.ground = terrain ? new Terrain(terrain) : null; this.g0 = g ? g.at : Infinity; this.g1 = g ? g.at + g.count : Infinity;
+    brushes.forEach((b, i) => { if (i < this.g0) this._insert(b, i); });
+    if (g) { const R = this.rough = new Float32Array(g.count * 6); // their boxes, a hair larger: most of what is near is turned away by these alone
+      for (let i = 0; i < g.count; i++) if (g.box(i)) { this._insert(g, g.at + i); for (let k = 0; k < 3; k++) { R[i * 6 + k] = g.min[k] - 0.02; R[i * 6 + 3 + k] = g.max[k] + 0.02; } }
+      for (let i = g.at; i < brushes.length; i++) this._insert(brushes[i], i + g.count); }
+    this.stamp = new Uint32Array(brushes.length + (g ? g.count : 0));
     this.tick = 0;
   }
   _key(x, y) { return x * 73856093 ^ y * 19349663; }
@@ -440,9 +447,12 @@ export class CollisionWorld {
       for (const i of a) {
         if (this.stamp[i] === this.tick) continue;
         this.stamp[i] = this.tick;
-        const b = this.brushes[i];
+        // of the ground first only the box: the slab itself is made if it is met
+        const land = i >= this.g0 && i < this.g1;
+        if (land) { const o = (i - this.g0) * 6, R = this.rough; if (R[o + 5] < mn[2] || R[o + 2] > mx[2] || R[o + 3] < mn[0] || R[o] > mx[0] || R[o + 4] < mn[1] || R[o + 1] > mx[1]) continue; this.ground.box(i - this.g0); }
+        const b = land ? this.ground : this.brushes[i < this.g0 ? i : i - this.ground.count];
         if (b.max[2] < mn[2] || b.min[2] > mx[2] || b.max[0] < mn[0] || b.min[0] > mx[0] || b.max[1] < mn[1] || b.min[1] > mx[1]) continue;
-        fn(b);
+        fn(land ? this.ground.get(i - this.g0) : b);
       }
     }
   }
@@ -458,7 +468,8 @@ export class CollisionWorld {
       for (const i of a) {
         if (this.stamp[i] === this.tick) continue;
         this.stamp[i] = this.tick;
-        if (boxInBrush(this.brushes[i], c, h)) return true;
+        const land = i >= this.g0 && i < this.g1; if (land) { const o = (i - this.g0) * 6, R = this.rough; if (c[0] + h[0] <= R[o] || c[0] - h[0] >= R[o + 3] || c[1] + h[1] <= R[o + 1] || c[1] - h[1] >= R[o + 4] || c[2] + h[2] <= R[o + 2] || c[2] - h[2] >= R[o + 5]) continue; }
+        if (boxInBrush(land ? this.ground.get(i - this.g0) : this.brushes[i < this.g0 ? i : i - this.ground.count], c, h)) return true;
       }
     }
     return false;

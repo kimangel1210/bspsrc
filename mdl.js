@@ -51,18 +51,6 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0, only = null) {
   }
   const numBones = i32(156);
   const skinned = numBones > 1 || !!only; // only: a model whose bones will follow another's, however few it has
-  const weights = (i) => {
-    const o = vertStart + (order ? order[i] : i) * 48, n = v.getUint8(o + 15);
-    const w = [0, 0, 0], b = [0, 0, 0];
-    for (let k = 0; k < Math.min(3, n); k++) { w[k] = v.getFloat32(o + k * 4, true); b[k] = v.getUint8(o + 12 + k); }
-    return [w, b];
-  };
-  const vert = (i) => {
-    const o = vertStart + (order ? order[i] : i) * 48;
-    return [v.getFloat32(o + 16, true), v.getFloat32(o + 20, true), v.getFloat32(o + 24, true),
-      v.getFloat32(o + 28, true), v.getFloat32(o + 32, true), v.getFloat32(o + 36, true),
-      v.getFloat32(o + 40, true), v.getFloat32(o + 44, true)];
-  };
   const totalVerts = order ? order.length : lod0Count;
 
   // ---- VTX
@@ -93,28 +81,33 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0, only = null) {
       const material = i32(meo), meshVertOfs = i32(meo + 12);
       const xm = xMeshOfs + mi * 9;
       const nSG = xi(xm), sgOfs = xm + xi(xm + 4);
-      const pos = [], nrm = [], uv = [], idx = [], bw = [], bi = [];
+      // counted first and written straight to where they stay: big models (CS:GO's Dust 2) went through a gigabyte of lists here
+      let allV = 0, allI = 0;
+      for (let g = 0; g < nSG; g++) { const sg = sgOfs + g * sgSize; allV += xi(sg); allI += Math.floor(Math.max(0, xi(sg + 8)) / 3) * 3; }
+      if (!allI) continue;
+      const pos = new Float32Array(allV * 3), nrm = new Float32Array(allV * 3), uv = new Float32Array(allV * 2), idx = new Uint32Array(allI), bw = skinned && new Float32Array(allV * 3), bi = skinned && new Uint8Array(allV * 3);
+      let nv = 0, ni = 0;
       for (let g = 0; g < nSG; g++) {
         const sg = sgOfs + g * sgSize;
         const nV = xi(sg), vOfs = sg + xi(sg + 4), nI = xi(sg + 8), iOfs = sg + xi(sg + 12);
-        const baseV = pos.length / 3;
-        for (let k = 0; k < nV; k++) {
+        const baseV = nv;
+        for (let k = 0; k < nV; k++, nv++) {
           const orig = x.getUint16(vOfs + k * 9 + 4, true);
           const vi = vertexIndex + meshVertOfs + orig;
-          if (vi >= totalVerts) { pos.push(0, 0, 0); nrm.push(0, 0, 1); uv.push(0, 0); if (skinned) { bw.push(0, 0, 0); bi.push(0, 0, 0); } continue; }
-          const d = vert(vi);
-          pos.push(d[0], d[1], d[2]); nrm.push(d[3], d[4], d[5]); uv.push(d[6], d[7]);
-          if (skinned) { const [w, b] = weights(vi); bw.push(...w); bi.push(...b); }
+          if (vi >= totalVerts) { nrm[nv * 3 + 2] = 1; continue; }
+          const o = vertStart + (order ? order[vi] : vi) * 48;
+          for (let c = 0; c < 3; c++) { pos[nv * 3 + c] = v.getFloat32(o + 16 + c * 4, true); nrm[nv * 3 + c] = v.getFloat32(o + 28 + c * 4, true); }
+          uv[nv * 2] = v.getFloat32(o + 40, true); uv[nv * 2 + 1] = v.getFloat32(o + 44, true);
+          if (skinned) for (let c = 0; c < Math.min(3, v.getUint8(o + 15)); c++) { bw[nv * 3 + c] = v.getFloat32(o + c * 4, true); bi[nv * 3 + c] = v.getUint8(o + 12 + c); }
         }
         for (let k = 0; k + 2 < nI; k += 3) {
           // Source uses clockwise front faces; swap to counter-clockwise for WebGL
-          idx.push(baseV + x.getUint16(iOfs + k * 2, true), baseV + x.getUint16(iOfs + (k + 2) * 2, true), baseV + x.getUint16(iOfs + (k + 1) * 2, true));
+          idx[ni++] = baseV + x.getUint16(iOfs + k * 2, true); idx[ni++] = baseV + x.getUint16(iOfs + (k + 2) * 2, true); idx[ni++] = baseV + x.getUint16(iOfs + (k + 1) * 2, true);
         }
       }
-      if (!idx.length) continue;
-      const me = { positions: new Float32Array(pos), normals: new Float32Array(nrm), uvs: new Float32Array(uv), index: new Uint32Array(idx), texture: material,
+      const me = { positions: pos, normals: nrm, uvs: uv, index: idx, texture: material,
         studioMesh: chosenBase + mi };
-      if (skinned) { me.weights = new Float32Array(bw); me.bones = new Uint8Array(bi); }
+      if (skinned) { me.weights = bw; me.bones = bi; }
       meshes.push(me);
     }
   }

@@ -3,6 +3,11 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.17.1', date: '2026-12-26', items: [
+    '맵이 더 빨리 열립니다. 글옵 더스트 2처럼 지형이 많은 맵에서 차이가 큽니다',
+    '맵을 여는 동안 쓰는 메모리가 줄었습니다. 글옵 더스트 2는 가장 많이 쓸 때 2.3GB에서 1.7GB가 되었습니다',
+    '지형이 많은 맵에서 움직임 계산이 가벼워졌습니다. 움직이는 느낌은 그대로입니다',
+  ] },
   { v: '1.17.0', date: '2026-12-25', items: [
     '새 게임: 카운터 스트라이크: 글로벌 오펜시브(글옵) 맵을 열 수 있습니다. 공식 맵에 더스트 2, 이탈리아, 오피스가 있습니다',
     '글옵 맵은 글옵처럼 움직입니다. 달리기와 점프, 착지하면 느려지는 것, 조준점이 그 게임을 따릅니다',
