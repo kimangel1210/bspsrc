@@ -1,0 +1,5 @@
+import fs from 'fs';import zlib from 'zlib';const S='/tmp/claude-0/s/565257770731/scratchpad/',W='/home/user/bspsrc/vmf-viewer-android/assets/web/';const{loadBsp}=await import(W+'bsp.js');
+const ix=JSON.parse(zlib.gunzipSync(fs.readFileSync(S+'up6/index3.json.gz')));
+for(const n of process.argv.slice(2)){const L=new Set(ix.maps[n].f.map(i=>ix.files[i][0])),ask=new Set(),fsx={get(p){if(!L.has(p)){if(fs.existsSync(S+'all/'+p)&&/\.vtf$/.test(p))ask.add(p);return undefined}const q=S+'all/'+p;return fs.existsSync(q)?{size:fs.statSync(q).size,read:async()=>new Uint8Array(fs.readFileSync(q))}:undefined}};
+const f=ix.maps[n].s?S+'s5/'+n+'.s.zst':S+'z34b/'+n+'.bsp.zst',b=zlib.zstdDecompressSync(fs.readFileSync(f),{maxOutputLength:2e9,params:{[zlib.constants.ZSTD_d_windowLogMax]:27}});const m=await loadBsp(b.buffer.slice(b.byteOffset,b.byteOffset+b.length),()=>{},{maxTex:64,maxExtTex:64,packed:true,fs:fsx,name:n});
+console.log(n,'sunny',!!m.sunny,m.sunCol?m.sunCol.map(x=>x.toFixed(2)).join():'-','asked and not listed:',[...ask].map(p=>p+' '+fs.statSync(S+'all/'+p).size).join(' ; ')||'none')}

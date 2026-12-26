@@ -1,0 +1,10 @@
+// what a map's packed size is made of, now; and its textures by size, format, and how many are the game's own
+import fs from 'fs';import zlib from 'zlib';import{createHash}from'crypto';const c=zlib.constants,S='/tmp/claude-0/s/565257770731/scratchpad/',n=process.argv[2];
+const f=fs.existsSync(S+`s5/${n}.s.zst`)?S+`s5/${n}.s.zst`:S+`z34b/${n}.bsp.zst`,r=zlib.zstdDecompressSync(fs.readFileSync(f),{maxOutputLength:2e9,params:{[c.ZSTD_d_windowLogMax]:27}});
+const zs=(l)=>l.length?zlib.zstdCompressSync(Buffer.concat(l),{params:{[c.ZSTD_c_compressionLevel]:9,[c.ZSTD_c_windowLog]:25}}).length/1e6:0;
+const o=r.readInt32LE(648),z=r.subarray(o,o+r.readInt32LE(652));let e=z.length-22;while(z.readUInt32LE(e)!==0x06054b50)e--;let p=z.readUInt32LE(e+16);const K={},V=[];
+for(let k=z.readUInt16LE(e+10);k>0;k--){const m=z.readUInt16LE(p+10),cs=z.readUInt32LE(p+20),us=z.readUInt32LE(p+24),nl=z.readUInt16LE(p+28),lo=z.readUInt32LE(p+42),nm=z.toString('latin1',p+46,p+46+nl).toLowerCase(),s=lo+30+z.readUInt16LE(lo+26)+z.readUInt16LE(lo+28),d=z.subarray(s,s+cs),x=nm.split('.').pop();(K[x]??=[]).push(d);if(x==='vtf'){const h=m===0x5350?d.subarray(4,4+(d.readUInt32LE(0)&0x7fffffff)):d;V.push([nm,h.length>56?h.readUInt16LE(16):0,h.length>56?h.readUInt16LE(18):0,h.length>56?h.readInt32LE(52):-1,cs,d])}p+=46+nl+z.readUInt16LE(p+30)+z.readUInt16LE(p+32)}
+console.log(n,(fs.statSync(f).size/1e6).toFixed(1),'MB: map',zs([r.subarray(0,o)]).toFixed(1),...['vtf','vvd','vhv','vtx'].filter(x=>K[x]).map(x=>`| ${x} ${zs(K[x]).toFixed(1)}`));
+const G={};for(const[nm,w,h,ft,cs,d]of V){const k=`${Math.max(w,h)}px ${({13:'DXT1',14:'DXT3',15:'DXT5',20:'DXT1a',24:'half',3:'BGR',2:'RGB',12:'BGRA',0:'RGBA'})[ft]||ft}`;(G[k]??=[]).push(d)}
+console.log('  textures:',Object.entries(G).map(([k,l])=>[k,l.length,zs(l)]).sort((a,b)=>b[2]-a[2]).slice(0,8).map(([k,a,b])=>`${k} x${a} ${b.toFixed(1)}MB`).join(' | '));
+const nm=V.filter(v=>/_(n|normal|normals|nrm|bump)\.vtf$/.test(v[0]));console.log('  normal maps',nm.length,zs(nm.map(v=>v[5])).toFixed(1),'MB; also a game file by the same name',V.filter(v=>fs.existsSync(S+'all/'+v[0])).length);
