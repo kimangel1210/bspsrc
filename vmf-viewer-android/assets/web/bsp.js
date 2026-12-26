@@ -97,7 +97,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   if (!lightL.len && lump(L.LIGHT_HDR).len) { lightL = lump(L.LIGHT_HDR); if (lump(L.FACES_HDR).len) facesL = lump(L.FACES_HDR); }
   const face = (i) => {
     const o = facesL.ofs + i * 56;
-    return { fe: dv.getInt32(o + 4, true), ne: dv.getInt16(o + 8, true), ti: dv.getInt16(o + 10, true), disp: dv.getInt16(o + 12, true),
+    return { pl: dv.getUint16(o, true), side: u8[o + 2], fe: dv.getInt32(o + 4, true), ne: dv.getInt16(o + 8, true), ti: dv.getInt16(o + 10, true), disp: dv.getInt16(o + 12, true),
       style0: u8[o + 16], styles: u8[o + 17] === 255 ? 1 : u8[o + 18] === 255 ? 2 : u8[o + 19] === 255 ? 3 : 4, lofs: dv.getInt32(o + 20, true), lmin: [dv.getInt32(o + 28, true), dv.getInt32(o + 32, true)],
       lsize: [dv.getInt32(o + 36, true), dv.getInt32(o + 40, true)] };
   };
@@ -688,6 +688,22 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     sunny = yes > all * 0.6;
   }
   out.sunny = sunny;
+  // How much sun the map's light really has, against what its light_environment says (0.85 to 1 of it), and how light the shade is: read off
+  // dots of one face three apart, one in full sun and one in none. A few per cent wrong, and taking the sun out leaves the shade without its red.
+  if (sunny && sunOf(out.sun)) {
+    const c = sunOf(out.sun), y = out.sun.yaw * Math.PI / 180, q = out.sun.pitch * Math.PI / 180, to = out.sunTo = [-Math.cos(y) * Math.cos(q), -Math.sin(y) * Math.cos(q), -Math.sin(q)], K = [[], [], []], D = [[], [], []], pls = lump(L.PLANES);
+    for (const it of items) {
+      const f = it.f; if (!it.ti || f.disp >= 0 || f.lofs < 0 || f.styles !== 1 || f.style0 !== 0) continue;
+      const w = f.lsize[0] + 1, h = f.lsize[1] + 1, po = pls.ofs + f.pl * 20, d = Math.abs([0, 1, 2].reduce((s, k) => s + dv.getFloat32(po + k * 4, true) * to[k], 0)); if (d < 0.3 || w < 4 || w * h < 30) continue;
+      const lo = lightL.ofs + f.lofs, so = lo + w * h * 4 * (it.ti.flags & 0x800 ? 4 : 1), full = d * (1 + d) / 2 * 255, val = (k, ch) => u8[lo + k * 4 + ch] * Math.pow(2, u8[lo + k * 4 + 3] << 24 >> 24) / 255;
+      for (let yy = 0; yy < h; yy++) for (let xx = 0; xx + 3 < w; xx++) {
+        const k = yy * w + xx, a = u8[so + k * 4] / full, z = u8[so + (k + 3) * 4] / full; if (Math.abs(a - z) < 0.9) continue;
+        const hi = a > z ? k : k + 3, dark = a > z ? k + 3 : k; for (let ch = 0; ch < 3; ch++) { const v = val(dark, ch); K[ch].push((val(hi, ch) - v) / (c[ch] * d * Math.abs(a - z))); D[ch].push(v); }
+      }
+      if (K[0].length > 4000) break;
+    }
+    const mid = (l) => l.sort((a, b) => a - b)[l.length >> 1], n = K[0].length; out.sunCol = c.map((x, ch) => x * (n >= 100 ? Math.min(1.15, Math.max(0.75, mid(K[ch]))) : 0.93)); out.sunDark = n >= 100 ? D.map((l) => mid(l) * 0.7) : [0.08, 0.09, 0.11];
+  }
   items.forEach((it, i) => {
     const p = packed.pos[i];
     if (!p) return;
@@ -967,8 +983,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   }
   // baked per-vertex lighting of static props (sp_<index>.vhv in the pakfile, written by vrad): used instead of
   // the ambient cube when it matches the model (checksum) and its meshes
-  const sun = version === 21 ? sunOf(out.sun) : null;
-  if (sun && out.sunny) { const y = out.sun.yaw * Math.PI / 180, q = out.sun.pitch * Math.PI / 180; out.sunTo = [-Math.cos(y) * Math.cos(q), -Math.sin(y) * Math.cos(q), -Math.sin(q)]; out.sunCol = sun; }
+  const sun = out.sunCol || (version === 21 ? sunOf(out.sun) : null);
   const own = sun && ext && ext.get(`sun/${(opts.name || '').toLowerCase().replace(/\.bsp$/, '')}.bin`), suns = own ? await own.read().then(sunFile).catch(() => null) : null;
   for (const p of out.props) {
     if (!p.isStatic || p.modelIndex < 0) continue;
@@ -1997,7 +2012,7 @@ function readStaticProps(dv, u8, ofs, len, ver, out) {
     const first = dv.getUint16(o + 26, true), cnt = dv.getUint16(o + 28, true);
     const leaves = first + cnt <= nLeaf && cnt ? Array.from(leafList.subarray(first, first + cnt)) : null;
     out.props.push({ model: names[type], origin, angles, skin, solid, ent: -1, hidden: false, color: go && size >= 68 ? [u8[o + 64], u8[o + 65], u8[o + 66]] : [255, 255, 255], ...(go && size >= 68 && u8[o + 67] < 255 ? { clear: u8[o + 67] / 255 } : {}), lightingOrigin, isStatic: true, spIndex: i, fade, leaves });
-    if (go && (flags & 0x10 || (size >= 76 && dv.getUint32(o + 72, true) & 1))) out.props.at(-1).noShadow = true;
+    if (go && size >= 76 && dv.getUint32(o + 72, true) & 1) out.props.at(-1).noShadow = true; // (flag 0x10 is for the older shadows: Nuke's wires have it and throw one)
     if (go && ver >= 11 && size >= 80) { const s = f(o + 76); if (s > 0 && Math.abs(s - 1) > 1e-4) out.props.at(-1).scale = s; } // "uniformscale"
   }
 }

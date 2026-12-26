@@ -4393,7 +4393,7 @@ WARM.cam.layers.enableAll();
 function setupSun(map) {
   if (S.sunShadow) { S.sunShadow.dispose(); S.sunShadow = null; }
   if (!map.sunny || !map.sunCol || NO_SUN) return;
-  const b = map.bounds, size = b ? Math.hypot(...[0, 1, 2].map((k) => b.max[k] - b.min[k])) : 20000, X = S.sunShadow = new SunShadow(map.sunTo, map.sunCol, shadowReach(map.entities), size);
+  const b = map.bounds, size = b ? Math.hypot(...[0, 1, 2].map((k) => b.max[k] - b.min[k])) : 20000, X = S.sunShadow = new SunShadow(map.sunTo, map.sunCol, map.sunDark, shadowReach(map.entities), size, Math.min(renderer.capabilities.maxTextureSize, IS_IOS || !FINE_POINTER ? 2048 : 4096));
   const walk = (o, dark) => {
     const u = o.userData; if (u.sky3d || u.spawn || u.water) return; dark = dark || !!u.noShadow;
     const m = o.material; if (u.ropes) { X.add(o, null, true); return; }

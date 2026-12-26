@@ -1,0 +1,6 @@
+// One more game file for one map of the list, at the end of the list's last pack (which must not be in the bucket yet).
+// usage: node addfile.mjs <folder with index3.json.gz and packs/> <map> <path in the game> <file>
+import fs from 'fs'; import path from 'path'; import zlib from 'zlib';
+const [dir, map, name, file] = process.argv.slice(2), at = path.join(dir, 'index3.json.gz'), ix = JSON.parse(zlib.gunzipSync(fs.readFileSync(at))), b = fs.readFileSync(file), z = zlib.deflateSync(b, { level: 9 }), k = ix.packs.length - 1, p = path.join(dir, ix.packs[k]);
+if (!ix.maps[map] || ix.files.some((f) => f[0] === name)) throw new Error('no such map, or the file is there already');
+ix.maps[map].f.push(ix.files.length); ix.files.push([name, b.length, 0, 0, k, fs.statSync(p).size, z.length]); fs.appendFileSync(p, z); fs.writeFileSync(at, zlib.gzipSync(JSON.stringify(ix), { level: 9 })); console.log(name, '->', map, z.length);
