@@ -32,6 +32,9 @@
 - **이동(movement.js `RULES.csgo`, 2026-12-25).** 값은 사용자가 게임 콘솔에서 뽑아 준 것(sv_accelerate 5.5, sv_friction 5.2, sv_stopspeed 80, sv_airaccelerate 12, sv_jump_impulse 301.993377, 피로 80·0.08·0.05·60, 사다리 0.78, sv_timebetweenducks 0.4). 피로가 속도를 줄이는 방법(속도 한도 × (1−피로/100)², 착지 뒤 곧바로 자름)은 사용자가 게임에서 잰 185로 확인(우리도 185). **아직 추정:** 점프 높이가 피로로 줄어드는 것(× (1−피로/100)), 점프 때 1.1배 제한, 앉는 시간, 상자와 눈높이(카스: 소스 것). `tools/csgo/gomove.mjs`의 숫자를 게임의 cl_showpos 1과 비교할 것. 게임 서버는 64틱, 우리는 66.67틱.
 - **조준선**: crosshair.js `goLines`. 게임 기본값(style 2, size 5, thickness 0.5, gap 1, dot, outline)을 1440p 캡처에서 잰 크기로 그린다. 다른 해상도는 같은 비율로 추정. 값을 다시 뽑을 때: 값 이름만 적은 cfg를 `exec`(cvarlist는 소수점을 자른다).
 - **칼자국은 ManhackCut이 맞다**(사용자의 글옵 캡처로 확인. 카스: 소스도 같다고 봐도 됨).
+- **글옵 반사가 너무 번들거리던 것(2026-12-26, 사용자가 원본 사진과 비교해 제보: 뉴크 A. 고침, 아직 배포 안 함).** `$envmaplightscale`·`$envmaplightscaleminmax`를 안 읽고 있었다(envmap.js `e.light`, 맵 버전 21만).
+  - 밝기를 반사에 곱하는 식은 공개된 에일리언 스웜 SDK(lightmappedgeneric_ps2_3_x.h, CUBEMAP == 2). 두 값의 식은 공개된 코드가 없다. 위키 설명은 "밝기 기준"이지만 그렇게 하면 바닥이 계속 젖어 보이고, "어두울 때와 밝을 때의 세기"로 하면 원본 사진과 맞아서 그렇게 했다.
+  - 손에 든 칼날이 원본보다 까맣다(같은 사진). 아직 안 봄.
 - **v1.17.5 배포함(2026-12-26): 렉과 맵 용량 줄이기. 사용자 결정: 화면은 완전히 똑같이, 글옵 먼저, 렉과 용량을 한 번에 배포.**
   - 그리기: app.js `pvsIndex`(삼각형을 묶음으로), `updateRuns`(보이는 묶음만 고름), `multiMesh`(three에게 BatchedMesh인 척해서 WEBGL_multi_draw를 쓴다). 확장이 없으면 예전처럼 목록을 다시 씀. 비교용 `?nomulti`.
   - `multiMesh`는 `warmUp`보다 먼저 해야 한다(아니면 셰이더를 다시 만듦). `firstOfKinds`: 셰이더 종류마다 하나씩은 맵을 보여 주기 전에 만든다.

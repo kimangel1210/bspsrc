@@ -367,12 +367,12 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   }
   // a material's reflection with its pictures loaded; without one that says where it shines it stays dull
   async function envMaterial(r) {
-    const e = r.env && envOf(r.env, r.shader, norm); if (!e) return null;
+    const e = r.env && envOf(r.env, r.shader, norm, version === 21); if (!e) return null;
     const near = e.cube === 'env_cubemap', cube = near ? -1 : await cubeTex(e.cube);
     if (near ? !cubeSpots.length && !cubeDefault : cube < 0) return null;
     const pic = async (t) => (has(t) ? (await loadTexture(t)).idx : -1), bump = e.bump ? await pic(e.bump) : -1, picture = e.picture ? await pic(e.picture) : -1, bump2 = e.bump2 && bump >= 0 ? await pic(e.bump2) : -1;
     if ((e.picture && picture < 0) || (bump < 0 && (e.mask === MASK.NORMAL || e.mask === MASK.NORMAL_INV))) return null;
-    return { near, cube, bump: bump < 0 ? 0 : e.ss ? 2 : 1, normal: bump, normal2: bump2, mixes: e.mixes, picture, mask: e.mask, tint: e.tint, contrast: e.contrast, saturation: e.saturation, fresnel: e.fresnel, ranges: e.ranges };
+    return { near, cube, bump: bump < 0 ? 0 : e.ss ? 2 : 1, normal: bump, normal2: bump2, mixes: e.mixes, picture, mask: e.mask, tint: e.tint, contrast: e.contrast, saturation: e.saturation, fresnel: e.fresnel, ranges: e.ranges, light: e.light };
   }
   async function waterMaterial(w) {
     const out2 = { ...w, normalTex: w.normal ? await waterFrames(w.normal) : -1, envTex: w.envmap ? await cubeFaces(w.envmap) : -1, under: null };
@@ -414,7 +414,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           // $translucent leaves, wheat, fences whose alpha is really on/off (or that are $alphatest too): drawn as
           // cut-outs that write depth. Blended faces are drawn a whole mesh at a time, not sorted face by face like
           // the game, so these showed what lies behind them (water through wheat, far leaves over near ones).
-          const e = r.env && !r.water ? envOf(r.env, r.shader, norm) : null;
+          const e = r.env && !r.water ? envOf(r.env, r.shader, norm, version === 21) : null;
           if (e && e.mask === MASK.BASE_INV && !e.phong) { m.opaque = true; if (!(m.alpha < 1)) m.translucent = false; } // its alpha says where it shines, not where it can be seen through
           if (m.translucent && !r.water && !(m.alpha < 1) && (m.alphatest || t.cutout)) { m.translucent = false; m.alphatest = true; }
         }

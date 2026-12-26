@@ -197,15 +197,15 @@ function applyQuality() {
 }
 // fog in every shader: the share of the way from start to end, squared, mixed in linear light (the game's BlendPixelFog)
 // what a shiny material mirrors, on top of its own light and squeezed by the same curve as that
-const envAdd = (blend) => `vec3 shine = vec3(0.0);
+const envAdd = (blend, light = 'vec3(1.0)') => `vec3 shine = vec3(0.0);
     #ifdef ENVMAP
-    { vec3 m = mirrored(vUv, t.a, ${blend}) * 1.6 * expo.x; shine = unlit ? m : (c + m) / (1.0 + (c + m) * expo.y) - c / (1.0 + c * expo.y); }
+    { vec3 m = mirrored(vUv, t.a, ${blend}, ${light}) * 1.6 * expo.x; shine = unlit ? m : (c + m) / (1.0 + (c + m) * expo.y) - c / (1.0 + c * expo.y); }
     #endif`;
 // the uniforms of a material's reflection, or null; near: the cube map nearest to the model
 function envUniforms(m, T, near = -1) {
   const e = m.env, i = e ? (e.near ? near : e.cube) : -1, cube = i >= 0 && T && T.cubes ? T.cubes[i] : null;
   return NO_ENV || !cube ? null : { envCube: { value: cube }, envNormal: { value: e.bump ? T.texs[e.normal] : null }, envBump: { value: e.bump }, envNormal2: { value: e.normal2 >= 0 ? T.texs[e.normal2] : null }, envBump2: { value: e.normal2 >= 0 ? (e.mixes ? 2 : 1) : 0 }, envMask: { value: e.mask }, envPicture: { value: e.picture >= 0 ? T.texs[e.picture] : null },
-    envTint: { value: new THREE.Vector3(...e.tint) }, envContrast: { value: e.contrast }, envSaturation: { value: e.saturation }, envFresnel: { value: e.fresnel }, envRanges: { value: new THREE.Vector4(...(e.ranges || [0, 0, 0, 0])) } };
+    envTint: { value: new THREE.Vector3(...e.tint) }, envContrast: { value: e.contrast }, envSaturation: { value: e.saturation }, envFresnel: { value: e.fresnel }, envRanges: { value: new THREE.Vector4(...(e.ranges || [0, 0, 0, 0])) }, envLight: { value: new THREE.Vector3(...(e.light || [0, 0, 1])) } };
 }
 const NO_ENV = /[?&]noenvmap\b/.test(location.search); // for comparing pictures in tests
 const FOG_GLSL = `
@@ -379,7 +379,7 @@ const bspFragment = `
     if (hasMap) albedo *= tint;
     vec3 light = pow(texture2D(lightmap, vUv2).rgb, vec3(2.2)) * 4.0;
     vec3 c = albedo * light * 1.6 * expo.x;
-    ${envAdd('clamp(vBlend, 0.0, 1.0)')}
+    ${envAdd('clamp(vBlend, 0.0, 1.0)', 'light')}
     c = c / (1.0 + c * expo.y);
     if (unlit) c = albedo * expo.x; // UnlitGeneric: the texture as it is
     if (glow > 0) c = mix(c, glowTint * albedo * expo.x, glow == 2 ? texture2D(glowMask, vUv).rgb : vec3(t.a));
@@ -4157,7 +4157,7 @@ const armFragment = `
       c += spec;
     }
     #ifdef ENVMAP
-    c += mirrored(vUv, t.a, 0.0);
+    c += mirrored(vUv, t.a, 0.0, vec3(1.0));
     #endif
     c *= 1.6 * expo.x; c = pow(c / (1.0 + c * expo.y), vec3(1.0 / 2.2));
     gl_FragColor = vec4(c, translucent ? t.a : 1.0);
