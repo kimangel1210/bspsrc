@@ -6,14 +6,14 @@
 <p>아래 단추를 누르고 <code>csgo legacy</code> 폴더를 고르세요. 여러 파일을 받아도 되냐고 물으면 <b>허용</b>을 누르세요.</p>
 <button id="a">폴더 고르기</button><button id="b" style="background:#555">위 단추가 안 되면 이걸로</button><input id="f" type="file" webkitdirectory hidden><div id="pick"></div><div id="log">대기 중</div>
 <script>
-const $ = (i) => document.getElementById(i), say = (t) => { $('log').textContent = t; }, PART = 250e6, FIRST = ['de_dust2', 'cs_italy', 'cs_office'], BEST = ['de_mirage', 'de_inferno', 'de_nuke', 'de_overpass', 'de_vertigo'];
+const $ = (i) => document.getElementById(i), say = (t) => { $('log').textContent = t; }, PART = 250e6, FIRST = ['de_dust2', 'cs_italy', 'cs_office'], SKIP = /^(dz_|lobby_|training|gd_)/; // not ticked: Danger Zone, the lobby, the training course, Guardian's copy of a map
 const ASK = "".split('\n').filter((x) => x.includes('.')); // only these files (pagemake.mjs: a page for what was missed)
 const HAVE = ''; // what was handed over before (gzip, base64): left out of "pick"
 const had = async () => (/^[\w+/=]+$/.test(HAVE) ? new Set((await new Response(new Blob([Uint8Array.from(atob(HAVE), (c) => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'))).text()).split('\n')) : new Set());
 // the maps of the folder with a box each -> the ones chosen
 const choose = (maps) => new Promise((ok) => {
   const sum = () => { const l = [...document.querySelectorAll('#pick input:checked')]; $('sum').textContent = `${l.length}개, 맵 파일 ${(l.reduce((n, x) => n + Number(x.dataset.s), 0) / 1e6).toFixed(0)} MB (압축하면 절반 아래)`; $('go').disabled = !l.length; };
-  $('pick').innerHTML = '<p>뽑을 맵을 고르고 <b>뽑기</b>를 누르세요. 이미 보낸 맵은 빼 두었습니다.</p>' + maps.map(([n, f]) => `<label><input type="checkbox" value="${n}" data-s="${f.size}"${BEST.includes(n) ? ' checked' : ''}> ${n} <small>${(f.size / 1e6).toFixed(0)}MB</small></label>`).join('') + '<p id="sum"></p><button id="go">뽑기</button>';
+  $('pick').innerHTML = '<p>뽑을 맵을 고르고 <b>뽑기</b>를 누르세요. 이미 보낸 맵은 빼 두었습니다.</p>' + maps.map(([n, f]) => `<label><input type="checkbox" value="${n}" data-s="${f.size}"${SKIP.test(n) ? '' : ' checked'}> ${n} <small>${(f.size / 1e6).toFixed(0)}MB</small></label>`).join('') + '<p id="sum"></p><button id="go">뽑기</button>';
   $('pick').onchange = sum; sum(); say('맵을 골라 주세요'); $('go').onclick = () => { const l = [...document.querySelectorAll('#pick input:checked')].map((x) => x.value); $('pick').innerHTML = ''; ok(l); };
 });
 const FMT = { RGBA8888: 0, ABGR8888: 1, RGB888: 2, BGR888: 3, I8: 5, IA88: 6, A8: 8, ARGB8888: 11, BGRA8888: 12, DXT1: 13, DXT3: 14, DXT5: 15, BGRX8888: 16, DXT1A: 20 };
@@ -172,7 +172,7 @@ async function run(files) { // files: path inside the csgo folder, lower case ->
   const get = async (p) => { const e = tree.get(p), src = e.archive === 0x7fff ? d : files.get(`pak01_${String(e.archive).padStart(3, '0')}.vpk`); if (!e.length) return e.preload; if (!src) { broken.add(p); return new Uint8Array(0); }
     const b = new Uint8Array(await src.slice(e.offset, e.offset + e.length).arrayBuffer()), u = new Uint8Array(e.preload.length + b.length); if (b.length !== e.length) broken.add(p); u.set(e.preload); u.set(b, e.preload.length); return u; };
   const N = new Need((p) => tree.has(p), get, all), what = ASK.length ? 'ask' : document.querySelector('[name=w]:checked').value, every = what === 'all', maps = [...files].filter(([p]) => /^maps\/[^/]+\.bsp$/.test(p)).map(([p, f]) => [p.slice(5, -4), f]).sort((x, y) => (FIRST.includes(y[0]) - FIRST.includes(x[0])) || (x[0] < y[0] ? -1 : 1));
-  const pick = what === 'pick', chosen = pick ? await choose(maps.filter(([n]) => !FIRST.includes(n))) : null, old = pick ? await had() : new Set();
+  const pick = what === 'pick', old = pick ? await had() : new Set(), chosen = pick ? await choose(maps.filter(([n]) => !old.has(`maps/${n}.bsp`))) : null;
   say('공용 파일 찾는 중'); if (what === 'ask') { for (const p of ASK) if (tree.has(p)) N.want.add(p); else N.lost.add(p); } else await (what === 'hands' ? N.hands() : N.common()); const bad = []; let k = 0; const list = what === 'hands' || what === 'ask' ? [] : maps.filter(([n]) => (pick ? chosen.includes(n) : every || FIRST.includes(n)));
   for (const [n, f] of list) { say(`맵이 쓰는 파일 찾는 중 ${++k} / ${list.length}\n${n}`); try { await N.map(f); } catch (e) { bad.push(`${n}: ${e.message}`); } }
   const want = [...N.want].filter((p) => !old.has(p)), te = new TextEncoder(), info = { maps: maps.map(([n, f]) => [n, f.size]), read: list.map(([n]) => n), bad, lost: [...N.lost], shut: N.shut, files: want.length };
