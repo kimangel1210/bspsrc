@@ -2596,7 +2596,7 @@ function lookQuat() {
 const pushingProps = () => (S.phys ? S.phys.items.filter((p) => p.push === 1 && !p.dead && S.ents.props[p.prop].visible !== false) : []);
 function loadPhysics(map) {
   S.phys = null; S.pushBoxes = null;
-  if (!playing().push || !(map.loose || []).some((l) => l.push)) return;
+  if (!playing().push || !(map.loose || []).some((l) => l.push || (l.hit && !l.fixed))) return;
   Promise.all([import('./propphysics.js'), import('./viewmodel.js')]).then(([M, V]) => {
     if (S.map !== map) return;
     S.world.bottom = map.bounds.min[2];
@@ -3293,7 +3293,7 @@ function playStep(ev) {
   const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
   src.buffer = buf;
   src.playbackRate.value = (e.pitch[0] + Math.random() * (e.pitch[1] - e.pitch[0])) / 100;
-  gain.gain.value = ev.vol * fxVolume('Steps');
+  gain.gain.value = (e.gain ? e.gain[0] + Math.random() * (e.gain[1] - e.gain[0]) : ev.vol) * fxVolume('Steps');
   src.connect(gain).connect(audioCtx.destination);
   src.start();
   (S.stepLog || (S.stepLog = [])).push({ surf: ev.surf, type: ev.type, wave: w.split('/').pop() }); // for tests
@@ -3342,7 +3342,7 @@ function openAmbient() {
       return e ? { u8: await e.read(), info: d.loop[p] } : null;
     };
     if (d.fs) d.fs.prefetch(ambientFiles(S.ents.ents, scapes, AMB.sounds).filter((p) => !own.files[p]));
-    AMB.scapes = new Soundscapes(S.ents, scapes);
+    AMB.scapes = new Soundscapes(S.ents, scapes, playing().id === 'csgo');
   });
 }
 function ambientLevel() { if (AMB.mixer) { if (ambientOn()) AMB.mixer.level(ambientVolume()); else AMB.mixer.silence(); } }
@@ -3385,7 +3385,7 @@ function updateAmbient(dt) {
   if (AMB.map !== S.map) openAmbient();
   const Z = AMB.scapes;
   if (!Z) return;
-  if (!AMB.mixer) AMB.mixer = new AmbientMixer(audioCtx, AMB.read, (FINE_POINTER ? 160 : 64) * 1048576);
+  if (!AMB.mixer) AMB.mixer = new AmbientMixer(audioCtx, AMB.read, (FINE_POINTER ? 160 : 64) * 1048576, playing().id === 'csgo');
   const M = AMB.mixer;
   if (M.voices.size === 0) ambientLevel(); // back from the title
   const c = camera.position, q = camera.quaternion, ear = [c.x, c.y, c.z], r = new THREE.Vector3(1, 0, 0).applyQuaternion(q).toArray(), f = new THREE.Vector3(0, 0, -1).applyQuaternion(q).toArray();
@@ -3752,7 +3752,7 @@ function swingTrace(from, to, h) {
   const tr = moveEnv.trace([from[0], from[1], from[2] - h[2]], [to[0], to[1], to[2] - h[2]], h, swingPast(), true);
   const mn = [0, 1, 2].map((k) => Math.min(from[k], to[k]) - h[k]), mx = [0, 1, 2].map((k) => Math.max(from[k], to[k]) + h[k]);
   for (const it of S.phys ? S.phys.items : S.map.loose || []) { // these are no walls (moveEnv does not know them)
-    if (!it.push || it.dead || S.ents.props[it.prop].visible === false) continue;
+    if (!it.hit || it.dead || S.ents.props[it.prop].visible === false) continue;
     const R = it.R, local = (p) => { const d = p.map((x, k) => x - it.o[k]); return [0, 1, 2].map((k) => R[k] * d[0] + R[3 + k] * d[1] + R[6 + k] * d[2]); };
     it.solid = it.solid || it.hulls.map((q) => ({ planes: q.planes, min: [0, 1, 2].map((k) => Math.min(...q.points.map((x) => x[k]))), max: [0, 1, 2].map((k) => Math.max(...q.points.map((x) => x[k]))), surf: it.surf }));
     if (it.wmin && [0, 1, 2].some((k) => mx[k] < it.wmin[k] || mn[k] > it.wmax[k])) continue;
@@ -3937,14 +3937,16 @@ async function breakSound(name) {
   src.connect(gain).connect(audioCtx.destination); src.start();
 }
 // loose props knocking against things (hits.js): the game's own sounds, out of one bundle fetched when a map has such props
-var HITS = { data: null, job: null, bufs: new Map(), log: [] };
+var HITS = { data: null, game: null, job: null, bufs: new Map(), log: [] };
 function loadHits() {
+  const game = playing().id === 'csgo' ? 'csgo' : 'css'; // the same names are other sounds in CS:GO
+  if (HITS.game !== game) Object.assign(HITS, { game, data: null, job: null, bufs: new Map() });
   if (HITS.data || HITS.job || snd('volume') <= 0) return;
-  HITS.job = (async () => {
+  const job = HITS.job = (async () => {
     const [M, V] = await Promise.all([import('./hits.js'), import('./viewmodel.js')]); await HOSTED.ready;
-    const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === 'css'); if (!g) return;
-    const files = V.readBundle(await fetchKept(g, M.HIT_FILE)); HITS.data = { files, hits: new M.Hits(JSON.parse(new TextDecoder().decode(files.get('hits.json')))) };
-  })().catch((err) => console.warn('knock sounds', err)).finally(() => { HITS.job = null; });
+    const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === game); if (!g) return;
+    const files = V.readBundle(await fetchKept(g, M.HIT_FILE)); if (HITS.game !== game) return; HITS.data = { files, hits: new M.Hits(JSON.parse(new TextDecoder().decode(files.get('hits.json')))) };
+  })().catch((err) => console.warn('knock sounds', err)).finally(() => { if (HITS.job === job) HITS.job = null; });
 }
 function knockSounds(list, now) {
   if (!HITS.data) return;
@@ -3955,7 +3957,7 @@ function knockSounds(list, now) {
 // a material's sound { wave, volume, pitch, level, at } where it is made
 function playMaterial(s, files, bufs, kind, log) {
   log.push(`${s.wave.split('/').pop()} ${s.volume.toFixed(2)}`); if (log.length > 80) log.shift(); // for tests
-  const d = s.at.map((x, k) => x - camera.position.getComponent(k)), far = Math.hypot(...d), g = s.volume * distGain(s.level, far);
+  const d = s.at.map((x, k) => x - camera.position.getComponent(k)), far = Math.hypot(...d), g = s.volume * (s.go ? s.go * Math.max(0, Math.min(1, (600 - far) / 480)) : distGain(s.level, far)); // CS:GO: CS_update_physics, from 120 to 600 units
   if (!audioCtx || g * snd('volume') < 0.004) return;
   const u8 = files.get(s.wave);
   if (!bufs.has(s.wave)) bufs.set(s.wave, u8 ? audioCtx.decodeAudioData(u8.slice().buffer).catch(() => null) : Promise.resolve(null));
@@ -4200,7 +4202,7 @@ function armSound(name) {
   bufs.get(w).then((buf) => {
     if (!buf || (s.channel && turn !== ARMS.turn)) return;
     if (s.channel && ARMS.src) try { ARMS.src.stop(); } catch {}
-    const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), p = s.pitch || [100, 100], vol = Array.isArray(s.vol) ? s.vol[0] + Math.random() * (s.vol[1] - s.vol[0]) : s.vol;
+    const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), p = s.pitch || [100, 100], vol = (Array.isArray(s.vol) ? s.vol[0] + Math.random() * (s.vol[1] - s.vol[0]) : s.vol) * (goHands() ? 1 / 0.72 : 1); // CS:GO: weapons at 1 in its table (ambient.js goMix)
     src.buffer = buf; src.playbackRate.value = (p[0] + Math.random() * (p[1] - p[0])) / 100; gain.gain.value = fxVolume(/[.](miss|hitworld)$|^(slash|wall)$/.test(name) ? 'Hit' : 'Draw') * vol;
     if (AMB.mixer && vol >= 0.15) AMB.mixer.duck(50, buf.duration / src.playbackRate.value);
     src.connect(gain).connect(audioCtx.destination); src.start(); if (s.channel) ARMS.src = src;

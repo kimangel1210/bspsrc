@@ -18,6 +18,15 @@ function pitchRange(p) {
   return [v[0], v.length > 1 ? v[1] : v[0]];
 }
 
+// CS:GO: how loud, from the script's volume, the sums of its sound operators (scripts/sound_operator_stacks.txt) and its mixer table
+// (scripts/soundmixers.txt), on the scale of the other sounds (ambient.js goMix): one's own steps 0.13, what goes as physics (landings) 0.8
+const range = (v) => { const a = String(v ?? 1).split(',').map(Number); return a.every(Number.isFinite) ? [a[0], a[1] ?? a[0]] : [1, 1]; };
+function goGain(node) {
+  const up = (node.children.find((c) => c.name === 'operator_stacks') || { children: [] }).children.find((c) => c.name === 'update_stack');
+  const steps = !up || !/physics/i.test(up.kv.import_stack || ''), more = up && up.children.find((c) => c.name === 'volume_accumulate'), k = more ? more.kv : {};
+  const f = (steps ? Number(k.input1 ?? 0.8) * 0.13 : Number(k.input7 ?? 1) * 0.8) / 0.72; return range(node.kv.volume).map((v) => v * f);
+}
+
 /**
  * Build the footstep table. readText(path) -> Promise<string|null> reads a game file.
  * Returns { sound(surf, side) -> {waves: string[], pitch: [lo, hi]} | null, files: every script and wav it may use }
@@ -52,7 +61,7 @@ export async function loadStepTable(readText) {
       if (sounds.has(node.name) || !/\.step(left|right)$/.test(node.name)) continue; // the first definition wins
       const waves = node.pairs.filter(([k]) => k.toLowerCase() === 'wave').map(([, v]) => v);
       for (const c of node.children) if (c.name === 'rndwave') waves.push(...c.pairs.filter(([k]) => k.toLowerCase() === 'wave').map(([, v]) => v));
-      if (waves.length) sounds.set(node.name, { waves: waves.map(wavePath), pitch: pitchRange(node.kv.pitch) });
+      if (waves.length) sounds.set(node.name, { waves: waves.map(wavePath), pitch: pitchRange(node.kv.pitch), ...(/^(ct|t|land)_/.test(node.name) ? { gain: goGain(node) } : {}) });
     }
   }
   const ok = props.size && sounds.size;

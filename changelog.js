@@ -3,6 +3,12 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.17.2', date: '2026-12-26', items: [
+    '글옵 맵에 환경음이 생겼습니다. 더스트 2의 바람과 새소리, 이탈리아의 라디오, 오피스의 사무실 소음이 장소마다 바뀝니다',
+    '글옵 맵에서 칼로 모니터나 상자를 치면 밀려나고, 부딪히면 재질에 맞는 소리가 납니다',
+    '글옵 발소리와 칼 소리의 크기를 게임에 맞췄습니다. 내 발소리는 전보다 작고 착지하는 소리는 큽니다',
+    '카운터 스트라이크: 소스에서 그냥 지나치던 물건도 이제 칼에 맞고 밀려납니다',
+  ] },
   { v: '1.17.1', date: '2026-12-26', items: [
     '맵이 더 빨리 열립니다. 글옵 더스트 2처럼 지형이 많은 맵에서 차이가 큽니다',
     '맵을 여는 동안 쓰는 메모리가 줄었습니다. 글옵 더스트 2는 가장 많이 쓸 때 2.3GB에서 1.7GB가 되었습니다',

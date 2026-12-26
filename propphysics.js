@@ -68,7 +68,8 @@ export class PropPhysics {
   _wakeable(it) { // its body, asleep where it stands
     if (it.body) return it.body;
     it.com = it.com || middle(it.hulls);
-    const b = new C.Body({ mass: it.fixed ? 0 : it.mass, type: it.fixed ? C.Body.STATIC : C.Body.DYNAMIC, linearDamping: 0.01, angularDamping: 0.05, sleepSpeedLimit: 0.12, sleepTimeLimit: 0.5 });
+    const b = new C.Body({ mass: it.fixed ? 0 : it.mass, type: it.fixed ? C.Body.STATIC : C.Body.DYNAMIC, linearDamping: 0.01, angularDamping: 0.05, sleepSpeedLimit: 0.12, sleepTimeLimit: 0.5,
+      collisionFilterGroup: it.debris ? 2 : 1, collisionFilterMask: it.debris ? 1 : 3 }); // debris falls through other debris
     for (const h of it.hulls) { const s = shapeOf(hullPolys(h), it.com); if (s) b.addShape(s); }
     if (!b.shapes.length) { it.dead = true; return null; }
     const p = mulT(it.R, it.com).map((x, k) => (x + it.o[k]) * U); b.position.set(...p); b.quaternion.copy(quatOf(it.R));
@@ -134,7 +135,7 @@ export class PropPhysics {
     if (b.item) return b.item.surf; const br = b.brush; if (!br) return null; if (!br.surfs) return br.surf || null;
     let best = -2, k = 0; br.planes.forEach((p, i) => { const d = p.n[0] * n[0] + p.n[1] * n[1] + p.n[2] * n[2]; if (d > best) { best = d; k = i; } }); return br.surfs[k];
   }
-  _solid(polys, at, brush) { const s = shapeOf(polys, at); if (!s) return null; const b = new C.Body({ type: C.Body.STATIC, mass: 0 }); b.addShape(s); b.brush = brush; b.position.set(...at.map((x) => x * U)); this.w.addBody(b); return b; }
+  _solid(polys, at, brush) { const s = shapeOf(polys, at); if (!s) return null; const b = new C.Body({ type: C.Body.STATIC, mass: 0, collisionFilterGroup: 1, collisionFilterMask: 3 }); b.addShape(s); b.brush = brush; b.position.set(...at.map((x) => x * U)); this.w.addBody(b); return b; }
   /** player: { c, h, speed } when there is one to do the shoving. -> true when something moved */
   update(dt, player) {
     this.acc = Math.min(this.acc + dt, 0.1); let any = false;

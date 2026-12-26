@@ -1,6 +1,12 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.17.2': [
+    'CS:GO maps have their ambient sounds, changing from place to place: the wind and birds of Dust 2, the radio of Italy, the hum of Office',
+    'In CS:GO maps the knife shoves monitors, boxes and the like, and they make the sound of their material when they knock into something',
+    'Footsteps and the knife in CS:GO maps are as loud as in the game: your own steps are quieter than before, landings louder',
+    'In Counter-Strike: Source the knife now also hits and shoves the things players walk through',
+  ],
   '1.17.1': [
     'Maps open faster, most of all those with a lot of terrain such as Dust 2 of CS:GO',
     'Opening a map takes less memory: at its highest, 1.7 GB instead of 2.3 for Dust 2 of CS:GO',

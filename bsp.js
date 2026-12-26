@@ -1651,9 +1651,9 @@ function looseProps(out, phyOf, massOf) {
     const e = p.ent >= 0 ? out.entities[p.ent] : null, hulls = phyOf.get(p.modelIndex);
     if (!e || !/^prop_physics/.test(e.cls) || !hulls || p.hidden || e.kv.parentname || (e.name && held.has(low(e.name)))) return;
     const pts = hulls.flatMap((h) => h.points), min = [0, 1, 2].map((k) => Math.min(...pts.map((q) => q[k]))), max = [0, 1, 2].map((k) => Math.max(...pts.map((q) => q[k])));
-    const { mass, push } = propMode(out.models[p.modelIndex].propData, massOf.get(p.modelIndex) || 0, { ...e.kv, classname: e.cls }, max.map((x, k) => x - min[k]));
+    const { mass, push, hit, debris } = propMode(out.models[p.modelIndex].propData, massOf.get(p.modelIndex) || 0, { ...e.kv, classname: e.cls }, max.map((x, k) => x - min[k]));
     const fixed = !!(Number(e.kv.spawnflags) & 8) || Number(e.kv.damagetoenablemotion) > 0 || Number(e.kv.forcetoenablemotion) > 0; // motion off until something breaks it loose
-    list.push({ prop: i, R: angleMatrix(p.angles), o: p.origin, min, max, mass: Math.max(0.1, mass), push, fixed, hulls: hulls.map((h) => ({ points: h.points, planes: h.planes })), surf: out.models[p.modelIndex].surf || '' });
+    list.push({ prop: i, R: angleMatrix(p.angles), o: p.origin, min, max, mass: Math.max(0.1, mass), push, hit, debris, fixed, hulls: hulls.map((h) => ({ points: h.points, planes: h.planes })), surf: out.models[p.modelIndex].surf || '' });
   });
   return list;
 }
