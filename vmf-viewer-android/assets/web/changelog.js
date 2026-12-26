@@ -3,6 +3,11 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.17.6', date: '2026-12-26', items: [
+    '글옵 맵의 색과 빛을 원본 게임에 맞췄습니다: 모델이 받는 햇빛, 모델마다 칠한 색과 크기, 표면 무늬, 반사, 화면 밝기, 창문 빛줄기, 칼날',
+    '글옵 맵에 원본처럼 선명한 햇빛 그림자가 생겼습니다. 화질 "낮음"에서는 꺼집니다',
+    '그냥 통과되던 여닫이문이 막히고, 사용(E)으로 열고 닫힙니다: 뉴크, 밀리샤, 레이크, 어썰트 등',
+  ] },
   { v: '1.17.5', date: '2026-12-26', items: [
     '렉을 줄였습니다. 화면에 보이지 않는 부분을 그리지 않아서, 큰 글옵 맵에서 특히 가벼워집니다. 보이는 모습은 그대로입니다',
     '돌아다니다가 뚝 끊기던 순간을 줄였습니다',

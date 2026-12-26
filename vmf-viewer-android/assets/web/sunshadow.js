@@ -6,11 +6,11 @@ import * as THREE from 'three';
 const NEAR = 320;
 /** maxshadowdistance of env_cascade_light. Nearly no map has one; how far the game goes then is not public: its picture of Nuke's yard has sharp ones at over 1000 */
 export const shadowReach = (entities) => { const e = entities.find((x) => x.cls === 'env_cascade_light'), n = e ? parseFloat(e.kv.maxshadowdistance) : NaN; return n > 0 ? n : 1200; };
-export const sunUniforms = { sunMap: { value: null }, sunMat: { value: new THREE.Matrix4() }, sunMap2: { value: null }, sunMat2: { value: new THREE.Matrix4() }, sunTo: { value: new THREE.Vector3(0, 0, 1) }, sunCol: { value: new THREE.Vector3() }, sunDark: { value: new THREE.Vector3() }, sunFar: { value: new THREE.Vector2(0, 0) }, sunDot: { value: 0 } };
+export const sunUniforms = { sunMap: { value: null }, sunMat: { value: new THREE.Matrix4() }, sunMap2: { value: null }, sunMat2: { value: new THREE.Matrix4() }, sunTo: { value: new THREE.Vector3(0, 0, 1) }, sunCol: { value: new THREE.Vector3() }, sunDark: { value: new THREE.Vector3() }, sunFar: { value: new THREE.Vector2(0, 0) }, sunDot: { value: new THREE.Vector2() } };
 export const SUN_VERTEX = 'varying vec3 vSunP; varying vec3 vSunN;';
 export const SUN_VERTEX_MAIN = 'vSunP = (modelMatrix * vec4(position, 1.0)).xyz; vSunN = mat3(modelMatrix) * normal;';
 export const SUN_FRAGMENT = `
-  uniform highp sampler2DShadow sunMap; uniform highp sampler2DShadow sunMap2; uniform mat4 sunMat; uniform mat4 sunMat2; uniform vec3 sunTo; uniform vec3 sunCol; uniform vec3 sunDark; uniform vec2 sunFar; uniform float sunDot; // sunFar: where the drawn shadows end, one over the stretch they fade in
+  uniform highp sampler2DShadow sunMap; uniform highp sampler2DShadow sunMap2; uniform mat4 sunMat; uniform mat4 sunMat2; uniform vec3 sunTo; uniform vec3 sunCol; uniform vec3 sunDark; uniform vec2 sunFar; uniform vec2 sunDot; // sunFar: where the drawn shadows end, one over the stretch they fade in
   varying vec3 vSunP; varying vec3 vSunN;
   // light with the sun as baked -> as it falls now; share: the baked byte
   vec3 sunLight(vec3 light, float share) {
@@ -18,9 +18,9 @@ export const SUN_FRAGMENT = `
     if (near <= 0.0 || d <= 0.0 || share > 0.998) return light;
     float baked = clamp(share / max(d * (1.0 + d) * 0.5, 0.004), 0.0, 1.0);
     float s = 0.0, far = length(vSunP - cameraPosition); vec3 off = n * (1.0 - d);
-    if (far < ${NEAR}.0) { vec3 q = (sunMat * vec4(vSunP + n * 0.4 + off, 1.0)).xyz; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) s += texture(sunMap, vec3(q.xy + vec2(float(x), float(y)) * sunDot, q.z)); s /= 9.0; }
+    if (far < ${NEAR}.0) { vec3 q = (sunMat * vec4(vSunP + n * 0.4 + off, 1.0)).xyz; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) s += texture(sunMap, vec3(q.xy + vec2(float(x), float(y)) * sunDot.x, q.z)); s /= 9.0; }
     float t = clamp(far / ${NEAR}.0 * 5.0 - 4.0, 0.0, 1.0);
-    if (t > 0.0) { vec3 q = (sunMat2 * vec4(vSunP + n * 1.0 + off * 3.0, 1.0)).xyz; float w = 0.0; for (int y = 0; y <= 1; y++) for (int x = 0; x <= 1; x++) w += texture(sunMap2, vec3(q.xy + (vec2(float(x), float(y)) - 0.5) * sunDot, q.z)); s = mix(s, w * 0.25, t); }
+    if (t > 0.0) { vec3 q = (sunMat2 * vec4(vSunP + n * 1.0 + off * 3.0, 1.0)).xyz; float w = 0.0; for (int y = 0; y <= 1; y++) for (int x = 0; x <= 1; x++) w += texture(sunMap2, vec3(q.xy + (vec2(float(x), float(y)) - 0.5) * sunDot.y, q.z)); s = mix(s, w * 0.25, t); }
     return max(light + sunCol * d * (s - baked) * near, min(light, sunDark)); // no darker than the map's own shade is
   }`;
 const depthMats = new Map();
@@ -44,11 +44,11 @@ class Level {
   }
 }
 export class SunShadow {
-  /** to: towards the sun; col: its light on a surface facing it; reach: as far as shadows are drawn; size: the map across; dots: the side of a shadow map */
+  /** to: towards the sun; col: its light on a surface facing it; reach: as far as shadows are drawn; size: the map across; dots: the side of the coarse map */
   constructor(to, col, dark, reach, size, dots) {
-    this.to = new THREE.Vector3(...to); this.reach = reach; this.size = size; this.scene = new THREE.Scene(); this.twins = []; this.count = 0; const up = Math.abs(to[2]) > 0.99 ? [0, 1, 0] : [0, 0, 1];
-    this.levels = [new Level(NEAR + 96, 72, size, dots, up), new Level(reach + 256, 200, size, dots, up)];
-    sunUniforms.sunDot.value = 1 / dots; sunUniforms.sunTo.value.copy(this.to); sunUniforms.sunCol.value.set(...col); sunUniforms.sunDark.value.set(...dark); sunUniforms.sunMap.value = this.levels[0].rt.depthTexture; sunUniforms.sunMap2.value = this.levels[1].rt.depthTexture;
+    this.to = new THREE.Vector3(...to); this.reach = reach; this.size = size; this.scene = new THREE.Scene(); this.twins = []; this.count = 0; this.v = new THREE.Vector3(); const up = Math.abs(to[2]) > 0.99 ? [0, 1, 0] : [0, 0, 1];
+    this.levels = [new Level(NEAR + 96, 72, size, 2048, up), new Level(reach + 256, 200, size, dots, up)];
+    sunUniforms.sunDot.value.set(1 / 2048, 1 / dots); sunUniforms.sunTo.value.copy(this.to); sunUniforms.sunCol.value.set(...col); sunUniforms.sunDark.value.set(...dark); sunUniforms.sunMap.value = this.levels[0].rt.depthTexture; sunUniforms.sunMap2.value = this.levels[1].rt.depthTexture;
   }
   add(mesh, runs, still) { // runs: the pvs record whose list of triangles the mesh draws from, once it is a mesh of runs
     const t = new THREE.Mesh(mesh.geometry, mesh.userData.ropes ? this.rope || (this.rope = ropeMat(1)) : depthMat(mesh.material)); t.matrixAutoUpdate = false; t.frustumCulled = !runs; t.userData = { from: mesh, runs, still };
@@ -57,7 +57,7 @@ export class SunShadow {
   }
   /** a map is drawn anew when the eye has gone far enough, or something that casts has moved; never both in one frame but the first time */
   update(renderer, eye, moved = false) {
-    sunUniforms.sunFar.value.set(this.reach, 1 / (this.reach * 0.15)); if (moved) for (const l of this.levels) l.old = true;
+    sunUniforms.sunFar.value.set(this.reach, 1 / (this.reach * 0.15)); if (moved) this.levels[0].old = true; // the coarse one shows a door's move the next time it is drawn anyway
     for (const l of this.levels) { const first = !l.at; if (!first && !l.old && l.at.distanceToSquared(eye) < l.edge ** 2) continue; this.draw(renderer, l, eye); l.old = false; if (!first) return; }
   }
   draw(renderer, l, eye) {
@@ -87,7 +87,7 @@ export class SunShadow {
   /** has one of the things that move done so since it was drawn? looked at ten times a second */
   moved(now) {
     if (now - (this.looked || 0) < 100) return false; this.looked = now; let yes = false;
-    for (const t of this.twins) { if (t.userData.still) continue; const a = t.userData.from.matrixWorld.elements, b = t.matrixWorld.elements; for (let k = 0; k < 16; k++) if (Math.abs(a[k] - b[k]) > 0.01) { { const l = this.levels[1]; yes = yes || !l.at || Math.hypot(a[12] - l.at.x, a[13] - l.at.y, a[14] - l.at.z) < l.half; } break; } }
+    for (const t of this.twins) { if (t.userData.still) continue; const a = t.userData.from.matrixWorld.elements, b = t.matrixWorld.elements; for (let k = 0; k < 16; k++) if (Math.abs(a[k] - b[k]) > 0.01) { { const l = this.levels[0], c = t.userData.from.geometry.boundingSphere, q = c ? this.v.copy(c.center).applyMatrix4(t.userData.from.matrixWorld) : this.v.set(a[12], a[13], a[14]); yes = yes || !l.at || q.distanceTo(l.at) < NEAR; } break; } }
     return yes;
   }
   dispose() { for (const l of this.levels) { l.rt.depthTexture.dispose(); l.rt.dispose(); } for (const m of depthMats.values()) m.dispose(); depthMats.clear(); if (this.rope) this.rope.dispose(); sunUniforms.sunMap.value = sunUniforms.sunMap2.value = null; sunUniforms.sunFar.value.set(0, 0); this.twins.length = 0; }

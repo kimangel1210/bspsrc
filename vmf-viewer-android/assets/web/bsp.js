@@ -1036,6 +1036,19 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       { n: [1, 0, 0], d: mx[0] }, { n: [-1, 0, 0], d: -mn[0] }, { n: [0, 1, 0], d: mx[1] },
       { n: [0, -1, 0], d: -mn[1] }, { n: [0, 0, 1], d: mx[2] }, { n: [0, 0, -1], d: -mn[2] }] });
   }
+  // prop_door_rotating: the model's hulls, as placed (shut), are a body of their own that the entity turns
+  for (const e of out.entities) {
+    const p = e.cls === 'prop_door_rotating' && e.prop >= 0 ? out.props[e.prop] : null; if (!p || p.modelIndex < 0 || e.body >= 0) continue;
+    const m = out.models[p.modelIndex], R = angleMatrix(p.angles), turn = (n) => [0, 1, 2].map((k) => R[k * 3] * n[0] + R[k * 3 + 1] * n[1] + R[k * 3 + 2] * n[2]), brushes = [];
+    const box = () => { const a = m.hullMin, b = m.hullMax; return [{ points: Array.from({ length: 8 }, (_, i) => [i & 1 ? b[0] : a[0], i & 2 ? b[1] : a[1], i & 4 ? b[2] : a[2]]), planes: [0, 1, 2].flatMap((k) => [1, -1].map((s) => { const n = [0, 0, 0]; n[k] = s; return { n, d: s > 0 ? b[k] : -a[k] }; })) }]; };
+    for (const h of phyOf.get(p.modelIndex) || box()) {
+      const pts = h.points.map((q) => turn(q).map((x, k) => x + p.origin[k])), min = [0, 1, 2].map((k) => Math.min(...pts.map((q) => q[k]))), max = [0, 1, 2].map((k) => Math.max(...pts.map((q) => q[k])));
+      brushes.push({ min, max, planes: h.planes.map(({ n, d }) => { const w = turn(n); return { n: w, d: d + dot3(w, p.origin) }; }), surf: m.surf || null });
+    }
+    if (!brushes.length) continue;
+    e.body = out.bodies.length;
+    out.bodies.push({ ent: e.id, kind: 'mover', solid: true, groups: [], brushes, min: [0, 1, 2].map((k) => Math.min(...brushes.map((b) => b.min[k]))), max: [0, 1, 2].map((k) => Math.max(...brushes.map((b) => b.max[k]))) });
+  }
   try { out.stats.settled = settleProps(out, phyOf); } catch (err) { out.stats.warnings.push('settle props: ' + err.message); }
   out.loose = looseProps(out, phyOf, massOf);
   if (out.areas) for (const p of out.props) p.area = areaAt(p.origin, [0, 0, 1]);
