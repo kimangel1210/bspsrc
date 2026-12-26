@@ -5006,7 +5006,10 @@ if (IN_ANDROID_APP) {
   // newer files come down in the background from a few seconds after the start (Updater.java): say when they are ready,
   // or that they need a newer app than this one
   const look = (waits) => setTimeout(() => ask('/app/info').then((x) => {
-    if (x[3] === 'ready') say(L('업데이트 준비됨 · 앱을 껐다 켜면 적용돼요', 'Update ready · restart the app to apply it'));
+    if (x[3] === 'ready' && Number(x[2]) >= 2) { // this shell can start again by itself (MainActivity /app/apply)
+      say(''); const b = document.createElement('button'); b.textContent = L('업데이트 준비됨 · 지금 적용', 'Update ready · apply now');
+      b.onclick = () => { b.disabled = true; fetch('/app/apply').catch(() => {}); }; $('appUpd').append(b);
+    } else if (x[3] === 'ready') say(L('업데이트 준비됨 · 앱을 껐다 켜면 적용돼요', 'Update ready · restart the app to apply it'));
     else if (x[3] === 'shell') {
       const a = $('appPromo'); a.classList.remove('web-only'); a.style.display = ''; a.removeAttribute('download'); a.href = 'https://kimangel1210.github.io/bspsrc/VmfViewer.apk';
       a.querySelector('.k').textContent = L('새 앱 받기', 'Get the new app'); a.querySelector('.tl').textContent = L('이번 업데이트는 앱을 새로 설치해야 합니다', 'This update needs the app installed again');
