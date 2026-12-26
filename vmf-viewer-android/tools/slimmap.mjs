@@ -5,7 +5,8 @@
 // usage: node slimmap.mjs <map.bsp, .bsp.gz or .zst> <out.bsp.zst> <game files> [zstd level: 19]
 // game files: a folder; or a downloaded index3.json.gz with its packs/ beside it; or '-', which leaves every file in and compares nothing
 import fs from 'fs'; import path from 'path'; import zlib from 'zlib'; import { spawnSync } from 'child_process'; const c = zlib.constants;
-const W = new URL('../assets/web/', import.meta.url), { loadBsp, READ_LUMPS, INSTEAD, blank, DXT_APART, WAV_FLAC, blocksTogether, unpackZip } = await import(new URL('bsp.js', W)), { decompress } = await import(new URL('fzstd.js', W));
+const W = new URL('../assets/web/', import.meta.url), { loadBsp, READ_LUMPS, INSTEAD, blank, DXT_APART, WAV_FLAC, ARRANGED, blocksTogether, unpackZip } = await import(new URL('bsp.js', W)), { decompress } = await import(new URL('fzstd.js', W));
+const { arranged, arrangedBack, lightApart, lightBack, lightPictures, LIGHT_MARK } = await import(new URL('arrange.js', W));
 const { wavBack } = await import(new URL('flac.js', W));
 const { decodeValveLzma, isValveLzma, lzmaDecode } = await import(new URL('lzma.js', W));
 const [src, out, dir, level = '19'] = process.argv.slice(2), log = {}, first = ((x) => (x[0] === 0x1f && x[1] === 0x8b ? zlib.gunzipSync(x) : x.readUInt32LE(0) === 0xfd2fb528 ? zlib.zstdDecompressSync(x) : x))(fs.readFileSync(src)), b = plain(first);
@@ -35,7 +36,7 @@ function packed(list) { // the bucket's own files, as the viewer gets them (host
   return { get(p) { const f = files.get(p.toLowerCase().replace(/\\/g, '/')); return f ? { size: f[1], orig: f[2] ? [f[2], f[3]] : undefined, read: async () => { const u = Buffer.alloc(f[6] || f[1]); fs.readSync(fd[f[4]], u, 0, u.length, f[5]); return new Uint8Array(f[6] ? zlib.inflateSync(u) : u); } } : undefined; } };
 }
 const fsx = /\.json\.gz$/.test(dir) ? packed(dir) : dir && dir !== '-' ? { get(p) { const f = path.join(dir, p); return fs.existsSync(f) ? { size: fs.statSync(f).size, read: async () => new Uint8Array(fs.readFileSync(f)) } : undefined; } } : null;
-const open = (u, pakSeen) => loadBsp(u.buffer.slice(u.byteOffset, u.byteOffset + u.length), () => {}, { maxTex: +process.env.MOST || 1024, maxExtTex: 512, packed: true, pakSeen, fs: fsx, name: path.basename(src).replace(/(\.bsp)?(\.s)?(\.gz|\.zst)?$/, '.bsp') });
+const open = (u, pakSeen) => loadBsp(u.buffer.slice(u.byteOffset, u.byteOffset + u.length), () => {}, { maxTex: +process.env.MOST || 1024, maxExtTex: 512, packed: true, hdr: true, pakSeen, fs: fsx, name: path.basename(src).replace(/(\.bsp)?(\.s)?(\.gz|\.zst)?$/, '.bsp') });
 const seen0 = fsx ? new Set() : null, before = fsx ? await open(first, seen0) : null;
 // ---- the files packed in it
 const LIN = Float32Array.from({ length: 256 }, (_, i) => Math.pow(i / 255, 2.2));
@@ -75,6 +76,29 @@ function flac(d) {
   const z = Buffer.concat([h, d.subarray(0, from), end, s]); if (z.length > d.length * 0.97) return null;
   if (Buffer.compare(Buffer.from(wavBack(new Uint8Array(z), d.length)), d)) throw new Error('a sound does not come back'); return z;
 }
+/** what lays a file out to pack smaller (arrange.js), or null */
+function layout(x, d) {
+  const steps = [];
+  if (x === '.vvd' && d.length > 64 && d.readUInt32LE(0) === 0x56534449) { const o = d.readInt32LE(56), n = Math.floor((d.length - o) / 48); if (o >= 64 && n > 0) steps.push([4, o, n]); }
+  else if (x === '.vhv' && d.length > 40 && d.readInt32LE(0) === 2 && d.readUInt32LE(12) === 3) { const o = 40 + d.readInt32LE(20) * 28; if (d.length - o > 6) steps.push([2, o, d.length - o, 3]); }
+  else if (x === '.vtx' && d.length > 36 && d.readInt32LE(0) === 7) {
+    const v = new DataView(d.buffer, d.byteOffset, d.length), i32 = (o) => v.getInt32(o, true), at = i32(32), sg = guessStripGroupSize(v, at), had = new Set(), used = [];
+    for (let b = 0; b < i32(28); b++) { const bo = at + b * 8; for (let m = 0; m < i32(bo); m++) { const mo = bo + i32(bo + 4) + m * 8; for (let l = 0; l < i32(mo); l++) { const lo = mo + i32(mo + 4) + l * 12; for (let k = 0; k < i32(lo); k++) { const me = lo + i32(lo + 4) + k * 9;
+      for (let g = 0; g < i32(me); g++) { const go = me + i32(me + 4) + g * sg; for (const [o, n, s, plus] of [[go + i32(go + 4), i32(go), 9, 4], [go + i32(go + 12), i32(go + 8), 2, 0]]) { if (n < 2 || had.has(o)) continue; if (o < 0 || o + n * s > d.length) return null; had.add(o); used.push([o, o + n * s]); steps.push([1, o + plus, n, s]); } } } } } }
+    used.sort((p, q) => p[0] - q[0]); for (let i = 1; i < used.length; i++) if (used[i][0] < used[i - 1][1]) return null;
+  } else if (x === '.vtf') { // pictures not in blocks: each dot from the one before it or above it, whichever is nearer
+    if (d.length < 200 || d.readUInt32LE(0) !== 0x00465456) return null; const minor = d.readUInt32LE(8), w = d.readUInt16LE(16), h = d.readUInt16LE(18), f = d.readInt32LE(52), n = d[56], bpp = { 0: 4, 1: 4, 2: 3, 3: 3, 11: 4, 12: 4, 16: 4, 24: 8 }[f]; if (!bpp || (minor >= 2 && d.readUInt16LE(63) > 1)) return null;
+    let one = 0; for (let l = 0; l < n; l++) one += Math.max(1, w >> l) * Math.max(1, h >> l) * bpp;
+    let o = -1; if (minor >= 3) for (let i = 0; i < d.readUInt32LE(68); i++) if (d[80 + i * 8] === 0x30 && !d[81 + i * 8] && !d[82 + i * 8]) o = d.readUInt32LE(84 + i * 8);
+    if (o < 0) { const lf = d.readInt32LE(57); o = d.readUInt32LE(12) + (lf >= 0 && d[61] ? texSize(lf, d[61], d[62]) : 0); }
+    const many = (d.length - o) / one; if (many < 1 || many % 1) return null;
+    for (let l = n - 1; l >= 0; l--) { const W = Math.max(1, w >> l), H = Math.max(1, h >> l), size = W * H * bpp; for (let k = 0; k < many; k++, o += size) {
+      if (size < 256) continue; const far = (a) => { let s = 0; for (let p = o + a, e = o + size, by = bpp === 8 ? 2 : 1; p < e; p += by * 3) s += by === 2 ? Math.min(4096, Math.abs(d.readUInt16LE(p & ~1) - d.readUInt16LE((p & ~1) - a))) : Math.abs(d[p] - d[p - a]); return s; };
+      const a = far(bpp) <= far(W * bpp) ? bpp : W * bpp; steps.push(bpp === 8 ? [3, o, size / 2, a / 2] : [2, o, size, a]); } }
+  }
+  if (!steps.length) return null; const r = Buffer.from(arranged(new Uint8Array(d), steps));
+  if (Buffer.compare(Buffer.from(arrangedBack(new Uint8Array(r), d.length)), d)) throw new Error('a file does not come back'); return r;
+}
 /** the triangles of a model for far away, which the viewer never draws, made zero (what the near ones use too stays) */
 function nearOnly(d) {
   const x = new DataView(d.buffer, d.byteOffset, d.length), i32 = (o) => x.getInt32(o, true), parts = i32(28), at = i32(32), sg = guessStripGroupSize(x, at), keep = new Uint8Array(d.length), far = [];
@@ -86,12 +110,13 @@ function slim(name, d) {
   if (name.endsWith('.vtf')) return smaller(d);
   if (name.endsWith('.vtx') && d.length > 36 && d.readInt32LE(0) === 7) return nearOnly(d);
   if (name.endsWith('.vvd') && d.readUInt32LE(0) === 0x56534449) { const t = d.readInt32LE(60); return t > 64 && t < d.length && d.readInt32LE(56) < t ? d.subarray(0, t) : d; } // the tangents at the end
-  if (name.endsWith('.vhv') && d.readInt32LE(0) === 2 && d.readUInt32LE(12) === 12) { // three colours a vertex: the mean the viewer takes of them (bsp.js vertexLighting)
+  if (name.endsWith('.vhv') && d.readInt32LE(0) === 2 && (d.readUInt32LE(12) === 12 || d.readUInt32LE(12) === 4)) { // only what is read: the near model's, without alpha; three colours a vertex: the mean the viewer takes of them (bsp.js vertexLighting)
+    const S = d.readUInt32LE(12);
     const nMesh = d.readInt32LE(20), heads = []; let first = 40 + nMesh * 28;
     for (let k = 0; k < nMesh; k++) { const o = 40 + k * 28; if (d.readUInt32LE(o) === 0) heads.push([o, d.readUInt32LE(o + 4), d.readUInt32LE(o + 8)]); }
-    if (heads.some(([, n, o]) => o + n * 12 > d.length || o < first)) return d;
+    if (heads.some(([, n, o]) => o + n * S > d.length || o < first)) return d;
     const r = Buffer.alloc(first + heads.reduce((n, h) => n + h[1] * 3, 0)); d.copy(r, 0, 0, first); r.writeUInt32LE(3, 12); let p = first;
-    for (const [o, n, from] of heads) { r.writeUInt32LE(p, o + 8); for (let i = 0; i < n; i++, p += 3) for (let k = 0; k < 3; k++) { const q = from + i * 12 + 2 - k; r[p + 2 - k] = Math.round(255 * Math.pow((LIN[d[q]] + LIN[d[q + 4]] + LIN[d[q + 8]]) / 3, 1 / 2.2)); } }
+    for (const [o, n, from] of heads) { r.writeUInt32LE(p, o + 8); for (let i = 0; i < n; i++, p += 3) for (let k = 0; k < 3; k++) { const q = from + i * S + 2 - k; if (S === 4) { r[p + 2 - k] = d[q]; continue; } r[p + 2 - k] = Math.round(255 * Math.pow((LIN[d[q]] + LIN[d[q + 4]] + LIN[d[q + 8]]) / 3, 1 / 2.2)); } }
     return r;
   }
   return d;
@@ -105,8 +130,9 @@ function repack([o, n]) {
     const id = low.replace(/\.hdr(?=\.vtf$)/, ''); if (!order.has(id)) order.set(id, order.size); const at = order.get(id);
     if (seen0 && !seen0.has(low.replace(/\\/g, '/'))) { (log['files not read'] ??= [0, 0, 0]); log['files not read'][0]++; log['files not read'][1] += cs; continue; }
     if (m === 14) { d = Buffer.from(lzmaDecode(new Uint8Array(d), 9, d[4], us)); m = 0; }
-    if (m === DXT_APART || m === WAV_FLAC) { d = Buffer.from((m === WAV_FLAC ? wavBack : blocksTogether)(new Uint8Array(d), us)); m = 0; }
+    if (m >= DXT_APART && m <= ARRANGED) { d = Buffer.from({ [DXT_APART]: blocksTogether, [WAV_FLAC]: wavBack, [ARRANGED]: arrangedBack }[m](new Uint8Array(d), us)); m = 0; }
     let r = m === 0 ? slim(low, d) : d, how = m; const us0 = r.length, a = m === 0 && x === '.vtf' ? apart(r) : null; if (a) { r = a; how = DXT_APART; }
+    const y = m === 0 && !a ? layout(x, r) : null; if (y) { r = y; how = ARRANGED; }
     const w = m === 0 && x === '.wav' ? flac(d) : null; if (w) { r = w; how = WAV_FLAC; }
     (log[x] ??= [0, 0, 0]); log[x][0]++; log[x][1] += cs; log[x][2] += r.length; files.push({ name, m: how, us: m === 0 ? us0 : us, d: r, x, at });
   }
@@ -121,7 +147,8 @@ function repack([o, n]) {
   const cd = Buffer.concat(dirs), end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(q, 16); return Buffer.concat([...parts, cd, end]);
 }
 // ---- the map with only the lumps that are read
-const has = (i) => at(i)[1] > 0, unread = new Set(INSTEAD.filter(([x]) => has(x)).map(([, y]) => y)), empty = has(56) && has(55) && blank(b, { ofs: at(56)[0], len: at(56)[1] }), head = Buffer.from(b.subarray(0, 1036)), body = []; let end = 1036; const [glo, gln] = at(35);
+const has = (i) => at(i)[1] > 0, high = b.readInt32LE(4) !== 21 && has(53), // the high range light where the map has it: the plain one goes
+  unread = new Set(high ? [[8, 53], [7, 58], [52, 51], [56, 55], [15, 54]].filter(([, y]) => has(y)).map(([x]) => x) : INSTEAD.filter(([x]) => has(x)).map(([, y]) => y)), empty = has(56) && has(55) && blank(b, { ofs: at(56)[0], len: at(56)[1] }), head = Buffer.from(b.subarray(0, 1036)), body = []; let end = 1036; const [glo, gln] = at(35);
 if (empty) { for (const i of [51, 55]) unread.delete(i); for (const i of [52, 56]) unread.add(i); } // CS:GO: the light around is only in the HDR one
 for (const i of [...Array(64).keys()].sort((x, y) => at(x)[0] - at(y)[0])) {
   const [o, n] = at(i); if (!n) continue; let d = b.subarray(o, o + n);
@@ -130,7 +157,16 @@ for (const i of [...Array(64).keys()].sort((x, y) => at(x)[0] - at(y)[0])) {
   if (i === 35) { d = Buffer.from(d); for (let k = 0; k < d.readInt32LE(0); k++) { const x = 4 + k * 16 + 8; d.writeInt32LE(d.readInt32LE(x) - glo + end, x); } } // the game lump's own parts are placed from the start of the file
   head.writeInt32LE(end, 8 + i * 16); head.writeInt32LE(d.length, 12 + i * 16); body.push(d); end += d.length; const pad = -end & 3; if (pad) { body.push(Buffer.alloc(pad)); end += pad; }
 }
-const r = Buffer.concat([head, ...body]), z = zlib.zstdCompressSync(r, { params: { [c.ZSTD_c_compressionLevel]: Number(level), [c.ZSTD_c_windowLog]: 25 } });
+const r = Buffer.concat([head, ...body]);
+{ // the light on the walls: only the pictures of it that are read (not the three for bumps, nor the styles that can be switched on), laid out by arrange.js
+  const l = (i) => ({ ofs: r.readInt32LE(8 + i * 16), len: r.readInt32LE(12 + i * 16) }), k = l(8).len ? 8 : 53, light = l(k), faces = k === 53 && l(58).len ? l(58) : l(7), go = r.readInt32LE(4) === 21, dv = new DataView(r.buffer, r.byteOffset, r.length), kept = Buffer.alloc(light.len);
+  if (light.len) {
+    for (const [o, w, h] of lightPictures(dv, faces, light, go, l(6))) r.copy(kept, o, light.ofs + o, light.ofs + o + w * h * 4);
+    kept.copy(r, light.ofs); lightApart(r, dv, faces, light, go, l(6)); r.writeInt32LE(LIGHT_MARK, 8 + k * 16 + 12);
+    const t = Buffer.from(r); lightBack(t, new DataView(t.buffer, t.byteOffset, t.length), faces, light, go, l(6)); if (Buffer.compare(t.subarray(light.ofs, light.ofs + light.len), kept)) { kept.copy(r, light.ofs); r.writeInt32LE(0, 8 + k * 16 + 12); console.log('light: laid out as it was'); }
+  }
+}
+const z = zlib.zstdCompressSync(r, { params: { [c.ZSTD_c_compressionLevel]: Number(level), [c.ZSTD_c_windowLog]: 25 } });
 const t0 = performance.now(), back = decompress(new Uint8Array(z)), ms = performance.now() - t0; if (Buffer.compare(Buffer.from(back.buffer, back.byteOffset, back.length), r)) throw new Error('does not come back the same');
 // ---- both opened: everything the viewer gets must be equal
 let seen = 0; const diffs = []; function same(x, y, p) {

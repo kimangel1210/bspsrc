@@ -110,7 +110,7 @@ const QUALITY = {
 };
 const qualityKey = () => (QUALITY[SET.quality] ? SET.quality : 'mid');
 const Q = () => (OPTIMIZE ? QUALITY[qualityKey()] : FULL);
-const HDR = /[?&]hdr\b/.test(location.search); // being tried: the high range light and the eye's own scale in TF2 and CS:S too, as the game draws them
+const HDR = !/[?&]nohdr\b/.test(location.search); // TF2 and CS:S: the high range light and the eye's own scale, as the game draws them, where the map has it. Without: for comparing
 const texLimits = () => ({ maxTex: Math.min(IS_IOS ? 512 : 1024, Q().tex), maxExtTex: Math.min(IS_IOS ? 256 : 512, Q().extTex), old: OLD_LOAD, hdr: HDR, packed: !NO_PACKED && renderer.extensions.has('WEBGL_compressed_texture_s3tc') });
 const OLD_LOAD = /[?&]old\b/.test(location.search), SHOW_TIME = OLD_LOAD || /[?&]time\b/.test(location.search); // ?old: maps open as up to v1.16.10-2, to compare; ?time: only says how long it took
 const NO_PACKED = OLD_LOAD || /[?&]nopacked\b/.test(location.search); // for comparing pictures in tests
@@ -275,32 +275,8 @@ function makeMesh(buf, translucent) {
 }
 
 // BSP: real textures + baked lightmaps
-// Bumps in the light baked on walls: three pictures of it, each from one direction, weighed by how much the bump faces that way: the squares of the three
-// cosines, over their sum (read off the game's compiled lightmappedgeneric). A self-shadowed map ($ssbump) holds the weights themselves, and comes out up to 1.73 times brighter than
-// the plain light, as the game's do (the developer wiki on $ssbumpmathfix). bsp.js's scaling is from memory of the public SDK: no page to check it on
-const NO_BUMPS = /[?&]nobumps\b/.test(location.search); // for comparing pictures in tests
-const BUMP_GLSL = `
-  #ifdef BUMPLIT
-  uniform sampler2D bumpMap; uniform sampler2D bumpMap2; uniform bool hasBump2; uniform bool selfShadow; varying float vStep;
-  vec3 bumpLight(vec3 flatLight, vec2 uv, vec2 at, float blend) {
-    if (vStep <= 0.0) return flatLight;
-    vec3 n = texture2D(bumpMap, uv).rgb, w; if (hasBump2) n = mix(n, texture2D(bumpMap2, uv).rgb, blend);
-    if (selfShadow) w = n;
-    else {
-      n = n * 2.0 - 1.0;
-      w = clamp(vec3(dot(n, vec3(0.81649658, 0.0, 0.57735027)), dot(n, vec3(-0.40824829, 0.70710678, 0.57735027)), dot(n, vec3(-0.40824829, -0.70710678, 0.57735027))), 0.0, 1.0);
-      w *= w; w /= max(dot(w, vec3(1.0)), 1e-4);
-    }
-    vec3 g = vec3(2.2);
-    return 4.0 * (w.x * pow(texture2D(lightmap, at + vec2(vStep, 0.0)).rgb, g) + w.y * pow(texture2D(lightmap, at + vec2(2.0 * vStep, 0.0)).rgb, g) + w.z * pow(texture2D(lightmap, at + vec2(3.0 * vStep, 0.0)).rgb, g));
-  }
-  #endif`;
-const bumpUniforms = (g, T) => { const b = g.mat.bumps; return NO_BUMPS || !b || !g.lsteps || !T.texs[b.n] ? null : { bumpMap: { value: T.texs[b.n] }, bumpMap2: { value: b.n2 >= 0 ? T.texs[b.n2] : null }, hasBump2: { value: !!(b.n2 >= 0 && g.blends) }, selfShadow: { value: b.ss } }; };
 const bspVertex = `
   attribute vec2 uv2; attribute float blend;
-  #ifdef BUMPLIT
-  attribute float lstep; varying float vStep;
-  #endif
   #ifdef VCOLOR
   attribute vec3 wcol; attribute float pkind; varying vec3 vCol; varying float vKind;
   #endif
@@ -310,9 +286,6 @@ const bspVertex = `
   #endif
   void main() {
     vUv = uv; vUv2 = uv2; vBlend = blend; ${ENV_VERTEX_MAIN}
-    #ifdef BUMPLIT
-    vStep = lstep;
-    #endif
     #ifdef SUN
     ${SUN_VERTEX_MAIN}
     #endif
@@ -404,7 +377,7 @@ const bspFragment = `
   varying vec3 vCol; varying float vKind;
   #endif
   ${PATTERN_GLSL}
-  uniform bool opaque; ${ENV_FRAGMENT} ${BUMP_GLSL}
+  uniform bool opaque; ${ENV_FRAGMENT}
   #ifdef SUN
   ${SUN_FRAGMENT}
   #endif
@@ -435,9 +408,6 @@ const bspFragment = `
     if (detailMode >= 0 && detailLinear && hasMap) albedo = detailed(albedo, vUv);
     if (hasMap) albedo *= tint;
     vec4 lm = texture2D(lightmap, vUv2); vec3 light = pow(lm.rgb, vec3(2.2)) * 4.0;
-    #ifdef BUMPLIT
-    light = bumpLight(light, vUv, vUv2, clamp(vBlend, 0.0, 1.0));
-    #endif
     #ifdef SUN
     light = sunLight(light, lm.a);
     #endif
@@ -545,16 +515,15 @@ function makeBspMeshes(groups, T, fades = false) { // fades: an entity that can 
       continue;
     }
     if (m.mod2x && m.tex >= 0) { const am = new THREE.Mesh(geo, mod2xMaterial(T.texs[m.tex], m.nofog)); am.renderOrder = 2; am.userData.area = g.area || 0; if (g.sigs && CULL) am.userData.pvs = pvsIndex(geo, g.sigs); meshes.push(am); continue; }
-    const translucent = !!m.translucent, env = envUniforms(m, T), bumps = m.unlit ? null : bumpUniforms(g, T);
-    if (bumps) geo.setAttribute('lstep', new THREE.BufferAttribute(g.lsteps, 1));
+    const translucent = !!m.translucent, env = envUniforms(m, T);
     // Brush faces have one side, like in the game: drawing the back too made glass flush against a wall
     // flicker through it (its back face lies exactly on the wall). Fences and grates ($alphatest, often $nocull)
     // keep both sides.
     const mat = new THREE.ShaderMaterial({
       vertexShader: bspVertex, fragmentShader: bspFragment, side: m.alphatest ? THREE.DoubleSide : THREE.FrontSide,
-      transparent: translucent || fades, depthWrite: !translucent && !fades, defines: { ...(T.sunny && !m.unlit ? { SUN: '' } : {}), ...(env ? { ENVMAP: '' } : {}), ...(bumps ? { BUMPLIT: '' } : {}) },
+      transparent: translucent || fades, depthWrite: !translucent && !fades, defines: { ...(T.sunny && !m.unlit ? { SUN: '' } : {}), ...(env ? { ENVMAP: '' } : {}) },
       uniforms: {
-        ...env, ...bumps, opaque: { value: !!m.opaque },
+        ...env, opaque: { value: !!m.opaque },
         ...(T.sunny && !m.unlit ? sunUniforms : {}), solid: { value: fades && !translucent && !m.alphatest }, map: { value: m.tex >= 0 ? T.texs[m.tex] : null }, hasMap: { value: m.tex >= 0 }, lightmap: { value: T.lm },
         color: { value: new THREE.Vector3(...m.color) }, alphaTest: { value: !!m.alphatest }, kind: { value: patternOn() ? m.kind || 0 : 0 },
         alpha: { value: m.tex < 0 ? (translucent ? 0.6 : 1) : m.alpha ?? 1 }, fogColor: uniforms.fogColor, expo: uniforms.expo, fogRange: m.nofog ? NO_FOG : uniforms.fogRange,
