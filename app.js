@@ -2144,9 +2144,10 @@ function goSpawn(i) {
   if (!list.length) return;
   S.spawnIdx = (i + list.length) % list.length;
   const sp = list[S.spawnIdx];
-  S.pos.set(sp.origin[0], sp.origin[1], sp.origin[2] + 1); S.eyeZ = null; S.P.placed = true; // a spawn in a floor gets the wide unstick once (movement.js)
+  S.pos.set(sp.origin[0], sp.origin[1], sp.origin[2] + 1); S.eyeZ = null;
   S.vel.set(0, 0, 0);
-  S.yaw = sp.yaw; S.pitch = 0; S.P = { ...newPlayer(), cls: S.P.cls }; S.P.eye = S.P.cls.eye; if (S.ents) { S.ents.player.name = ''; S.ents.fog.reset(); } S.prevPos.copy(S.pos); S.acc = 0;
+  S.yaw = sp.yaw; S.pitch = 0; S.P = { ...newPlayer(), cls: S.P.cls, placed: true }; S.P.eye = S.P.cls.eye; // placed: a spawn in a floor or a wall gets the wide unstick once (movement.js)
+  if (S.ents) { S.ents.player.name = ''; S.ents.fog.reset(); } S.prevPos.copy(S.pos); S.acc = 0;
   if (S.gyro) S.gyroOffset = null;
   return sp;
 }

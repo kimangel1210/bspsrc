@@ -1,6 +1,11 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.17.4': [
+    '25 more official maps of CS:GO, 33 in all: Train, Cobblestone, Cache, Ancient, Anubis, Tuscan, Assault, Militia, the Arms Race maps and others',
+    'A spawn inside a wall or a floor no longer leaves you stuck',
+    'Very big maps are kept on the device too. The biggest, such as Cache, may not open on phones with little memory',
+  ],
   '1.17.3': [
     'Five more official maps of CS:GO: Inferno, Mirage, Nuke, Overpass and Vertigo',
     'In the shade of CS:GO maps the hands and the knife are no longer black, and things that were too dark have their own brightness',
