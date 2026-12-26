@@ -98,7 +98,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const face = (i) => {
     const o = facesL.ofs + i * 56;
     return { fe: dv.getInt32(o + 4, true), ne: dv.getInt16(o + 8, true), ti: dv.getInt16(o + 10, true), disp: dv.getInt16(o + 12, true),
-      style0: u8[o + 16], lofs: dv.getInt32(o + 20, true), lmin: [dv.getInt32(o + 28, true), dv.getInt32(o + 32, true)],
+      style0: u8[o + 16], styles: u8[o + 17] === 255 ? 1 : u8[o + 18] === 255 ? 2 : u8[o + 19] === 255 ? 3 : 4, lofs: dv.getInt32(o + 20, true), lmin: [dv.getInt32(o + 28, true), dv.getInt32(o + 32, true)],
       lsize: [dv.getInt32(o + 36, true), dv.getInt32(o + 40, true)] };
   };
   const modelsL = lump(L.MODELS);
@@ -679,17 +679,19 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const lofs0 = lightL.ofs;
   const exps = new Float32Array(256);
   for (let i = 0; i < 256; i++) exps[i] = Math.pow(2, (i << 24 >> 24)) / 255;
+  // CS:GO's maps made for drawn shadows (map flags, lump 59): after a face's light four bytes a dot, the first how much sun is in it (sunshadow.js)
+  const mf = lump(59), sunny = version === 21 && mf.len >= 4 && (dv.getUint32(mf.ofs, true) & 0x38) > 0; out.sunny = sunny;
   items.forEach((it, i) => {
     const p = packed.pos[i];
     if (!p) return;
-    const w = it.f.lsize[0] + 1, h = it.f.lsize[1] + 1;
+    const w = it.f.lsize[0] + 1, h = it.f.lsize[1] + 1, sunAt = sunny && it.ti ? lofs0 + it.f.lofs + w * h * 4 * (it.ti.flags & 0x800 ? 4 : 1) * it.f.styles : -1;
     for (let yy = -1; yy <= h; yy++) for (let xx = -1; xx <= w; xx++) {
       const sx = Math.min(w - 1, Math.max(0, xx)), sy = Math.min(h - 1, Math.max(0, yy));
       const o = lofs0 + it.f.lofs + (sy * w + sx) * 4;
       if (o + 4 > lofs0 + lightL.len) continue;
       const e = exps[u8[o + 3]];
       const a = ((p[1] + 1 + yy) * ATW + (p[0] + 1 + xx)) * 4;
-      atlas[a] = lightToByte(u8[o] * e); atlas[a + 1] = lightToByte(u8[o + 1] * e); atlas[a + 2] = lightToByte(u8[o + 2] * e); atlas[a + 3] = 255;
+      atlas[a] = lightToByte(u8[o] * e); atlas[a + 1] = lightToByte(u8[o + 1] * e); atlas[a + 2] = lightToByte(u8[o + 2] * e); atlas[a + 3] = sunAt < 0 ? 255 : Math.min(254, u8[sunAt + (sy * w + sx) * 4]); // 255: not known
     }
   });
   out.lightmap = { w: ATW, h: ATH, data: atlas };
@@ -958,12 +960,15 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   }
   // baked per-vertex lighting of static props (sp_<index>.vhv in the pakfile, written by vrad): used instead of
   // the ambient cube when it matches the model (checksum) and its meshes
-  const sun = version === 21 ? sunOf(out.sun) : null, own = sun && ext && ext.get(`sun/${(opts.name || '').toLowerCase().replace(/\.bsp$/, '')}.bin`), suns = own ? await own.read().then(sunFile).catch(() => null) : null;
+  const sun = version === 21 ? sunOf(out.sun) : null;
+  if (sun) { const y = out.sun.yaw * Math.PI / 180, q = out.sun.pitch * Math.PI / 180; out.sunTo = [-Math.cos(y) * Math.cos(q), -Math.sin(y) * Math.cos(q), -Math.sin(q)]; out.sunCol = sun; }
+  const own = sun && ext && ext.get(`sun/${(opts.name || '').toLowerCase().replace(/\.bsp$/, '')}.bin`), suns = own ? await own.read().then(sunFile).catch(() => null) : null;
   for (const p of out.props) {
     if (!p.isStatic || p.modelIndex < 0) continue;
     const e = pak.get(`sp_${p.spIndex}.vhv`) || pak.get(`sp_hdr_${p.spIndex}.vhv`); // CS:GO only has the HDR one
     if (!e) continue;
     try { p.vlight = vertexLighting(await e.view(), out.models[p.modelIndex], sun, suns && suns.get(p.spIndex)); } catch (err) { p.vlight = null; }
+    if (p.vlight && p.vlight[0] && p.vlight[0].sun) { p.vsun = p.vlight.map((c) => { const q = c.sun; delete c.sun; return q; }); if (!suns && !p.vsun.some((q) => q.some((x) => x))) delete p.vsun; }
     if (p.vlight) out.stats.bakedProps = (out.stats.bakedProps || 0) + 1;
   }
   // solid static props block the player with their (rotated) hull box
@@ -1985,6 +1990,7 @@ function readStaticProps(dv, u8, ofs, len, ver, out) {
     const first = dv.getUint16(o + 26, true), cnt = dv.getUint16(o + 28, true);
     const leaves = first + cnt <= nLeaf && cnt ? Array.from(leafList.subarray(first, first + cnt)) : null;
     out.props.push({ model: names[type], origin, angles, skin, solid, ent: -1, hidden: false, color: go && size >= 68 ? [u8[o + 64], u8[o + 65], u8[o + 66]] : [255, 255, 255], ...(go && size >= 68 && u8[o + 67] < 255 ? { clear: u8[o + 67] / 255 } : {}), lightingOrigin, isStatic: true, spIndex: i, fade, leaves });
+    if (go && (flags & 0x10 || (size >= 76 && dv.getUint32(o + 72, true) & 1))) out.props.at(-1).noShadow = true;
     if (go && ver >= 11 && size >= 80) { const s = f(o + 76); if (s > 0 && Math.abs(s - 1) > 1e-4) out.props.at(-1).scale = s; } // "uniformscale"
   }
 }
@@ -1996,10 +2002,9 @@ function readStaticProps(dv, u8, ofs, len, ver, out) {
  * mesh of the loaded model (in its vertex order), or null if the file does not fit the model.
  */
 const LIN = Float32Array.from({ length: 256 }, (_, i) => Math.pow(i / 255, 2.2));
-// CS:GO: the light baked for props is without the sun, which the game draws as it goes; how much of it reaches a vertex is the fourth byte.
-// That byte goes with how far the vertex is turned to the sun in one and the same curve on every map (measured on Nuke and Mirage, 0.04 apart):
-const SUN_CURVE = [0, 1.4, 3.1, 5.2, 7.6, 10.1, 12.4, 15.2, 18.1, 20.8, 23.8, 27.1, 30, 33.5, 37, 40.8, 44.6, 48.4, 52.5, 56.7, 61, 65.5, 69.5, 74.9, 79.7, 83.3];
-const SUN_SHARE = Float32Array.from({ length: 256 }, (_, v) => { let k = 1; while (k < 25 && SUN_CURVE[k] < v) k++; return Math.min(1, (k - 1 + (v - SUN_CURVE[k - 1]) / (SUN_CURVE[k] - SUN_CURVE[k - 1])) * 0.04); });
+// CS:GO: the light baked for props is without the sun, which the game draws as it goes; how much of it reaches a vertex is the fourth byte:
+// 85 times d * (1 + d) / 2 for a vertex turned by d (cosine) to the sun, the same on every map (sunshadow.js; lightmaps have three times as much)
+const SUN_SHARE = Float32Array.from({ length: 256 }, (_, v) => Math.min(1, (Math.sqrt(1 + 8 * v / 85) - 1) / 2));
 /** the sun's light on a surface that faces it, linear, as the lightmaps have it */
 const sunOf = (s) => { const c = s && (s.colorHDR && s.colorHDR[0] >= 0 && s.colorHDR.length > 3 ? s.colorHDR : s.color); return c && c.length > 3 ? [0, 1, 2].map((k) => (c[k] / 255) ** 2.2 * c[3] / 255 * (c === s.colorHDR ? s.scaleHDR : 1)) : null; };
 /** tools/csgo/sunpack.mjs: the fourth bytes, which the maps in the bucket are without: static prop -> a byte a vertex */
@@ -2030,8 +2035,9 @@ function vertexLighting(bytes, model, sun = null, sunBytes = null) {
       // CS:GO: three colours, the light from the three directions of a bump map's basis. Their mean is the light on the plain surface
       for (let c = 0; c < 3; c++) rgb[i * 3 + c] = Math.round(255 * Math.pow((LIN[bytes[o + 2 - c]] + LIN[bytes[o + 6 - c]] + LIN[bytes[o + 10 - c]]) / 3, 1 / 2.2));
     }
+    if (sun) rgb.sun = new Uint8Array(n);
     if (sun && (vsize === 12 || sunBytes)) for (let i = 0; i < n; i++) {
-      const s = SUN_SHARE[vsize === 12 ? bytes[h.offset + i * 12 + 3] : sunBytes[h.first + i]]; if (!s) continue;
+      const v = vsize === 12 ? bytes[h.offset + i * 12 + 3] : sunBytes[h.first + i], s = SUN_SHARE[v]; if (!s) continue; rgb.sun[i] = Math.min(254, v * 3);
       for (let c = 0; c < 3; c++) { const q = i * 3 + c; rgb[q] = Math.min(255, Math.round(127.5 * (LIN[rgb[q]] * 2 ** 2.2 + sun[c] * s) ** (1 / 2.2))); } // a byte is the light's root, 127.5 for 1
     }
     out.push(rgb);

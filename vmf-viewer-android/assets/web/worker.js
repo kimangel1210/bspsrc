@@ -72,7 +72,7 @@ self.onmessage = async (e) => {
         if (me.weights) bufs.push(me.weights.buffer, me.bones.buffer);
       }
       for (const t of map.textures) bufs.push((t.mips ? t.mips[0].data : t.data).buffer);
-      for (const p of map.props) if (p.vlight) for (const c of p.vlight) bufs.push(c.buffer);
+      for (const p of map.props) { if (p.vlight) for (const c of p.vlight) bufs.push(c.buffer); if (p.vsun) for (const c of p.vsun) bufs.push(c.buffer); }
       bufs.push(map.lightmap.data.buffer); if (map.terrain) bufs.push(map.terrain.tris.buffer, map.terrain.surf.buffer);
       if (map.ambient) for (const u of Object.values(map.ambient.files)) if (!bufs.includes(u.buffer)) bufs.push(u.buffer);
       if (map.cc) for (const u of Object.values(map.cc)) if (!bufs.includes(u.buffer)) bufs.push(u.buffer);
