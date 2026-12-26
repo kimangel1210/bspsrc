@@ -1,5 +1,6 @@
 // The knocking sounds of loose props as one bundle for the bucket: hits.json (materials and sound scripts, assets/web/hits.js) and the waves
-// as MP3. usage: node hitpack.mjs <scripts: folder with hl2/scripts and scripts of tfserver.mjs 232330> <folder with sound/physics/*.wav> <node_modules/wasm-media-encoders> <out>
+// as MP3. usage: node hitpack.mjs <scripts: folder with hl2/scripts and scripts of tfserver.mjs 232330> <folder with sound/physics/*.wav> <node_modules/wasm-media-encoders> <out> [csgo]
+// csgo: the two folders are the unpacked csgo_*.zip; its physics sounds are at 0.8 in its mixer (scripts/soundmixers.txt; on the scale of ambient.js goMix)
 // Then: node ../r2upload.mjs <out> <account> <bucket> --prefix css/
 import fs from 'fs'; import path from 'path'; import vm from 'vm'; import { gzipSync } from 'zlib';
 const W = new URL('../../assets/web/', import.meta.url), at = (n) => import(new URL(n, W)); const { parseKeyValues } = await at('vmf.js'), { parseSounds } = await at('ambient.js'), { packBundle, readBundle } = await at('viewmodel.js'), { HIT_FILE } = await at('hits.js');
@@ -16,5 +17,5 @@ const Enc = (() => { const m = { exports: {} }; vm.runInThisContext('(function (
 const page = fs.readFileSync(new URL('../tf/ambsounds.src.html', import.meta.url), 'utf8'), code = page.slice(page.indexOf('// WAV (PCM'), page.indexOf('const T = Array.from(')), convert = new Function('WasmMediaEncoder', 'WASM', code + '\nreturn convert;')(Enc, fs.readFileSync(path.join(pkg, 'wasm/mp3.wasm')).toString('base64'));
 const files = [], miss = []; let wav = 0; for (const w of [...need].sort()) { const f = path.join(waves, w); if (!fs.existsSync(f)) { miss.push(w); continue; } const b = new Uint8Array(fs.readFileSync(f)); wav += b.length; files.push([w, (await convert(b)).mp3]); }
 for (const d of Object.values(snd)) d.w = d.w.filter((w) => !miss.includes(w)); for (const k of Object.keys(snd)) if (!snd[k].w.length) delete snd[k];
-const pack = packBundle([['hits.json', new TextEncoder().encode(JSON.stringify({ surf, snd }))], ...files]); readBundle(pack); fs.mkdirSync(out, { recursive: true }); fs.writeFileSync(path.join(out, HIT_FILE), gzipSync(pack, { level: 9 }));
+const pack = packBundle([['hits.json', new TextEncoder().encode(JSON.stringify({ surf, snd, ...(process.argv[6] === 'csgo' ? { go: 0.8 / 0.72 } : {}) }))], ...files]); readBundle(pack); fs.mkdirSync(out, { recursive: true }); fs.writeFileSync(path.join(out, HIT_FILE), gzipSync(pack, { level: 9 }));
 console.log(`materials ${Object.keys(surf).length}, scripts ${Object.keys(snd).length}, waves ${files.length} (${(wav / 1e6).toFixed(1)} MB), bundle ${(fs.statSync(path.join(out, HIT_FILE)).size / 1e3).toFixed(0)} KB, no script: ${[...new Set(lost)].join() || 'none'}, not found ${miss.length}`);

@@ -22,7 +22,8 @@ const wavesOf = (n) => n.pairs.filter(([k]) => k.toLowerCase() === 'wave').map((
 // lines for the console versions only go, the marks on the others too
 const clean = (t) => t.split('\n').filter((l) => !/\[\$(X360|PS3|GAMECONSOLE)\]/i.test(l)).join('\n').replace(/\[!?\$\w+\]/g, '');
 
-/** soundscape script text -> { name: [command] }: l looping, r random, s another soundscape inside this one */
+/** soundscape script text -> { name: [command] }: l looping, r random, s another soundscape inside this one, f how long it takes to come in
+ *  (CS:GO's fadetime). o: a place on the map (CS:GO's origin) */
 export function parseSoundscapes(text) {
   const out = {};
   for (const n of parseKeyValues(clean(text)).children) {
@@ -39,9 +40,11 @@ export function parseSoundscapes(text) {
       }
       o.w = wavesOf(c); if (c.kv.pitch !== undefined) o.pi = interval(c.kv.pitch);
       const l = levels(c); if (l) o.l = l;
+      if (c.kv.origin !== undefined) { const at = String(c.kv.origin).split(/[\s,;]+/).filter(Boolean).map(Number); if (at.length > 2 && at.every(Number.isFinite)) o.o = at.slice(0, 3); }
       if (o.t === 'r') o.ti = interval(c.kv.time || '0');
       return o;
     }).filter(Boolean);
+    if (n.kv.fadetime !== undefined) out[n.name].push({ t: 'f', v: num(n.kv.fadetime, FADE) });
   }
   return out;
 }
@@ -59,7 +62,7 @@ export async function mapAmbient(pak, ents, name) {
   const scapes = {}, sounds = {}, files = {}, text = async (p) => { const b = await pak.get(p).read(); return new TextDecoder(b[0] === 0xff && b[1] === 0xfe ? 'utf-16le' : 'latin1').decode(b); };
   const own = (p) => (p.includes(name) ? 1 : 0); // the script of the map's own name has the last word
   for (const p of [...pak.keys()].sort((a, b) => own(a) - own(b))) {
-    if (/^scripts\/soundscapes.*\.txt$/.test(p) && !/manifest/.test(p)) Object.assign(scapes, parseSoundscapes(await text(p)));
+    if (/^scripts\/soundscapes.*\.(txt|vsc)$/.test(p) && !/manifest/.test(p)) Object.assign(scapes, parseSoundscapes(await text(p)));
     else if (/^(maps\/.*level_sounds|scripts\/(game_sounds|level_sounds)).*\.txt$/.test(p) && !/manifest/.test(p)) Object.assign(sounds, parseSounds(await text(p)));
   }
   const want = new Set([...Object.values(scapes).flatMap((c) => c.flatMap((x) => x.w || [])), ...Object.values(sounds).flatMap((s) => s.w)]);
@@ -88,6 +91,8 @@ export const mixOf = (p, level) => (has(p, '/mvm/') ? 1 : has(p, 'explo') && lev
 const DUCKED = [[/ambient\/(alarms|atmos|wind|water|fire|gas|levels|creatures)/, 20, 0.6], [/vehicles\//, 20, 0.68], [/music\//, 25, 0.75]];
 const duckOf = (p) => { const d = DUCKED.find((x) => x[0].test(p)); return d ? [d[1], d[2]] : null; };
 const ducks = (p, level) => (has(p, 'explo') && level >= 120 ? 50 : has(p, 'music/') ? 25 : 0); // the rank it sinks others with
+// CS:GO's own table, on the same scale: the first group a sound falls in. Nothing is ducked there (snd_ducking_off 1)
+export const goMix = (p) => (has(p, 'ambient/') ? 0.25 : has(p, 'vo/') ? 0.1 : has(p, 'radio') ? 0.2 : 1) / 0.72;
 const DUCK_AT = 0.15, DUCK_IN = 0.5, DUCK_OUT = 2.5; // snd_duckerthreshold, attacktime, releasetime
 
 // ---------------------------------------------------------------- map sounds
@@ -195,7 +200,8 @@ export class MapSounds {
 const FADE = 3; // s from one soundscape to the next (soundscape_fadetime)
 export class Soundscapes {
   /** @param es EntitySystem  @param defs { name: commands } */
-  constructor(es, defs) {
+  constructor(es, defs, go = false) { // go: CS:GO, where a script may say where a sound is and how long the change takes
+    this.go = go; this.fade = FADE;
     this.es = es; this.defs = defs; this.loops = []; this.randoms = []; this.shots = []; this.current = null; this.time = 0; this.next = 0; this.id = 0; this.inside = [];
     const first = (n, cls) => (es.byName.get((n || '').toLowerCase()) || []).find((e) => !cls || cls.test(e.cls));
     const zone = (e, main) => ({ e, pos: e.origin, radius: num(e.kv.radius, 0), name: (main.kv.soundscape || '').toLowerCase(), spots: Array.from({ length: 8 }, (_, i) => { const t = main.kv['position' + i]; return t ? first(t) || null : null; }) });
@@ -236,6 +242,7 @@ export class Soundscapes {
     if (!def) return; // a name no script has: the last one goes on
     for (const l of this.loops) l.target = 0;
     this.id++; this.randoms = []; this.playing = z.name;
+    const f = this.go && def.find((c) => c.t === 'f'); this.fade = f ? Math.max(0.01, f.v) : FADE;
     const spot = (i) => { const t = i >= 0 && i < 8 ? z.spots[i] : null; return t ? this.es.whereIs(t) : null; };
     const run = (cmds, m, start, over, ambOver, depth) => {
       for (const c of cmds) {
@@ -246,8 +253,9 @@ export class Soundscapes {
           run(sub, c.v ? m * rnd(c.v) : m, c.p !== undefined ? start + c.p : start, po, apo, depth + 1);
           continue;
         }
-        const random = c.p === 'random', i = typeof c.p !== 'number' ? ambOver : over >= 0 ? over : start + c.p;
-        const pos = i >= 0 && !random ? spot(i) : null;
+        if (c.t === 'f') continue;
+        const random = c.p === 'random', set = this.go && !random && c.o, i = typeof c.p !== 'number' ? ambOver : over >= 0 ? over : start + c.p;
+        const pos = set ? c.o : i >= 0 && !random ? spot(i) : null;
         if (i >= 0 && !random && !pos) continue; // its place is not on this map
         if (!c.w.length) continue;
         if (c.t === 'l') { const v = c.v ? m * rnd(c.v) : 0; if (v) this._loop(c.w[c.w.length - 1], v, Math.trunc(rnd(c.pi || [100, 100])), pos, pos ? Math.trunc(rnd(c.l || [75, 75])) : 0); }
@@ -266,7 +274,7 @@ export class Soundscapes {
   /** ear, right, fwd: the camera; sees(a, b): nothing solid and no water between; box { c, h }: the player's body */
   update(dt, ear, right, fwd, sees, box) {
     this.time += dt;
-    for (const l of this.loops) { const d = l.target - l.vol; l.vol = Math.abs(d) <= dt / FADE ? l.target : l.vol + Math.sign(d) * dt / FADE; }
+    for (const l of this.loops) { const d = l.target - l.vol; l.vol = Math.abs(d) <= dt / this.fade ? l.target : l.vol + Math.sign(d) * dt / this.fade; }
     this.loops = this.loops.filter((l) => l.target > 0 || l.vol > 0);
     if (this.time >= this.next) { this.next = this.time + 0.1; this._pick(ear, sees, box); }
     this.shots = this.shots.filter((s) => !s.done);
@@ -287,7 +295,7 @@ Soundscapes.prototype.list = function* list() {
 };
 /** every sound file a map may play, to fetch ahead */
 export function ambientFiles(ents, scapes, sounds) {
-  const out = new Set(), done = new Set(), scape = (n) => { n = (n || '').toLowerCase(); if (done.has(n) || !scapes[n]) return; done.add(n); for (const c of scapes[n]) if (c.t === 's') scape(c.n); else for (const w of c.w) out.add(w); };
+  const out = new Set(), done = new Set(), scape = (n) => { n = (n || '').toLowerCase(); if (done.has(n) || !scapes[n]) return; done.add(n); for (const c of scapes[n]) if (c.t === 's') scape(c.n); else for (const w of c.w || []) out.add(w); };
   for (const e of ents) {
     if (/^env_soundscape(_triggerable)?$/.test(e.cls)) scape(e.kv.soundscape);
     if (e.cls === 'ambient_generic' && e.kv.message) { const m = e.kv.message.trim().toLowerCase(); if (isWave(m)) out.add(wavePath(m)); else if (sounds[m]) for (const w of sounds[m].w) out.add(w); }
@@ -344,8 +352,8 @@ const HIDDEN = 10 ** (-2.7 / 20); // a sound with a wall before it (snd_obscured
 const QUIET = 0.003; // below this nothing is played (its place in time is kept)
 export class AmbientMixer {
   /** @param read path -> Promise<{ u8, info } | null> (info: the loop of a packed mp3)  @param keep decoded bytes to hold on to */
-  constructor(ctx, read, keep) {
-    this.ctx = ctx; this.read = read; this.keep = keep; this.bufs = new Map(); this.voices = new Map(); this.size = 0;
+  constructor(ctx, read, keep, go = false) {
+    this.go = go; this.ctx = ctx; this.read = read; this.keep = keep; this.bufs = new Map(); this.voices = new Map(); this.size = 0;
     this.out = ctx.createGain(); this.out.gain.value = 0;
     // many at once must not clip: a limiter (its built-in make-up gain is taken back off after it)
     const lim = ctx.createDynamicsCompressor(), after = ctx.createGain();
@@ -380,7 +388,7 @@ export class AmbientMixer {
       seen.add(s.key);
       let v = this.voices.get(s.key);
       if (v && (v.wave !== s.wave || s.age < v.age - 0.05)) { this._end(v); v = null; } // started over
-      if (!v) { v = { wave: s.wave, node: null, done: false, fresh: true, rank: ducks(s.wave, s.level), under: duckOf(s.wave), down: 0 }; this.voices.set(s.key, v); }
+      if (!v) { v = { wave: s.wave, node: null, done: false, fresh: true, rank: ducks(s.wave, s.level), under: this.go ? null : duckOf(s.wave), down: 0 }; this.voices.set(s.key, v); }
       v.age = s.age;
       if (v.done) { s.key.done = true; continue; }
       let g = s.vol, pan = 0;
@@ -389,7 +397,7 @@ export class AmbientMixer {
         if (this.hidden && g * distGain(s.level, n) >= QUIET && !(t < v.look)) { v.look = t + 0.25 + Math.random() * 0.1; v.wall = this.hidden(ear, s.pos); }
         g *= distGain(s.level, n) * (v.wall ? HIDDEN : 1); pan = n > 1 ? (d[0] * right[0] + d[1] * right[1] + d[2] * right[2]) / n : 0;
       }
-      g *= (s.mul ?? 1) * mixOf(s.wave, s.level);
+      g *= (s.mul ?? 1) * (this.go ? goMix(s.wave) : mixOf(s.wave, s.level));
       if (v.under) { v.down = v.under[0] < rank ? Math.min(1, v.down + dt / DUCK_IN) : Math.max(0, v.down - dt / DUCK_OUT); g *= 1 - (1 - v.under[1]) * v.down; }
       if (g < QUIET && !v.node) { const b = this.bufs.get(s.wave); if (b && b.buf && !b.loop && s.age * s.pitch / 100 > b.buf.duration) v.done = true; if (!b && s.age > 120) v.done = v.done || !!s.shot; continue; }
       const b = this._buffer(s.wave); b.used = t;

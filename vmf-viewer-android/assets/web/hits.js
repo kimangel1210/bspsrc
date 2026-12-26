@@ -5,6 +5,7 @@ export const HIT_FILE = 'hits.bin.gz'; // in the bucket's css/
 const LEAST = 70, FULL = 320, AGAIN = 0.05; // inches a second to be heard at all, and at full volume; seconds between two knocks of a pair
 
 export class Hits {
+  /** go: CS:GO, whose own sums say how loud and how far (tools/css/hitpack.mjs) */
   /** table: { surf: { name: [hard, soft, hardness, softBelow, hardFrom, silent] }, snd: { name: { w: waves, v, pi, l } } } */
   constructor(table) { this.t = table; this.last = new Map(); }
   _surf(name) { return this.t.surf[(name || '').toLowerCase()] || this.t.surf.default; }
@@ -29,7 +30,7 @@ export class Hits {
       const [hard, soft, , softBelow, hardFrom] = s; if (!hard) return [];
       const d = this.t.snd[(soft && (h[2] < softBelow || (hardFrom > 0 && hardFrom > speed)) ? soft : hard).toLowerCase()]; if (!d) return [];
       const of = ([x, y]) => x + rnd() * (y - x);
-      return [{ wave: d.w[Math.floor(rnd() * d.w.length) % d.w.length], volume: of(d.v) * Math.min(1, volume), pitch: of(d.pi), level: d.l[0], at }];
+      return [{ wave: d.w[Math.floor(rnd() * d.w.length) % d.w.length], volume: of(d.v) * Math.min(1, volume), pitch: of(d.pi), level: d.l[0], at, ...(this.t.go ? { go: this.t.go } : {}) }];
     });
   }
 }
