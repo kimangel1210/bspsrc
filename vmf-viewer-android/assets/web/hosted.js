@@ -235,6 +235,8 @@ export function layeredFs(first, second, hosted) {
 // '#index<ns>' the list for offline use; ns: HOSTED_GAMES, '' for TF2), meta holds {s: bytes kept, n: size when unpacked (if deflated), t: last used, z: the map's download size} per key, small enough
 // to read whole for the size total and trimming (least recently used first).
 export const HOSTED_KEEP_MAX = 3 * 1024 ** 3;
+const PART = 96 * 1048576, partKey = (k, i) => `${k}#${i}`; // a big map's parts, beside where it would lie whole
+const dropData = (d, k) => { d.delete(k); if (k.startsWith('m:')) for (let i = 0; i < 6; i++) d.delete(partKey(k, i)); };
 export function hostedStore(ns = '') {
   const fk = (p) => 'f:' + ns + p;
   let dbp = null;
@@ -256,9 +258,18 @@ export function hostedStore(ns = '') {
   const get = (store, k) => tx([store], 'readonly', (s) => s.get(k));
   return {
     // maps are kept packed as they came (earlier ones unpacked: gunzipBytes passes those through, and zstd ones)
-    async getMap(name, z) { const m = await get('meta', 'm:' + name), u8 = m && m.z === z ? await get('data', 'm:' + name) : null; return u8 ? gunzipBytes(u8) : null; },
+    async getMap(name, z) {
+      const m = await get('meta', 'm:' + name); if (!m || m.z !== z) return null;
+      if (!m.parts) { const u8 = await get('data', 'm:' + name); return u8 ? gunzipBytes(u8) : null; }
+      const all = new Uint8Array(m.s); for (let i = 0; i < m.parts; i++) { const u = await get('data', partKey('m:' + name, i)); if (!u) return null; all.set(u, i * PART); } return gunzipBytes(all);
+    },
     // the bytes are copied when this is called, so the caller may hand the buffer on right after
-    putMap: (name, z, u8) => tx(['data', 'meta'], 'readwrite', (d, m) => { d.put(u8, 'm:' + name); m.put({ s: u8.length, t: Date.now(), z }, 'm:' + name); }),
+    // one too big for a browser to take at once (127 MB in Chrome; CS:GO's Cache) is kept in parts
+    putMap: (name, z, u8) => tx(['data', 'meta'], 'readwrite', (d, m) => {
+      const k = 'm:' + name, parts = u8.length > PART ? Math.ceil(u8.length / PART) : 0; dropData(d, k);
+      if (parts) for (let i = 0; i < parts; i++) d.put(u8.slice(i * PART, (i + 1) * PART), partKey(k, i)); else d.put(u8, k);
+      m.put({ s: u8.length, t: Date.now(), z, ...(parts ? { parts } : {}) }, k);
+    }),
     // a file is kept as { z: deflated bytes, n: size }, or as its bytes when it came so (and before v1.16.11)
     async getFile(p, size) { const v = await get('data', fk(p)); return !v ? null : v.z ? (v.n === size ? inflated(v.z, v.n, p) : null) : v.length === size ? v : null; },
     putFiles: (entries) => tx(['data', 'meta'], 'readwrite', (d, m) => {
@@ -288,7 +299,7 @@ export function hostedStore(ns = '') {
       let total = all.reduce((a, [, v]) => a + v.s, 0);
       const drop = [];
       for (const [k, v] of all) { if (total <= max) break; if (mine.has(k)) continue; drop.push(k); total -= v.s; }
-      if (drop.length) await tx(['data', 'meta'], 'readwrite', (d, m) => { for (const k of drop) { d.delete(k); m.delete(k); } });
+      if (drop.length) await tx(['data', 'meta'], 'readwrite', (d, m) => { for (const k of drop) { dropData(d, k); m.delete(k); } });
     },
     async usage() {
       let bytes = 0; const maps = [];
