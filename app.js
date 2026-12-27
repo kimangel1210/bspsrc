@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FastDraw, FAST_LAYER } from './fastdraw.js';
+import { FastDraw, FAST_LAYER, FAST_SKY } from './fastdraw.js';
 import { SunShadow, shadowReach, sunUniforms, SUN_VERTEX, SUN_VERTEX_MAIN, SUN_FRAGMENT } from './sunshadow.js';
 import { CollisionWorld, fadeOf, brushPolys } from './vmf.js';
 import { allBrushes } from './terrain.js';
@@ -293,9 +293,9 @@ const LAYER_VERTEX = `
     #endif`, LAYER_FRAGMENT = `
   #ifdef LAYERS
   uniform highp sampler2DArray maps; flat varying float vLayer;
-  #ifdef ENVTABLE
-  uniform highp sampler2D envTable;
-  #define picture(at) texture(maps, vec3(at, texelFetch(envTable, ivec2(0, int(vLayer + 0.5)), 0).x))
+  #ifdef TABLE
+  uniform highp sampler2D table; // a row for each material (tableRow)
+  #define picture(at) texture(maps, vec3(at, texelFetch(table, ivec2(0, int(vLayer + 0.5)), 0).x))
   #else
   #define picture(at) texture(maps, vec3(at, vLayer))
   #endif
@@ -388,9 +388,16 @@ function modelKind(model, mat) {
 }
 // CS:GO: $detail as the public shaders mix it (common_ps_fxc.h TextureCombine), in linear light: 0 the texture times twice this one as it is, 1 added, 2 laid over by its alpha
 const DETAIL_GLSL = `
+  #ifdef TABLE
+  uniform highp sampler2DArray details; int detailMode; vec2 detailScale; float detailFactor, detailLayer, secondLayer; // secondLayer: of $basetexture2, or under 0
+  void detailRow() { int r = int(vLayer + 0.5); vec4 a = texelFetch(table, ivec2(7, r), 0), b = texelFetch(table, ivec2(8, r), 0); detailLayer = a.x; detailMode = int(floor(a.y + 0.5)); detailScale = a.zw; detailFactor = b.x; secondLayer = b.y; }
+  #define detailAt(at) texture(details, vec3(at, detailLayer))
+  #else
   uniform sampler2D detail; uniform int detailMode; uniform vec2 detailScale; uniform float detailFactor;
+  #define detailAt(at) texture2D(detail, at)
+  #endif
   vec3 detailed(vec3 c, vec2 uv) {
-    vec4 d = texture2D(detail, uv * detailScale);
+    vec4 d = detailAt(uv * detailScale);
     if (detailMode == 0) return c * mix(vec3(1.0), d.rgb * 2.0, detailFactor);
     d.rgb = pow(d.rgb, vec3(2.2));
     return detailMode == 1 ? c + d.rgb * detailFactor : mix(c, d.rgb, d.a * detailFactor);
@@ -406,7 +413,12 @@ const hasDetail = (m, T) => !!(m.detailLinear && m.detail >= 0 && T && T.texs[m.
 const bspFragment = `
   uniform sampler2D map; uniform sampler2D lightmap; uniform bool hasMap; uniform vec3 color; uniform vec2 scroll; uniform float time;
   uniform bool alphaTest; uniform float alpha; uniform bool solid; ${FOG_GLSL} ${LAYER_FRAGMENT}
-  uniform sampler2D map2; uniform bool hasMap2;  // WorldVertexTransition: second texture, mixed by vertex alpha
+  #ifdef TABLE
+  uniform highp sampler2DArray maps2;
+  #else
+  uniform sampler2D map2; uniform bool hasMap2;
+  #endif
+  // WorldVertexTransition: second texture, mixed by vertex alpha
   ${DETAIL_GLSL} uniform bool detailLinear;
   uniform int kind; uniform vec3 tint; uniform bool unlit;
   uniform int glow; uniform vec3 glowTint; uniform sampler2D glowMask; // $selfillum: 0 none, 1 by the texture's alpha, 2 by its own picture
@@ -420,12 +432,19 @@ const bspFragment = `
   ${SUN_FRAGMENT}
   #endif
   void main() {
+    #ifdef TABLE
+    detailRow();
+    #endif
     vec4 t = hasMap ? picture(vUv + fract(scroll * time)) : vec4(1.0);
+    #ifdef TABLE
+    if (secondLayer >= 0.0) t.rgb = mix(t.rgb, texture(maps2, vec3(vUv, secondLayer)).rgb, clamp(vBlend, 0.0, 1.0));
+    #else
     if (hasMap2) t.rgb = mix(t.rgb, texture2D(map2, vUv).rgb, clamp(vBlend, 0.0, 1.0));
+    #endif
     if (alphaTest && t.a < 0.5) discard;
     // $detail on the gamma-space colour: 0 = mod2x (128 is neutral), 1 = added, 2 = laid over by its alpha
     if (detailMode >= 0 && !detailLinear) {
-      vec4 d = texture2D(detail, vUv * detailScale);
+      vec4 d = detailAt(vUv * detailScale);
       if (detailMode == 0) t.rgb *= mix(vec3(1.0), d.rgb * 2.0, detailFactor);
       else if (detailMode == 1) t.rgb += d.rgb * detailFactor;
       else t.rgb = mix(t.rgb, d.rgb, d.a * detailFactor);
@@ -556,17 +575,20 @@ class Layers {
     return t;
   }
 }
-/** a mirroring material's place in a table with others whose cube maps are of one size -> { key: what they must have in common, row: its numbers } or null */
-function envRow(L, tex, mat, u, T) {
-  const e = mat.env; if (!e || e.normal2 >= 0) return null;
-  const a = L.add(tex), n = e.bump ? L.add(e.normal) : ['', 0], p = e.picture >= 0 ? L.add(e.picture) : ['', 0]; if (!a || !n || !p) return null;
-  const v = (k) => u[k].value.toArray(), c = L.cube(T.cubes.indexOf(u.envCube.value));
-  return { key: [a[0], n[0], p[0], c[0]].join('|'), sets: [a[0], n[0], p[0], c[0]], row: [a[1], n[1], p[1], e.bump, e.mask, e.contrast, e.saturation, e.fresnel, ...v('envTint'), c[1], ...v('envRanges'), ...v('envEdge'), 0, ...v('envCurve'), 0, ...v('envLight'), 0] };
+/** a material's place in a table with others of its kind: how it mirrors (u: its envUniforms, or null), its $detail, its second texture
+ *  -> { key: what they must have in common, sets, row: its numbers } or null: it cannot be with others */
+function tableRow(L, m, u, T, detail, two) {
+  const e = u && m.env; if (e && e.normal2 >= 0) return null;
+  const none = ['', 0], a = L.add(m.tex), n = e && e.bump ? L.add(e.normal) : none, p = e && e.picture >= 0 ? L.add(e.picture) : none, d = detail ? L.add(m.detail) : none, b = two ? L.add(m.tex2) : none; if (!a || !n || !p || !d || !b) return null;
+  const v = (k) => u[k].value.toArray(), c = e ? L.cube(T.cubes.indexOf(u.envCube.value)) : none, z = detailScaleOf(m), sets = [a[0], n[0], p[0], c[0], d[0], b[0]];
+  const mirror = e ? [e.mask, e.contrast, e.saturation, e.fresnel, ...v('envTint'), c[1], ...v('envRanges'), ...v('envEdge'), 0, ...v('envCurve'), 0, ...v('envLight'), 0] : new Array(24).fill(0);
+  return { key: 'table' + sets.join('|'), sets, row: [a[1], n[1], p[1], e ? e.bump : 0, ...mirror, d[1], detail ? m.detailMode : -1, z.x, z.y, m.detailFactor ?? 1, two ? b[1] : -1, 0, 0] };
 }
 /** rows -> the uniforms of all of them together */
-function envTable(L, sets, rows) {
-  const d = new Float32Array(rows.length * 28); rows.forEach((r, k) => d.set(r, k * 28)); const t = new THREE.DataTexture(d, 7, rows.length, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true; if (S.mapTex) S.mapTex.push(t);
-  const [a, n, p] = sets.slice(0, 3).map((k) => k && L.tex(k)), c = L.cubes(sets[3]); return { maps: { value: a }, envNormals: { value: n || a }, envPictures: { value: p || a }, envCubes: { value: c }, envLevels: { value: c.levels }, envTable: { value: t } };
+function tableUniforms(L, sets, rows) {
+  const d = new Float32Array(rows.length * 36); rows.forEach((r, k) => d.set(r, k * 36)); const t = new THREE.DataTexture(d, 9, rows.length, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true; if (S.mapTex) S.mapTex.push(t);
+  const [a, n, p, , q, b] = sets.map((k, i) => k && i !== 3 && L.tex(k)), c = sets[3] ? L.cubes(sets[3]) : null; // what a kind does not have is never read, but must be a picture of layers
+  return { maps: { value: a }, envNormals: { value: n || a }, envPictures: { value: p || a }, ...(c ? { envCubes: { value: c }, envLevels: { value: c.levels } } : {}), details: { value: q || a }, maps2: { value: b || a }, table: { value: t } };
 }
 // a list of rows without doubles, and the place of one in it
 const rowOf = (rows, row) => { const k = row.join(); let i = rows.findIndex((r) => r.join() === k); if (i < 0) { i = rows.length; rows.push(row); } return i; };
@@ -577,8 +599,9 @@ function layerGroups(map, groups, T) {
   const same = new Map(), out = [], L = new Layers(map), sky = skyAreas(map);
   for (const g of groups) {
     const m = g.mat; let k = null, row = null;
-    if (!g.decal && !g.blends && g.positions.length && m.tex >= 0 && !(m.water || m.refract || m.additive || m.mod2x || m.translucent || m.alphatest || m.glow || m.detail >= 0 || m.alpha < 1)) {
-      const u = envUniforms(m, T); row = u ? envRow(L, m.tex, m, u, T) : null; k = u ? row && 'env' + row.key : L.add(m.tex); if (Array.isArray(k)) { row = { layer: k[1], sets: [k[0]] }; k = k[0]; }
+    if (!g.decal && g.positions.length && m.tex >= 0 && !(m.water || m.refract || m.additive || m.mod2x || m.translucent || m.alphatest || m.glow || m.alpha < 1)) {
+      const u = envUniforms(m, T), detail = m.detail >= 0, two = !!(g.blends && m.tex2 >= 0); // as makeBspMeshes has them
+      if (u || detail || two) { row = tableRow(L, m, u, T, detail, two); k = row && row.key + (detail ? !!m.detailLinear : ''); } else { const a = L.add(m.tex); if (a) { row = { layer: a[1], sets: [a[0]] }; k = a[0]; } }
     }
     if (!k) { out.push(g); continue; }
     const a = g.area || 0, key = [k, sky && sky.has(a) ? 'sky' + a : '', m.unlit, m.nofog, m.opaque, m.nocull, m.tint, m.scroll].join('|'); if (!same.has(key)) same.set(key, []); same.get(key).push([g, row]);
@@ -586,12 +609,12 @@ function layerGroups(map, groups, T) {
   for (const list of same.values()) {
     if (list.length < 2) { out.push(...list.map((x) => x[0])); continue; }
     const n = list.reduce((s, [g]) => s + g.positions.length / 3, 0), [g0, r0] = list[0], rows = [], skyArea = sky && sky.has(g0.area || 0) ? g0.area : 0;
-    const r = { ...g0, name: 'layers', area: skyArea, positions: new Float32Array(n * 3), normals: new Float32Array(n * 3), uvs: new Float32Array(n * 2), uv2s: new Float32Array(n * 2), sigs: list.some(([g]) => g.sigs) ? new Int32Array(n / 3).fill(-1) : null, layers: new Uint16Array(n), areas: skyArea ? null : new Uint16Array(n / 3) }; let v = 0;
+    const r = { ...g0, name: 'layers', area: skyArea, positions: new Float32Array(n * 3), normals: new Float32Array(n * 3), uvs: new Float32Array(n * 2), uv2s: new Float32Array(n * 2), sigs: list.some(([g]) => g.sigs) ? new Int32Array(n / 3).fill(-1) : null, layers: new Uint16Array(n), blends: list.some(([g]) => g.blends) ? new Float32Array(n) : null, areas: skyArea ? null : new Uint16Array(n / 3) }; let v = 0;
     for (const [g, w] of list) {
-      const c = g.positions.length / 3; r.positions.set(g.positions, v * 3); r.normals.set(g.normals, v * 3); r.uvs.set(g.uvs, v * 2); r.uv2s.set(g.uv2s, v * 2); if (g.sigs) r.sigs.set(g.sigs, v / 3); if (r.areas) r.areas.fill(g.area || 0, v / 3, (v + c) / 3);
+      const c = g.positions.length / 3; r.positions.set(g.positions, v * 3); r.normals.set(g.normals, v * 3); r.uvs.set(g.uvs, v * 2); r.uv2s.set(g.uv2s, v * 2); if (g.sigs) r.sigs.set(g.sigs, v / 3); if (g.blends) r.blends.set(g.blends, v); if (r.areas) r.areas.fill(g.area || 0, v / 3, (v + c) / 3);
       r.layers.fill(w.row ? rowOf(rows, w.row) : w.layer, v, v + c); v += c;
     }
-    r.with = r0.row ? envTable(L, r0.sets, rows) : { maps: { value: L.tex(r0.sets[0]) } }; r.table = !!r0.row; out.push(r);
+    r.with = r0.row ? tableUniforms(L, r0.sets, rows) : { maps: { value: L.tex(r0.sets[0]) } }; r.table = !!r0.row; r.mirrors = !!(r0.row && r0.sets[3]); out.push(r);
   }
   return out;
 }
@@ -619,13 +642,13 @@ function makeBspMeshes(groups, T, fades = false, map = null) { // fades: an enti
       continue;
     }
     if (m.mod2x && m.tex >= 0) { const am = new THREE.Mesh(geo, mod2xMaterial(T.texs[m.tex], m.nofog)); am.renderOrder = 2; am.userData.area = g.area || 0; if (g.sigs && CULL) am.userData.pvs = pvsIndex(geo, g.sigs); meshes.push(am); continue; }
-    const translucent = !!m.translucent, env = g.table ? {} : g.layers ? null : envUniforms(m, T);
+    const translucent = !!m.translucent, env = g.layers ? (g.mirrors ? {} : null) : envUniforms(m, T);
     // Brush faces have one side, like in the game: drawing the back too made glass flush against a wall
     // flicker through it (its back face lies exactly on the wall). Fences and grates ($alphatest, often $nocull)
     // keep both sides.
     const mat = new THREE.ShaderMaterial({
       vertexShader: bspVertex, fragmentShader: bspFragment, side: m.alphatest ? THREE.DoubleSide : THREE.FrontSide,
-      transparent: translucent || fades, depthWrite: !translucent && !fades, defines: { ...(T.sunny && !m.unlit ? { SUN: '' } : {}), ...(env ? { ENVMAP: '' } : {}), ...(g.layers ? { LAYERS: '' } : {}), ...(g.table ? { ENVTABLE: '' } : {}) },
+      transparent: translucent || fades, depthWrite: !translucent && !fades, defines: { ...(T.sunny && !m.unlit ? { SUN: '' } : {}), ...(env ? { ENVMAP: '' } : {}), ...(g.layers ? { LAYERS: '' } : {}), ...(g.table ? { TABLE: '' } : {}) },
       uniforms: {
         ...env, ...g.with, opaque: { value: !!m.opaque },
         ...(T.sunny && !m.unlit ? sunUniforms : {}), solid: { value: fades && !translucent && !m.alphatest }, map: { value: m.tex >= 0 && !g.layers ? T.texs[m.tex] : null }, hasMap: { value: m.tex >= 0 }, lightmap: { value: T.lm },
@@ -1119,6 +1142,9 @@ const propFragment = `
     if (alphaTest && t.a < 0.5) discard;
     vec3 albedo = hasMap ? pow(t.rgb, vec3(2.2)) : color;
     #ifdef DETAIL
+    #ifdef TABLE
+    detailRow();
+    #endif
     albedo = detailed(albedo, vUv);
     #endif
     // painted by the texture's alpha: tintMask (0-1) is how far the paint replaces the texture instead of tinting it
@@ -1272,11 +1298,17 @@ function lightBatch(name, over, sky) {
 }
 // how far of the way from a to b nothing stands (0..1): the world, doors and, for a glow at `target`, big props, but not
 // the lamp it sits in. Glass and grates do not hide a light. target null: only the map's own walls (a beam's reach).
+const LIGHT_WALL = new WeakMap(); // by the glow's place: the brush that hid it
 function lightRay(a, b, sky, target) {
   const door = { fraction: 1, normal: [0, 0, 1], startSolid: false, allSolid: false };
   S.ents.traceBodies(a, b, [0, 0, 0], door);
   const doors = door.startSolid ? 1 : door.fraction;
   const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), n = Math.max(1, Math.ceil(len / 256)), h = [0, 0, 0], p = (t) => [0, 1, 2].map((k) => a[k] + (b[k] - a[k]) * t);
+  if (target) { // a glow only asks whether it is seen: what stood before it last time most often still does
+    const br = LIGHT_WALL.get(target);
+    if (br) for (let i = 0; i < n; i++) { const tr = { fraction: 1, normal: null, startSolid: false, allSolid: false }; clipBoxToBrush(br, p(i / n), p((i + 1) / n), h, tr); if (!tr.startSolid && tr.fraction < 1) return Math.min(doors, (i + tr.fraction) / n); }
+  }
+  let wall = null;
   const own = (br) => target && [0, 1, 2].every((k) => target[k] > br.min[k] - 8 && target[k] < br.max[k] + 8);
   for (let i = 0; i < n; i++) {
     const s = p(i / n), e = p((i + 1) / n);
@@ -1285,8 +1317,9 @@ function lightRay(a, b, sky, target) {
       if (br.k === 'clip' || br.clear || (br.prop && (!target && !sky || own(br)))) return;
       const tr = { fraction: 1, normal: null, startSolid: false, allSolid: false };
       clipBoxToBrush(br, s, e, h, tr);
-      if (!tr.startSolid && tr.fraction < best) { best = tr.fraction; open = !!br.sky; }
+      if (!tr.startSolid && tr.fraction < best) { best = tr.fraction; open = !!br.sky; wall = br; }
     });
+    if (best < 1 && target) LIGHT_WALL.set(target, wall);
     if (best < 1) return sky && open ? doors : Math.min(doors, (i + best) / n); // the sky itself: nothing stands before the sun
   }
   return doors;
@@ -1570,7 +1603,7 @@ function cullLayer(o) {
   const u = o.userData;
   const layer = u.sky3d && S.sky3d && S.sky3d.on ? (u.water ? 1 : SKY_LAYER)
     : u.areaOff || u.pvsOff ? 1 : u.water ? WATER_LAYER : 0;
-  o.traverse((c) => c.layers.set(layer || (c.userData.fast && !(S.fast && S.fast.off) ? FAST_LAYER : 0)));
+  o.traverse((c) => { const fast = c.userData.fast && !(S.fast && S.fast.off); c.layers.set(!fast ? layer : layer === SKY_LAYER ? FAST_SKY : layer || (c.isBatchedMesh ? FAST_LAYER : 0)); });
   if (S.fast) S.fast.stale = true;
 }
 
@@ -1613,7 +1646,7 @@ function skyPass() {
   skyCam.fov = camera.fov; skyCam.aspect = camera.aspect; skyCam.updateProjectionMatrix();
   skyCam.position.set(k.origin[0] + camera.position.x / k.scale, k.origin[1] + camera.position.y / k.scale, k.origin[2] + camera.position.z / k.scale);
   skyCam.quaternion.copy(camera.quaternion);
-  if (S.sky) { S.sky.position.copy(skyCam.position); S.sky.updateMatrixWorld(); }
+  if (S.sky) { S.sky.position.copy(skyCam.position); S.sky.updateMatrix(); S.sky.updateMatrixWorld(true); }
   const keep = fogNow(), f = k.fog.at(0, viewForward());
   setFog(f && { ...f, start: f.start / k.scale, end: f.end / k.scale }); // in map units, the sky room is 1 / scale
   if (GPUT) GPUT.part('sky'); renderer.render(scene, skyCam); if (GPUT) GPUT.part('map');
@@ -1743,6 +1776,9 @@ const batchFragment = `
     if (alphaTest && t.a < 0.5) discard;
     vec3 albedo = hasMap ? pow(t.rgb, vec3(2.2)) : vec3(1.0);
     #ifdef DETAIL
+    #ifdef TABLE
+    detailRow();
+    #endif
     albedo = detailed(albedo, vUv);
     #endif
     if (!hasMap && kind > 0) { vec2 fw = fwidth(vUv); albedo = mix(albedo, pattern(kind, vUv, albedo), 1.0 - smoothstep(0.004, 0.02, max(fw.x, fw.y))); }
@@ -1786,11 +1822,11 @@ function buildStaticBatches(map, T, list) {
       const sunlit = !!(map.sunCol && p.vsun && !mat.unlit), paint = mat.tintMask !== undefined && tex ? mat.tintMask : -1;
       const det = tex && hasDetail(mat, T) ? mat : null, over = tex && hasOver(mat, me, T) ? mat : null;
       let A = null, layer = 0, row = null, envU = null; // A: the set of layers its texture is in, or what a table's materials have in common
-      if (merge && tex && !over && !det && !mat.glow && !mat.alphatest) {
-        if (env < 0) { const a = L.add(mat.tex); if (a) { A = a[0]; layer = a[1]; } }
-        else { envU = envUniforms(mat, T, env); row = envU && envRow(L, mat.tex, mat, envU, T); if (row) A = 'env' + row.key; }
+      if (merge && tex && !over && !mat.glow && !mat.alphatest) {
+        if (env < 0 && !det) { const a = L.add(mat.tex); if (a) { A = a[0]; layer = a[1]; } }
+        else { envU = env < 0 ? null : envUniforms(mat, T, env); row = env >= 0 && !envU ? null : tableRow(L, mat, envU, T, !!det, false); if (row) A = row.key; }
       }
-      const mkey = `${over ? `over${mat.over},${mat.overMode}|` : ''}${sunlit ? 'sun|' : ''}${paint < 0 ? '' : 'paint' + paint + '|'}${det ? `detail${mat.detail},${mat.detailScale},${mat.detailMode},${mat.detailFactor}|` : ''}${env < 0 || row ? '' : env + ':' + model.materials.indexOf(mat) + ':' + p.modelIndex}|${A ? A : tex ? tex.id : '-' + kind}|${mat.alphatest ? 1 : 0}|${mat.nocull ? 1 : 0}|${fade}|${mat.unlit ? 1 : 0}|${mat.nofog ? 1 : 0}|${tex && mat.glow ? [mat.glow.mask, mat.glow.tint, modelTint(p, mat)].join() : ''}`;
+      const mkey = `${over ? `over${mat.over},${mat.overMode}|` : ''}${sunlit ? 'sun|' : ''}${paint < 0 ? '' : 'paint' + paint + '|'}${det && row ? 'detail|' : det ? `detail${mat.detail},${mat.detailScale},${mat.detailMode},${mat.detailFactor}|` : ''}${env < 0 || row ? '' : env + ':' + model.materials.indexOf(mat) + ':' + p.modelIndex}|${A ? A : tex ? tex.id : '-' + kind}|${mat.alphatest ? 1 : 0}|${mat.nocull ? 1 : 0}|${fade}|${mat.unlit ? 1 : 0}|${mat.nofog ? 1 : 0}|${tex && mat.glow ? [mat.glow.mask, mat.glow.tint, modelTint(p, mat)].join() : ''}`;
       const key = merge ? `${mkey}|${sky && sky.has(p.area || 0) ? 'sky' + p.area : ''}` : `${mkey}|${p.area || 0}|${cell}`;
       let b = batches.get(key);
       if (!b) batches.set(key, b = { mkey, layers: A, sets: row ? row.sets : [A], rows: row ? [] : null, over, sunlit, paint, det, tex, kind, alphaTest: !!mat.alphatest, nocull: !!mat.nocull, unlit: !!mat.unlit, nofog: !!mat.nofog, glow: tex && mat.glow ? mat : null, env: env < 0 || row ? null : envUniforms(mat, T, env), tint: modelTint(p, mat), fade, area: merge && !(sky && sky.has(p.area || 0)) ? 0 : p.area || 0, areas: merge && !(sky && sky.has(p.area || 0)), parts: [], nv: 0, ni: 0 });
@@ -1868,8 +1904,8 @@ function buildStaticBatches(map, T, list) {
     let sm = mats.get(b.rows ? b : b.mkey);
     if (!sm) {
       sm = new THREE.ShaderMaterial({
-        vertexShader: batchVertex, fragmentShader: batchFragment, side: b.nocull ? THREE.DoubleSide : THREE.FrontSide, defines: { ...(uvb ? { OVER: '' } : {}), ...(vsun ? { SUN: '' } : {}), ...(b.det ? { DETAIL: '' } : {}), ...(coat ? { PAINT: '' } : {}), ...(b.fade ? { FADE: '' } : {}), ...(b.env || b.rows ? { ENVMAP: '' } : {}), ...(lay ? { LAYERS: '' } : {}), ...(b.rows ? { ENVTABLE: '' } : {}) },
-        uniforms: { ...b.env, ...(b.rows ? envTable(L, b.sets, b.rows) : lay ? { maps: { value: L.tex(b.layers) } } : {}), ...(coat ? { paint: { value: b.paint } } : {}), ...(uvb ? overUniforms(b.over, T) : {}), ...(vsun ? sunUniforms : {}), ...(b.det ? detailUniforms(b.det, T) : {}), map: { value: lay ? null : b.tex }, hasMap: { value: !!b.tex }, kind: { value: b.kind || 0 }, alphaTest: { value: b.alphaTest }, unlit: { value: b.unlit }, ...glowOf(b.glow || {}, T), tint: { value: new THREE.Vector3(...b.tint) },
+        vertexShader: batchVertex, fragmentShader: batchFragment, side: b.nocull ? THREE.DoubleSide : THREE.FrontSide, defines: { ...(uvb ? { OVER: '' } : {}), ...(vsun ? { SUN: '' } : {}), ...(b.det ? { DETAIL: '' } : {}), ...(coat ? { PAINT: '' } : {}), ...(b.fade ? { FADE: '' } : {}), ...(b.env || (b.rows && b.sets[3]) ? { ENVMAP: '' } : {}), ...(lay ? { LAYERS: '' } : {}), ...(b.rows ? { TABLE: '' } : {}) },
+        uniforms: { ...b.env, ...(b.rows ? tableUniforms(L, b.sets, b.rows) : lay ? { maps: { value: L.tex(b.layers) } } : {}), ...(coat ? { paint: { value: b.paint } } : {}), ...(uvb ? overUniforms(b.over, T) : {}), ...(vsun ? sunUniforms : {}), ...(b.det ? detailUniforms(b.det, T) : {}), map: { value: lay ? null : b.tex }, hasMap: { value: !!b.tex }, kind: { value: b.kind || 0 }, alphaTest: { value: b.alphaTest }, unlit: { value: b.unlit }, ...glowOf(b.glow || {}, T), tint: { value: new THREE.Vector3(...b.tint) },
           fogColor: uniforms.fogColor, expo: uniforms.expo, fogRange: b.nofog ? NO_FOG : uniforms.fogRange, fadeScale: uniforms.fadeScale, ...(b.fade ? { fadeTex: { value: fadeTex } } : {}) },
       });
       mats.set(b.rows ? b : b.mkey, sm);
@@ -2420,7 +2456,7 @@ function enterMap(map, name) {
   if (S.fast) { scene.remove(...S.fast.gates); S.fast.dispose(); S.fast = null; }
   if (map.vis && CULL && !NO_PVS && MULTI()) {
     S.pvsMeshes.forEach(multiMesh); // before warmUp: it is another shader to three
-    if (!NO_FAST) { S.fast = new FastDraw(renderer, new Set([...Object.values(uniforms), ...Object.values(sunUniforms), WATER.time]), cullLayer); scene.add(...S.fast.gates); for (const m of S.pvsMeshes) if (m.parent === S.group && !WATER.meshes.includes(m)) S.fast.add(m); }
+    if (!NO_FAST) { S.fast = new FastDraw(renderer, new Set([...Object.values(uniforms), ...Object.values(sunUniforms), WATER.time]), cullLayer, SKY_LAYER); scene.add(...S.fast.gates); for (const m of S.pvsMeshes) if (m.parent === S.group && !WATER.meshes.includes(m)) S.fast.add(m); for (const m of S.group.children) if (m.isMesh && m.userData.sky3d && !m.userData.lights && !WATER.meshes.includes(m)) { if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere(); S.fast.add(m); } }
   }
   // it walks by the rules of the game it is played as
   const classes = classList();
@@ -2468,6 +2504,7 @@ function enterMap(map, name) {
     S.group.add(mk);
   }
   scene.add(S.group); S.group.updateMatrixWorld(true);
+  S.group.traverse((o) => { if (o.matrixAutoUpdate) { o.updateMatrix(); o.matrixAutoUpdate = false; o.matrixWorldNeedsUpdate = true; } }); // what moves has its matrix set, and says so
   S.toWarm = S.group.children.filter((o) => !o.userData.spawn && (o.isMesh || o.children.length)).reverse();
   askShaders(S.toWarm); setupSun(map);
   { const first = firstOfKinds(S.toWarm), was = S.toWarm, on = new Set(first); S.toWarm = was.filter((o) => !on.has(o)).concat(first); warmUp(0, first.length); }
@@ -3998,9 +4035,10 @@ function showPos() {
 function updateAnims() {
   const es = S.ents;
   if (!es || !S.propObjs) return;
-  for (let i = 0; i < S.propObjs.length; i++) {
+  if (!S.skinned || S.skinned.of !== S.propObjs) { S.skinned = S.propObjs.map((o, i) => (o.userData.skin ? i : -1)).filter((i) => i >= 0); S.skinned.of = S.propObjs; }
+  for (const i of S.skinned) {
     const o = S.propObjs[i], p = es.props[i];
-    if (!o.userData.skin || !p.seq || !o.visible) continue;
+    if (!p.seq || !o.visible) continue;
     const a = S.map.models[p.modelIndex].anim, s = a.seqs[p.seq.index];
     let t = es.animTime(p);
     if (!s.loop) t = Math.min(t, seqDuration(a, p.seq.index));
@@ -4261,7 +4299,7 @@ function addMark(m, type, see, hit, D) {
     uniforms: { map: { value: D.texs.get(pic.file) }, lightmap: { value: world ? part.o.material.uniforms.lightmap.value : null }, how: { value: !pic.lit ? 0 : world ? 1 : 2 }, fogColor: uniforms.fogColor, expo: uniforms.expo, fogRange: uniforms.fogRange, fade: { value: fade }, fadeScale: uniforms.fadeScale } });
   if (!pic.lit) Object.assign(mat, { blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
   const mesh = new THREE.Mesh(geo, mat); mesh.renderOrder = 2.5; mesh.userData.mark = { file: pic.file, holder: part.holder, p, n, r: Math.max(pic.w, pic.h) / 2, body: hit.body };
-  mesh.layers.mask = part.o.layers.mask === 1 << FAST_LAYER ? 1 : part.o.layers.mask; part.holder.add(mesh);
+  mesh.layers.mask = part.o.layers.mask === 1 << FAST_LAYER ? 1 : part.o.layers.mask === 1 << FAST_SKY ? 1 << SKY_LAYER : part.o.layers.mask; part.holder.add(mesh);
   // culled with what it lies on: by itself on the map (an object's go with the object)
   if (part.holder === S.group) { mesh.userData.area = part.o.userData.area || 0; if (S.areaObjs) S.areaObjs.push(mesh); if (S.pvsObjs) S.pvsObjs.push(mesh); }
   const list = S.marks = (S.marks || []).filter((x) => x.parent);
@@ -4670,6 +4708,12 @@ let GPUT = null; if (/[?&]gpu\b/.test(location.search)) import('./gputime.js').t
     for (const f of S.fast.list) cullLayer(f.mesh);
   };
 }).catch(() => {});
+const LOOSE = [];
+function looseObjects() { // anew every frame: marks come and go
+  const all = S.group.children, F = S.fast; if (!F || F.off) return all;
+  LOOSE.length = 0; for (const o of all) if (!(o.userData.fast && o.isBatchedMesh)) LOOSE.push(o); // the sky room's others are drawn by three when one is in that room
+  return LOOSE;
+}
 function frame(now) {
   requestAnimationFrame(frame);
   const realDt = (now - last) / 1000, dt = Math.min(0.05, realDt); last = now;
@@ -4682,7 +4726,7 @@ function frame(now) {
   if (SET.speedo) updateSpeedo();
   updateCross();
   for (const o of S.group.children) if (o.userData.spawn) o.visible = SET.markers && o.position.distanceToSquared(S.pos) > 140 * 140;
-  if (S.sky) S.sky.position.copy(camera.position);
+  if (S.sky) { S.sky.position.copy(camera.position); S.sky.updateMatrix(); S.sky.matrixWorldNeedsUpdate = true; }
   updateAreas();
   updatePortalWindows();
   updatePvs();
@@ -4691,9 +4735,12 @@ function frame(now) {
   setFog(S.ents.fog.at(S.ents.time, viewForward()));
   updateLights(dt); updateAmbient(realDt);
   applyExposure(dt); WATER.seen = waterSeen(); const fogKeep = waterFog(), colors = ccBegin();
-  scene.updateMatrixWorld(); scene.matrixWorldAutoUpdate = false; // once, not before every pass
-  if (WATER.meshes.length) renderWithWater(); else renderView();
-  scene.matrixWorldAutoUpdate = true;
+  // three goes over every object in every pass: those drawn by fastdraw.js, which never move, are not there for it meanwhile
+  const all = S.group.children; S.group.children = looseObjects();
+  try {
+    scene.updateMatrixWorld(); scene.matrixWorldAutoUpdate = false; // once, not before every pass
+    if (WATER.meshes.length) renderWithWater(); else renderView();
+  } finally { scene.matrixWorldAutoUpdate = true; S.group.children = all; }
   if (S.collView) showTriggers();
   if (GPUT) GPUT.part('hands'); drawKnife(dt); drawArms(dt); if (GPUT) GPUT.part('finish'); ccEnd(colors); if (GPUT) GPUT.end(); attackUi();
   if (S.note && S.note.length && !S.picking) showMapNote();

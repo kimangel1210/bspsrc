@@ -3,24 +3,24 @@
 // order are three's own: a mesh is drawn by three once, and what it made for it (the program, the vertex arrays) is kept and used from then on.
 // It happens in the middle of three's own drawing: meshes with nothing in them (gates), sorted before everything but the sky and among what is see-through, call it.
 import * as THREE from 'three';
-export const FAST_LAYER = 6; // of a mesh that is drawn here: three does not draw it
+export const FAST_LAYER = 6, FAST_SKY = 7; // of a mesh that is drawn here: three does not draw it. The other: those of the 3D sky room
 const SAMPLER = { 0x8b5e: 0x0de1, 0x8b60: 0x8513, 0x8b62: 0x0de1, 0x8dc1: 0x8c1a, 0x8b5f: 0x806f }; // 2D, cube, 2D shadow, 2D array, 3D
 export class FastDraw {
   /** live: the uniforms that change while the map is open (the others are taken to stay as they are) */
-  constructor(renderer, live, layerOf) {
+  constructor(renderer, live, layerOf, skyLayer) {
     this.r = renderer; this.gl = renderer.getContext(); this.ext = this.gl.getExtension('WEBGL_multi_draw'); this.live = live; this.layerOf = layerOf;
     this.units = new Map(); this.progs = new Map(); this.values = new Map(); this.list = []; this.order = []; this.stale = true; this.mv = new THREE.Matrix4(); this.nm = new THREE.Matrix3(); this.ids = 0; this.draws = 0;
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
     // one gate for what is solid, one for what lies on the walls (overlays and decals: see-through, order 2)
-    this.gates = [false, true].map((late) => {
+    this.gates = [[0, false], [0, true], [1, false], [1, true]].map(([sky, late]) => {
       const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ transparent: late, depthTest: false, depthWrite: false, colorWrite: false, vertexShader: 'void main() { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }', fragmentShader: 'void main() { gl_FragColor = vec4(0.0); }' }));
-      m.frustumCulled = false; m.renderOrder = late ? 2 : -9; m.matrixAutoUpdate = false; m.onAfterRender = (r, s, camera) => this.draw(camera, late); return m;
+      m.frustumCulled = false; m.renderOrder = late ? 2 : -9; m.matrixAutoUpdate = false; m.onAfterRender = (r, s, camera) => this.draw(camera, late, sky); if (sky) m.layers.set(skyLayer); return m;
     });
-    this.late = []; this.pv = new THREE.Matrix4(); this.v = new THREE.Vector4();
+    this.late = []; this.sky = []; this.skyLate = []; this.pv = new THREE.Matrix4(); this.v = new THREE.Vector4();
   }
   /** may a mesh be drawn here? then as soon as three has drawn it once */
   add(mesh) {
-    const m = mesh.material; if (!this.ext || !mesh.isBatchedMesh || !m.isShaderMaterial || m.blending !== THREE.NormalBlending || (m.transparent ? mesh.renderOrder !== 2 : mesh.renderOrder !== 0) || !mesh.matrixWorld.equals(this.mv.identity())) return;
+    const m = mesh.material; if (!this.ext || !(mesh.isBatchedMesh || mesh.userData.sky3d) || !m.isShaderMaterial || m.blending !== THREE.NormalBlending || (m.transparent ? mesh.renderOrder !== 2 : mesh.renderOrder !== 0) || !mesh.matrixWorld.equals(this.mv.identity())) return;
     mesh.onAfterRender = () => { mesh.onAfterRender = THREE.Object3D.prototype.onAfterRender; this.take(mesh, m); };
   }
   take(mesh, material) {
@@ -28,7 +28,7 @@ export class FastDraw {
     let P = this.progs.get(wrap); if (!P) this.progs.set(wrap, P = this.program(wrap, material)); if (!P) return;
     const vals = new Int32Array(P.own.length); let k = 0;
     for (const u of P.own) { const c = material.uniforms[u.u.id]; if (!c || this.live.has(c)) return; vals[k++] = this.value(u, c.value); }
-    mesh.userData.fast = { mesh, material, vao, P, vals, type: mesh.geometry.index.array.BYTES_PER_ELEMENT === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, side: material.side + (material.polygonOffset ? 8 : 0) + (material.depthWrite ? 0 : 16) + (material.transparent ? 32 : 0), key: 0 };
+    mesh.userData.fast = { mesh, material, vao, P, vals, type: !mesh.geometry.index ? 0 : mesh.geometry.index.array.BYTES_PER_ELEMENT === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, side: material.side + (material.polygonOffset ? 8 : 0) + (material.depthWrite ? 0 : 16) + (material.transparent ? 32 : 0), key: 0 };
     this.list.push(mesh.userData.fast); this.stale = true; this.layerOf(mesh);
   }
   program(wrap, material) {
@@ -64,9 +64,14 @@ export class FastDraw {
     }
   }
   eye = new THREE.Vector3();
-  draw(camera, late) {
-    const gl = this.gl, S = this.r.state, info = this.r.info.render, on = late ? this.late : this.order; if (!late) this.draws = 0; if (!this.list.length) return;
-    if (this.stale) { // the choice of meshes and their distances are of this view until the next one
+  draw(camera, late, sky) {
+    const gl = this.gl, S = this.r.state, info = this.r.info.render, on = sky ? (late ? this.skyLate : this.sky) : late ? this.late : this.order; if (!late && !sky) this.draws = 0; if (!this.list.length) return;
+    if (sky && !late) { // few, and drawn whole; three's order
+      this.sky.length = this.skyLate.length = 0; this.pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      for (const f of this.list) if (f.mesh.visible && f.mesh.layers.mask === 1 << FAST_SKY) { const c = f.mesh.geometry.boundingSphere.center, v = this.v.set(c.x, c.y, c.z, 1).applyMatrix4(this.pv); f.key = f.side & 32 ? v.z : f.P.id * 65536 + (f.material.id & 65535); (f.side & 32 ? this.skyLate : this.sky).push(f); }
+      this.sky.sort((a, b) => a.key - b.key); this.skyLate.sort((a, b) => b.key - a.key || a.mesh.id - b.mesh.id);
+    }
+    if (!sky && this.stale) { // the choice of meshes and their distances are of this view until the next one
       const no = this.skip; this.order.length = this.late.length = 0; this.pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       for (const f of this.list) if (f.mesh.visible && f.mesh.layers.mask === 1 << FAST_LAYER) {
         if (no && (no === 'late' ? f.side & 32 : no === 'env' ? 'ENVMAP' in f.material.defines : (no === 'props') === !!f.mesh.geometry.attributes.vlight)) continue; // ?gpu's test
@@ -80,8 +85,10 @@ export class FastDraw {
       if (f.P !== P) { P = f.P; S.useProgram(P.wrap.program); if (P.frame !== this.frame) { P.frame = this.frame; this.begin(P, camera); } side = -1; for (const e of P.own) if (e.target) e.was = 0; }
       if (f.side !== side) { side = f.side; S.setMaterial(f.material, false); }
       const O = P.own, V = f.vals; for (let k = 0; k < O.length; k++) if (O[k].was !== V[k]) { O[k].was = V[k]; this.put(O[k], this.values.get(V[k])); }
-      gl.bindVertexArray(f.vao); const m = f.mesh, n = m._multiDrawCount; this.ext.multiDrawElementsWEBGL(gl.TRIANGLES, m._multiDrawCounts, 0, f.type, m._multiDrawStarts, 0, n);
-      this.draws++; tris += m.userData.tris;
+      gl.bindVertexArray(f.vao); const m = f.mesh;
+      if (m.isBatchedMesh) { this.ext.multiDrawElementsWEBGL(gl.TRIANGLES, m._multiDrawCounts, 0, f.type, m._multiDrawStarts, 0, m._multiDrawCount); tris += m.userData.tris; }
+      else { const g = m.geometry, n = (g.index || g.attributes.position).count; if (g.index) gl.drawElements(gl.TRIANGLES, n, f.type, 0); else gl.drawArrays(gl.TRIANGLES, 0, n); tris += n / 3; }
+      this.draws++;
     }
     gl.bindVertexArray(before); info.calls += on.length; info.triangles += tris;
   }
