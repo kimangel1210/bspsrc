@@ -421,10 +421,12 @@ export class CollisionWorld {
     this.cell = cell;
     this.grid = new Map();
     const g = this.ground = terrain ? new Terrain(terrain) : null; this.g0 = g ? g.at : Infinity; this.g1 = g ? g.at + g.count : Infinity;
-    brushes.forEach((b, i) => { if (i < this.g0) this._insert(b, i); });
-    if (g) { const R = this.rough = new Float32Array(g.count * 6); // their boxes, a hair larger: most of what is near is turned away by these alone
-      for (let i = 0; i < g.count; i++) if (g.box(i)) { this._insert(g, g.at + i); for (let k = 0; k < 3; k++) { R[i * 6 + k] = g.min[k] - 0.02; R[i * 6 + 3 + k] = g.max[k] + 0.02; } }
-      for (let i = g.at; i < brushes.length; i++) this._insert(brushes[i], i + g.count); }
+    // everything's box, a hair larger, in one row: most of what is near is turned away by these alone
+    const R = this.rough = new Float32Array((brushes.length + (g ? g.count : 0)) * 6), box = (b, i) => { for (let k = 0; k < 3; k++) { R[i * 6 + k] = b.min[k] - 0.02; R[i * 6 + 3 + k] = b.max[k] + 0.02; } this._insert(b, i); };
+    brushes.forEach((b, i) => { if (i < this.g0) box(b, i); });
+    if (g) {
+      for (let i = 0; i < g.count; i++) if (g.box(i)) box(g, g.at + i);
+      for (let i = g.at; i < brushes.length; i++) box(brushes[i], i + g.count); }
     this.stamp = new Uint32Array(brushes.length + (g ? g.count : 0));
     this.tick = 0;
   }
@@ -440,19 +442,17 @@ export class CollisionWorld {
   }
   // brushes whose grid cells touch the box min..max (each once)
   query(mn, mx, fn) {
-    const cs = this.cell;
-    this.tick++;
-    for (let x = Math.floor(mn[0] / cs); x <= Math.floor(mx[0] / cs); x++) for (let y = Math.floor(mn[1] / cs); y <= Math.floor(mx[1] / cs); y++) {
+    const cs = this.cell, R = this.rough, stamp = this.stamp, tick = ++this.tick, ax = mn[0], ay = mn[1], az = mn[2], bx = mx[0], by = mx[1], bz = mx[2];
+    for (let x = Math.floor(ax / cs); x <= Math.floor(bx / cs); x++) for (let y = Math.floor(ay / cs); y <= Math.floor(by / cs); y++) {
       const a = this.grid.get(this._key(x, y));
       if (!a) continue;
-      for (const i of a) {
-        if (this.stamp[i] === this.tick) continue;
-        this.stamp[i] = this.tick;
-        // of the ground first only the box: the slab itself is made if it is met
-        const land = i >= this.g0 && i < this.g1;
-        if (land) { const o = (i - this.g0) * 6, R = this.rough; if (R[o + 5] < mn[2] || R[o + 2] > mx[2] || R[o + 3] < mn[0] || R[o] > mx[0] || R[o + 4] < mn[1] || R[o + 1] > mx[1]) continue; this.ground.box(i - this.g0); }
+      for (let q = 0; q < a.length; q++) {
+        const i = a[q], o = i * 6;
+        if (R[o + 5] < az || R[o + 2] > bz || R[o + 3] < ax || R[o] > bx || R[o + 4] < ay || R[o + 1] > by || stamp[i] === tick) continue;
+        stamp[i] = tick;
+        const land = i >= this.g0 && i < this.g1; if (land) this.ground.box(i - this.g0); // of the ground first only the box: the slab itself is made if it is met
         const b = land ? this.ground : this.brushes[i < this.g0 ? i : i - this.ground.count];
-        if (b.max[2] < mn[2] || b.min[2] > mx[2] || b.max[0] < mn[0] || b.min[0] > mx[0] || b.max[1] < mn[1] || b.min[1] > mx[1]) continue;
+        if (b.max[2] < az || b.min[2] > bz || b.max[0] < ax || b.min[0] > bx || b.max[1] < ay || b.min[1] > by) continue;
         fn(land ? this.ground.get(i - this.g0) : b);
       }
     }
@@ -469,7 +469,7 @@ export class CollisionWorld {
       for (const i of a) {
         if (this.stamp[i] === this.tick) continue;
         this.stamp[i] = this.tick;
-        const land = i >= this.g0 && i < this.g1; if (land) { const o = (i - this.g0) * 6, R = this.rough; if (c[0] + h[0] <= R[o] || c[0] - h[0] >= R[o + 3] || c[1] + h[1] <= R[o + 1] || c[1] - h[1] >= R[o + 4] || c[2] + h[2] <= R[o + 2] || c[2] - h[2] >= R[o + 5]) continue; }
+        const land = i >= this.g0 && i < this.g1; { const o = i * 6, R = this.rough; if (c[0] + h[0] <= R[o] || c[0] - h[0] >= R[o + 3] || c[1] + h[1] <= R[o + 1] || c[1] - h[1] >= R[o + 4] || c[2] + h[2] <= R[o + 2] || c[2] - h[2] >= R[o + 5]) continue; }
         if (boxInBrush(land ? this.ground.get(i - this.g0) : this.brushes[i < this.g0 ? i : i - this.ground.count], c, h)) return true;
       }
     }

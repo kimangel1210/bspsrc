@@ -77,26 +77,18 @@ export const poseAt = (anim, si, t, out) => skinPose(anim.bones, worldPose(anim.
 
 /** skin one mesh: bind-pose positions/normals + weights → posed positions/normals */
 export function skinMesh(mesh, pose, outPos, outNrm) {
-  const P = mesh.positions, N = mesh.normals, W = mesh.weights, B = mesh.bones, n = P.length / 3;
-  for (let i = 0; i < n; i++) {
-    const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], nx = N[i * 3], ny = N[i * 3 + 1], nz = N[i * 3 + 2];
-    let px = 0, py = 0, pz = 0, qx = 0, qy = 0, qz = 0, tw = 0;
-    for (let k = 0; k < 3; k++) {
-      const w = W[i * 3 + k];
-      if (!w) continue;
-      const m = B[i * 3 + k] * 12;
-      px += w * (pose[m] * x + pose[m + 1] * y + pose[m + 2] * z + pose[m + 3]);
-      py += w * (pose[m + 4] * x + pose[m + 5] * y + pose[m + 6] * z + pose[m + 7]);
-      pz += w * (pose[m + 8] * x + pose[m + 9] * y + pose[m + 10] * z + pose[m + 11]);
-      qx += w * (pose[m] * nx + pose[m + 1] * ny + pose[m + 2] * nz);
-      qy += w * (pose[m + 4] * nx + pose[m + 5] * ny + pose[m + 6] * nz);
-      qz += w * (pose[m + 8] * nx + pose[m + 9] * ny + pose[m + 10] * nz);
-      tw += w;
-    }
-    if (!tw) { px = x; py = y; pz = z; qx = nx; qy = ny; qz = nz; tw = 1; }
-    outPos[i * 3] = px / tw; outPos[i * 3 + 1] = py / tw; outPos[i * 3 + 2] = pz / tw;
-    const l = Math.hypot(qx, qy, qz) || 1;
-    outNrm[i * 3] = qx / l; outNrm[i * 3 + 1] = qy / l; outNrm[i * 3 + 2] = qz / l;
+  const P = mesh.positions, N = mesh.normals, W = mesh.weights, B = mesh.bones, n = P.length;
+  for (let i = 0; i < n; i += 3) {
+    const u = W[i], v = W[i + 1], w = W[i + 2], tw = u + v + w, x = P[i], y = P[i + 1], z = P[i + 2], nx = N[i], ny = N[i + 1], nz = N[i + 2];
+    if (!tw) { const l = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1); outPos[i] = x; outPos[i + 1] = y; outPos[i + 2] = z; outNrm[i] = nx * l; outNrm[i + 1] = ny * l; outNrm[i + 2] = nz * l; continue; }
+    // the three bones' matrices as one, by their weights
+    const a = B[i] * 12, k = u / tw;
+    let m0 = k * pose[a], m1 = k * pose[a + 1], m2 = k * pose[a + 2], m3 = k * pose[a + 3], m4 = k * pose[a + 4], m5 = k * pose[a + 5], m6 = k * pose[a + 6], m7 = k * pose[a + 7], m8 = k * pose[a + 8], m9 = k * pose[a + 9], mA = k * pose[a + 10], mB = k * pose[a + 11];
+    if (v) { const b = B[i + 1] * 12, q = v / tw; m0 += q * pose[b]; m1 += q * pose[b + 1]; m2 += q * pose[b + 2]; m3 += q * pose[b + 3]; m4 += q * pose[b + 4]; m5 += q * pose[b + 5]; m6 += q * pose[b + 6]; m7 += q * pose[b + 7]; m8 += q * pose[b + 8]; m9 += q * pose[b + 9]; mA += q * pose[b + 10]; mB += q * pose[b + 11]; }
+    if (w) { const b = B[i + 2] * 12, q = w / tw; m0 += q * pose[b]; m1 += q * pose[b + 1]; m2 += q * pose[b + 2]; m3 += q * pose[b + 3]; m4 += q * pose[b + 4]; m5 += q * pose[b + 5]; m6 += q * pose[b + 6]; m7 += q * pose[b + 7]; m8 += q * pose[b + 8]; m9 += q * pose[b + 9]; mA += q * pose[b + 10]; mB += q * pose[b + 11]; }
+    outPos[i] = m0 * x + m1 * y + m2 * z + m3; outPos[i + 1] = m4 * x + m5 * y + m6 * z + m7; outPos[i + 2] = m8 * x + m9 * y + mA * z + mB;
+    const qx = m0 * nx + m1 * ny + m2 * nz, qy = m4 * nx + m5 * ny + m6 * nz, qz = m8 * nx + m9 * ny + mA * nz, l = 1 / (Math.sqrt(qx * qx + qy * qy + qz * qz) || 1);
+    outNrm[i] = qx * l; outNrm[i + 1] = qy * l; outNrm[i + 2] = qz * l;
   }
 }
 
@@ -107,11 +99,10 @@ function quatMatrix(x, y, z, w, tx, ty, tz) {
 }
 // out[o] = a[ao] * b[bo] for 3x4 matrices (an implied 0 0 0 1 bottom row)
 function mul34(a, ao, b, bo, out, o) {
-  const r = new Array(12);
-  for (let i = 0; i < 3; i++) {
-    for (let j = 0; j < 4; j++) {
-      r[i * 4 + j] = a[ao + i * 4] * b[bo + j] + a[ao + i * 4 + 1] * b[bo + 4 + j] + a[ao + i * 4 + 2] * b[bo + 8 + j] + (j === 3 ? a[ao + i * 4 + 3] : 0);
-    }
+  // a row of the result needs only that row of a, so out may be another place in a
+  const b0 = b[bo], b1 = b[bo + 1], b2 = b[bo + 2], b3 = b[bo + 3], b4 = b[bo + 4], b5 = b[bo + 5], b6 = b[bo + 6], b7 = b[bo + 7], b8 = b[bo + 8], b9 = b[bo + 9], bA = b[bo + 10], bB = b[bo + 11];
+  for (let i = 0; i < 12; i += 4) {
+    const x = a[ao + i], y = a[ao + i + 1], z = a[ao + i + 2], t = a[ao + i + 3];
+    out[o + i] = x * b0 + y * b4 + z * b8; out[o + i + 1] = x * b1 + y * b5 + z * b9; out[o + i + 2] = x * b2 + y * b6 + z * bA; out[o + i + 3] = x * b3 + y * b7 + z * bB + t;
   }
-  for (let k = 0; k < 12; k++) out[o + k] = r[k];
 }

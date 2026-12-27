@@ -63,14 +63,14 @@ export const ENV_VERTEX_MAIN = `
     #endif`;
 export const ENV_FRAGMENT = `
   #ifdef ENVMAP
-  #ifdef ENVTABLE
-  // many materials that mirror, drawn at once: what they are is in a row of a table (app.js envRow), their textures in layers
+  #ifdef TABLE
+  // many materials that mirror, drawn at once: what they are is in a row of a table (app.js tableRow), their textures in layers
   uniform highp sampler2DArray envNormals; uniform highp sampler2DArray envPictures; uniform highp sampler2DArray envCubes; uniform float envLevels; // six layers a cube map, in the order of its sides
   int envBump, envMask; vec3 envTint, envEdge, envCurve, envLight; float envContrast, envSaturation, envFresnel; vec4 envRanges; vec4 envFirst; float envFrom;
   void envRow() {
-    int r = int(vLayer + 0.5); envFirst = texelFetch(envTable, ivec2(0, r), 0); vec4 b = texelFetch(envTable, ivec2(1, r), 0);
+    int r = int(vLayer + 0.5); envFirst = texelFetch(table, ivec2(0, r), 0); vec4 b = texelFetch(table, ivec2(1, r), 0);
     envBump = int(envFirst.w + 0.5); envMask = int(b.x + 0.5); envContrast = b.y; envSaturation = b.z; envFresnel = b.w;
-    { vec4 q = texelFetch(envTable, ivec2(2, r), 0); envTint = q.xyz; envFrom = q.w; } envRanges = texelFetch(envTable, ivec2(3, r), 0); envEdge = texelFetch(envTable, ivec2(4, r), 0).xyz; envCurve = texelFetch(envTable, ivec2(5, r), 0).xyz; envLight = texelFetch(envTable, ivec2(6, r), 0).xyz;
+    { vec4 q = texelFetch(table, ivec2(2, r), 0); envTint = q.xyz; envFrom = q.w; } envRanges = texelFetch(table, ivec2(3, r), 0); envEdge = texelFetch(table, ivec2(4, r), 0).xyz; envCurve = texelFetch(table, ivec2(5, r), 0).xyz; envLight = texelFetch(table, ivec2(6, r), 0).xyz;
   }
   // A cube map read out of layers as the card reads one: which side, how far across it, and over an edge into the side next to it
   vec4 cubeSide(vec3 r) { // across, down, the longest part, the side
@@ -119,7 +119,7 @@ export const ENV_FRAGMENT = `
   #endif
   varying vec3 vWorld; varying vec3 vWN;
   vec3 mirrored(vec2 uv, float baseA, float blend, vec3 light) {
-    #ifdef ENVTABLE
+    #ifdef TABLE
     envRow();
     #endif
     vec3 n = normalize(vWN), eye = normalize(cameraPosition - vWorld);
@@ -127,7 +127,7 @@ export const ENV_FRAGMENT = `
     vec4 b = vec4(0.5, 0.5, 1.0, 1.0);
     if (envBump > 0) {
       b = normalAt(uv);
-      #ifndef ENVTABLE
+      #ifndef TABLE
       if (envBump2 > 0) { vec4 b2 = texture2D(envNormal2, uv); b = vec4(mix(b.rgb, b2.rgb, blend), envBump2 == 2 ? mix(b.a, b2.a, blend) : b.a); }
       #endif
       vec3 t = envBump == 2 ? b.r * vec3(0.81649658, 0.0, 0.57735027) + b.g * vec3(-0.40824829, 0.70710678, 0.57735027) + b.b * vec3(-0.40824829, -0.70710678, 0.57735027) : b.rgb * 2.0 - 1.0;
