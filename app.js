@@ -119,13 +119,19 @@ const NO_PACKED = OLD_LOAD || /[?&]nopacked\b/.test(location.search); // for com
 // low-latency canvas where the browser offers it: frames go to the screen without waiting for the page compositor
 function makeRenderer(msaa) {
   const canvas = document.createElement('canvas');
-  const attrs = { antialias: msaa, powerPreference: 'high-performance', desynchronized: true, alpha: false };
+  const attrs = { antialias: false, // the picture is antialiased where it is drawn (ccBegin), not once more on its way to the screen
+    powerPreference: 'high-performance', desynchronized: true, alpha: false };
   const gl = canvas.getContext('webgl2', attrs);
   let r = null;
-  if (gl) { try { r = new THREE.WebGLRenderer({ canvas, context: gl, antialias: msaa }); } catch {} }
-  r = r || new THREE.WebGLRenderer({ antialias: msaa, powerPreference: 'high-performance' });
+  if (gl) { try { r = new THREE.WebGLRenderer({ canvas, context: gl, antialias: false }); } catch {} }
+  r = r || new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
   r.outputColorSpace = THREE.LinearSRGBColorSpace; // colors are already display-referred
   r.userData = { msaa };
+  // Solid things: the nearest first, so that the card can skip what they cover; but changing the shader is dear, so not strictly
+  const kind = (m) => { const p = r.properties.get(m).currentProgram; return p ? p.id : 0; };
+  // by how far it is, in steps of 1.4 times; in a step a shader at a time, then a material, then by distance again
+  const far = (o) => o.object.userData.near ?? o.z, step = (o) => Math.floor(2 * Math.log2(Math.max(64, far(o))));
+  r.setOpaqueSort((a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || step(a) - step(b) || kind(a.material) - kind(b.material) || a.material.id - b.material.id || far(a) - far(b) || a.id - b.id);
   return r;
 }
 // automatic resolution: scale (0.6..1) on the level's pixel ratio, from the frame rate of the last second
@@ -736,11 +742,12 @@ function measureExposure(pic) {
 }
 function ccBegin() {
   CC.screen = null;
-  const plain = EXPO.eye ? { own: 1, use: [] } : null; // measured: drawn into the texture also when nothing is corrected
+  const plain = EXPO.eye || renderer.userData.msaa ? { own: 1, use: [] } : null; // measured, or antialiased: drawn into the texture also when nothing is corrected
   const c = ccOn() ? ccWhat() || plain : plain; if (!c) return null;
   const z = renderer.getDrawingBufferSize(new THREE.Vector2()), n = renderer.userData.msaa ? 4 : 0;
-  if (!CC.rt || CC.rt.width !== z.x || CC.rt.height !== z.y || CC.rt.samples !== n || CC.of !== renderer) { if (CC.rt) CC.rt.dispose(); CC.rt = new THREE.WebGLRenderTarget(z.x, z.y, { samples: n, depthBuffer: true }); CC.of = renderer; }
+  if (!CC.rt || CC.rt.width !== z.x || CC.rt.height !== z.y || CC.rt.samples !== n || CC.of !== renderer) { if (CC.rt) { if (CC.rt.depthTexture) CC.rt.depthTexture.dispose(); CC.rt.dispose(); } CC.rt = new THREE.WebGLRenderTarget(z.x, z.y, { samples: n, depthBuffer: true, resolveDepthBuffer: false, depthTexture: n && depthBack() ? new THREE.DepthTexture(z.x, z.y, THREE.UnsignedIntType) : null }); CC.of = renderer; }
   CC.screen = CC.rt; renderer.setRenderTarget(CC.rt);
+  if ((CC.hold = n > 0 && depthBack())) CC.rt.samples = 0;
   return c;
 }
 function ccWhat() {
@@ -751,8 +758,16 @@ function ccWhat() {
   if (!use.length) return null;
   return { own, use };
 }
+// three.js settles an antialiased picture into its texture after every render, five times a frame here. It does so by the target's own number of samples:
+// that says none while the frame is drawn, and the settling is asked for when the picture is to be read
+function settle(depth) {
+  if (!CC.hold) return;
+  const E = CC.empty || (CC.empty = { scene: new THREE.Scene(), cam: new THREE.Camera() }), auto = renderer.autoClear;
+  CC.rt.samples = 4; CC.rt.resolveDepthBuffer = depth; renderer.autoClear = false; renderer.render(E.scene, E.cam); renderer.autoClear = auto; CC.rt.resolveDepthBuffer = false; CC.rt.samples = 0;
+}
 function ccEnd(c) {
   if (!c) return;
+  if (CC.hold) { settle(false); CC.rt.samples = 4; CC.hold = false; }
   if (!CC.quad) {
     const m = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false,
       uniforms: { pic: { value: null }, glow: { value: null }, glows: { value: 0 }, own: { value: 1 }, w: { value: new THREE.Vector4() }, t0: { value: null }, t1: { value: null }, t2: { value: null }, t3: { value: null } },
@@ -767,13 +782,26 @@ function ccEnd(c) {
   u.glows.value = EXPO.bloom && EXPO.eye ? EXPO.eye.bloom : 0; u.glow.value = u.glows.value > 0 ? EXPO.bloom.of(renderer, CC.rt.texture, CC.rt.width, CC.rt.height) : null;
   CC.screen = null; renderer.setRenderTarget(null); renderer.render(CC.quad.scene, CC.quad.cam);
 }
+// is any water in the picture? (its box: what hides it is not asked)
+const waterView = { m: new THREE.Matrix4(), f: new THREE.Frustum(), b: new THREE.Box3() };
+function waterSeen() {
+  if (!WATER.meshes.length) return false;
+  const W = waterView; camera.updateMatrixWorld(); W.f.setFromProjectionMatrix(W.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  return WATER.meshes.some((m) => { if (!m.visible || !m.parent || m.parent.visible === false || !(m.layers.mask & (1 << WATER_LAYER))) return false; const g = m.geometry; if (!g.boundingBox) g.computeBoundingBox(); return W.f.intersectsBox(W.b.copy(g.boundingBox).applyMatrix4(m.matrixWorld)); });
+}
+// The depth of an antialiased picture can be read once it is done (not with EXT_multisampled_render_to_texture, on phones, which keeps none)
+const depthBack = () => (renderer.userData.depthBack ??= !!renderer.userData.msaa && !renderer.extensions.has('WEBGL_multisampled_render_to_texture'));
 function renderWithWater() {
-  const visible = WATER.meshes.some((m) => m.visible && m.parent && m.parent.visible !== false);
-  const refract = visible && Q().name !== QUALITY.low.name;
+  const refract = WATER.seen && Q().name !== QUALITY.low.name;
   waterShared.refractOn.value = refract;
   if (!refract) {
     camera.layers.enable(WATER_LAYER); renderView(); camera.layers.disable(WATER_LAYER);
     return;
+  }
+  if (CC.hold) { // the picture so far is there to be read: the map is drawn once
+    renderer.getDrawingBufferSize(waterShared.screenSize.value); waterShared.cNear.value = camera.near; waterShared.cFar.value = camera.far;
+    renderView(); settle(true);
+    waterShared.sceneTex.value = CC.rt.texture; waterShared.sceneDepth.value = CC.rt.depthTexture; waterPass(); return;
   }
   // Depth from a multisampled target does not come back on every GPU (EXT_multisampled_render_to_texture keeps
   // none), so the copy behind the water is never multisampled. With antialiasing on, the screen is drawn as usual
@@ -784,8 +812,8 @@ function renderWithWater() {
   if (!WATER.rt || WATER.rt.width !== WATER.size.x || WATER.rt.height !== WATER.size.y) {
     if (WATER.rt) { WATER.rt.depthTexture.dispose(); WATER.rt.dispose(); }
     WATER.rt = new THREE.WebGLRenderTarget(WATER.size.x, WATER.size.y, { depthTexture: new THREE.DepthTexture(WATER.size.x, WATER.size.y) });
-    waterShared.sceneTex.value = WATER.rt.texture; waterShared.sceneDepth.value = WATER.rt.depthTexture;
   }
+  waterShared.sceneTex.value = WATER.rt.texture; waterShared.sceneDepth.value = WATER.rt.depthTexture;
   renderer.getDrawingBufferSize(waterShared.screenSize.value);
   if (!WATER.blit) {
     const m = new THREE.ShaderMaterial({
@@ -804,6 +832,10 @@ function renderWithWater() {
   renderer.setRenderTarget(CC.screen);
   if (msaa) renderView();
   else renderer.render(WATER.blit.scene, WATER.blit.cam);
+  waterPass();
+}
+function waterPass() {
+  if (GPUT) GPUT.part('water');
   const bg = scene.background; scene.background = null;
   renderer.autoClear = false;
   camera.layers.set(WATER_LAYER);
@@ -1348,6 +1380,7 @@ const MULTI = () => (MULTI.on ??= !NO_MULTI && !!renderer.extensions.get('WEBGL_
 const NO_MULTI = /[?&]nomulti\b/.test(location.search); // for comparing pictures in tests
 const GAP = 768; // so few indices that are only out of the picture are drawn along rather than start a run of their own
 function multiMesh(m) {
+  if (m.parent === S.group) { m.matrixAutoUpdate = false; m.frustumCulled = false; } // stays where it is, and updateRuns knows better what is in the picture
   const P = m.userData.pvs, n = P.sig.length; P.bytes = P.all.BYTES_PER_ELEMENT;
   Object.assign(m, { isBatchedMesh: true, _multiDrawStarts: new Int32Array(n), _multiDrawCounts: new Int32Array(n), _multiDrawCount: 0, _multiDrawInstances: null, _matricesTexture: null, _indirectTexture: null, _colorsTexture: null, colorTexture: null });
 }
@@ -1360,7 +1393,7 @@ function updateRuns(seen, changed) {
   R.f.setFromProjectionMatrix(R.m); R.f.planes.forEach((p, k) => { R.planes[k * 4] = p.normal.x; R.planes[k * 4 + 1] = p.normal.y; R.planes[k * 4 + 2] = p.normal.z; R.planes[k * 4 + 3] = p.constant; });
   const F = R.planes; let tris = 0;
   for (const m of S.pvsMeshes) {
-    const P = m.userData.pvs, { sig, start, count, box, fade } = P, starts = m._multiDrawStarts, counts = m._multiDrawCounts, still = m.parent === S.group; let n = 0, end = -1, clear = true, sum = 0;
+    const P = m.userData.pvs, { sig, start, count, box, fade } = P, starts = m._multiDrawStarts, counts = m._multiDrawCounts, still = m.parent === S.group; let near = Infinity, n = 0, end = -1, clear = true, sum = 0;
     for (let r = 0; r < sig.length; r++) {
       const sg = sig[r]; if (sg >= 0 && seen && !seen[sg]) { clear = false; continue; } // clear: nothing hidden by the PVS since the last run drawn
       if (still) { // what moves is only sorted by the PVS
@@ -1372,7 +1405,9 @@ function updateRuns(seen, changed) {
       if (n && (start[r] === end || (clear && start[r] - end < GAP))) counts[n - 1] = start[r] + count[r] - starts[n - 1] / P.bytes;
       else { starts[n] = start[r] * P.bytes; counts[n++] = count[r]; }
       end = start[r] + count[r]; clear = true;
+      { const b = r * 6, x = Math.max(box[b] - c.x, 0, c.x - box[b + 3]), y = Math.max(box[b + 1] - c.y, 0, c.y - box[b + 4]), z = Math.max(box[b + 2] - c.z, 0, c.z - box[b + 5]), d = x * x + y * y + z * z; if (d < near) near = d; }
     }
+    m.userData.near = Math.sqrt(near);
     for (let k = 0; k < n; k++) sum += counts[k];
     m._multiDrawCount = n; m.visible = n > 0; tris += sum / 3;
   }
@@ -1457,14 +1492,15 @@ function skyPass() {
   skyCam.fov = camera.fov; skyCam.aspect = camera.aspect; skyCam.updateProjectionMatrix();
   skyCam.position.set(k.origin[0] + camera.position.x / k.scale, k.origin[1] + camera.position.y / k.scale, k.origin[2] + camera.position.z / k.scale);
   skyCam.quaternion.copy(camera.quaternion);
-  if (S.sky) S.sky.position.copy(skyCam.position);
+  if (S.sky) { S.sky.position.copy(skyCam.position); S.sky.updateMatrixWorld(); }
   const keep = fogNow(), f = k.fog.at(0, viewForward());
   setFog(f && { ...f, start: f.start / k.scale, end: f.end / k.scale }); // in map units, the sky room is 1 / scale
-  renderer.render(scene, skyCam);
+  if (GPUT) GPUT.part('sky'); renderer.render(scene, skyCam); if (GPUT) GPUT.part('map');
   fogBack(keep);
 }
 // the view: the 3D skybox (when there is one and we are not in it), then the map over it
 function renderView() {
+  if (GPUT) GPUT.part('map');
   if (!S.sky3d || !S.sky3d.on) { renderer.render(scene, camera); return; }
   skyPass();
   // a colour background clears the screen even without autoClear: none while the map goes over the sky
@@ -4492,10 +4528,12 @@ function warmUp(ms, least = 0) {
   } while (list.length && (--least > 0 || performance.now() - t < ms));
   renderer.setRenderTarget(keep); renderer.autoClear = info;
 }
+let GPUT = null; if (/[?&]gpu\b/.test(location.search)) import('./gputime.js').then((M) => { GPUT = new M.GpuTime(); }).catch(() => {});
 function frame(now) {
   requestAnimationFrame(frame);
   const realDt = (now - last) / 1000, dt = Math.min(0.05, realDt); last = now;
   if (!S.map || $('hud').style.display === 'none') return;
+  if (GPUT) { GPUT.start(renderer); GPUT.part('warm'); }
   autoResolution(realDt);
   if (!S.picking) step(dt);
   warmUp(S.picking ? 12 : 2);
@@ -4507,14 +4545,16 @@ function frame(now) {
   updateAreas();
   updatePortalWindows();
   updatePvs();
-  updateAnims(); updateSun();
+  updateAnims(); if (GPUT) GPUT.part('shadows'); updateSun(); if (GPUT) GPUT.part(null);
   WATER.time.value = now / 1000;
   setFog(S.ents.fog.at(S.ents.time, viewForward()));
   updateLights(dt); updateAmbient(realDt);
-  applyExposure(dt); const fogKeep = waterFog(), colors = ccBegin();
+  applyExposure(dt); WATER.seen = waterSeen(); const fogKeep = waterFog(), colors = ccBegin();
+  scene.updateMatrixWorld(); scene.matrixWorldAutoUpdate = false; // once, not before every pass
   if (WATER.meshes.length) renderWithWater(); else renderView();
+  scene.matrixWorldAutoUpdate = true;
   if (S.collView) showTriggers();
-  drawKnife(dt); drawArms(dt); ccEnd(colors); attackUi();
+  if (GPUT) GPUT.part('hands'); drawKnife(dt); drawArms(dt); if (GPUT) GPUT.part('finish'); ccEnd(colors); if (GPUT) GPUT.end(); attackUi();
   if (S.note && S.note.length && !S.picking) showMapNote();
   if (KEYS.due && !S.picking) { KEYS.due = false; showKeys(true, now + 10000); }
   if (KEYS.till && now > KEYS.till) showKeys(false);
