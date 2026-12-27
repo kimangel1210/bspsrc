@@ -121,7 +121,8 @@ const NO_PACKED = OLD_LOAD || /[?&]nopacked\b/.test(location.search); // for com
 function makeRenderer(msaa) {
   const canvas = document.createElement('canvas');
   const attrs = { antialias: false, // the picture is antialiased where it is drawn (ccBegin), not once more on its way to the screen
-    powerPreference: 'high-performance', desynchronized: true, alpha: false };
+    // not desynchronized: with that and no antialiasing the browser may show the canvas while it is being drawn, and it flickered black (v1.17.8)
+    powerPreference: 'high-performance', alpha: false };
   const gl = canvas.getContext('webgl2', attrs);
   let r = null;
   if (gl) { try { r = new THREE.WebGLRenderer({ canvas, context: gl, antialias: false }); } catch {} }

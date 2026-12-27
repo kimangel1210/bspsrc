@@ -3,6 +3,7 @@
 export const CHANGELOG_EN = {
   '1.17.9': [
     'Frame rates went up once more: maps are drawn in a new way, and look the same',
+    'The picture no longer flickers black now and then',
   ],
   '1.17.8': [
     'Higher frame rates with the same picture, most of all in CS:GO maps and maps with water',
