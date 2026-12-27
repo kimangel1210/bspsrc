@@ -189,11 +189,19 @@ export function clipBoxToBrush(b, s, e, h, tr, rot = null) {
 }
 
 /**
- * The player's box against a piece of ground. The engine (dispcoll_common.cpp, AABBTree_SweepAABB) has no slab there but the bare triangle: the slab
- * stuck out behind thin plates. And nothing at all where the mapper let players through (SURF_NOHULL_COLL).
- * Not as there: it stops what comes from behind as well. Let through, as the engine does, one got stuck in it far more often (tools/groundwalk.mjs).
+ * The player's box against a piece of ground, as the engine has it (dispcoll_common.cpp, SweepAABBTriIntersect): the bare triangle, no slab, which
+ * would stick out behind thin plates. It stops only what comes at its front, and not what is across it already: that moves on out of it.
+ * And nothing at all where the mapper let players through (SURF_NOHULL_COLL). Standing still (s = e) asks whether the box is across it.
  */
-export const clipBoxToGround = (b, s, e, h, tr) => (b.flags & 4 ? false : clipBoxToBrush(b.sheet, s, e, h, tr));
+export function clipBoxToGround(b, s, e, h, tr) {
+  if (b.flags & 4) return false;
+  const n = b.planes[0].n, x = e[0] - s[0], y = e[1] - s[1], z = e[2] - s[2];
+  if (!x && !y && !z) return clipBoxToBrush(b.sheet, s, e, h, tr);
+  if (n[0] * x + n[1] * y + n[2] * z > DIST_EPS) return false;
+  const t = { fraction: tr.fraction, normal: tr.normal, startSolid: false, allSolid: false };
+  if (!clipBoxToBrush(b.sheet, s, e, h, t) || t.startSolid) return false;
+  tr.fraction = t.fraction; tr.normal = t.normal; tr.brush = t.brush; tr.side = t.side; return true;
+}
 
 // ---------------------------------------------------------------- the player
 // gamemovement.cpp CreateStuckTable: the 54 nudges CheckStuck tries, one at a time
@@ -281,7 +289,8 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   // CheckStuck (a train pushed us into a wall): one small nudge from its table every 0.05 s, and no move while stuck
   P.clock = (P.clock || 0) + dt;
   if (P.placed) { P.placed = false; if (env.trace(o, o, hullOf(P)).startSolid) unstick(); }
-  if (checkStuck()) { pos.x = o[0]; pos.y = o[1]; pos.z = o[2]; return 0; }
+  P.ticks = (P.ticks || 0) + 1; // CheckInterval(STUCK): looked at once a second, and every tick while it goes on
+  if ((P.stuckLast || P.ticks % Math.floor(1 / dt) === 0) && checkStuck()) { pos.x = o[0]; pos.y = o[1]; pos.z = o[2]; return 0; }
   // ---- timers, view punch, fall speed (Source PlayerMove)
   P.duckT = Math.min(1, P.duckT + dt);
   P.duckTimer = Math.max(0, P.duckTimer - dt);

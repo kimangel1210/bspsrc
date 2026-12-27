@@ -35,14 +35,14 @@
   - 뼈대: `skinMesh`, `mul34`를 풀어 씀(1.56 → 0.45ms, 결과 차이 0). `updateAnims`는 뼈대 있는 것만 돎.
   - 하늘 방도 FastDraw가 그림(`FAST_SKY` 7번 층). `looseObjects`: 그리는 동안 `S.group.children`에서 FastDraw가 그리는 묶음을 뺌. 다 불러온 뒤 `matrixAutoUpdate` 끔: **`S.group` 안의 것을 position으로 움직이면 `updateMatrix()`를 직접 부를 것.**
   - 캐시, 오버패스, 뉴크, badwater 화면 최대 0.056% 차이, 하늘 방 안, 낮음 화질, 자국, 문과 열차 움직임, 누수 확인. `aplow.cjs` 식 시험은 131MB 캐시를 한 번에 못 넘겨 멈춘다(뷰어 문제 아님).
-- **v1.17.8-5(준비됨, 배포 전): 캐시 사다리(사용자 제보, (-89.27, 1081.34, 1835.94)).** 1771.9에서 머리가 처마 뒤로 튀어나온 지형 덩어리에 막혔다(뷰어는 지형 면마다 두께 12를 붙였음).
+- **v1.17.8-5(배포함, 2026-12-27): 캐시 사다리(사용자 제보, (-89.27, 1081.34, 1835.94)).** 1771.9에서 머리가 처마 뒤로 튀어나온 지형 덩어리에 막혔다(뷰어는 지형 면마다 두께 12를 붙였음).
   - 공개 SDK `dispcoll_common.cpp`대로: 플레이어 상자에는 두께 없는 면(`b.sheet`, `clipBoxToGround`), dispinfo의 `minTess` 최상위 비트가 서 있으면 나머지가 표시(2 물건, 4 플레이어, 8 광선은 통과). 캐시는 지형의 8%가 플레이어 통과. 광선과 물건 물리는 덩어리 그대로에 표시만 지킴. 충돌 판정 보기에서도 통과되는 지형은 안 그림.
-  - **원작과 다름(사용자에게 알림, 결정 전):** 원작은 지형을 뒤에서 오면 통과시킨다. 그대로 넣으니 갈 수 있는 곳에서 끼는 일이 늘어(뉴크 50 → 96, badwater 36 → 122) 전처럼 양쪽 다 막게 둠. 두께만 없앤 지금은 전과 비슷하거나 적다(`tools/groundwalk.mjs`: 캐시 8 → 2, 뉴크 50 → 19, badwater 27 → 35). 빠지는 일 0.
+  - **원작대로 하기로 함(사용자, 2026-12-27):** 지형은 앞에서 올 때만 막고, 이미 걸친 채 움직이면 막지 않는다(`clipBoxToGround`). 끼임 검사(CheckStuck)는 1초에 한 번, 끼어 있는 동안만 매 틱(`CHECK_STUCK_INTERVAL`, `P.ticks`). 이 둘을 빼고 한쪽 통과만 넣으면 끼는 일이 2~3배가 된다. `tools/groundwalk.mjs`로 못 움직이게 된 경우(전 → 지금): 캐시 8 → 3, 뉴크 62 → 28(8,096번), badwater 33 → 60(7,379번), 인페르노 9 → 15(2,268번). 빠지는 일 0.
 - 다음 후보: 데칼, 플레이어 끼임 검사(checkStuck), 반투명 하늘 방.
 
 **v1.17.7-2로 배포함(2026-12-27):** 글옵 맵이 화질 "낮음"에서 벽·바닥 없이 보이던 것(1.17.6부터: 그림자 그림을 한 번도 안 그려 카드가 비교용 텍스처로 모름) 고침, sunshadow.js `blank`. 앱의 "지금 적용" 버튼이 실제 폰에서 되는지는 이 업데이트로 사용자가 처음 볼 것. 화질 "낮음"도 배포 전에 볼 것.
 
-**지금 상태**: 사이트는 **v1.17.8-4**(화면 표시는 1.17.8). 글옵 맵 33개. `claude/vigilant-babbage-havbou` = `claude/web` = 배포한 코드. 다음 APK는 versionCode 38(사용자가 요청할 때만).
+**지금 상태**: 사이트는 **v1.17.8-5**(화면 표시는 1.17.8). 글옵 맵 33개. `claude/vigilant-babbage-havbou` = `claude/web` = 배포한 코드. 다음 APK는 versionCode 38(사용자가 요청할 때만).
 
 **하던 일: 맵 용량 줄이기 (사용자 말, 2026-12-26: "cache같은거 용량 어마무시하다 100메가가 넘는 파일들은 우리 사이트에 있으면안돼").** 재기만 했고 만든 것은 없다.
 - **100MB 넘는 맵 파일**(R2 전체 17.0GB, 파일 444개): 글옵 지금 쓰는 것은 `de_cache.s.zst` 140.6MB 하나. 옛 글옵 파일 3개(`de_cache.bsp.zst` 162, `de_dust2.bsp.gz` 119, `de_tuscan.bsp.zst` 113)는 안 쓰니 지우면 된다. 팀포 `.bsp.gz` 13개: pl_embargo 143, pl_patagonia 133, pl_odyssey 131, cp_snowplow 127, cp_holyhell 124, koth_synthetic_event 119, pd_farmageddon 116, pl_enclosure_final 112, ctf_helltrain_event 104, pd_monster_bash 104, pl_citadel 103, koth_slaughter_event 101, pd_mannsylvania 100.4. `packs/*.bin`도 100~105MB이지만 필요한 조각만 받는다.
