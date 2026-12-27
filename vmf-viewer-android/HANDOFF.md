@@ -13,9 +13,9 @@
    **다 만들었음(2026-12-26, 올리기 전, 이 컨테이너의 scratchpad `r2/up/{.,css,csgo}`: 없어지면 `tools/slimmap.mjs` 19단계 + `tools/csgo/smaller.mjs`로 다시, 한 시간 10분쯤):** 팀포 242개 10,020 → 4,773MB, 카스 18개 102 → 38, 글옵 32개 707 → 589. 전부 대조함. 가장 큰 것: 캐시 131MB, pl_embargo 87. R2는 지금 16.99GB, 다 올리고 안 쓰는 것을 지우면 약 8.1GB. 글옵 7개는 이미 있는 `.s.zst`를 덮어쓰니 사이트를 먼저 배포할 것.
 3. **순서(2026-12-26, 사용자와 이야기함):** 사이트 배포 → 새 맵 올리기 → 열리는지 확인 → 새 APK(versionCode 37) → 옛 파일 지우기. 앱은 아직 사용자만 써서 새 APK로 바꾼 뒤에는 옛 앱을 걱정할 것이 없다. 지울 때는 새 목록이 가리키지 않는 것만 골라 보여 주고 허락받을 것. 각 단계도 허락받을 것.
 
-**배포 전(v1.17.7-2로 준비됨):** 글옵 맵이 화질 "낮음"에서 벽·바닥 없이 보이던 것(1.17.6부터: 그림자 그림을 한 번도 안 그려 카드가 비교용 텍스처로 모름) 고침, sunshadow.js `blank`. 배포하면 앱은 스스로 받는다. 화질 "낮음"도 배포 전에 볼 것.
+**v1.17.7-2로 배포함(2026-12-27):** 글옵 맵이 화질 "낮음"에서 벽·바닥 없이 보이던 것(1.17.6부터: 그림자 그림을 한 번도 안 그려 카드가 비교용 텍스처로 모름) 고침, sunshadow.js `blank`. 앱의 "지금 적용" 버튼이 실제 폰에서 되는지는 이 업데이트로 사용자가 처음 볼 것. 화질 "낮음"도 배포 전에 볼 것.
 
-**지금 상태**: 사이트는 **v1.17.7-1**(화면 표시는 1.17.7). 글옵 맵 33개. `claude/vigilant-babbage-havbou` = `claude/web` = 배포한 코드. 다음 APK는 versionCode 38(사용자가 요청할 때만).
+**지금 상태**: 사이트는 **v1.17.7-2**(화면 표시는 1.17.7). 글옵 맵 33개. `claude/vigilant-babbage-havbou` = `claude/web` = 배포한 코드. 다음 APK는 versionCode 38(사용자가 요청할 때만).
 
 **하던 일: 맵 용량 줄이기 (사용자 말, 2026-12-26: "cache같은거 용량 어마무시하다 100메가가 넘는 파일들은 우리 사이트에 있으면안돼").** 재기만 했고 만든 것은 없다.
 - **100MB 넘는 맵 파일**(R2 전체 17.0GB, 파일 444개): 글옵 지금 쓰는 것은 `de_cache.s.zst` 140.6MB 하나. 옛 글옵 파일 3개(`de_cache.bsp.zst` 162, `de_dust2.bsp.gz` 119, `de_tuscan.bsp.zst` 113)는 안 쓰니 지우면 된다. 팀포 `.bsp.gz` 13개: pl_embargo 143, pl_patagonia 133, pl_odyssey 131, cp_snowplow 127, cp_holyhell 124, koth_synthetic_event 119, pd_farmageddon 116, pl_enclosure_final 112, ctf_helltrain_event 104, pd_monster_bash 104, pl_citadel 103, koth_slaughter_event 101, pd_mannsylvania 100.4. `packs/*.bin`도 100~105MB이지만 필요한 조각만 받는다.
