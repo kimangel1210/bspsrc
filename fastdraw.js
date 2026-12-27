@@ -35,7 +35,7 @@ export class FastDraw {
     const own = [], live = [], built = [];
     for (const u of wrap.getUniforms().seq) {
       const c = material.uniforms[u.id], target = SAMPLER[u.type], e = { u, target, unit: -1, was: 0 };
-      if (target) { if (!this.units.has(u.id)) { if (this.units.size >= Math.min(16, this.r.capabilities.maxTextures)) return null; this.units.set(u.id, this.units.size); } e.unit = this.units.get(u.id); }
+      if (target) { if (!this.units.has(u.id)) { if (this.units.size >= this.gl.getParameter(this.gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS)) return null; this.units.set(u.id, this.units.size); } e.unit = this.units.get(u.id); }
       if (!c) built.push(e); else (this.live.has(c) ? live : own).push(Object.assign(e, { c }));
     }
     return { wrap, own, live, built, id: this.progs.size + 1, frame: -1 };
