@@ -11,7 +11,7 @@ import { pointArea, pointLeaf, pvsRow } from './bsp.js';
 import { loadStepTable } from './footsteps.js';
 import { ccPaths } from './colorcorrect.js';
 import { Soundscapes, AmbientMixer, ambientFiles, distGain } from './ambient.js';
-import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, baseVelocityTick, rideBelt, setPush, clipBoxToBrush, readyBrush, hullOf, INPUT_SPEED, surfaceOf } from './movement.js';
+import { TICK, CLASSES, CS_CLASSES, newPlayer, playerTick, baseVelocityTick, rideBelt, setPush, clipBoxToBrush, clipBoxToGround, readyBrush, hullOf, INPUT_SPEED, surfaceOf } from './movement.js';
 import { pushAway } from './pushaway.js';
 import { ENV_VERTEX, ENV_VERTEX_MAIN, ENV_FRAGMENT, nearestCube } from './envmap.js';
 import { titleMusic } from './music.js';
@@ -1050,7 +1050,7 @@ function setCollisionView(on) {
   S.collView = on;
   if (on && !S.collObjs) {
     S.collObjs = [];
-    const world = collisionMesh(allBrushes(S.map), (br) => br.k || (br.prop ? 'prop' : 'world'));
+    const world = collisionMesh([...allBrushes(S.map)].filter((br) => !(br.flags & 4)), (br) => br.k || (br.prop ? 'prop' : 'world'));
     S.group.add(world); S.collObjs.push(world);
     drawPushBoxes();
     S.map.bodies.forEach((b, i) => {
@@ -1314,7 +1314,7 @@ function lightRay(a, b, sky, target) {
     const s = p(i / n), e = p((i + 1) / n);
     let best = 1, open = false;
     S.world.query([0, 1, 2].map((k) => Math.min(s[k], e[k])), [0, 1, 2].map((k) => Math.max(s[k], e[k])), (br) => {
-      if (br.k === 'clip' || br.clear || (br.prop && (!target && !sky || own(br)))) return;
+      if (br.k === 'clip' || br.clear || br.flags & 8 || (br.prop && (!target && !sky || own(br)))) return;
       const tr = { fraction: 1, normal: null, startSolid: false, allSolid: false };
       clipBoxToBrush(br, s, e, h, tr);
       if (!tr.startSolid && tr.fraction < best) { best = tr.fraction; open = !!br.sky; wall = br; }
@@ -2993,7 +2993,7 @@ const moveEnv = {
     const s = [a[0], a[1], a[2] + h[2]], e = [b[0], b[1], b[2] + h[2]];
     const tr = { fraction: 1, normal: [0, 0, 1], startSolid: false, allSolid: false };
     const mn = [0, 1, 2].map((k) => Math.min(s[k], e[k]) - h[k] - 1), mx = [0, 1, 2].map((k) => Math.max(s[k], e[k]) + h[k] + 1);
-    S.world.query(mn, mx, (br) => { if (!tr.allSolid && !(noClip && br.k === 'clip')) clipBoxToBrush(br, s, e, h, tr); });
+    S.world.query(mn, mx, (br) => { if (!tr.allSolid && !(noClip && br.k === 'clip')) (br.sheet && h[2] > 0 ? clipBoxToGround : clipBoxToBrush)(br, s, e, h, tr); });
     if (!tr.allSolid) S.ents.traceBodies(s, e, h, tr, skip);
     return tr;
   },
@@ -4135,7 +4135,7 @@ function knifeObject() {
 }
 const lightTrace = (a, b) => { // how far light gets from a to b through the world's brushes
   const tr = { fraction: 1, normal: [0, 0, 1], startSolid: false, allSolid: false };
-  S.world.query([0, 1, 2].map((k) => Math.min(a[k], b[k])), [0, 1, 2].map((k) => Math.max(a[k], b[k])), (br) => { if (br.k !== 'clip') clipBoxToBrush(br, a, b, [0, 0, 0], tr); });
+  S.world.query([0, 1, 2].map((k) => Math.min(a[k], b[k])), [0, 1, 2].map((k) => Math.max(a[k], b[k])), (br) => { if (br.k !== 'clip' && !(br.flags & 8)) clipBoxToBrush(br, a, b, [0, 0, 0], tr); });
   return tr.fraction;
 };
 // H: KNIFE or ARMS; u: the uniforms its materials share

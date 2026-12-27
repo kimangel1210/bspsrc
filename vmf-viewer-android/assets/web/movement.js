@@ -188,6 +188,13 @@ export function clipBoxToBrush(b, s, e, h, tr, rot = null) {
   return false;
 }
 
+/**
+ * The player's box against a piece of ground. The engine (dispcoll_common.cpp, AABBTree_SweepAABB) has no slab there but the bare triangle: the slab
+ * stuck out behind thin plates. And nothing at all where the mapper let players through (SURF_NOHULL_COLL).
+ * Not as there: it stops what comes from behind as well. Let through, as the engine does, one got stuck in it far more often (tools/groundwalk.mjs).
+ */
+export const clipBoxToGround = (b, s, e, h, tr) => (b.flags & 4 ? false : clipBoxToBrush(b.sheet, s, e, h, tr));
+
 // ---------------------------------------------------------------- the player
 // gamemovement.cpp CreateStuckTable: the 54 nudges CheckStuck tries, one at a time
 const STUCK_TABLE = (() => {

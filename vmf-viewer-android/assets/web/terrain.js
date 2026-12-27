@@ -41,7 +41,9 @@ export class Terrain {
   }
   make(i) {
     const T = this.t.tris, p = (k) => [T[i * 9 + k], T[i * 9 + k + 1], T[i * 9 + k + 2]], b = triPrism(p(0), p(3), p(6));
-    if (b) { b.k = 'disp'; b.surf = this.t.names[this.t.surf[i]] || null; } return b;
+    if (b) { b.k = 'disp'; b.surf = this.t.names[this.t.surf[i]] || null; b.flags = this.t.flags ? this.t.flags[i] : 0;
+      const q = [p(0), p(3), p(6)], [front, , ...edges] = b.planes; // the ground as the engine has it for a box: the triangle alone
+      b.sheet = { k: 'disp', surf: b.surf, planes: [front, { n: front.n.map((x) => -x), d: -front.d }, ...edges], min: [0, 1, 2].map((k) => Math.min(...q.map((v) => v[k]))), max: [0, 1, 2].map((k) => Math.max(...q.map((v) => v[k]))) }; } return b;
   }
   /** slab i, the same object for as long as it is in use */
   get(i) {
