@@ -67,8 +67,9 @@ export class FastDraw {
   draw(camera, late) {
     const gl = this.gl, S = this.r.state, info = this.r.info.render, on = late ? this.late : this.order; if (!late) this.draws = 0; if (!this.list.length) return;
     if (this.stale) { // the choice of meshes and their distances are of this view until the next one
-      this.order.length = this.late.length = 0; this.pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      const no = this.skip; this.order.length = this.late.length = 0; this.pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       for (const f of this.list) if (f.mesh.visible && f.mesh.layers.mask === 1 << FAST_LAYER) {
+        if (no && (no === 'late' ? f.side & 32 : no === 'env' ? 'ENVMAP' in f.material.defines : (no === 'props') === !!f.mesh.geometry.attributes.vlight)) continue; // ?gpu's test
         if (f.side & 32) { const c = f.mesh.geometry.boundingSphere.center, v = this.v.set(c.x, c.y, c.z, 1).applyMatrix4(this.pv); f.key = v.z; this.late.push(f); continue; } // as three sorts what is see-through
         f.key = Math.floor(2 * Math.log2(Math.max(64, f.mesh.userData.near ?? 64))) * 16777216 + f.P.id * 65536 + (f.material.id & 65535); this.order.push(f);
       }
