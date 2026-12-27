@@ -5,6 +5,7 @@ export const CHANGELOG_EN = {
     'Team Fortress 2 and Counter-Strike: Source maps have the HDR light of the game: the eye gets used to light and dark, and bright places glow a little',
     'Maps are half the download, with nothing lost in the picture',
     'Big Team Fortress 2 maps open faster',
+    'CS:GO maps no longer lose their walls and floors at the low quality',
   ],
   '1.17.6': [
     'CS:GO maps look as they do in the game: the sun on props, their own colours and sizes, surface detail, reflections, brightness, light shafts and the knife',

@@ -90,5 +90,10 @@ export class SunShadow {
     for (const t of this.twins) { if (t.userData.still) continue; const a = t.userData.from.matrixWorld.elements, b = t.matrixWorld.elements; for (let k = 0; k < 16; k++) if (Math.abs(a[k] - b[k]) > 0.01) { { const l = this.levels[0], c = t.userData.from.geometry.boundingSphere, q = c ? this.v.copy(c.center).applyMatrix4(t.userData.from.matrixWorld) : this.v.set(a[12], a[13], a[14]); yes = yes || !l.at || q.distanceTo(l.at) < NEAR; } break; } }
     return yes;
   }
+  /** nothing is drawn into them (low quality), but the card must know them as shadow pictures, or it draws nothing that has them among its textures: all of the map */
+  blank(renderer) {
+    if (this.blanked === renderer) return; this.blanked = renderer; const was = renderer.getRenderTarget();
+    for (const l of this.levels) { renderer.setRenderTarget(l.rt); renderer.clear(); l.at = null; } renderer.setRenderTarget(was);
+  }
   dispose() { for (const l of this.levels) { l.rt.depthTexture.dispose(); l.rt.dispose(); } for (const m of depthMats.values()) m.dispose(); depthMats.clear(); if (this.rope) this.rope.dispose(); sunUniforms.sunMap.value = sunUniforms.sunMap2.value = null; sunUniforms.sunFar.value.set(0, 0); this.twins.length = 0; }
 }
