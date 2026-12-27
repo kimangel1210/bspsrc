@@ -470,7 +470,8 @@ export class CollisionWorld {
         if (this.stamp[i] === this.tick) continue;
         this.stamp[i] = this.tick;
         const land = i >= this.g0 && i < this.g1; { const o = i * 6, R = this.rough; if (c[0] + h[0] <= R[o] || c[0] - h[0] >= R[o + 3] || c[1] + h[1] <= R[o + 1] || c[1] - h[1] >= R[o + 4] || c[2] + h[2] <= R[o + 2] || c[2] - h[2] >= R[o + 5]) continue; }
-        if (boxInBrush(land ? this.ground.get(i - this.g0) : this.brushes[i < this.g0 ? i : i - this.ground.count], c, h)) return true;
+        let b = land ? this.ground.get(i - this.g0) : this.brushes[i < this.g0 ? i : i - this.ground.count]; if (land && b.flags & 4) continue;
+        if (boxInBrush(land ? b.sheet : b, c, h)) return true;
       }
     }
     return false;

@@ -104,6 +104,7 @@ export class PropPhysics {
     for (const b of list) {
       const it = b.item, v = b.velocity.length() / U * 0.1, mn = it.wmin.map((x) => x - 12 - v), mx = it.wmax.map((x) => x + 12 + v), far = v * (1 - STEP * 2 / 0.1); // far: past what it can reach in two steps
       this.world.query(mn, mx, (br) => {
+        if (br.flags & 2) return; // ground the mapper let loose things through
         if (br.k === 'clip') return;
         // the ground comes in thousands of small pieces: only the ones it can reach by the next time this is asked
         // (tight: the walls too. CS:S goes on as it was, since the order things are taken in changes how they tumble)

@@ -735,14 +735,14 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const diL = lump(L.DISPINFO), dvL = lump(L.DISPVERTS);
   const dispInfo = (i) => {
     const o = diL.ofs + i * 176;
-    return { start: [dv.getFloat32(o, true), dv.getFloat32(o + 4, true), dv.getFloat32(o + 8, true)], vstart: dv.getInt32(o + 12, true), power: dv.getInt32(o + 20, true) };
+    return { start: [dv.getFloat32(o, true), dv.getFloat32(o + 4, true), dv.getFloat32(o + 8, true)], vstart: dv.getInt32(o + 12, true), power: dv.getInt32(o + 20, true), flags: dv.getInt32(o + 24, true) < 0 ? dv.getInt32(o + 24, true) & 0xe : 0 }; // minTess, or with its top bit what does not collide with it: 2 loose things, 4 players, 8 rays
   };
   // [dir x, y, z, distance, alpha 0..255 (the second texture's share in WorldVertexTransition)]
   const dispVert = (i) => { const o = dvL.ofs + i * 20; return [dv.getFloat32(o, true), dv.getFloat32(o + 4, true), dv.getFloat32(o + 8, true), dv.getFloat32(o + 12, true), dv.getFloat32(o + 16, true)]; };
 
   // ---- build per-material geometry
   const groups = new Map();
-  const dispColl = [], dispMat = []; // dispMat: per collision triangle [material, second-texture side]
+  const dispColl = [], dispMat = [], dispFlags = []; // dispMat: per collision triangle [material, second-texture side]
   const bmin = [Infinity, Infinity, Infinity], bmax = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < items.length; i++) {
     if (i % 400 === 0) onProgress(0.3 + 0.6 * i / items.length);
@@ -817,6 +817,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
           if (it.body < 0 && !(ti.flags & 0x80)) {
             for (const q of [pts[x], pts[p2], pts[p1]]) dispColl.push(q[0] + origin[0], q[1] + origin[1], q[2] + origin[2]);
             // its floor material: $surfaceprop2 where the second texture is blended in more than halfway (like the game)
+            dispFlags.push(di.flags);
             dispMat.push([td.name, bls[x] + bls[p2] + bls[p1] > 1.5]);
           }
         }
@@ -919,7 +920,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   if (dispMat.length) { // the ground: numbers only (terrain.js); mats: the materials, names comes from them (assignSurfaces)
     const mats = new Map(), surf = new Uint16Array(dispMat.length);
     dispMat.forEach((m, i) => { const k = m[0] + '|' + m[1]; if (!mats.has(k)) mats.set(k, [mats.size, m]); surf[i] = mats.get(k)[0]; });
-    out.terrain = { tris: new Float32Array(dispColl), surf, names: [], at: out.brushes.length, mats: [...mats.values()].map((x) => x[1]) };
+    out.terrain = { tris: new Float32Array(dispColl), flags: Uint8Array.from(dispFlags), surf, names: [], at: out.brushes.length, mats: [...mats.values()].map((x) => x[1]) };
   }
   for (const b of out.bodies) {
     b.min = [Infinity, Infinity, Infinity]; b.max = [-Infinity, -Infinity, -Infinity];
