@@ -3,9 +3,6 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
-  { v: '1.17.9', date: '2026-12-27', items: [
-    '프레임이 한 번 더 올랐습니다. 맵을 그리는 방법을 새로 만들었고, 보이는 모습은 그대로입니다',
-  ] },
   { v: '1.17.8', date: '2026-12-27', items: [
     '프레임이 올랐습니다. 보이는 모습은 그대로입니다. 글옵 맵과 물이 있는 맵에서 특히 가벼워집니다',
   ] },

@@ -121,7 +121,8 @@ const NO_PACKED = OLD_LOAD || /[?&]nopacked\b/.test(location.search); // for com
 function makeRenderer(msaa) {
   const canvas = document.createElement('canvas');
   const attrs = { antialias: false, // the picture is antialiased where it is drawn (ccBegin), not once more on its way to the screen
-    powerPreference: 'high-performance', desynchronized: true, alpha: false };
+    // not desynchronized: with that and no antialiasing the browser may show the canvas while it is being drawn, and it flickered black (v1.17.8)
+    powerPreference: 'high-performance', alpha: false };
   const gl = canvas.getContext('webgl2', attrs);
   let r = null;
   if (gl) { try { r = new THREE.WebGLRenderer({ canvas, context: gl, antialias: false }); } catch {} }
@@ -788,7 +789,7 @@ function ccBegin() {
   CC.screen = null;
   const plain = EXPO.eye || renderer.userData.msaa ? { own: 1, use: [] } : null; // measured, or antialiased: drawn into the texture also when nothing is corrected
   const c = ccOn() ? ccWhat() || plain : plain; if (!c) return null;
-  const z = renderer.getDrawingBufferSize(new THREE.Vector2()), n = renderer.userData.msaa ? 4 : 0;
+  const z = renderer.getDrawingBufferSize(new THREE.Vector2()), n = renderer.userData.msaa && !(GPUT && GPUT.now.plain) ? 4 : 0;
   if (!CC.rt || CC.rt.width !== z.x || CC.rt.height !== z.y || CC.rt.samples !== n || CC.of !== renderer) { if (CC.rt) { if (CC.rt.depthTexture) CC.rt.depthTexture.dispose(); CC.rt.dispose(); } CC.rt = new THREE.WebGLRenderTarget(z.x, z.y, { samples: n, depthBuffer: true, resolveDepthBuffer: false, depthTexture: n && depthBack() ? new THREE.DepthTexture(z.x, z.y, THREE.UnsignedIntType) : null }); CC.of = renderer; }
   CC.screen = CC.rt; renderer.setRenderTarget(CC.rt);
   if ((CC.hold = n > 0 && depthBack())) CC.rt.samples = 0;
@@ -1516,7 +1517,7 @@ function cullLayer(o) {
   const u = o.userData;
   const layer = u.sky3d && S.sky3d && S.sky3d.on ? (u.water ? 1 : SKY_LAYER)
     : u.areaOff || u.pvsOff ? 1 : u.water ? WATER_LAYER : 0;
-  o.traverse((c) => c.layers.set(layer || (c.userData.fast ? FAST_LAYER : 0)));
+  o.traverse((c) => c.layers.set(layer || (c.userData.fast && !(S.fast && S.fast.off) ? FAST_LAYER : 0)));
   if (S.fast) S.fast.stale = true;
 }
 
@@ -4562,7 +4563,7 @@ function setupSun(map) {
 const NO_SUN = /[?&]nosun\b/.test(location.search); // for comparing pictures in tests
 function updateSun() {
   const X = S.sunShadow; if (!X) return;
-  if (Q().name === QUALITY.low.name) { sunUniforms.sunFar.value.set(0, 0); X.blank(renderer); return; } // those of the map alone
+  if (Q().name === QUALITY.low.name || (GPUT && GPUT.now.nosun)) { sunUniforms.sunFar.value.set(0, 0); X.blank(renderer); return; } // those of the map alone
   X.update(renderer, camera.position, X.moved(performance.now()));
 }
 // one mesh of every kind of shader: these are sent before the map is shown, as making a shader is the longest stop of all
@@ -4600,7 +4601,13 @@ function warmUp(ms, least = 0) {
   } while (list.length && (--least > 0 || performance.now() - t < ms));
   renderer.setRenderTarget(keep); renderer.autoClear = info;
 }
-let GPUT = null; if (/[?&]gpu\b/.test(location.search)) import('./gputime.js').then((M) => { GPUT = new M.GpuTime(); }).catch(() => {});
+let GPUT = null; if (/[?&]gpu\b/.test(location.search)) import('./gputime.js').then((M) => {
+  GPUT = new M.GpuTime();
+  GPUT.set = (o) => {
+    renderer.setPixelRatio(pixelRatio() * (o.small ? 0.5 : 1)); if (!S.fast) return; S.fast.skip = o.skip; S.fast.off = !!o.three; S.fast.stale = true;
+    for (const f of S.fast.list) cullLayer(f.mesh);
+  };
+}).catch(() => {});
 function frame(now) {
   requestAnimationFrame(frame);
   const realDt = (now - last) / 1000, dt = Math.min(0.05, realDt); last = now;
