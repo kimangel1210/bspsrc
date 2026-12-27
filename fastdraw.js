@@ -1,0 +1,88 @@
+// The parts of a map that stay where they are, drawn without three.js in between. It asks some twenty things of the card for every mesh, most of them
+// as they were; here only what differs from the mesh before is sent, which is what most of a frame's time went into. The shaders, the pictures and the
+// order are three's own: a mesh is drawn by three once, and what it made for it (the program, the vertex arrays) is kept and used from then on.
+// It happens in the middle of three's own drawing: meshes with nothing in them (gates), sorted before everything but the sky and among what is see-through, call it.
+import * as THREE from 'three';
+export const FAST_LAYER = 6; // of a mesh that is drawn here: three does not draw it
+const SAMPLER = { 0x8b5e: 0x0de1, 0x8b60: 0x8513, 0x8b62: 0x0de1, 0x8dc1: 0x8c1a, 0x8b5f: 0x806f }; // 2D, cube, 2D shadow, 2D array, 3D
+export class FastDraw {
+  /** live: the uniforms that change while the map is open (the others are taken to stay as they are) */
+  constructor(renderer, live, layerOf) {
+    this.r = renderer; this.gl = renderer.getContext(); this.ext = this.gl.getExtension('WEBGL_multi_draw'); this.live = live; this.layerOf = layerOf;
+    this.units = new Map(); this.progs = new Map(); this.values = new Map(); this.list = []; this.order = []; this.stale = true; this.mv = new THREE.Matrix4(); this.nm = new THREE.Matrix3(); this.ids = 0; this.draws = 0;
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+    // one gate for what is solid, one for what lies on the walls (overlays and decals: see-through, order 2)
+    this.gates = [false, true].map((late) => {
+      const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ transparent: late, depthTest: false, depthWrite: false, colorWrite: false, vertexShader: 'void main() { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }', fragmentShader: 'void main() { gl_FragColor = vec4(0.0); }' }));
+      m.frustumCulled = false; m.renderOrder = late ? 2 : -9; m.matrixAutoUpdate = false; m.onAfterRender = (r, s, camera) => this.draw(camera, late); return m;
+    });
+    this.late = []; this.pv = new THREE.Matrix4(); this.v = new THREE.Vector4();
+  }
+  /** may a mesh be drawn here? then as soon as three has drawn it once */
+  add(mesh) {
+    const m = mesh.material; if (!this.ext || !mesh.isBatchedMesh || !m.isShaderMaterial || m.blending !== THREE.NormalBlending || (m.transparent ? mesh.renderOrder !== 2 : mesh.renderOrder !== 0) || !mesh.matrixWorld.equals(this.mv.identity())) return;
+    mesh.onAfterRender = () => { mesh.onAfterRender = THREE.Object3D.prototype.onAfterRender; this.take(mesh, m); };
+  }
+  take(mesh, material) {
+    const gl = this.gl, wrap = this.r.properties.get(material).currentProgram, vao = gl.getParameter(gl.VERTEX_ARRAY_BINDING); if (!wrap || !vao || mesh.userData.fast) return;
+    let P = this.progs.get(wrap); if (!P) this.progs.set(wrap, P = this.program(wrap, material)); if (!P) return;
+    const vals = new Int32Array(P.own.length); let k = 0;
+    for (const u of P.own) { const c = material.uniforms[u.u.id]; if (!c || this.live.has(c)) return; vals[k++] = this.value(u, c.value); }
+    mesh.userData.fast = { mesh, material, vao, P, vals, type: mesh.geometry.index.array.BYTES_PER_ELEMENT === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, side: material.side + (material.polygonOffset ? 8 : 0) + (material.depthWrite ? 0 : 16) + (material.transparent ? 32 : 0), key: 0 };
+    this.list.push(mesh.userData.fast); this.stale = true; this.layerOf(mesh);
+  }
+  program(wrap, material) {
+    const own = [], live = [], built = [];
+    for (const u of wrap.getUniforms().seq) {
+      const c = material.uniforms[u.id], target = SAMPLER[u.type], e = { u, target, unit: -1, was: 0 };
+      if (target) { if (!this.units.has(u.id)) { if (this.units.size >= Math.min(16, this.r.capabilities.maxTextures)) return null; this.units.set(u.id, this.units.size); } e.unit = this.units.get(u.id); }
+      if (!c) built.push(e); else (this.live.has(c) ? live : own).push(Object.assign(e, { c }));
+    }
+    return { wrap, own, live, built, id: this.progs.size + 1, frame: -1 };
+  }
+  // the same values have the same number, whoever's they are
+  value(e, v) {
+    const key = e.target ? 't' + (v ? v.id + (v.isCubeTexture ? 'c' : '') : '-') : v === null || v === undefined ? '-' : typeof v === 'object' ? (v.toArray ? v.toArray() : [...v]).join() : String(+v) ;
+    let x = this.values.get(key); if (x === undefined) { x = this.values.size + 1; this.values.set(key, x); this.values.set(x, v); } return x;
+  }
+  put(e, v) {
+    if (e.target) {
+      const gl = this.gl, S = this.r.state, u = e.u; if (u.cache[0] !== e.unit) { gl.uniform1i(u.addr, e.unit); u.cache[0] = e.unit; }
+      const t = v && this.r.properties.get(v).__webglTexture; if (t) S.bindTexture(e.target, t, gl.TEXTURE0 + e.unit); else S.bindTexture(e.target, null, gl.TEXTURE0 + e.unit); // null: three's own empty one
+    } else e.u.setValue(this.gl, v);
+  }
+  begin(P, camera) {
+    for (const e of P.own) e.was = 0;
+    for (const e of P.live) this.put(e, e.c.value);
+    for (const { u } of P.built) switch (u.id) {
+      case 'projectionMatrix': u.setValue(this.gl, camera.projectionMatrix); break;
+      case 'viewMatrix': case 'modelViewMatrix': u.setValue(this.gl, camera.matrixWorldInverse); break;
+      case 'modelMatrix': u.setValue(this.gl, this.mv.identity()); break;
+      case 'normalMatrix': u.setValue(this.gl, this.nm.getNormalMatrix(camera.matrixWorldInverse)); break;
+      case 'cameraPosition': u.setValue(this.gl, this.eye.setFromMatrixPosition(camera.matrixWorld)); break;
+      default: // isOrthographic, batching: as three left them
+    }
+  }
+  eye = new THREE.Vector3();
+  draw(camera, late) {
+    const gl = this.gl, S = this.r.state, info = this.r.info.render, on = late ? this.late : this.order; if (!late) this.draws = 0; if (!this.list.length) return;
+    if (this.stale) { // the choice of meshes and their distances are of this view until the next one
+      this.order.length = this.late.length = 0; this.pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      for (const f of this.list) if (f.mesh.visible && f.mesh.layers.mask === 1 << FAST_LAYER) {
+        if (f.side & 32) { const c = f.mesh.geometry.boundingSphere.center, v = this.v.set(c.x, c.y, c.z, 1).applyMatrix4(this.pv); f.key = v.z; this.late.push(f); continue; } // as three sorts what is see-through
+        f.key = Math.floor(2 * Math.log2(Math.max(64, f.mesh.userData.near ?? 64))) * 16777216 + f.P.id * 65536 + (f.material.id & 65535); this.order.push(f);
+      }
+      this.order.sort((a, b) => a.key - b.key); this.late.sort((a, b) => b.key - a.key || a.mesh.id - b.mesh.id); this.stale = false;
+    }
+    const before = gl.getParameter(gl.VERTEX_ARRAY_BINDING); this.frame = (this.frame || 0) + 1; let P = null, side = -1, tris = 0;
+    for (const f of on) {
+      if (f.P !== P) { P = f.P; S.useProgram(P.wrap.program); if (P.frame !== this.frame) { P.frame = this.frame; this.begin(P, camera); } side = -1; for (const e of P.own) if (e.target) e.was = 0; }
+      if (f.side !== side) { side = f.side; S.setMaterial(f.material, false); }
+      const O = P.own, V = f.vals; for (let k = 0; k < O.length; k++) if (O[k].was !== V[k]) { O[k].was = V[k]; this.put(O[k], this.values.get(V[k])); }
+      gl.bindVertexArray(f.vao); const m = f.mesh, n = m._multiDrawCount; this.ext.multiDrawElementsWEBGL(gl.TRIANGLES, m._multiDrawCounts, 0, f.type, m._multiDrawStarts, 0, n);
+      this.draws++; tris += m.userData.tris;
+    }
+    gl.bindVertexArray(before); info.calls += on.length; info.triangles += tris;
+  }
+  dispose() { for (const m of this.gates) { m.geometry.dispose(); m.material.dispose(); } this.list.length = this.order.length = this.late.length = 0; this.progs.clear(); this.values.clear(); }
+}
