@@ -12,15 +12,21 @@ export const SUN_VERTEX_MAIN = 'vSunP = (modelMatrix * vec4(position, 1.0)).xyz;
 export const SUN_FRAGMENT = `
   uniform highp sampler2DShadow sunMap; uniform highp sampler2DShadow sunMap2; uniform mat4 sunMat; uniform mat4 sunMat2; uniform vec3 sunTo; uniform vec3 sunCol; uniform vec3 sunDark; uniform vec2 sunFar; uniform vec2 sunDot; // sunFar: where the drawn shadows end, one over the stretch they fade in
   varying vec3 vSunP; varying vec3 vSunN;
+  // The mean of nine places a dot apart, each the card's own blend of four dots: 4 x 4 dots weighing (1 - f, 1, 1, f) each way, which four such places
+  // set between the right dots give too. textureLod: there are no smaller levels, and only it can be left out by a branch
+  float nine(highp sampler2DShadow m, vec3 q, float dot1) {
+    vec2 p = q.xy / dot1 - 0.5, i = floor(p), f = p - i, a = 2.0 - f, b = 1.0 + f; vec4 at = vec4(i - 0.5 + 1.0 / a, i + 1.5 + f / b) * dot1;
+    return (a.x * a.y * textureLod(m, vec3(at.xy, q.z), 0.0) + b.x * a.y * textureLod(m, vec3(at.zy, q.z), 0.0) + a.x * b.y * textureLod(m, vec3(at.xw, q.z), 0.0) + b.x * b.y * textureLod(m, vec3(at.zw, q.z), 0.0)) / 9.0;
+  }
   // light with the sun as baked -> as it falls now; share: the baked byte
   vec3 sunLight(vec3 light, float share) {
     float near = clamp((sunFar.x - distance(vSunP, cameraPosition)) * sunFar.y, 0.0, 1.0); vec3 n = normalize(vSunN); float d = dot(n, sunTo);
     if (near <= 0.0 || d <= 0.0 || share > 0.998) return light;
     float baked = clamp(share / max(d * (1.0 + d) * 0.5, 0.004), 0.0, 1.0);
     float s = 0.0, far = length(vSunP - cameraPosition); vec3 off = n * (1.0 - d);
-    if (far < ${NEAR}.0) { vec3 q = (sunMat * vec4(vSunP + n * 0.4 + off, 1.0)).xyz; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) s += texture(sunMap, vec3(q.xy + vec2(float(x), float(y)) * sunDot.x, q.z)); s /= 9.0; }
+    if (far < ${NEAR}.0) { vec3 q = (sunMat * vec4(vSunP + n * 0.4 + off, 1.0)).xyz; s = nine(sunMap, q, sunDot.x); }
     float t = clamp(far / ${NEAR}.0 * 5.0 - 4.0, 0.0, 1.0);
-    if (t > 0.0) { vec3 q = (sunMat2 * vec4(vSunP + n * 1.0 + off * 3.0, 1.0)).xyz; float w = 0.0; for (int y = 0; y <= 1; y++) for (int x = 0; x <= 1; x++) w += texture(sunMap2, vec3(q.xy + (vec2(float(x), float(y)) - 0.5) * sunDot.y, q.z)); s = mix(s, w * 0.25, t); }
+    if (t > 0.0) { vec3 q = (sunMat2 * vec4(vSunP + n * 1.0 + off * 3.0, 1.0)).xyz; float w = 0.0; for (int y = 0; y <= 1; y++) for (int x = 0; x <= 1; x++) w += textureLod(sunMap2, vec3(q.xy + (vec2(float(x), float(y)) - 0.5) * sunDot.y, q.z), 0.0); s = mix(s, w * 0.25, t); }
     return max(light + sunCol * d * (s - baked) * near, min(light, sunDark)); // no darker than the map's own shade is
   }`;
 const depthMats = new Map();
