@@ -217,10 +217,10 @@ export class Hands {
   }
   /** the next weapon (step 1 or -1), round the end */
   step(step, now) { const l = this.set.slots, i = l.indexOf(this.weapon); if (l.length > 1) this.draw(l[(i + step + l.length) % l.length].key, now); }
+  /** one tick of the game for the gun in hand, after the player has moved in it (app.js step) */
+  tick(a, b, r) { this.ticks++; if (this.gun) { this.t = this.ticks * TICK; this.gun.tick(this.t, { attack: a, attack2: b, reload: r }); } }
   /** a, b: the mouse buttons; hit(reach, box): what is solid that far ahead, or null */
-  update(now, a, b, hit, r = false) {
-    // a gun goes by the game's ticks
-    for (const n = Math.floor(now / TICK); this.ticks < n;) { this.ticks++; if (this.gun) { this.t = this.ticks * TICK; this.gun.tick(this.t, { attack: a, attack2: b, reload: r }); } }
+  update(now, a, b, hit) {
     this.t = now;
     // sounds written into the motion
     const q = this.anims.seqs[this.seq], len = seqDuration(this.anims, this.seq), cyc = len ? (now - this.at) * this.rate / len : 1;

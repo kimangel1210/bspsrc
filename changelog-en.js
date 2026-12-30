@@ -4,6 +4,7 @@ export const CHANGELOG_EN = {
   '1.18.2': [
     'Rocket jumps no longer go higher than in the game',
     'Stickybombs flash when they are ready to go off, as in the game',
+    'Rocket jumps are timed more exactly, and short presses of jump, crouch and fire are no longer lost',
   ],
   '1.18.1': [
     'Team Fortress 2 rockets, grenades, stickybombs and syringes fly, and go off or stick. Hold to throw a sticky further, right click sets them off. Explosions leave scorches and break glass and wood',
