@@ -83,18 +83,19 @@ export const BREAKS = {
 export const SHOTS_FILE = 'weapons/shots.bin.gz'; // the sounds of shooting and the pictures of the ammo count and the scope, for all classes
 // what flies (projectiles.js) and its model
 const wm = (n) => `models/weapons/w_models/w_${n}`;
-export const FLYERS = { rocket: wm('rocket'), grenade: wm('grenade_grenadelauncher'), sticky: wm('stickybomb'), syringe: wm('syringe_proj') };
+export const FLYERS = { rocket: wm('rocket'), grenade: wm('grenade_grenadelauncher'), sticky: wm('stickybomb'), syringe: wm('syringe_proj'), ...Object.fromEntries(['shotgun', 'sniperrifle'].map((n) => ['shell_' + n, `models/weapons/shells/shell_${n}`])) }; // and spent shells
 // the particle systems (particles.js) of what flies and goes off, by team where they differ: tf_fx_explosions.cpp, GetTrailParticleName of each
-export const FX_FILES = ['explosion', 'rockettrail', 'stickybomb', 'nailtrails', 'muzzle_flash', 'bullet_tracers'].map((n) => `particles/${n}.pcf`);
+export const FX_FILES = ['explosion', 'rockettrail', 'stickybomb', 'nailtrails', 'muzzle_flash', 'bullet_tracers', 'shellejection'].map((n) => `particles/${n}.pcf`);
 const team = (n) => [`${n}_red`, `${n}_blue`];
 export const TRAILS = { rocket: ['rockettrail', 'rockettrail'], grenade: team('pipebombtrail'), sticky: team('stickybombtrail'), syringe: team('nailtrails_medic') };
 export const TRAIL_WET = 'rockettrail_underwater', BOOMS = { wall: 'ExplosionCore_Wall', air: 'ExplosionCore_MidAir', wet: 'ExplosionCore_MidAir_underwater', wetWall: 'ExplosionCore_Wall_underwater' };
 // by class and weapon key (tf_weapon_*.ctx MuzzleFlashParticleEffect, TracerEffect): what flashes at the muzzle, what a bullet leaves in the air, one bullet in so many
-// (FX_FireBullets: 2, the minigun the usual 4). A rocket launcher shows nothing in the first person, a sniper's bullet leaves nothing
-const flash = (muzzle, tracer = null, every = 2) => ({ muzzle, tracer: tracer && team(tracer), every }), SG = flash('muzzle_shotgun', 'bullet_shotgun_tracer01'), PS = flash('muzzle_pistol', 'bullet_pistol_tracer01');
-export const FLASH = { scout: { 1: flash('muzzle_scattergun', 'bullet_scattergun_tracer01'), 2: PS }, soldier: { 2: SG }, pyro: { 2: SG }, demoman: { 1: flash('muzzle_grenadelauncher'), 2: flash('muzzle_pipelauncher') },
-  heavy: { 1: { ...flash('muzzle_minigun_constant', 'bullet_tracer01', 4), constant: true }, 2: SG }, engineer: { 1: SG, 2: PS }, medic: { 1: flash('muzzle_syringe') }, sniper: { 1: flash('muzzle_sniperrifle'), 2: flash('muzzle_smg', 'bullet_pistol_tracer01') }, spy: { 1: flash('muzzle_revolver', 'bullet_pistol_tracer01') } };
-export const FX_USED = [...Object.values(FLASH).flatMap((c) => Object.values(c).flatMap((x) => [x.muzzle, ...(x.tracer || [])])), ...Object.values(TRAILS).flat(), TRAIL_WET, ...Object.values(BOOMS)];
+// (FX_FireBullets: 2, the minigun the usual 4). brass: the shell that comes out when the motion says so (event 6002; pistols have none), for the minigun a stream of them.
+// A rocket launcher shows nothing in the first person, a sniper's bullet leaves nothing
+const flash = (muzzle, tracer = null, every = 2) => ({ muzzle, tracer: tracer && team(tracer), every }), SG = { ...flash('muzzle_shotgun', 'bullet_shotgun_tracer01'), brass: 'shell_shotgun' }, PS = flash('muzzle_pistol', 'bullet_pistol_tracer01');
+export const FLASH = { scout: { 1: { ...flash('muzzle_scattergun', 'bullet_scattergun_tracer01'), brass: 'shell_shotgun' }, 2: PS }, soldier: { 2: SG }, pyro: { 2: SG }, demoman: { 1: flash('muzzle_grenadelauncher'), 2: flash('muzzle_pipelauncher') },
+  heavy: { 1: { ...flash('muzzle_minigun_constant', 'bullet_tracer01', 4), constant: true, stream: 'eject_minigunbrass' }, 2: SG }, engineer: { 1: SG, 2: PS }, medic: { 1: flash('muzzle_syringe') }, sniper: { 1: { ...flash('muzzle_sniperrifle'), brass: 'shell_sniperrifle' }, 2: flash('muzzle_smg', 'bullet_pistol_tracer01') }, spy: { 1: flash('muzzle_revolver', 'bullet_pistol_tracer01') } };
+export const FX_USED = [...Object.values(FLASH).flatMap((c) => Object.values(c).flatMap((x) => [x.muzzle, ...(x.tracer || []), ...(x.stream ? [x.stream] : [])])), ...Object.values(TRAILS).flat(), TRAIL_WET, ...Object.values(BOOMS)];
 export const DOT_FILES = ['red', 'blue'].map((c) => `materials/effects/sniperdot_${c}.vtf`); // a sniper's dot, by team
 // Two bundles per class in the bucket: 'melee' (arms, motions, the melee weapon: all a phone needs) and 'guns'.
 export const bundleFile = (cls, part) => `weapons/${cls}-${part}.bin.gz`;
@@ -141,10 +142,10 @@ const num = (v, d) => { const x = parseFloat(v); return Number.isFinite(x) ? x :
 const vec = (v, d) => { const a = (String(v || '').match(/-?\d*\.?\d+/g) || []).map(Number); return a.length > 2 ? a.slice(0, 3) : d; };
 /** one model with its materials and decoded textures; anim: only its bones matter */
 export const texturesOf = (kv) => TEX_KEYS.filter((k) => kv[k] && /[\\/]/.test(kv[k])).map((k) => `materials/${slash(kv[k])}.vtf`);
-/** a model's attachment "muzzle": { bone, m: 3x4 in that bone's space }, or null */
-export function muzzleOf(u8) {
+/** a model's attachment of that name: { bone, m: 3x4 in that bone's space }, or null */
+export function spotOf(u8, wanted) {
   const d = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), n = d.getInt32(240, true), at = d.getInt32(244, true);
-  for (let i = 0; i < n; i++) { const p = at + i * 92; let s = p + d.getInt32(p, true), name = ''; while (u8[s]) name += String.fromCharCode(u8[s++]); if (name.toLowerCase() === 'muzzle') return { bone: d.getInt32(p + 8, true), m: Array.from({ length: 12 }, (_, k) => d.getFloat32(p + 12 + k * 4, true)) }; }
+  for (let i = 0; i < n; i++) { const p = at + i * 92; let s = p + d.getInt32(p, true), name = ''; while (u8[s]) name += String.fromCharCode(u8[s++]); if (name.toLowerCase() === wanted) return { bone: d.getInt32(p + 8, true), m: Array.from({ length: 12 }, (_, k) => d.getFloat32(p + 12 + k * 4, true)) }; }
   return null;
 }
 export function buildModel(path, files, tex, held = true) { // held: its bones follow the arms'; otherwise it stands as it was made
@@ -160,7 +161,7 @@ export function buildModel(path, files, tex, held = true) { // held: its bones f
       fresnel: vec(kv.$phongfresnelranges, [0, 0.5, 1]), maskInBase: flag('$basemapalphaphongmask'), invertMask: flag('$invertphongmask'), albedoTint: flag('$phongalbedotint'),
       rim: flag('$rimlight'), rimExponent: num(kv.$rimlightexponent, 4), rimBoost: num(kv.$rimlightboost, 1), rimMask: flag('$rimmask') };
   });
-  return { name: path, muzzle: muzzleOf(files.get(path + '.mdl')), meshes: m.meshes, skins: m.skins, materials, anim: m.anim, bones: m.anim ? m.anim.bones : [] };
+  return { name: path, muzzle: spotOf(files.get(path + '.mdl'), 'muzzle'), brass: spotOf(files.get(path + '.mdl'), 'eject_brass'), meshes: m.meshes, skins: m.skins, materials, anim: m.anim, bones: m.anim ? m.anim.bones : [] };
 }
 /** path -> which of the set's decoded textures it is, decoded the first time */
 export const texturePath = (set) => (p) => {
@@ -199,7 +200,7 @@ export class Hands {
   play(si, now, rate = 1) {
     const q = this.anims.seqs[si]; if (!q) return;
     // the motion before fades out over 0.2 s, unless the new one is marked to snap in
-    if (q.snap || this.seq === undefined || this.from !== this.anims) this.fades = []; else this.fades.push({ seq: this.seq, at: this.at, rate: this.rate, since: now });
+    if (q.snap || this.seq === undefined || this.from !== this.anims) this.fades = []; else this.fades.push({ seq: this.seq, at: this.at, rate: this.rate, since: now, len: Math.min(this.anims.seqs[this.seq].fadeOut ?? FADE, q.fadeIn ?? FADE) || 0.001 }); // the shorter of what the two motions say
     this.from = this.anims; this.seq = si; this.at = now; this.rate = rate; this.heard = -1;
     this.idleAt = now + seqDuration(this.anims, si);
   }
@@ -248,7 +249,7 @@ export class Hands {
   /** skinning matrices now: { arms, weapon } (weapon's bones of the same name follow the hands') */
   pose() {
     const A = this.anims, now = this.t; let l = localPose(A, this.seq, (now - this.at) * this.rate);
-    for (const f of this.fades) l = blendPose(l, localPose(A, f.seq, (now - f.at) * f.rate), spline(1 - (now - f.since) / FADE));
+    for (const f of this.fades) l = blendPose(l, localPose(A, f.seq, (now - f.at) * f.rate), spline(Math.max(0, 1 - (now - f.since) / f.len)));
     const world = worldPose(A.bones, l);
     if (this.weapon.whole) return { arms: null, weapon: skinPose(A.bones, world) };
     const at = (bone) => { const i = this.set.boneAt.get(bone.name); return i === undefined ? null : [world, i * 12]; };

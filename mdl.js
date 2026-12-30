@@ -229,9 +229,9 @@ function parseSkeleton(u8, m, only = null, ani = null) {
     const name = cstr(u8, o + i32(o + 4)).toLowerCase(), act = cstr(u8, o + i32(o + 8)).toLowerCase();
     const flags = i32(o + 12), ai = m.getInt16(o + i32(o + 60), true);
     const a = only && !only(name) ? null : animDesc(ai);
-    const events = [];
-    for (let e = 0; e < i32(o + 24); e++) { const x = o + i32(o + 28) + e * 80; if (i32(x + 4) === EV_SOUND) events.push([f32(x), cstr(u8, x + 12).toLowerCase()]); }
-    seqs.push({ name, act, loop: (flags & 1) !== 0, fps: a ? a.fps : 30, frames: a ? a.frames : 1, data: a && !a.delta ? a.data : null, snap: (flags & 2) !== 0, weight: i32(o + 20), events });
+    const events = []; // sounds, and 6002: a shell comes out
+    for (let e = 0; e < i32(o + 24); e++) { const x = o + i32(o + 28) + e * 80; if (i32(x + 4) === EV_SOUND) events.push([f32(x), cstr(u8, x + 12).toLowerCase()]); else if (i32(x + 4) === 6002) events.push([f32(x), '#brass']); }
+    seqs.push({ name, act, loop: (flags & 1) !== 0, fps: a ? a.fps : 30, frames: a ? a.frames : 1, data: a && !a.delta ? a.data : null, snap: (flags & 2) !== 0, fadeIn: f32(o + 104), fadeOut: f32(o + 108), weight: i32(o + 20), events });
   }
   return { bones, seqs };
 }

@@ -12,6 +12,8 @@ export const CHANGELOG_EN = {
     'Syringes are seen the moment they are fired',
     'Explosions, rocket smoke and the trails of grenades, stickybombs and syringes, from the effect files of the game',
     'Guns flash at the muzzle and bullets leave tracers',
+    'Rocket jumps and sticky jumps, with the push of the game (they do not hurt)',
+    'Shotguns, the scattergun, the sniper rifle and the minigun throw out shells',
   ],
   '1.18.0': [
     'Team Fortress 2 guns fire: scattergun, pistol, shotgun, SMG, revolver, minigun and sniper rifle, with the rate, spread and reloading of the game, and they leave bullet marks',
