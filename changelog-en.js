@@ -3,6 +3,7 @@
 export const CHANGELOG_EN = {
   '1.18.3': [
     'The Original for the soldier: choose it in the settings. Its rockets leave from the middle',
+    'Rocket and sticky jumps go as high and as far as on a real game server. Your own blasts and hard falls kick the view',
   ],
   '1.18.2': [
     'Rocket jumps no longer go higher than in the game',

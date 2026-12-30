@@ -9,20 +9,20 @@ export const RADIUS = 146, STICKIES = 8, LIVE = 0.8, FUSE = 2, FLIES = 6; // a s
 /** where it leaves the hand, and which way (GetProjectileFireSetup). eye; f, r, u: the view; offset: ahead, right, up; trace(a, b, half) */
 export function setup(eye, f, r, u, offset, trace) {
   const src = add(add(add(eye, f, offset[0]), r, offset[1]), u, offset[2]), far = add(eye, f, 2000), t = trace(eye, far, NONE);
-  return { src, dir: t.fraction > 0.1 ? unit(add(add(eye, f, 2000 * t.fraction), src, -1)) : f };
+  return { src, dir: unit(add(t.fraction > 0.1 ? add(eye, f, 2000 * t.fraction) : far, src, -1)) };
 }
 /**
  * How one's own explosion throws one: the rocket jump and the sticky jump (CTFGameRules::RadiusDamage, CTFRadiusDamageInfo::ApplyToEntity,
  * CTFPlayer::ApplyPushFromDamage). A soldier in the air takes only 0.6 of his own rocket, and is thrown by that (OnTakeDamage comes before
  * ApplyOnDamageModifyRules, which notes the damage for the push). A perfect c-tap with a launcher that fires from the middle: 691 units up, as in the game
- * (tools/tf/jumptest.mjs). who: { pos: feet, half: of its box, ducking, onGround, wet, soldier } -> { push, damage } or null: out of reach
+ * (tools/tf/jumptest.mjs). who: { pos: feet, half: of its box, ducking, onGround, wet, soldier } -> { push, damage, punch: how far the view is kicked up (ApplyPunchImpulseX) } or null: out of reach
  */
 export function blastPush(kind, at, who) {
   const rocket = kind === 'rocket', R = rocket ? 121 : 146, h = who.half, o = who.pos, c = [o[0], o[1], o[2] + h[2]], far = (a) => len(add(a, at, -1));
   if (Math.hypot(...[0, 1, 2].map((k) => Math.max(0, Math.abs(at[k] - c[k]) - h[k]))) > R) return null;
   const air = !who.onGround, damage = { rocket: 90, grenade: 100, sticky: 120 }[kind] * (1 - 0.5 * Math.min(R, far(o), far(c)) / R) * (rocket ? 1 : 0.75) * (who.soldier && air && !who.wet ? 0.6 : 1);
   const force = Math.min(1000, damage * 82 / (who.ducking ? 55 : 82) * (who.soldier ? (air ? 10 : 5) : 9));
-  return { push: unit(add(c, [at[0], at[1], at[2] - 10], -1)).map((x) => x * force), damage, force };
+  return { push: unit(add(c, [at[0], at[1], at[2] - 10], -1)).map((x) => x * force), damage, force, punch: 2 };
 }
 export class Projectiles {
   /** env: { trace(a, b, half) -> { fraction, normal, startSolid, sky, body, ... }, explode({ at, n, hit, kind, damage, radius, trace }), sound(name, at, volume), near(min, max), surf(trace) (tumble.js), stick(p, trace), gone(p) } */
@@ -33,7 +33,7 @@ export class Projectiles {
     const { trace } = this.env;
     if (kind === 'rocket') {
       const { src, dir } = setup(v.eye, v.f, v.r, v.u, [23.5, v.middle ? 0 : 12, v.ducked ? 8 : -3], trace), t = trace(v.eye, src, NONE);
-      return this._new(kind, add(v.eye, add(src, v.eye, -1), t.fraction), dir.map((x) => x * 1100), { damage, original: !!v.middle });
+      return this._new(kind, add(v.eye, add(src, v.eye, -1), t.fraction), dir.map((x) => x * 1100), { damage, original: !!v.middle, hold: true });
     }
     if (kind === 'syringe') {
       const { src, dir } = setup(v.eye, v.f, v.r, v.u, [16, 6, -8], trace), D = Math.PI / 180, off = () => (this.rnd() * 2 - 1) * 1.5 * D, p = -Math.asin(dir[2]) + off(), y = Math.atan2(dir[1], dir[0]) + off();
@@ -67,6 +67,7 @@ export class Projectiles {
   }
   _end(p) { if (!p.dead) { p.dead = true; this.env.gone(p); } }
   _rocket(p) {
+    if (p.hold) { p.hold = false; return; } // not in the tick it leaves: the server's list for the tick was made before the shot (Physics_RunThinkFunctions)
     const to = add(p.pos, p.vel, TICK), t = this.env.trace(p.pos, to, NONE);
     if (t.fraction >= 1 && !t.startSolid) { p.pos = to; return; }
     this._end(p); if (t.sky) return; // into the sky: gone without a sound

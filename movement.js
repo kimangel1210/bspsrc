@@ -730,6 +730,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
       let vol = 0.5;
       if (P.water === 0) { if (P.fallVel > MAX_SAFE_FALL) vol = 1; else if (P.fallVel > MAX_SAFE_FALL / 2) vol = 0.85; }
       roughLanding(vol);
+      if (TF && P.fallVel > 650) P.punchUp = 2; // it hurts: any damage kicks the view (FlPlayerFallDamage, ApplyPunchImpulseX)
     }
     P.fallVel = 0;
   }

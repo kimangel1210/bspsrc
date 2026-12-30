@@ -4346,7 +4346,7 @@ function moveShells(dt) {
 function selfBlast(x) {
   if (S.mode !== 'walk') return; const o = [S.pos.x, S.pos.y, S.pos.z], b = FLY.mod.blastPush(x.kind, x.at, { pos: o, half: hullOf(S.P), ducking: S.P.ducking, onGround: S.P.onGround, wet: S.P.water > 0, soldier: S.P.cls.id === 'soldier' }); if (!b) return;
   if (moveEnv.trace(x.at, [o[0], o[1], o[2] + S.P.eye], [0, 0, 0], swingPast(), true).fraction < 1) return; // the explosion has to see the eyes
-  S.vel.x += b.push[0]; S.vel.y += b.push[1]; S.vel.z += b.push[2]; S.P.airDucks = 0; FX.pushed = { force: Math.round(b.force), damage: Math.round(b.damage), vel: S.vel.toArray().map(Math.round) }; // for tests
+  S.vel.x += b.push[0]; S.vel.y += b.push[1]; S.vel.z += b.push[2]; S.P.airDucks = 0; S.P.punchUp = b.punch; FX.pushed = { force: Math.round(b.force), damage: Math.round(b.damage), vel: S.vel.toArray().map(Math.round) }; // for tests
 }
 // over the map and its water, under the hands. Only with a picture whose depth can be read, as every PC's is
 function drawFx() {
