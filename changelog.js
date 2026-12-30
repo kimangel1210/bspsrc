@@ -3,6 +3,10 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.18.2', date: '2026-12-30', items: [
+    ['로켓 점프가 원본 게임보다 높이 뜨던 문제를 고쳤습니다', 'pc'],
+    ['점착 폭탄이 터질 준비가 되면 원본 게임처럼 번쩍입니다', 'pc'],
+  ] },
   { v: '1.18.1', date: '2026-12-30', items: [
     ['팀포의 로켓, 유탄, 점착 폭탄, 주사기가 날아가 터지거나 박힙니다. 점착 폭탄은 누르고 있으면 멀리 나가고 오른쪽 클릭으로 터집니다. 폭발은 그을음을 남기고 유리와 나무를 부숩니다', 'pc'],
     ['총을 연사할 때 화면이 뚝뚝 끊기던 문제를 고쳤습니다', 'pc'],
