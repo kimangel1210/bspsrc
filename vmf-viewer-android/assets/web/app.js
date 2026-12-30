@@ -4228,7 +4228,7 @@ const GUN_DOES = {
   },
   launch(kind, damage, speed) {
     const F = flyers(); if (!F) return; const v = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(camera.quaternion).toArray();
-    F.fire(kind, { eye: [S.pos.x, S.pos.y, S.pos.z + S.P.eye], f: v(0, 0, -1), r: v(1, 0, 0), u: v(0, 1, 0), ducked: S.P.ducking }, damage, speed); ARMS.shots = (ARMS.shots || 0) + 1;
+    F.start(F.fire(kind, { eye: [S.pos.x, S.pos.y, S.pos.z + S.P.eye], f: v(0, 0, -1), r: v(1, 0, 0), u: v(0, 1, 0), ducked: S.P.ducking }, damage, speed)); ARMS.shots = (ARMS.shots || 0) + 1;
   },
   has: (kind) => !!(ARMS.more && ARMS.A && ARMS.more.has(ARMS.A.FLYERS[kind] + '.mdl')), // until its files are in the bucket it is only held
   detonate: () => (FLY.list ? FLY.list.detonate() : null),
@@ -4252,6 +4252,7 @@ function flyers() {
       S.ents.blast(x.at, x.damage, x.radius, (a, b) => { const t = trace(a, b, [0, 0, 0]); return t.fraction < 1 ? { body: t.body, at: a.map((c, k) => c + (b[k] - c) * t.fraction) } : null; });
       selfBlast(x);
     },
+    ready: (p) => { const fx = fxPlay(ARMS.A.READY[S.team === 3 ? 1 : 0], p.pos, [1, 0, 0]); if (fx) fx.on = p; },
     stick: (p, t) => { const h = met(t, p.pos.slice()); impact(h, 'bullet'); if (t.body !== undefined) S.ents.hurt(t.body, p.damage, 'bullet', p.pos); },
     gone: (p) => { const fx = FX.on.get(p.id); if (fx) { fx.stop(); FX.on.delete(p.id); } const o = FLY.objs.get(p.id); if (o) { o.removeFromParent(); for (const m of o.children) m.material.dispose(); FLY.objs.delete(p.id); } } }));
 }
@@ -4291,7 +4292,7 @@ function fxPlay(name, pos, f) {
 }
 function moveFx(dt) {
   FX.dt = dt;
-  if (!FX.defs || S.paused) return; moveShells(dt); for (const s of FX.list) s.step(dt); if (FX.list.length) FX.list = FX.list.filter((s) => !s.done);
+  if (!FX.defs || S.paused) return; moveShells(dt); for (const s of FX.list) if (s.on) s.move(FX.P.lookingAt(s.on.pos, [1, 0, 0])); for (const s of FX.list) s.step(dt); if (FX.list.length) FX.list = FX.list.filter((s) => !s.done);
 }
 // what a bullet leaves in the air. It starts at the eye, four to the right and half a unit down, wherever the gun points (ParticleTracerCallback)
 const gunFlash = () => (FX.defs && ARMS.state && ARMS.state.gun && ARMS.A.FLASH[ARMS.set.cls] ? ARMS.A.FLASH[ARMS.set.cls][ARMS.state.key] : null);
@@ -4337,15 +4338,11 @@ function moveShells(dt) {
   }
   FX.shells = FX.shells.filter((s) => { if (s.age < 12) return true; dropShell(s); return false; });
 }
-// one's own explosion throws one (CTFGameRules::RadiusDamage, CTFRadiusDamageInfo::ApplyToEntity, CTFPlayer::ApplyPushFromDamage): the rocket jump and
-// the sticky jump. Nobody has any health here, so it does not hurt
+// one's own explosion throws one (projectiles.js blastPush). Nobody has any health here, so it does not hurt
 function selfBlast(x) {
-  if (S.mode !== 'walk') return; const rocket = x.kind === 'rocket', R = rocket ? 121 : 146, h = hullOf(S.P), o = [S.pos.x, S.pos.y, S.pos.z], c = [o[0], o[1], o[2] + h[2]], far = (a) => Math.hypot(...a.map((v, k) => v - x.at[k]));
-  if (Math.hypot(...[0, 1, 2].map((k) => Math.max(0, Math.abs(x.at[k] - c[k]) - h[k]))) > R) return; // its box is out of reach
+  if (S.mode !== 'walk') return; const o = [S.pos.x, S.pos.y, S.pos.z], b = FLY.mod.blastPush(x.kind, x.at, { pos: o, half: hullOf(S.P), ducking: S.P.ducking, onGround: S.P.onGround, wet: S.P.water > 0, soldier: S.P.cls.id === 'soldier' }); if (!b) return;
   if (moveEnv.trace(x.at, [o[0], o[1], o[2] + S.P.eye], [0, 0, 0], swingPast(), true).fraction < 1) return; // the explosion has to see the eyes
-  const d = Math.min(R, far(o), far(c)), damage = { rocket: 90, grenade: 100, sticky: 120 }[x.kind] * (1 - 0.5 * d / R) * (rocket ? 1 : 0.75), size = S.P.ducking ? 55 : 82;
-  const scale = S.P.cls.id === 'soldier' ? (S.P.onGround ? 5 : 10) : 9, force = Math.min(1000, damage * 82 / size * scale), dir = [x.at[0] - c[0], x.at[1] - c[1], x.at[2] - 10 - c[2]], l = Math.hypot(...dir) || 1;
-  S.vel.x -= dir[0] / l * force; S.vel.y -= dir[1] / l * force; S.vel.z -= dir[2] / l * force; S.P.airDucks = 0; FX.pushed = { force: Math.round(force), damage: Math.round(damage), vel: S.vel.toArray().map(Math.round) }; // for tests
+  S.vel.x += b.push[0]; S.vel.y += b.push[1]; S.vel.z += b.push[2]; S.P.airDucks = 0; FX.pushed = { force: Math.round(b.force), damage: Math.round(b.damage), vel: S.vel.toArray().map(Math.round) }; // for tests
 }
 // over the map and its water, under the hands. Only with a picture whose depth can be read, as every PC's is
 function drawFx() {

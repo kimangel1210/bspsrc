@@ -13,6 +13,8 @@ export const CHANGELOG_EN = {
     'Explosions, rocket smoke and the trails of grenades, stickybombs and syringes, from the effect files of the game',
     'Guns flash at the muzzle and bullets leave tracers',
     'Rocket jumps and sticky jumps, with the push of the game (they do not hurt)',
+    'Rocket jumps no longer go higher than in the game',
+    'Stickybombs flash when they are ready to go off, as in the game',
     'Shotguns, the scattergun, the sniper rifle and the minigun throw out shells',
     'Walking no longer comes to a standstill for a second or two now and then',
   ],

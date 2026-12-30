@@ -88,6 +88,7 @@ export const FLYERS = { rocket: wm('rocket'), grenade: wm('grenade_grenadelaunch
 export const FX_FILES = ['explosion', 'rockettrail', 'stickybomb', 'nailtrails', 'muzzle_flash', 'bullet_tracers', 'shellejection'].map((n) => `particles/${n}.pcf`);
 const team = (n) => [`${n}_red`, `${n}_blue`];
 export const TRAILS = { rocket: ['rockettrail', 'rockettrail'], grenade: team('pipebombtrail'), sticky: team('stickybombtrail'), syringe: team('nailtrails_medic') };
+export const READY = team('stickybomb_pulse'); // a sticky that can go off now
 export const TRAIL_WET = 'rockettrail_underwater', BOOMS = { wall: 'ExplosionCore_Wall', air: 'ExplosionCore_MidAir', wet: 'ExplosionCore_MidAir_underwater', wetWall: 'ExplosionCore_Wall_underwater' };
 // by class and weapon key (tf_weapon_*.ctx MuzzleFlashParticleEffect, TracerEffect): what flashes at the muzzle, what a bullet leaves in the air, one bullet in so many
 // (FX_FireBullets: 2, the minigun the usual 4). brass: the shell that comes out when the motion says so (event 6002; pistols have none), for the minigun a stream of them.
@@ -95,7 +96,7 @@ export const TRAIL_WET = 'rockettrail_underwater', BOOMS = { wall: 'ExplosionCor
 const flash = (muzzle, tracer = null, every = 2) => ({ muzzle, tracer: tracer && team(tracer), every }), SG = { ...flash('muzzle_shotgun', 'bullet_shotgun_tracer01'), brass: 'shell_shotgun' }, PS = flash('muzzle_pistol', 'bullet_pistol_tracer01');
 export const FLASH = { scout: { 1: { ...flash('muzzle_scattergun', 'bullet_scattergun_tracer01'), brass: 'shell_shotgun' }, 2: PS }, soldier: { 2: SG }, pyro: { 2: SG }, demoman: { 1: flash('muzzle_grenadelauncher'), 2: flash('muzzle_pipelauncher') },
   heavy: { 1: { ...flash('muzzle_minigun_constant', 'bullet_tracer01', 4), constant: true, stream: 'eject_minigunbrass' }, 2: SG }, engineer: { 1: SG, 2: PS }, medic: { 1: flash('muzzle_syringe') }, sniper: { 1: { ...flash('muzzle_sniperrifle'), brass: 'shell_sniperrifle' }, 2: flash('muzzle_smg', 'bullet_pistol_tracer01') }, spy: { 1: flash('muzzle_revolver', 'bullet_pistol_tracer01') } };
-export const FX_USED = [...Object.values(FLASH).flatMap((c) => Object.values(c).flatMap((x) => [x.muzzle, ...(x.tracer || []), ...(x.stream ? [x.stream] : [])])), ...Object.values(TRAILS).flat(), TRAIL_WET, ...Object.values(BOOMS)];
+export const FX_USED = [...Object.values(FLASH).flatMap((c) => Object.values(c).flatMap((x) => [x.muzzle, ...(x.tracer || []), ...(x.stream ? [x.stream] : [])])), ...Object.values(TRAILS).flat(), ...READY, TRAIL_WET, ...Object.values(BOOMS)];
 export const DOT_FILES = ['red', 'blue'].map((c) => `materials/effects/sniperdot_${c}.vtf`); // a sniper's dot, by team
 // Two bundles per class in the bucket: 'melee' (arms, motions, the melee weapon: all a phone needs) and 'guns'.
 export const bundleFile = (cls, part) => `weapons/${cls}-${part}.bin.gz`;

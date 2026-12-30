@@ -11,6 +11,19 @@ export function setup(eye, f, r, u, offset, trace) {
   const src = add(add(add(eye, f, offset[0]), r, offset[1]), u, offset[2]), far = add(eye, f, 2000), t = trace(eye, far, NONE);
   return { src, dir: t.fraction > 0.1 ? unit(add(add(eye, f, 2000 * t.fraction), src, -1)) : f };
 }
+/**
+ * How one's own explosion throws one: the rocket jump and the sticky jump (CTFGameRules::RadiusDamage, CTFRadiusDamageInfo::ApplyToEntity,
+ * CTFPlayer::ApplyPushFromDamage). A soldier in the air takes only 0.6 of his own rocket, and is thrown by that (OnTakeDamage comes before
+ * ApplyOnDamageModifyRules, which notes the damage for the push). A perfect c-tap with a launcher that fires from the middle: 691 units up, as in the game
+ * (tools/tf/jumptest.mjs). who: { pos: feet, half: of its box, ducking, onGround, wet, soldier } -> { push, damage } or null: out of reach
+ */
+export function blastPush(kind, at, who) {
+  const rocket = kind === 'rocket', R = rocket ? 121 : 146, h = who.half, o = who.pos, c = [o[0], o[1], o[2] + h[2]], far = (a) => len(add(a, at, -1));
+  if (Math.hypot(...[0, 1, 2].map((k) => Math.max(0, Math.abs(at[k] - c[k]) - h[k]))) > R) return null;
+  const air = !who.onGround, damage = { rocket: 90, grenade: 100, sticky: 120 }[kind] * (1 - 0.5 * Math.min(R, far(o), far(c)) / R) * (rocket ? 1 : 0.75) * (who.soldier && air && !who.wet ? 0.6 : 1);
+  const force = Math.min(1000, damage * 82 / (who.ducking ? 55 : 82) * (who.soldier ? (air ? 10 : 5) : 9));
+  return { push: unit(add(c, [at[0], at[1], at[2] - 10], -1)).map((x) => x * force), damage, force };
+}
 export class Projectiles {
   /** env: { trace(a, b, half) -> { fraction, normal, startSolid, sky, body, ... }, explode({ at, n, hit, kind, damage, radius, trace }), sound(name, at, volume), near(min, max), surf(trace) (tumble.js), stick(p, trace), gone(p) } */
   constructor(env, random = Math.random) { this.env = env; this.rnd = random; this.list = []; this.id = 0; this.time = 0; }
@@ -34,11 +47,14 @@ export class Projectiles {
     if (kind === 'sticky') { const mine = this.list.filter((x) => x.kind === 'sticky' && x !== p && !x.due); if (mine.length >= STICKIES) mine[0].due = true; } // one too many: the oldest goes off
     return p;
   }
+  /** one just fired goes on at once, in the tick it was made in */
+  start(p) { if (p && p.kind === 'rocket') { this._rocket(p); this.list = this.list.filter((x) => !x.dead); } }
   get stickies() { return this.list.filter((p) => p.kind === 'sticky').length; }
   /** the right button: every sticky old enough goes off -> 'done', 'early' (some are too new) or null (there are none) */
   detonate() {
     const l = this.list.filter((p) => p.kind === 'sticky'); if (!l.length) return null; let early = false;
-    for (const p of l) if (this.time - p.born < LIVE) early = true; else p.due = true;
+    for (const p of l) if (this.time - p.born < LIVE) early = true; else this._blow(p);
+    this.list = this.list.filter((p) => !p.dead);
     return early ? 'early' : 'done';
   }
   clear(kind = null) { for (const p of this.list) if (!kind || p.kind === kind) { p.dead = true; this.env.gone(p); } this.list = this.list.filter((p) => !p.dead); }
@@ -67,6 +83,7 @@ export class Projectiles {
   }
   _bomb(p) {
     if (p.due || (p.kind === 'grenade' && this.time - p.born > FUSE)) { this._blow(p); return; }
+    if (p.kind === 'sticky' && !p.ready && this.time - p.born >= LIVE) { p.ready = true; if (this.env.ready) this.env.ready(p); } // the flash that says it can go off now
     p.turnWas = p.turn; if (p.stuck) return; const b = p.body, met = b.step(TICK, this.env, p.kind === 'sticky'); p.pos = b.origin; p.vel = b.v; p.turn = b.q; if (!met) return;
     if (p.kind === 'sticky') { if (!met.trace.sky) { p.stuck = true; p.n = met.n; p.vel = NONE.slice(); } } // to whatever it touches first
     else if (met.trace.sky) { this._end(p); return; } // PipebombTouch: gone
