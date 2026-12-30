@@ -1,6 +1,10 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.18.2': [
+    'Rocket jumps no longer go higher than in the game',
+    'Stickybombs flash when they are ready to go off, as in the game',
+  ],
   '1.18.1': [
     'Team Fortress 2 rockets, grenades, stickybombs and syringes fly, and go off or stick. Hold to throw a sticky further, right click sets them off. Explosions leave scorches and break glass and wood',
     'Firing fast no longer makes the picture stutter',
@@ -13,8 +17,6 @@ export const CHANGELOG_EN = {
     'Explosions, rocket smoke and the trails of grenades, stickybombs and syringes, from the effect files of the game',
     'Guns flash at the muzzle and bullets leave tracers',
     'Rocket jumps and sticky jumps, with the push of the game (they do not hurt)',
-    'Rocket jumps no longer go higher than in the game',
-    'Stickybombs flash when they are ready to go off, as in the game',
     'Shotguns, the scattergun, the sniper rifle and the minigun throw out shells',
     'Walking no longer comes to a standstill for a second or two now and then',
   ],
