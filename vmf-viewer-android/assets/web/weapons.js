@@ -54,6 +54,13 @@ export const SOUNDS = {
   'weapon_revolver.single': on(s(1, 'revolver_shoot')), 'weapon_revolver.clipempty': s(0.7, 'pistol/pistol_empty'), 'weapon_revolver.reload1': s(1, 'revolver_reload_cylinder_open'), 'weapon_revolver.reload2': s(1, 'revolver_reload_cylinder_arm'), 'weapon_revolver.reload3': s(1, 'revolver_reload_cylinder_close'),
   'weapon_minigun.fire': s(1, 'minigun_shoot'), 'weapon_minigun.spin': s(1, 'minigun_spin'), 'weapon_minigun.windup': s(1, 'minigun_wind_up'), 'weapon_minigun.winddown': s(1, 'minigun_wind_down'), 'weapon_minigun.clipempty': s(1, 'minigun_empty'),
   'weapon_sniperrifle.single': on(s(1, 'sniper_shoot')), 'weapon_sniperrifle.clipempty': s(0.7, 'pistol/pistol_empty'), 'weapon_sniperrifle.boltback': s(0.45, 'sniper_bolt_forward'), 'weapon_sniperrifle.boltforward': s(0.45, 'sniper_bolt_back'),
+  'weapon_rpg.single': on(s(1, 'rocket_shoot')), 'weapon_rpg.reload': s(1, 'rocket_reload'), 'baseexplosioneffect.sound': s(1, 'explode1', 'explode2', 'explode3'),
+  'weapon_grenadelauncher.single': on(s(1, 'grenade_launcher_shoot')), 'weapon_grenadelauncher.drumstart': s(0.4, 'grenade_launcher_drum_start'), 'weapon_grenadelauncher.drumstop': s(0.4, 'grenade_launcher_drum_stop'),
+  'weapon_grenadelauncher.drumopen': s(1, 'grenade_launcher_drum_open'), 'weapon_grenadelauncher.drumload': s(1, 'grenade_launcher_drum_load'), 'weapon_grenadelauncher.drumclose': s(1, 'grenade_launcher_drum_close'),
+  'weapon_stickybomblauncher.single': on(s(1, 'stickybomblauncher_shoot')), 'weapon_stickybomblauncher.chargeup': on(s(1, 'stickybomblauncher_charge_up')), 'weapon_stickybomblauncher.modeswitch': on(s(1, 'stickybomblauncher_det')),
+  'weapon_stickybomblauncher.boltback': s(0.45, 'stickybomblauncher_boltback'), 'weapon_stickybomblauncher.boltforward': s(0.45, 'stickybomblauncher_boltforward'), 'player.usedeny': { vol: 0.32, waves: ['sound/common/wpn_denyselect.wav'] },
+  'weapon_grenade_pipebomb.explode': s(1, 'pipe_bomb1', 'pipe_bomb2', 'pipe_bomb3'), 'weapon_grenade_pipebomb.bounce': { ...s(0.5, 'grenade_impact'), pitch: [96, 100] },
+  'weapon_syringegun.single': on(s(1, 'syringegun_shoot')), 'weapon_syringegun.clipempty': s(0.7, 'pistol/pistol_empty'), 'weapon_syringegun.reload1': on(s(0.75, 'syringegun_reload_air1')), 'weapon_syringegun.reload2': s(0.5, 'syringegun_reload_glass2'), 'weapon_syringegun.reload3': s(0.75, 'syringegun_reload_air2'),
   'regenerate.touch': { vol: 1, waves: ['sound/items/regenerate.wav'] },
   'tfplayer.recharged': { vol: 1, waves: ['sound/player/recharged.wav'] },
   'weapon_bonesaw.miss': swing, 'weapon_bonesaw.hitworld': metal,
@@ -74,13 +81,16 @@ export const BREAKS = {
 
 // ---------------------------------------------------------------- files
 export const SHOTS_FILE = 'weapons/shots.bin.gz'; // the sounds of shooting and the pictures of the ammo count and the scope, for all classes
+// what flies (projectiles.js) and its model
+const wm = (n) => `models/weapons/w_models/w_${n}`;
+export const FLYERS = { rocket: wm('rocket'), grenade: wm('grenade_grenadelauncher'), sticky: wm('stickybomb'), syringe: wm('syringe_proj') };
 // Two bundles per class in the bucket: 'melee' (arms, motions, the melee weapon: all a phone needs) and 'guns'.
 export const bundleFile = (cls, part) => `weapons/${cls}-${part}.bin.gz`;
 const slotsOf = (cls, part) => HANDS[cls].slots.filter((w) => part === 'melee' ? w.melee : !w.melee);
 const mdlSet = (m) => [m + '.mdl', m + '.vvd', m + '.dx90.vtx'];
 const armsOf = (cls) => `${C}c_${HANDS[cls].arms}_arms`, animsOf = (cls) => `${C}c_${HANDS[cls].arms}_animations.mdl`;
 const used = (cls) => { // the motions a class needs out of the hundred in its file
-  const ok = new Set(HANDS[cls].slots.filter((w) => !w.whole).flatMap((w) => ['draw', 'idle', 'idle_tap', ...((GUNS[cls] || {})[w.key] ? ['fire', 'reload', 'reload_start', 'reload_loop', 'reload_end', 'spool_up', 'spool_idle', 'spool_down'] : []), ...(w.melee ? ['swing_a', 'swing_b', 'stab_a', 'stab_b', 'stab_c', 'swing_left', 'swing_right'] : [])].map((n) => w.pre + n)));
+  const ok = new Set(HANDS[cls].slots.filter((w) => !w.whole).flatMap((w) => ['draw', 'idle', 'idle_tap', ...((GUNS[cls] || {})[w.key] ? ['fire', 'reload', 'reload_start', 'reload_loop', 'reload_end', 'spool_up', 'spool_idle', 'spool_down', 'autofire', 'reload_finish'] : []), ...(w.melee ? ['swing_a', 'swing_b', 'stab_a', 'stab_b', 'stab_c', 'swing_left', 'swing_right'] : [])].map((n) => w.pre + n)));
   return (n) => ok.has(n);
 };
 const slash = (p) => String(p).toLowerCase().replace(/\\/g, '/').replace(/\.vtf$/, '');
@@ -119,8 +129,8 @@ const num = (v, d) => { const x = parseFloat(v); return Number.isFinite(x) ? x :
 const vec = (v, d) => { const a = (String(v || '').match(/-?\d*\.?\d+/g) || []).map(Number); return a.length > 2 ? a.slice(0, 3) : d; };
 /** one model with its materials and decoded textures; anim: only its bones matter */
 export const texturesOf = (kv) => TEX_KEYS.filter((k) => kv[k] && /[\\/]/.test(kv[k])).map((k) => `materials/${slash(kv[k])}.vtf`);
-export function buildModel(path, files, tex) {
-  const m = parseModel(...mdlSet(path).map((f) => files.get(f)), 0, () => /v_pda_spy/.test(path)); // the others move with the arms' motions
+export function buildModel(path, files, tex, held = true) { // held: its bones follow the arms'; otherwise it stands as it was made
+  const m = parseModel(...mdlSet(path).map((f) => files.get(f)), 0, held ? () => /v_pda_spy/.test(path) : null); // the others move with the arms' motions
   const materials = m.textures.map((t) => {
     const kv = [...(m.cdtextures.length ? m.cdtextures : ['']), ''].map((cd) => files.get(`materials/${(cd + t).replace(/^\/+/, '')}.vmt`)).filter(Boolean).map(readMaterial)[0];
     if (!kv) return { tex: -1, name: t };
@@ -158,12 +168,13 @@ export function build(cls, part, files, set) {
 const SWITCH = 0.5, DRAW_RATE = 0.67 / SWITCH; // weapons are ready half a second after a switch; the motion is hurried to match
 const FADE = 0.2, REACH = 48, BOX = [18, 18, 18];
 const spline = (x) => x * x * (3 - 2 * x);
+const MOTION = { pull: 'autofire', reload_end: 'reload_finish' }; // called otherwise by some
 export class Hands {
   /** set: build()'s; key: the weapon to start with; own: what the class carries (guns.js Ammo); does: { shoot, punch, zoom, jumping } for its guns */
   constructor(set, key, own = null, does = null) {
     this.set = set; this.guns = {}; this.gun = null; this.ticks = 0;
-    const play = (n) => { const i = this.find(n === 'idle' ? [this.weapon.pre + 'idle', this.weapon.pre + 'idle_tap'] : [this.weapon.pre + n]); if (i < 0) return 0; this.play(i, this.t); return seqDuration(this.anims, i); };
-    if (own && does) for (const [k, spec] of Object.entries(GUNS[set.cls] || {})) this.guns[k] = new Gun(spec, k, own, { ...does, play, sound: (n) => this.events.push(n), loop: (n) => this.events.push({ loop: n }) });
+    const play = (n) => { const i = this.find(n === 'idle' ? [this.weapon.pre + 'idle', this.weapon.pre + 'idle_tap'] : [this.weapon.pre + n, ...(MOTION[n] ? [this.weapon.pre + MOTION[n]] : [])]); if (i < 0) return 0; this.play(i, this.t); return seqDuration(this.anims, i); };
+    if (own && does) for (const [k, spec] of Object.entries(GUNS[set.cls] || {})) if (!spec.launch || does.has(spec.launch)) this.guns[k] = new Gun(spec, k, own, { ...does, play, sound: (n) => this.events.push(n), loop: (n) => this.events.push({ loop: n }) });
     this.events = []; this.fades = []; this.next = 0; this.t = 0; this.draw(key, 0); }
   get anims() { return this.weapon.whole ? this.weapon.model.anim : this.set.anims; }
   find(names) { const q = this.anims.seqs.map((x, i) => [x, i]).filter(([x]) => names.includes(x.name)); return q.length ? q[Math.floor(Math.random() * q.length)][1] : -1; }

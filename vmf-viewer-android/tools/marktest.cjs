@@ -38,7 +38,7 @@ srv.listen(0, async () => {
       if (s.look) { const c = v.camera.position; S.yaw = Math.atan2(s.look[1] - c.y, s.look[0] - c.x) * 180 / Math.PI; S.pitch = -Math.atan2(s.look[2] - c.z, Math.hypot(s.look[0] - c.x, s.look[1] - c.y)) * 180 / Math.PI; await new Promise((q) => setTimeout(q, 200)); }
       const it = s.prop !== undefined && S.phys.items.find((x) => x.prop === s.prop), was = it && [...it.c]; S.marks = S.marks || []; const n = S.marks.length; MARKS.log.length = 0;
       Math.random = () => 0; MARKS.last = null; const H = () => v.KNIFE.state || v.ARMS.state, next = H().next; v.KNIFE.btn = 1; for (let k = 0; k < 60 && H().next === next; k++) await new Promise((q) => setTimeout(q, 25)); v.KNIFE.btn = 0; const swung = H().next !== next; for (let k = 0; k < 80 && (k < 12 || H().smack); k++) await new Promise((q) => setTimeout(q, 50));
-      const m = S.marks.slice(n).map((x) => ({ file: x.userData.mark.file, tris: x.geometry.attributes.position.count / 3, on: x.parent === S.group ? 'map' : 'object', culled: x.layers.mask !== 1 }));
+      const m = S.marks.slice(n).map((x) => ({ file: x.userData.mark.file, tris: x.n / 3, on: x.parent === S.group ? 'map' : 'object', culled: x.batch.mesh.layers.mask !== 1 }));
       return { swung, marks: m, ms: MARKS.ms, broken: s.body !== undefined ? !!(S.ents.ents.find((x) => x.body === s.body) || { st: {} }).st.glass || !S.ents.bodies[s.body].visible : undefined, all: S.marks.length, heard: MARKS.log.join(), last: MARKS.last, moved: it ? +Math.hypot(...it.c.map((c, k) => c - was[k])).toFixed(1) : undefined };
     }, s);
     console.log(map, i, JSON.stringify(r)); await p.screenshot({ path: `${out}/${map}-${i}.png` });

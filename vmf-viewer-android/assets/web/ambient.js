@@ -86,7 +86,7 @@ export function distGain(level, dist) {
 // ---------------------------------------------------------------- the game's mixer (scripts/soundmixers.txt, Default_Mix)
 // Every sound here is in "All" (0.72) but these; as multiples of it, so what is not named stays at 1.
 const has = (p, x) => p.includes(x);
-export const mixOf = (p, level) => (has(p, '/mvm/') ? 1 : has(p, 'explo') && level >= 120 ? 0.9 : has(p, 'weapon') && level >= 120 ? 0.79 : has(p, 'music/') ? 0.81 : 0.72) / 0.72;
+export const mixOf = (p, level) => (has(p, '/mvm/') ? 1 : has(p, 'explo') && level >= 120 ? 0.9 : has(p, 'weapon') && level >= 120 ? 0.79 : has(p, 'impact_bullet') ? 0.67 : has(p, 'music/') ? 0.81 : 0.72) / 0.72;
 // while something louder in rank plays, these sink to a share of their volume: [rank, share]
 const DUCKED = [[/ambient\/(alarms|atmos|wind|water|fire|gas|levels|creatures)/, 20, 0.6], [/vehicles\//, 20, 0.68], [/music\//, 25, 0.75]];
 const duckOf = (p) => { const d = DUCKED.find((x) => x[0].test(p)); return d ? [d[1], d[2]] : null; };
