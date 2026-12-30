@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GunHud, SCOPE_GLSL } from './gunhud.js';
 import { FastDraw, FAST_LAYER, FAST_SKY } from './fastdraw.js';
 import { SunShadow, shadowReach, sunUniforms, SUN_VERTEX, SUN_VERTEX_MAIN, SUN_FRAGMENT } from './sunshadow.js';
 import { CollisionWorld, fadeOf, brushPolys } from './vmf.js';
@@ -866,7 +867,7 @@ function measureExposure(pic) {
 }
 function ccBegin() {
   CC.screen = null;
-  const plain = EXPO.eye || renderer.userData.msaa ? { own: 1, use: [] } : null; // measured, or antialiased: drawn into the texture also when nothing is corrected
+  const plain = EXPO.eye || renderer.userData.msaa || ZOOM.on ? { own: 1, use: [] } : null; // measured, or antialiased: drawn into the texture also when nothing is corrected
   const c = ccOn() ? ccWhat() || plain : plain; if (!c) return null;
   const z = renderer.getDrawingBufferSize(new THREE.Vector2()), n = renderer.userData.msaa && !(GPUT && GPUT.now.plain) ? 4 : 0;
   if (!CC.rt || CC.rt.width !== z.x || CC.rt.height !== z.y || CC.rt.samples !== n || CC.of !== renderer) { if (CC.rt) { if (CC.rt.depthTexture) CC.rt.depthTexture.dispose(); CC.rt.dispose(); } CC.rt = new THREE.WebGLRenderTarget(z.x, z.y, { samples: n, depthBuffer: true, resolveDepthBuffer: false, depthTexture: n && depthBack() ? new THREE.DepthTexture(z.x, z.y, THREE.UnsignedIntType) : null }); CC.of = renderer; }
@@ -894,16 +895,23 @@ function ccEnd(c) {
   if (CC.hold) { settle(false); CC.rt.samples = 4; CC.hold = false; }
   if (!CC.quad) {
     const m = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false,
-      uniforms: { pic: { value: null }, glow: { value: null }, glows: { value: 0 }, own: { value: 1 }, w: { value: new THREE.Vector4() }, t0: { value: null }, t1: { value: null }, t2: { value: null }, t3: { value: null } },
+      uniforms: { pic: { value: null }, glow: { value: null }, glows: { value: 0 }, scope: { value: false }, scopeTint: { value: null }, scopeBend: { value: null }, scopeBar: { value: null }, scopeBars: { value: null }, scopeWide: { value: 1 }, scopeCharge: { value: 0 }, own: { value: 1 }, w: { value: new THREE.Vector4() }, t0: { value: null }, t1: { value: null }, t2: { value: null }, t3: { value: null } },
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-      fragmentShader: `precision highp sampler3D; uniform sampler2D pic; uniform sampler2D glow; uniform float glows; uniform float own; uniform vec4 w; uniform sampler3D t0; uniform sampler3D t1; uniform sampler3D t2; uniform sampler3D t3; varying vec2 vUv;
-        void main() { vec3 c = texture2D(pic, vUv).rgb; if (glows > 0.0) c = min(c + texture2D(glow, vUv).rgb * glows, 1.0); vec3 a = c * (31.0 / 32.0) + 0.5 / 32.0, o = c * own; if (w.x > 0.0) o += texture(t0, a).rgb * w.x;
-          if (w.y > 0.0) o += texture(t1, a).rgb * w.y; if (w.z > 0.0) o += texture(t2, a).rgb * w.z; if (w.w > 0.0) o += texture(t3, a).rgb * w.w; gl_FragColor = vec4(o, 1.0); }` });
+      fragmentShader: `precision highp sampler3D; uniform sampler2D pic; uniform sampler2D glow; uniform float glows; uniform bool scope; uniform float own; uniform vec4 w; uniform sampler3D t0; uniform sampler3D t1; uniform sampler3D t2; uniform sampler3D t3; varying vec2 vUv;
+        vec3 see(vec2 uv) { vec3 c = texture2D(pic, uv).rgb; if (glows > 0.0) c = min(c + texture2D(glow, uv).rgb * glows, 1.0); vec3 a = c * (31.0 / 32.0) + 0.5 / 32.0, o = c * own; if (w.x > 0.0) o += texture(t0, a).rgb * w.x;
+          if (w.y > 0.0) o += texture(t1, a).rgb * w.y; if (w.z > 0.0) o += texture(t2, a).rgb * w.z; if (w.w > 0.0) o += texture(t3, a).rgb * w.w; return o; }
+        ${SCOPE_GLSL}
+        void main() { gl_FragColor = vec4(scope ? scoped(vUv) : see(vUv), 1.0); }` });
     const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m); q.frustumCulled = false; CC.quad = { scene: new THREE.Scene(), cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), m }; CC.quad.scene.add(q);
   }
   const u = CC.quad.m.uniforms; u.pic.value = CC.rt.texture; u.own.value = c.own; u.w.value.set(...[0, 1, 2, 3].map((i) => (c.use[i] ? c.use[i][1] : 0))); for (let i = 0; i < 4; i++) u['t' + i].value = (c.use[i] || c.use[0] || [null])[0];
   measureExposure(CC.rt.texture);
   u.glows.value = EXPO.bloom && EXPO.eye ? EXPO.eye.bloom : 0; u.glow.value = u.glows.value > 0 ? EXPO.bloom.of(renderer, CC.rt.texture, CC.rt.width, CC.rt.height) : null;
+  const G = ARMS.hud, gun = ZOOM.on && ARMS.state && ARMS.state.gun; u.scope.value = !!(gun && G);
+  if (u.scope.value) { // a sniper looks through the scope
+    if (!G.scope) G.scope = Object.fromEntries([['scopeTint', 'scope_sniper_ul'], ['scopeBend', 'scope_normal_ul'], ['scopeBar', 'sniperscope_numbers'], ['scopeBars', 'sniperscope_numbers2']].map(([k, n]) => { const q = G.pics[n], t = new THREE.DataTexture(q.data, q.w, q.h, THREE.RGBAFormat); t.minFilter = t.magFilter = THREE.LinearFilter; if (k === 'scopeBar') t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true; return [k, t]; }));
+    for (const k in G.scope) u[k].value = G.scope[k]; u.scopeWide.value = innerWidth / innerHeight; u.scopeCharge.value = gun.charge / 150;
+  }
   CC.screen = null; renderer.setRenderTarget(null); renderer.render(CC.quad.scene, CC.quad.cam);
 }
 // is any water in the picture? (its box: what hides it is not asked)
@@ -2862,7 +2870,7 @@ addEventListener('keydown', (e) => {
   }
   if (!inMap()) return;
   if (e.code === 'BracketLeft') changeFlySpeed(-1); if (e.code === 'BracketRight') changeFlySpeed(1);
-  if (e.code === 'KeyF') toggleMode(); if (e.code === 'KeyR' && !e.repeat) restart(); if (e.code === 'KeyE') useAction();
+  if (e.code === 'KeyF') toggleMode(); if (e.code === 'KeyY' && !e.repeat && !e.ctrlKey && !e.metaKey) restart(); if (e.code === 'KeyE') useAction();
   if (e.code === 'KeyV' && !e.repeat) toggleColl();
   if (e.code === 'Digit3' && !e.repeat) drawKnifeAgain();
   if (/^Digit[1-5]$/.test(e.code) && !e.repeat) pickWeapon(Number(e.code.slice(-1)));
@@ -4076,7 +4084,7 @@ const knifeOn = () => SET.knife !== false && !!S.map && playing().hands === 'kni
 // Without the picture (offline, not there): the plain cross
 var CROSS = { mod: null, pic: undefined, now: '' };
 function updateCross() {
-  const el = $('cross'), off = SET.cross === 'off', cs = playing().cross !== 'weapon', key = ARMS.state ? ARMS.state.key : ARMS.key || (FINE_POINTER ? 1 : 3), dpr = window.devicePixelRatio || 1;
+  const el = $('cross'), off = SET.cross === 'off' || (ZOOM.on && !!ARMS.hud), /* the scope has its own lines */ cs = playing().cross !== 'weapon', key = ARMS.state ? ARMS.state.key : ARMS.key || (FINE_POINTER ? 1 : 3), dpr = window.devicePixelRatio || 1;
   const want = off ? 'off' : cs ? `${playing().cross} ${innerWidth} ${innerHeight} ${dpr}` : `tf ${S.P.cls.id} ${key} ${dpr} ${CROSS.pic ? 1 : 0}`;
   if (want === CROSS.now) return;
   if (!CROSS.mod) { if (!CROSS.job) CROSS.job = import('./crosshair.js').then((m) => { CROSS.mod = m; }).catch((err) => console.warn('crosshair', err)); return; }
@@ -4479,10 +4487,10 @@ function showKeys(on, till = null) {
   KEYS.on = on; KEYS.till = on ? till : null;
   if (on) {
     const rows = [...(knifeOn() ? [[L('클릭', 'Click'), L('베기 · 찌르기', 'Slash · stab')], ['3', L('칼 꺼내기', 'Draw the knife')]] : []),
-      ...(!armsOn() ? [] : [[L('클릭', 'Click'), L('쏘기, 근접 무기 휘두르기', 'Shoot, swing the melee weapon')], [`1–${Math.max(3, ...(ARMS.set ? ARMS.set.slots.map((x) => x.key) : []))} · ${L('휠', 'wheel')}`, L('무기 바꾸기', 'Switch weapons')]]),
+      ...(!armsOn() ? [] : [[L('클릭', 'Click'), L('쏘기, 근접 무기 휘두르기', 'Shoot, swing the melee weapon')], [`1–${Math.max(3, ...(ARMS.set ? ARMS.set.slots.map((x) => x.key) : []))} · ${L('휠', 'wheel')}`, L('무기 바꾸기', 'Switch weapons')], ...(ARMS.guns && !goHands() ? [['R', L('재장전', 'Reload')]] : [])]),
       ...(S.P.cls.rules && S.P.cls.rules.walk ? [['Shift', L('조용히 걷기', 'Walk quietly')]] : []),
       ...(classList().length < 2 ? [] : [[',', L('병과 변경', 'Change class')]]),
-      ['F', L('노클립', 'Noclip')], ['[ / ]', L('노클립 속도 -100 / +100', 'Noclip speed -100 / +100')], ['R', L('다시 시작', 'Restart')], ['Q', L('체크포인트 저장', 'Save a checkpoint')], ['T / G', L('최근 / 그 전 체크포인트', 'Last / earlier checkpoint')],
+      ['F', L('노클립', 'Noclip')], ['[ / ]', L('노클립 속도 -100 / +100', 'Noclip speed -100 / +100')], ['Y', L('다시 시작', 'Restart')], ['Q', L('체크포인트 저장', 'Save a checkpoint')], ['T / G', L('최근 / 그 전 체크포인트', 'Last / earlier checkpoint')],
       ['E', L('사용', 'Use')], ['Tab', L('맵 정보', 'Map info')], ['Esc', L('메뉴', 'Menu')], ['H', L('이 안내 켜기 · 끄기', 'Show / hide this')]];
     $('keyHelp').innerHTML = rows.map(([k, v]) => `<b>${esc(k)}</b><span>${esc(v)}</span>`).join('');
   }
@@ -4596,6 +4604,7 @@ function loadArms(cls = armsWho()) {
     if (!goHands() && FINE_POINTER) {
       ARMS.guns = await import('./guns.js');
       if (g && !ARMS.more) ARMS.more = await fetchKept(g, A.SHOTS_FILE).then((u8) => V.readBundle(u8)).catch((err) => { console.warn('gun sounds', err); return null; });
+      if (ARMS.more && !ARMS.hud) { ARMS.hud = new GunHud(ARMS.more); $('hud').appendChild(ARMS.hud.canvas); }
       if (ARMS.job !== job) return;
     }
     clearArms(); Object.assign(ARMS, { set, A, V });
@@ -4641,13 +4650,14 @@ function armObject(model) {
 function pickWeapon(key) { if (armsReady() && ARMS.set.slots.some((x) => x.key === key)) ARMS.state.draw(key, ARMS.t); }
 function drawArms(dt) {
   const zk = Math.max(0, Math.min(1, ZOOM.k + (ZOOM.on && S.mode === 'walk' ? dt : -dt) / 0.1)); if (zk !== ZOOM.k) { ZOOM.k = zk; setFov(); }
+  ammoHud();
   S.P.aimMax = ARMS.state && ARMS.state.gun && S.mode === 'walk' ? ARMS.state.gun.slow : 0;
   if (!ARMS.set || !armsOn() || S.mode !== 'walk' || S.picking || ARMS.set.cls !== armsWho()) { ZOOM.on = false; armLoop(null); if (ARMS.state && S.mode !== 'walk') { ARMS.key = ARMS.state.key; ARMS.state = null; } return; }
   const { A, V } = ARMS;
   ARMS.t += dt;
   if (!ARMS.state) { ARMS.t = 0; ZOOM.on = false; ARMS.state = new A.Hands(ARMS.set, ARMS.key || (FINE_POINTER ? 1 : 3), ownAmmo(), GUN_DOES); ARMS.sway = new V.Sway(); ARMS.lightAt = null; }
   const st = ARMS.state, f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), play = !S.paused && !S.settingsOpen;
-  st.update(ARMS.t, play && !!(KNIFE.btn & 1 || KNIFE.tap), play && !!(KNIFE.btn & 2), swingHits(f)); strike(st);
+  st.update(ARMS.t, play && !!(KNIFE.btn & 1 || KNIFE.tap), play && !!(KNIFE.btn & 2), swingHits(f), play && S.keys.has('KeyR')); strike(st);
   for (const e of st.events.splice(0)) if (e.loop !== undefined) armLoop(e.loop); else armSound(e);
   if (ZOOM.on) return; // the scope alone
   // the bob of the game's hands; TF2's do not trail behind a turning view
@@ -4667,6 +4677,12 @@ function drawArms(dt) {
   }
   handLight(ARMS, V, ARMS.u, dt); handMirror(ARMS, armsScene);
   renderHands(armsScene, goHands() ? 54 : SET.vmFov); // viewmodel_fov
+}
+// how many shots are left, as the game shows it, while a gun is in hand
+function ammoHud() {
+  const G = ARMS.hud; if (!G) return; const st = ARMS.state, g = st && st.gun, own = ARMS.own;
+  if (!g || !own || S.mode !== 'walk' || S.picking || S.paused || !armsOn()) { G.hide(); return; }
+  G.draw({ clip: g.clip, left: g.left, most: own.max[g.spec.pool] + Math.max(0, g.spec.clip), red: S.team !== 3, t: ARMS.t, high: innerHeight, dpr: window.devicePixelRatio || 1 });
 }
 // the minigun's sound of the moment, round and round until another takes its place (CTFMinigun::WeaponSoundUpdate)
 function armLoop(name) {
@@ -4822,7 +4838,7 @@ function updatePauseUi() {
   $('pClass').textContent = `${team ? teamLabel(team) + ' · ' : ''}${S.P.cls.name}${FINE_POINTER ? ' · ,' : ''}`;
   const n = S.map.spawns.length;
   const g = spawnGroupOf(S.spawnIdx);
-  $('pSpawn').textContent = n ? `${L('지금', 'Now')}: ${g ? g.shown : L('스폰', 'spawn')}${FINE_POINTER ? L(' · R: 다음', ' · R: next') : ''}` : L('스폰 지점 없음', 'No spawn points');
+  $('pSpawn').textContent = n ? `${L('지금', 'Now')}: ${g ? g.shown : L('스폰', 'spawn')}${FINE_POINTER ? L(' · Y: 처음부터', ' · Y: restart') : ''}` : L('스폰 지점 없음', 'No spawn points');
   const ONOFF = (on) => (on ? L('켬', 'on') : L('끔', 'off'));
   $('pGameItem').style.display = FILE_MAP.now ? '' : 'none';
   $('pGame').textContent = playing().label;
@@ -4862,10 +4878,10 @@ function selectPause(i) {
   const items = pauseItems();
   items.forEach((el, k) => el.classList.toggle('sel', k === Math.max(0, Math.min(items.length - 1, i))));
 }
-const CONTROLS_PC = EN ? [['W A S D', 'Move'], ['Space', 'Jump'], ['C or Ctrl', 'Crouch'], ['Shift', 'Faster in noclip · walk quietly (Counter-Strike)'], ['E', 'Use (the button or door you aim at)'], ['Mouse', 'Look around (click the screen to lock the mouse)'], ['Left / right click', 'Swing the melee weapon · Counter-Strike: slash / stab'], ['1–5, wheel', 'Switch weapons (TF2) · 3 draws the knife again (Counter-Strike)'],
-  ['F', 'Noclip on/off'], ['[ / ]', 'Noclip speed down / up by 100'], ['R', 'Restart from your team\'s first spawn'], ['Q', 'Save a checkpoint (on the ground)'], ['T', 'Back to the last checkpoint'], ['G', 'Back to the checkpoint before it'], [',', 'Change class'], ['V', 'Collision view'], ['M', 'Markers (spawn points, boxes for props with missing models)'], ['Tab', 'Map info (while held)'], ['P', 'Speedometer'], ['H', 'Show or hide the key list'], ['Esc', 'Menu'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Hold Esc', 'Leave full screen']] : [])]
-  : [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게 · 조용히 걷기 (카운터 스트라이크)'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'], ['왼쪽 · 오른쪽 클릭', '근접 무기 휘두르기 · 카운터 스트라이크는 베기 · 찌르기'], ['1~5 · 휠', '무기 바꾸기 (팀포 2) · 3은 칼 다시 꺼내기 (카운터 스트라이크)'],
-  ['F', '노클립 켜기·끄기'], ['[ / ]', '노클립 속도 100씩 줄이기 / 늘리기'], ['R', '다시 시작 (팀의 첫 스폰으로)'], ['Q', '체크포인트 저장 (땅에서만)'], ['T', '최근 체크포인트로'], ['G', '한 단계 이전 체크포인트로'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['H', '키 안내 켜기·끄기'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
+const CONTROLS_PC = EN ? [['W A S D', 'Move'], ['Space', 'Jump'], ['C or Ctrl', 'Crouch'], ['Shift', 'Faster in noclip · walk quietly (Counter-Strike)'], ['E', 'Use (the button or door you aim at)'], ['Mouse', 'Look around (click the screen to lock the mouse)'], ['Left / right click', 'Shoot, swing the melee weapon · Counter-Strike: slash / stab'], ['1–5, wheel', 'Switch weapons (TF2) · 3 draws the knife again (Counter-Strike)'],
+  ['F', 'Noclip on/off'], ['[ / ]', 'Noclip speed down / up by 100'], ['R', 'Reload (TF2)'], ['Y', 'Restart from your team\'s first spawn'], ['Q', 'Save a checkpoint (on the ground)'], ['T', 'Back to the last checkpoint'], ['G', 'Back to the checkpoint before it'], [',', 'Change class'], ['V', 'Collision view'], ['M', 'Markers (spawn points, boxes for props with missing models)'], ['Tab', 'Map info (while held)'], ['P', 'Speedometer'], ['H', 'Show or hide the key list'], ['Esc', 'Menu'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Hold Esc', 'Leave full screen']] : [])]
+  : [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게 · 조용히 걷기 (카운터 스트라이크)'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'], ['왼쪽 · 오른쪽 클릭', '쏘기, 근접 무기 휘두르기 · 카운터 스트라이크는 베기 · 찌르기'], ['1~5 · 휠', '무기 바꾸기 (팀포 2) · 3은 칼 다시 꺼내기 (카운터 스트라이크)'],
+  ['F', '노클립 켜기·끄기'], ['[ / ]', '노클립 속도 100씩 줄이기 / 늘리기'], ['R', '재장전 (팀포 2)'], ['Y', '다시 시작 (팀의 첫 스폰으로)'], ['Q', '체크포인트 저장 (땅에서만)'], ['T', '최근 체크포인트로'], ['G', '한 단계 이전 체크포인트로'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['H', '키 안내 켜기·끄기'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
 const CONTROLS_TOUCH = EN ? [['Left half', 'Where you press is the joystick center: drag to move'], ['Right half', 'Drag to look around'], ['Jump / Crouch', 'Up / down in noclip'], ['Noclip · Spawn · Settings', 'Top left, next to the menu button'],
   ['Use', 'Use the button or door you aim at'], ['Attack', 'Swing the melee weapon in hand'], ['☰', 'Menu'], ['Gyro', 'Turn it on in the menu to look around by tilting the phone']]
   : [['왼쪽 절반', '누른 자리가 조이스틱 중심: 끌어서 이동'], ['오른쪽 절반', '끌어서 둘러보기'], ['점프 / 앉기', '노클립 중에는 위로 / 아래로'], ['노클립 · 스폰 · 설정', '왼쪽 위, 메뉴 버튼 옆'],

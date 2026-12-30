@@ -44,7 +44,7 @@ const srv = http.createServer((q, r) => {
     res.save2 = await key('KeyQ'); await pg.keyboard.down('KeyA'); await pg.waitForTimeout(600); await pg.keyboard.up('KeyA');
     res.last = await key('KeyT'); res.before = await key('KeyG');
     await pg.keyboard.down('Space'); await pg.waitForTimeout(300); res.airSave = await key('KeyQ'); await pg.keyboard.up('Space'); await pg.waitForTimeout(900);
-    res.restart = await key('KeyR'); res.none = await key('KeyT');
+    res.restart = await key('KeyY'); res.none = await key('KeyT');
     await pg.waitForTimeout(2500);
     res.again = (await ready(), await enter(() => pg.setInputFiles('#file', file))); // kept: nothing to download
     res.errors = [...new Set(errors.splice(0))].filter((e) => !/GPU stall/.test(e)).slice(0, 8);
