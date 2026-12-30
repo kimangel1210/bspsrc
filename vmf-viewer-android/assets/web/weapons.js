@@ -84,6 +84,7 @@ export const SHOTS_FILE = 'weapons/shots.bin.gz'; // the sounds of shooting and 
 // what flies (projectiles.js) and its model
 const wm = (n) => `models/weapons/w_models/w_${n}`;
 export const FLYERS = { rocket: wm('rocket'), grenade: wm('grenade_grenadelauncher'), sticky: wm('stickybomb'), syringe: wm('syringe_proj') };
+export const DOT_FILES = ['red', 'blue'].map((c) => `materials/effects/sniperdot_${c}.vtf`); // a sniper's dot, by team
 // Two bundles per class in the bucket: 'melee' (arms, motions, the melee weapon: all a phone needs) and 'guns'.
 export const bundleFile = (cls, part) => `weapons/${cls}-${part}.bin.gz`;
 const slotsOf = (cls, part) => HANDS[cls].slots.filter((w) => part === 'melee' ? w.melee : !w.melee);

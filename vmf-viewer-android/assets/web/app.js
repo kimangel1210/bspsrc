@@ -4288,6 +4288,25 @@ function moveFlyers(dt) {
     o.matrix.setPosition(...p.pos.map((x, k) => p.prev[k] + (x - p.prev[k]) * a)); o.matrixWorldNeedsUpdate = true;
   }
 }
+// the sniper's dot where the scope points (CSniperDot): 4 off what is hit but never seen further than 384, 2 across; a bright middle that grows with the charge
+function sniperDot() {
+  const gun = ZOOM.on && ARMS.state && ARMS.state.gun, file = ARMS.A && ARMS.A.DOT_FILES && ARMS.A.DOT_FILES[S.team === 3 ? 1 : 0]; let D = FLY.dot;
+  if (!gun || gun.spec.kind !== 'rifle' || !ARMS.more || !ARMS.more.has(file)) { if (D) D.visible = false; return; }
+  if (!D) {
+    const one = new THREE.PlaneGeometry(1, 1);
+    D = FLY.dot = new THREE.Mesh(one, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+      uniforms: { map: { value: null }, off: { value: 1 }, strong: { value: 0.1 }, expo: uniforms.expo },
+      vertexShader: 'uniform float off; varying vec2 vQ; void main() { vQ = position.xy; gl_Position = projectionMatrix * vec4(position.xy * 2.0, -off, 1.0); }', // always straight ahead
+      fragmentShader: `uniform sampler2D map; uniform float strong; uniform vec3 expo; varying vec2 vQ;
+        vec3 at(vec2 q) { vec4 t = texture2D(map, q + 0.5); return max(abs(q.x), abs(q.y)) > 0.5 ? vec3(0.0) : pow(t.rgb, vec3(2.2)) * t.a; }
+        void main() { gl_FragColor = vec4(pow((at(vQ) * 0.5 + at(vQ / strong)) * expo.x, vec3(1.0 / 2.2)), 1.0); }` }));
+    D.frustumCulled = false; D.renderOrder = 4; D.userData.mark = true;
+  }
+  if (D.parent !== scene) scene.add(D);
+  if (FLY.dotFile !== file) { FLY.dotFile = file; const t = ARMS.A.texturePath({ files: ARMS.more, textures: (FLY.dotT = []), texAt: new Map() })(file) >= 0 && FLY.dotT[0]; if (!t) return; const x = new THREE.DataTexture(t.data, t.w, t.h, THREE.RGBAFormat); x.magFilter = x.minFilter = THREE.LinearFilter; x.needsUpdate = true; if (D.material.uniforms.map.value) D.material.uniforms.map.value.dispose(); D.material.uniforms.map.value = x; }
+  const f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), p = [S.pos.x, S.pos.y, S.pos.z + S.P.eye], t = swingTrace(p, [p[0] + f.x * 384, p[1] + f.y * 384, p[2] + f.z * 384], [0, 0, 0]);
+  D.material.uniforms.off.value = Math.max(2, 384 * t.fraction - 4); D.material.uniforms.strong.value = Math.max(0.1, Math.min(1, gun.charge / 150)); D.visible = true;
+}
 /** what is carried (guns.js Ammo), for the class played; null: no guns here */
 function ownAmmo() {
   if (!ARMS.guns || !armsOn() || goHands()) return null;
@@ -4744,14 +4763,14 @@ function drawArms(dt) {
   ammoHud(); moveFlyers(dt);
   if (MARKS.mod && S.pvsMeshes && (S.boxed || 0) < S.pvsMeshes.length) { const m = S.pvsMeshes[S.boxed = (S.boxed || 0) + 1, S.boxed - 1]; MARKS.mod.boxes(m.geometry.attributes.position.array, m.userData.pvs.all); } // ahead of the first shot, a mesh a frame
   S.P.aimMax = ARMS.state && ARMS.state.gun && S.mode === 'walk' ? ARMS.state.gun.slow : 0;
-  if (!ARMS.set || !armsOn() || S.mode !== 'walk' || S.picking || ARMS.set.cls !== armsWho()) { ZOOM.on = false; armLoop(null); if (ARMS.state && S.mode !== 'walk') { ARMS.key = ARMS.state.key; ARMS.state = null; } return; }
+  if (!ARMS.set || !armsOn() || S.mode !== 'walk' || S.picking || ARMS.set.cls !== armsWho()) { ZOOM.on = false; sniperDot(); armLoop(null); if (ARMS.state && S.mode !== 'walk') { ARMS.key = ARMS.state.key; ARMS.state = null; } return; }
   const { A, V } = ARMS;
   ARMS.t += dt;
   if (!ARMS.state) { ARMS.t = 0; ZOOM.on = false; ARMS.state = new A.Hands(ARMS.set, ARMS.key || (FINE_POINTER ? 1 : 3), ownAmmo(), GUN_DOES); ARMS.sway = new V.Sway(); ARMS.lightAt = null; }
   const st = ARMS.state, f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), play = !S.paused && !S.settingsOpen;
   st.update(ARMS.t, play && !!(KNIFE.btn & 1 || KNIFE.tap), play && !!(KNIFE.btn & 2), swingHits(f), play && S.keys.has('KeyR')); strike(st);
   for (const e of st.events.splice(0)) if (e.loop !== undefined) armLoop(e.loop); else armSound(e);
-  if (ZOOM.on) return; // the scope alone
+  sniperDot(); if (ZOOM.on) return; // the scope alone
   // the bob of the game's hands; TF2's do not trail behind a turning view
   const b = ARMS.sway.update(dt, Math.hypot(S.vel.x, S.vel.y), [f.x, f.y, f.z]);
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), upv = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);

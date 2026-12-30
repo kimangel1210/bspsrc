@@ -882,7 +882,7 @@ export class EntitySystem {
       if ((sf(e) & 512 || num(e.kv.health, 0)) && !st.locked) this.press(e, this.player);
       return true;
     }
-    if (e.cls === 'func_breakable_surf') { this._hitPane(e, at); return true; }
+    if (e.cls === 'func_breakable_surf') { if (type === 'blast') this._blowPanes(e, at); else this._hitPane(e, at); return true; }
     if (!/^func_(breakable|physbox)$/.test(e.cls)) return false;
     const max = num(e.kv.health, 0);
     if (!(max > 0) || sf(e) & 1 || damage < num(e.kv.minhealthdmg, 0)) return false;
@@ -930,6 +930,13 @@ export class EntitySystem {
       if (ry > 0.8) this._shatter(e, x, y + 1); else if (ry < 0.2) this._shatter(e, x, y - 1);
       if (coin()) { this._shatter(e, x, y + 1); if (coin()) this._shatter(e, x, y + 2); }
     }
+  }
+  // an explosion takes the whole window; of tiles a rough patch (CBreakableSurface::TraceAttack)
+  _blowPanes(e, at) {
+    if (!e.st.glass) this._crack(e); const g = e.st.glass;
+    if (e.kv.surfacetype !== '1') { for (let y = 0; y < g.nh; y++) for (let x = 0; x < g.nw; x++) this._shatter(e, x, y); return; }
+    const [cx, cy] = this._paneAt(g, at).map(Math.trunc);
+    for (let x = cx - 4; x < cx + 4; x++) for (let y = cy - 4; y < cy + 4; y++) if (Math.abs(cx - x) + Math.abs(cy - y) < 2 + Math.floor(Math.random() * 4)) this._shatter(e, x, y);
   }
   // each engine tick: panes the rest no longer holds up fall, and the player breaks those they touch
   _glass(player) {
