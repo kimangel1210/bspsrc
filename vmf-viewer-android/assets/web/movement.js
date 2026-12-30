@@ -550,6 +550,8 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   // CGameMovement::CheckStuck (server side, as the game decides): returns true while still stuck
   function checkStuck() {
     if (!env.trace(o, o, hullOf(P)).startSolid) { P.stuckLast = 0; return false; }
+    // in the world: the whole table at once, as the game's client does it, so that nobody stands still for a second over a hair's breadth of ground
+    if (!P.stuckLast) for (const d of STUCK_TABLE) { const p = [o[0] + d[0], o[1] + d[1], o[2] + d[2]]; if (!env.trace(p, p, hullOf(P)).startSolid) { o = p; return false; } }
     if (P.stuckTime !== undefined && P.stuckTime >= P.clock - 0.05) return true; // CHECKSTUCK_MINTIME
     P.stuckTime = P.clock;
     const i = P.stuckLast || 0; P.stuckLast = i + 1;
