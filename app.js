@@ -838,9 +838,11 @@ function ccTable(file) {
   return t.tex;
 }
 // CS:GO: the picture is measured before its colours are corrected, a few places of it ten times a second (exposure.js)
+const NO_PLAIN = /[?&]oldlight\b/.test(location.search); // as before v1.18.4, for comparing: 1.6 times as bright, and squeezed
 var EXPO = { on: false, eye: null, rt: null, quad: null, buf: new Uint8Array(64 * 36 * 4), next: 0, busy: false };
 function setupExposure(map) {
-  EXPO.on = !!playing().exposure || !!map.hdr; EXPO.eye = null; if (EXPO.bloom) { EXPO.bloom.dispose(); EXPO.bloom = null; } uniforms.expo.value.set(1, EXPO.on ? 0 : 0.25, EXPO.on ? 1 : 1.6);
+  EXPO.on = !!playing().exposure || !!map.hdr; EXPO.eye = null; if (EXPO.bloom) { EXPO.bloom.dispose(); EXPO.bloom = null; } const plain = EXPO.on || (map.kind === 'bsp' && !NO_PLAIN);
+  uniforms.expo.value.set(1, plain ? 0 : 0.25, plain ? 1 : 1.6); // a map whose light has no high range is drawn by the game with nothing done to it, and cut off at white
   if (EXPO.on) import('./exposure.js').then((M) => { if (S.map === map) { EXPO.eye = new M.Exposure(map.entities, playing().id); EXPO.every = M.EVERY; } }).catch((err) => console.warn('exposure', err));
   if (map.hdr && !/[?&]nobloom\b/.test(location.search)) import('./bloom.js').then((M) => { if (S.map === map) EXPO.bloom = new M.Bloom(renderer, playing().id === 'css'); }).catch((err) => console.warn('bloom', err));
 }
@@ -2641,7 +2643,7 @@ function openPicker(onOpen) {
   for (const b of el.querySelectorAll('[data-team]')) b.onclick = () => { team = Number(b.dataset.team); mark(); };
   for (const b of box.querySelectorAll('[data-cls]')) b.onclick = () => { cls = b.dataset.cls; mark(); done(); };
   S.pickDone = done;
-  if (onOpen) loadArms(cls); // the last class picked is likely picked again: its weapons come meanwhile
+  if (onOpen) loadArms(goHands() ? armsWho() : cls); // the last class picked is likely picked again: its weapons come meanwhile
   S.pickNum = (n) => { const c = classes[n - 1]; if (c) { cls = c.id; mark(); done(); } };
   mark();
   if (document.pointerLockElement) document.exitPointerLock();
@@ -4226,7 +4228,8 @@ const GUN_DOES = {
     const p = [S.pos.x, S.pos.y, S.pos.z + S.P.eye], v = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(camera.quaternion).toArray(), f = v(0, 0, -1), r = v(1, 0, 0), u = v(0, 1, 0);
     for (const [x, y] of dirs) {
       const d = f.map((c, k) => c + r[k] * x + u[k] * y), l = Math.hypot(...d), hit = bulletHit(p, d.map((c) => c / l), range);
-      tracer(p.map((c, k) => c + r[k] * 4 - (k === 2 ? 0.5 : 0)), hit ? hit.at : p.map((c, k) => c + d[k] / l * range)); if (!hit) continue;
+      tracer(hit ? hit.at : p.map((c, k) => c + d[k] / l * range)); if (!hit) continue;
+      if (!moveEnv.inWater(p) && moveEnv.inWater(hit.at)) { splash(p, hit.at); if (hit.body !== undefined) S.ents.hurt(hit.body, damage, 'bullet', hit.at); continue; } // into water: a splash, and no mark on what is under it (FireBullet)
       impact(hit, 'bullet'); if (hit.body !== undefined) S.ents.hurt(hit.body, damage, 'bullet', hit.at);
     }
     ARMS.shots = (ARMS.shots || 0) + 1; // for tests
@@ -4250,6 +4253,7 @@ function flyers() {
   const met = (t, at) => ({ body: t.body, item: t.item, dir: [0, 0, -1], at, surf: surfaceOf(t), mark: t.brush ? { at, n: t.normal, surf: surfaceOf(t), model: !!t.item || t.brush.k === 'prop' } : null });
   return (FLY.list = new FLY.mod.Projectiles({ trace, near: flyNear, surf: surfaceOf,
     sound: (name, at, volume) => flySound(name, at, 74, volume),
+    barred: (at) => S.ents.noGrenades(at, S.team), blink: (at) => { if (FX.I && FX.files.has('materials/' + FX.I.BLINK)) FX.list.push(FX.I.blink(at, fxEnv)); },
     explode: (x) => {
       FLY.log.push([x.kind, x.at.map(Math.round), x.damage]); if (x.original) flySound('weapon_quakerpg.explode', x.at, 95); else flySound(x.kind === 'rocket' ? 'baseexplosioneffect.sound' : 'weapon_grenade_pipebomb.explode', x.at, 95, 1, true); // The Original's is on CHAN_STATIC: nothing cuts it
       if (x.hit && !x.trace.sky) impact(met(x.trace, x.hit), 'scorch');
@@ -4276,14 +4280,16 @@ function flySound(name, at, level, volume = 1, one = false) {
   const s = ARMS.A && ARMS.A.SOUNDS[name]; if (!s || !ARMS.more) return; const p = s.pitch || [100, 100], from = s.waves.some((x) => ARMS.more.has(x)) ? ARMS.more : ARMS.set && ARMS.set.files, w = from ? s.waves.filter((x) => from.has(x)) : []; if (!w.length) return;
   playMaterial({ wave: w[Math.floor(Math.random() * w.length)], volume: s.vol * volume, pitch: p[0] + Math.random() * (p[1] - p[0]), level, at }, from, ARMS.moreBufs || (ARMS.moreBufs = new Map()), 'Shots', FLY.log, one ? FLY.channel || (FLY.channel = { turn: 0, src: null }) : null);
 }
-function clearFlyers(kind) { if (FLY.list) FLY.list.clear(kind); if (!kind) { FLY.list = null; FLY.n = 0; FX.list = []; FX.on.clear(); FX.vm = []; FX.steady = FX.stream = null; for (const s of FX.shells) dropShell(s); FX.shells = []; } }
+function clearFlyers(kind) { if (FLY.list) FLY.list.clear(kind); if (!kind) { FLY.list = null; FLY.n = 0; FX.list = []; FX.wait = []; FX.shots = []; FX.on.clear(); FX.vm = []; FX.steady = FX.stream = null; for (const s of FX.shells) dropShell(s); FX.shells = []; } }
 // particle systems (particles.js moves them, fxdraw.js draws them): the trails of what flies, explosions. list: those alive; on: the trail of each thing
-var FX = { fired: false, brass: false, shells: [], count: 0, vm: [], muzzle: null, steady: null, stream: null, dt: 0, P: null, defs: null, draw: null, list: [], on: new Map(), n: 0, of: null };
+var FX = { I: null, wait: [], shots: [], fired: false, brass: false, shells: [], count: 0, vm: [], muzzle: null, steady: null, stream: null, dt: 0, P: null, defs: null, draw: null, list: [], on: new Map(), n: 0, of: null };
 async function loadFx(A, files) {
   if (FX.defs || !files || !A.FX_FILES.every((f) => files.has(f))) return;
   try {
     const [M, P, D] = await Promise.all([import('./pcf.js'), import('./particles.js'), import('./fxdraw.js')]), defs = new Map();
     for (const f of A.FX_FILES) for (const [k, v] of M.parsePcf(files.get(f))) defs.set(k, v);
+    if (files.has(A.FX_MORE)) for (const [k, v] of M.parsePcf(files.get(A.FX_MORE))) if (/^water_(bullet)?splash01/.test(k)) defs.set(k, v);
+    if (files.has('materials/effects/blood.vmt')) FX.I = await import('./impacts.js'); // dust and sparks
     Object.assign(FX, { P, D, defs, files });
   } catch (err) { console.warn('particles', err); }
 }
@@ -4299,11 +4305,42 @@ function moveFx(dt) {
   FX.dt = dt;
   if (!FX.defs || S.paused) return; moveShells(dt); for (const s of FX.list) if (s.on) s.move(FX.P.lookingAt(s.on.pos, [1, 0, 0])); for (const s of FX.list) s.step(dt); if (FX.list.length) FX.list = FX.list.filter((s) => !s.done);
 }
-// what a bullet leaves in the air. It starts at the eye, four to the right and half a unit down, wherever the gun points (ParticleTracerCallback)
+// dust, flecks and sparks off what is hit (impacts.js). Sparks fly at once; dust waits for the color of the wall there, which is read out of the next picture
+// before any effect is drawn on it (the game asks its map for the texture's color and the light: GetColorForSurface)
+function fly(hit, letter) {
+  const n = hit.mark.n, o = { letter, at: hit.at, n, dir: hit.dir };
+  if (FX.I.sparks(letter)) FX.list.push(...FX.I.burst(letter, o.at, n, o.dir, null, fxEnv)); else if (FX.I.takesColor(letter) && FX.wait.length < 64) FX.wait.push(o);
+}
+function dustColors() {
+  const l = FX.wait; if (!l.length) return; FX.wait = []; const w = CC.rt.width, h = CC.rt.height, v = new THREE.Vector3(), B = Math.max(8, Math.round(h / 24));
+  const px = l.map((o) => { v.set(...o.at).project(camera); return v.z < 1 && Math.abs(v.x) < 1 && Math.abs(v.y) < 1 ? [(v.x + 1) / 2 * w, (v.y + 1) / 2 * h] : null; }), on = px.filter(Boolean); if (!on.length) return; // out of sight
+  const c = on[0], x0 = Math.max(0, Math.floor(Math.max(c[0] - 160, Math.min(...on.map((p) => p[0])) - B))), y0 = Math.max(0, Math.floor(Math.max(c[1] - 160, Math.min(...on.map((p) => p[1])) - B)));
+  const W = Math.min(w - x0, Math.ceil(Math.min(c[0] + 160, Math.max(...on.map((p) => p[0])) + B)) - x0), H = Math.min(h - y0, Math.ceil(Math.min(c[1] + 160, Math.max(...on.map((p) => p[1])) + B)) - y0), buf = new Uint8Array(W * H * 4), S0 = S.map, e = uniforms.expo.value.x || 1;
+  renderer.readRenderTargetPixelsAsync(CC.rt, x0, y0, W, H, buf).then(() => {
+    if (S.map !== S0 || !FX.I) return;
+    l.forEach((o, i) => {
+      if (!px[i]) return; const cx = Math.round(px[i][0] - x0), cy = Math.round(px[i][1] - y0), seen = [];
+      for (let y = Math.max(0, cy - B); y <= Math.min(H - 1, cy + B); y += 2) for (let x = Math.max(0, cx - B); x <= Math.min(W - 1, cx + B); x += 2) { const a = (y * W + x) * 4; seen.push([buf[a] + buf[a + 1] + buf[a + 2], a]); }
+      // the brighter part of what is there: the bullet holes just made are in the picture too, and dark
+      seen.sort((a, b) => b[0] - a[0]); const top = seen.slice(seen.length >> 4, Math.max(1 + (seen.length >> 4), seen.length >> 2)); if (!top.length) return;
+      FX.list.push(...FX.I.burst(o.letter, o.at, o.n, o.dir, [0, 1, 2].map((c) => Math.min(1, top.reduce((n, [, a]) => n + buf[a + c], 0) / top.length / 255 / e ** (1 / 2.2))), fxEnv)); // how bright the picture is comes on top again as it is drawn
+    });
+  }).catch((err) => console.warn('dust', err));
+}
+// where a bullet goes into water (ImpactWaterTrace, TFSplashCallbackHelper)
+function splash(from, to) {
+  const n = ARMS.A.SPLASH[S.P.cls.id === 'heavy' && ARMS.state.key === 1 ? 1 : 0]; if (!FX.defs || !FX.defs.has(n)) return;
+  let a = 0, b = 1; for (let i = 0; i < 18; i++) { const m = (a + b) / 2; if (moveEnv.inWater(from.map((x, k) => x + (to[k] - x) * m))) b = m; else a = m; }
+  FX.list.push(new FX.P.System(FX.defs, n, { pos: from.map((x, k) => x + (to[k] - x) * b), f: [1, 0, 0], l: [0, 1, 0], u: [0, 0, 1] }, fxEnv));
+}
 const gunFlash = () => (FX.defs && ARMS.state && ARMS.state.gun && ARMS.A.FLASH[ARMS.set.cls] ? ARMS.A.FLASH[ARMS.set.cls][ARMS.state.key] : null);
-function tracer(from, to) {
-  const g = gunFlash(); if (!g || !g.tracer || FX.count++ % g.every) return;
-  const d = to.map((x, i) => x - from[i]), l = Math.hypot(...d) || 1; FX.list.push(new FX.P.System(FX.defs, g.tracer[S.team === 3 ? 1 : 0], { ...FX.P.lookingAt(from, d.map((x) => x / l)), end: to }, fxEnv));
+// what a bullet leaves in the air. The bullet itself goes from the eye; what is seen starts at the muzzle, four to the right and half a unit down
+// (CTFPlayer::FireBullet puts the muzzle in vecStart, ParticleTracerCallback the rest). It waits for the hands of this frame
+function tracer(to) { const g = gunFlash(); if (g && g.tracer && FX.count++ % g.every === 0) FX.shots.push(to); }
+function sendTracers(muzzle) {
+  const l = FX.shots, g = gunFlash(); if (!l.length) return; FX.shots = []; if (!g || !g.tracer) return;
+  const r = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion).toArray(), at = muzzle || [S.pos.x, S.pos.y, S.pos.z + S.P.eye], from = at.map((x, k) => x + r[k] * 4 - (k === 2 ? 0.5 : 0));
+  for (const to of l) { const d = to.map((x, i) => x - from[i]), n = Math.hypot(...d) || 1; FX.list.push(new FX.P.System(FX.defs, g.tracer[S.team === 3 ? 1 : 0], { ...FX.P.lookingAt(from, d.map((x) => x / n)), end: to }, fxEnv)); }
 }
 // flashes and shells of the gun in hand. spots: the matrices in the world of its muzzle and of where shells come out, or null when no gun is seen. What
 // hangs on them is kept as the eye sees it, so that it stays there as one turns. The hands are drawn with another field of view than the map: moved so
@@ -4354,9 +4391,10 @@ function drawFx() {
   FX.n = 0; if (!FX.defs || !CC.hold || !CC.rt.depthTexture) return;
   if (FX.of !== renderer) { // ahead of the first shot
     if (FX.draw) FX.draw.dispose(); FX.draw = new FX.D.FxDraw(FX.files, uniforms.expo); FX.of = renderer; const names = new Set(), add = (n) => { const d = FX.defs.get(n.toLowerCase()); if (d.renderers.length) names.add(d.material); d.children.forEach((c) => add(c.name)); };
-    ARMS.A.FX_USED.forEach(add); FX.draw.warm(renderer, camera, [...names]);
+    ARMS.A.FX_USED.forEach(add); if (FX.I) { FX.I.IMPACT_MATS.forEach((m) => names.add(m)); for (const n of ARMS.A.SPLASH) if (FX.defs.has(n)) add(n); } FX.draw.warm(renderer, camera, [...names]);
   }
   if (FX.vm.length && !S.paused) { for (const s of FX.vm) { const cp = spotAt(s.spot); if (cp) s.move(cp); s.step(FX.dt); } FX.vm = FX.vm.filter((s) => !s.done); }
+  if (FX.wait.length) { settle(false); dustColors(); }
   if (!FX.list.length && !FX.vm.length) return;
   // the furthest effect first
   const c = camera.position, far = (s) => (s.cp.pos[0] - c.x) ** 2 + (s.cp.pos[1] - c.y) ** 2 + (s.cp.pos[2] - c.z) ** 2, l = FX.list.concat(FX.vm).sort((a, b) => far(b) - far(a));
@@ -4470,7 +4508,9 @@ function impact(hit, type) {
     if (type === 'club' && e && Number(e.kv.teamnum) >= 2 && Number(e.kv.teamnum) === S.team) return; // nothing on one's own team's things (tf_weaponbase_melee.cpp)
     const s = D.table.sound(hit.surf), far = type === 'bullet' && Math.hypot(...hit.at.map((x, k) => x - camera.position.getComponent(k))) > 1024; // bullets further off are not heard (tf_fx_impacts.cpp)
     if (s && !far) playMaterial({ ...s, volume: s.volume * (type === 'bullet' ? 0.67 / 0.72 : 1), at: hit.at }, D.files, MARKS.bufs, 'Hit', MARKS.log);
+    if (type === 'bullet' && !far && hit.mark && D.table.surf(hit.surf)[0] !== '-' && Math.random() < 0.3) flySound('bounce.shrapnel', hit.at, 75); // a ricochet now and then (ImpactCallback)
   }
+  if (type !== 'scorch' && hit.mark && FX.I && playing().hands === 'weapons') fly(hit, D.table.surf(hit.surf)[0]);
   MARKS.last = { surf: hit.surf, mark: hit.mark && hit.mark.surf, body: hit.body, item: hit.item && hit.item.prop }; // for tests
   const t = performance.now(); if (hit.mark) addMark(hit.mark, type, e ? Number(e.kv.rendermode) || 0 : 0, hit, D); MARKS.ms = +(performance.now() - t).toFixed(1);
 }
@@ -4892,13 +4932,21 @@ function drawArms(dt) {
   const st = ARMS.state, f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), play = !S.paused && !S.settingsOpen;
   st.update(ARMS.t, play && !!(KNIFE.btn & 1 || KNIFE.tap), play && !!(KNIFE.btn & 2), swingHits(f)); strike(st);
   for (const e of st.events.splice(0)) if (e.loop !== undefined) armLoop(e.loop); else if (e === '#brass') FX.brass = true; else armSound(e);
-  sniperDot(); if (ZOOM.on || !handsShown()) { gunFx(null); return; } // the scope alone; nor a flash or a shell from hidden hands (CreateMuzzleFlashEffects)
+  const hidden = ZOOM.on || !handsShown(); sniperDot(); if (hidden && !FX.shots.length) { gunFx(null); return; } // the scope alone; nor a flash or a shell from hidden hands (CreateMuzzleFlashEffects)
   // the bob of the game's hands; TF2's do not trail behind a turning view
   const b = ARMS.sway.update(dt, Math.hypot(S.vel.x, S.vel.y), [f.x, f.y, f.z]);
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), upv = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
   const m = new THREE.Matrix4().makeBasis(f, right.clone().negate(), upv).multiply(angleMatrix4([-b.v * 0.4, -b.l * 0.3, b.v * 0.5]));
   const at = camera.position.clone().addScaledVector(f, b.v * 0.4).addScaledVector(right, b.l * 0.2); at.z += b.v * 0.1;
   m.setPosition(at);
+  const row = (a, o = 0) => new THREE.Matrix4().set(a[o], a[o + 1], a[o + 2], a[o + 3], a[o + 4], a[o + 5], a[o + 6], a[o + 7], a[o + 8], a[o + 9], a[o + 10], a[o + 11], 0, 0, 0, 1);
+  const spot = (a, pose, w) => { const b = a && w.bones[a.bone]; return b ? m.clone().multiply(row(pose.weapon, a.bone * 12)).multiply(row(b.poseToBone).invert()).multiply(row(a.m)) : null; };
+  if (FX.shots.length) { // from where the muzzle is in the motion of the shot alone: while the game predicts a shot it does not blend in the motion before (MaintainSequenceTransitions), so a gun turned aside to reload still sends them from its usual place
+    const W = !goHands() && st.weapon.model, was = st.fades; st.fades = []; const e = W && W.muzzle && spot(W.muzzle, st.pose(), W); st.fades = was; let at = null;
+    if (e) { knifeCam.fov = 2 * Math.atan(Math.tan(SET.vmFov * DEG / 2) * 3 / 4) / DEG; const v = new THREE.Vector3().setFromMatrixPosition(e.premultiply(new THREE.Matrix4().compose(camera.position, camera.quaternion, FX_ONE).invert())), k = Math.tan(camera.fov * DEG / 2) / Math.tan(knifeCam.fov * DEG / 2); v.x *= k; v.y *= k; at = v.applyQuaternion(camera.quaternion).add(camera.position).toArray(); }
+    sendTracers(FX.muzzleAt = at);
+  }
+  if (hidden) { gunFx(null); return; }
   const pose = st.pose(), show = (pose.parts || [[ARMS.set.arms, pose.arms], [st.weapon.model, pose.weapon]]).filter(([x, p]) => x && p).map(([x, p]) => [armObject(x), p]);
   for (const o of armsScene.children) o.visible = false;
   for (const [o, p] of show) {
@@ -4910,9 +4958,8 @@ function drawArms(dt) {
   }
   handLight(ARMS, V, ARMS.u, dt); handMirror(ARMS, armsScene);
   renderHands(armsScene, goHands() ? 54 : SET.vmFov); // viewmodel_fov
-  const w = st.gun && !goHands() && pose.weapon && st.weapon.model, row = (a, o = 0) => new THREE.Matrix4().set(a[o], a[o + 1], a[o + 2], a[o + 3], a[o + 4], a[o + 5], a[o + 6], a[o + 7], a[o + 8], a[o + 9], a[o + 10], a[o + 11], 0, 0, 0, 1);
-const spot = (a) => { const b = a && w.bones[a.bone]; return b ? m.clone().multiply(row(pose.weapon, a.bone * 12)).multiply(row(b.poseToBone).invert()).multiply(row(a.m)) : null; };
-  gunFx(w ? { muzzle: spot(w.muzzle), brass: spot(w.brass) } : null);
+  const w = st.gun && !goHands() && pose.weapon && st.weapon.model;
+  gunFx(w ? { muzzle: spot(w.muzzle, pose, w), brass: spot(w.brass, pose, w) } : null);
 }
 // how many shots are left, as the game shows it, while a gun is in hand
 function ammoHud() {

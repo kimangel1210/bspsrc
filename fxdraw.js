@@ -28,7 +28,7 @@ export class FxDraw {
       const kv = readMaterial(v), b = this.files.get(`materials/${slash(kv.$basetexture)}.vtf`), t = b && decodeVtf(b, 1024), card = /spritecard/i.test(new TextDecoder('latin1').decode(v).slice(0, 40)), num = (k, d) => (kv[k] === undefined ? d : Number(kv[k]));
       if (t) {
         const tex = new THREE.DataTexture(t.data, t.w, t.h, THREE.RGBAFormat); tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true; tex.needsUpdate = true;
-        m = { card, sheet: card ? parseSheet(b) : null, add: num('$additive', 0) ? 1 : 0, soft: card && num('$depthblend', 1) ? num('$depthblendscale', 50) : 0, max: num('$maxsize', 20), fade: num('$startfadesize', 10), gone: num('$endfadesize', 20), min: num('$minsize', 0), blend: num('$blendframes', 1),
+        m = { card, wide: t.w, sheet: card ? parseSheet(b) : null, add: num('$additive', 0) ? 1 : 0, soft: card && num('$depthblend', 1) ? num('$depthblendscale', 50) : 0, max: num('$maxsize', 20), fade: num('$startfadesize', 10), gone: num('$endfadesize', 20), min: num('$minsize', 0), blend: num('$blendframes', 1),
           mat: new THREE.ShaderMaterial({ transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, uniforms: { map: { value: tex }, ...this.shared },
             vertexShader: 'attribute vec2 uv2; attribute vec4 tint; attribute vec3 how; varying vec2 vA; varying vec2 vB; varying vec4 vT; varying vec3 vH; varying float vZ; void main() { vA = uv; vB = uv2; vT = vec4(pow(tint.rgb, vec3(2.2)), tint.a); vH = how; vec4 e = viewMatrix * vec4(position, 1.0); vZ = -e.z; gl_Position = projectionMatrix * e; }',
             // feathered where it nears what is behind, but not beyond the 192 units the game keeps depth for
@@ -67,6 +67,18 @@ export class FxDraw {
           const w = v.map((x) => -x / sp), t = [D[1] * w[2] - D[2] * w[1], D[2] * w[0] - D[0] * w[2], D[0] * w[1] - D[1] * w[0]], tl = Math.hypot(...t); if (tl < 1e-6) continue; const h = Math.min(rad, len) / 2 / tl; // the radius is its whole width: as wide as on pictures of the game (a minigun's flash)
           // the picture's lower end is at the front: a tracer is bright there and dies away behind
           put([[-1, 1], [1, 1], [1, 0], [-1, 0]].map(([x, y]) => [0, 1, 2].map((j) => p.pos[j] + t[j] * h * x + w[j] * len * y)), A, B, next, p.color, a, m); continue;
+        }
+        if (p.near && (a *= Math.max(0, Math.min(1, (far(p) - 16) / 48))) <= 0.004) continue; // a wall's dust (impacts.js): not in one's face
+        if (r.fn === 'streak') { // Tracer_Draw: ahead along the way it flies, as wide as it says but no wider than it is long
+          const w = p.vel.map((x) => x * p.trail), len = Math.hypot(...w), t = [D[1] * w[2] - D[2] * w[1], D[2] * w[0] - D[0] * w[2], D[0] * w[1] - D[1] * w[0]], tl = Math.hypot(...t); if (tl < 0.03) continue; const h = Math.min(rad, len) / 2 / tl;
+          put([[-1, 0], [1, 0], [1, 1], [-1, 1]].map(([x, y]) => [0, 1, 2].map((j) => p.pos[j] + t[j] * h * x + w[j] * y)), A, B, next, p.color, a, m); continue;
+        }
+        if (r.fn === 'quad') { // flat on the wall (FX_AddQuad)
+          const n = p.n, b = Math.abs(n[2]) > 0.9 ? [1, 0, 0] : [0, 0, 1], x0 = [b[1] * n[2] - b[2] * n[1], b[2] * n[0] - b[0] * n[2], b[0] * n[1] - b[1] * n[0]], xl = Math.hypot(...x0), X = x0.map((v) => v / xl), Y = [n[1] * X[2] - n[2] * X[1], n[2] * X[0] - n[0] * X[2], n[0] * X[1] - n[1] * X[0]], o = p.rot * Math.PI / 180, c = Math.cos(o) * rad, y = Math.sin(o) * rad;
+          put([[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([i, j]) => [0, 1, 2].map((z) => p.pos[z] + X[z] * (i * c - j * y) + Y[z] * (i * y + j * c))), A, B, next, p.color, a, m); continue;
+        }
+        if (r.fn === 'glow') { // as large on the screen from anywhere (StandardGlowBlend); a little nearer, so that the wall it is on does not cut it
+          const near = Math.max(0.1, (l - 24) / l), k = m.wide / 2 * l * near / 200; a *= Math.min(1, 1440000 / (l * l)); put([[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([i, j]) => [0, 1, 2].map((z) => C[z] + D[z] * near + (R[z] * i + U[z] * j) * k)), A, B, next, p.color, a, { ...m, add: 1, soft: 0 }); continue;
         }
         if (r.fn !== 'render_animated_sprites') continue;
         if (m.card) { rad = Math.max(rad, m.min * l); if (rad > m.fade * l) { if (rad > m.gone * l) continue; a *= 1 - (rad - m.fade * l) / ((m.gone - m.fade) * l); } rad = Math.min(rad, m.max * l); }

@@ -55,6 +55,7 @@ export const SOUNDS = {
   'weapon_minigun.fire': s(1, 'minigun_shoot'), 'weapon_minigun.spin': s(1, 'minigun_spin'), 'weapon_minigun.windup': s(1, 'minigun_wind_up'), 'weapon_minigun.winddown': s(1, 'minigun_wind_down'), 'weapon_minigun.clipempty': s(1, 'minigun_empty'),
   'weapon_sniperrifle.single': on(s(1, 'sniper_shoot')), 'weapon_sniperrifle.clipempty': s(0.7, 'pistol/pistol_empty'), 'weapon_sniperrifle.boltback': s(0.45, 'sniper_bolt_forward'), 'weapon_sniperrifle.boltforward': s(0.45, 'sniper_bolt_back'),
   'weapon_rpg.single': on(s(1, 'rocket_shoot')), 'weapon_rpg.reload': s(1, 'rocket_reload'), 'baseexplosioneffect.sound': s(1, 'explode1', 'explode2', 'explode3'),
+  'bounce.shrapnel': { waves: [1, 2, 3, 4, 5].map((i) => `sound/weapons/fx/rics/ric${i}.wav`), vol: 0.8, pitch: [90, 124] },
   'weapon_quakerpg.single': on(s(1, 'quake_rpg_fire_remastered')), 'weapon_quakerpg.reload': s(1, 'quake_rpg_reload_remastered'), 'weapon_quakerpg.draw': s(1, 'quake_ammo_pickup_remastered'), 'weapon_quakerpg.explode': s(1, 'quake_explosion_remastered'),
   'weapon_grenadelauncher.single': on(s(1, 'grenade_launcher_shoot')), 'weapon_grenadelauncher.drumstart': s(0.4, 'grenade_launcher_drum_start'), 'weapon_grenadelauncher.drumstop': s(0.4, 'grenade_launcher_drum_stop'),
   'weapon_grenadelauncher.drumopen': s(1, 'grenade_launcher_drum_open'), 'weapon_grenadelauncher.drumload': s(1, 'grenade_launcher_drum_load'), 'weapon_grenadelauncher.drumclose': s(1, 'grenade_launcher_drum_close'),
@@ -86,6 +87,7 @@ export const SHOTS_FILE = 'weapons/shots.bin.gz'; // the sounds of shooting and 
 const wm = (n) => `models/weapons/w_models/w_${n}`;
 export const FLYERS = { rocket: wm('rocket'), grenade: wm('grenade_grenadelauncher'), sticky: wm('stickybomb'), syringe: wm('syringe_proj'), ...Object.fromEntries(['shotgun', 'sniperrifle'].map((n) => ['shell_' + n, `models/weapons/shells/shell_${n}`])) }; // and spent shells
 // the particle systems (particles.js) of what flies and goes off, by team where they differ: tf_fx_explosions.cpp, GetTrailParticleName of each
+export const FX_MORE = 'particles/water.pcf', SPLASH = ['water_bulletsplash01', 'water_bulletsplash01_minigun']; // where bullets go into water; not in older bundles
 export const FX_FILES = ['explosion', 'rockettrail', 'stickybomb', 'nailtrails', 'muzzle_flash', 'bullet_tracers', 'shellejection'].map((n) => `particles/${n}.pcf`);
 const team = (n) => [`${n}_red`, `${n}_blue`];
 export const TRAILS = { rocket: ['rockettrail', 'rockettrail'], grenade: team('pipebombtrail'), sticky: team('stickybombtrail'), syringe: team('nailtrails_medic') };
