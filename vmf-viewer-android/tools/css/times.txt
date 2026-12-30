@@ -1,0 +1,88 @@
+Z 0 8 t 8.625 ak47 seq 4 clip 30 mode 0 fov 0 max 260 rel 0 next 8.610 next2 8.610 pnext 9.610
+Z 0 71 t 9.570 ak47 seq 0 clip 30 mode 0 fov 0 max 260 rel 0 next 8.610 next2 8.610 pnext 9.610
+Z 0 80 t 9.705 ak47 seq 0 clip 30 mode 0 fov 0 max 260 rel 0 next 8.610 next2 8.610 pnext 9.610-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+Z 0 81 t 9.720 ak47 seq 0 clip 30 mode 0 fov 0 max 260 rel 0 next 8.610 next2 8.610 pnext 9.610
+F 0 100
+Z 0 101 t 10.020 ak47 seq 1 clip 29 mode 0 fov 0 max 260 rel 0 next 10.165 next2 10.165 pnext 9.610
+Z 0 141 t 10.620 ak47 seq 5 clip 29 mode 0 fov 90 max 260 rel 1 next 13.097 next2 13.097 pnext 13.097
+Z 0 304 t 13.065 ak47 seq 0 clip 30 mode 0 fov 90 max 260 rel 0 next 13.097 next2 13.097 pnext 13.097
+F 0 420
+Z 0 421 t 14.820 ak47 seq 3 clip 29 mode 0 fov 90 max 260 rel 0 next 14.965 next2 14.965 pnext 13.097
+F 0 427
+Z 0 428 t 14.925 ak47 seq 2 clip 28 mode 0 fov 90 max 260 rel 0 next 15.065 next2 15.065 pnext 13.097
+F 0 434
+Z 0 435 t 15.030 ak47 seq 1 clip 27 mode 0 fov 90 max 260 rel 0 next 15.165 next2 15.165 pnext 13.097
+Z 1 8 t 15.540 m4a1 seq 12 clip 30 mode 0 fov 0 max 260 rel 0 next 15.525 next2 15.525 pnext 16.500
+Z 1 69 t 16.455 m4a1 seq 7 clip 30 mode 0 fov 0 max 260 rel 0 next 15.525 next2 15.525 pnext 16.500
+Z 1 80 t 16.620 m4a1 seq 7 clip 30 mode 0 fov 0 max 260 rel 0 next 15.525 next2 15.525 pnext 16.500-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+Z 1 81 t 16.635 m4a1 seq 7 clip 30 mode 0 fov 0 max 260 rel 0 next 15.525 next2 15.525 pnext 16.500
+F 1 110
+Z 1 111 t 17.085 m4a1 seq 10 clip 29 mode 0 fov 0 max 260 rel 0 next 17.220 next2 17.220 pnext 16.500
+Z 1 151 t 17.685 m4a1 seq 11 clip 29 mode 0 fov 0 max 260 rel 1 next 20.784 next2 20.784 pnext 20.784
+Z 1 355 t 20.745 m4a1 seq 7 clip 30 mode 0 fov 0 max 260 rel 0 next 20.784 next2 20.784 pnext 20.784
+Z 1 451 t 22.185 m4a1 seq 6 clip 30 mode 1 fov 0 max 260 rel 0 next 24.230 next2 24.230 pnext 20.784
+Z 1 585 t 24.195 m4a1 seq 0 clip 30 mode 1 fov 0 max 260 rel 0 next 24.230 next2 24.230 pnext 20.784
+F 1 640
+Z 1 641 t 25.035 m4a1 seq 2 clip 29 mode 1 fov 0 max 260 rel 0 next 25.170 next2 25.170 pnext 20.784
+Z 1 668 t 25.440 m4a1 seq 0 clip 29 mode 1 fov 0 max 260 rel 0 next 25.170 next2 25.170 pnext 20.784
+Z 1 671 t 25.485 m4a1 seq 13 clip 29 mode 0 fov 0 max 260 rel 0 next 27.530 next2 27.530 pnext 20.784
+Z 1 805 t 27.495 m4a1 seq 7 clip 29 mode 0 fov 0 max 260 rel 0 next 27.530 next2 27.530 pnext 20.784
+Z 2 8 t 28.455 awp seq 2 clip 10 mode 0 fov 0 max 260 rel 0 next 28.440 next2 28.440 pnext 29.440
+Z 2 71 t 29.400 awp seq 0 clip 10 mode 0 fov 0 max 260 rel 0 next 28.440 next2 28.440 pnext 29.440
+Z 2 80 t 29.535 awp seq 0 clip 10 mode 0 fov 0 max 260 rel 0 next 28.440 next2 28.440 pnext 29.440-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+Z 2 81 t 29.550 awp seq 0 clip 10 mode 0 fov 0 max 260 rel 0 next 28.440 next2 28.440 pnext 29.440
+Z 2 131 t 30.300 awp seq 0 clip 10 mode 1 fov 40 max 260 rel 0 next 28.440 next2 30.645 pnext 29.440
+Z 2 181 t 31.050 awp seq 0 clip 10 mode 1 fov 10 max 260 rel 0 next 28.440 next2 31.395 pnext 29.440
+F 2 230
+Z 2 231 t 31.800 awp seq 1 clip 9 mode 0 fov 90 max 260 rel 0 next 33.345 next2 33.345 pnext 29.440
+Z 2 332 t 33.315 awp seq 1 clip 9 mode 1 fov 10 max 260 rel 0 next 33.345 next2 33.345 pnext 29.440
+Z 2 365 t 33.810 awp seq 0 clip 9 mode 1 fov 10 max 260 rel 0 next 33.345 next2 33.345 pnext 29.440
+Z 2 421 t 34.650 awp seq 0 clip 9 mode 0 fov 90 max 260 rel 0 next 33.345 next2 34.995 pnext 29.440
+Z 2 451 t 35.100 awp seq 0 clip 9 mode 1 fov 40 max 260 rel 0 next 33.345 next2 35.445 pnext 29.440
+Z 2 481 t 35.550 awp seq 0 clip 9 mode 1 fov 10 max 260 rel 0 next 33.345 next2 35.895 pnext 29.440
+Z 2 521 t 36.150 awp seq 3 clip 9 mode 0 fov 90 max 260 rel 1 next 39.862 next2 39.862 pnext 39.862
+Z 2 766 t 39.825 awp seq 0 clip 10 mode 0 fov 90 max 260 rel 0 next 39.862 next2 39.862 pnext 39.862
+Z 3 8 t 40.770 deagle seq 5 clip 7 mode 0 fov 0 max 260 rel 0 next 40.755 next2 40.755 pnext 41.755
+Z 3 71 t 41.715 deagle seq 0 clip 7 mode 0 fov 0 max 260 rel 0 next 40.755 next2 40.755 pnext 41.755
+Z 3 80 t 41.850 deagle seq 0 clip 7 mode 0 fov 0 max 260 rel 0 next 40.755 next2 40.755 pnext 41.755-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+Z 3 81 t 41.865 deagle seq 0 clip 7 mode 0 fov 0 max 260 rel 0 next 40.755 next2 40.755 pnext 41.755
+F 3 110
+Z 3 111 t 42.315 deagle seq 1 clip 6 mode 0 fov 0 max 260 rel 0 next 42.585 next2 40.755 pnext 41.755
+Z 3 151 t 42.915 deagle seq 4 clip 6 mode 0 fov 0 max 260 rel 1 next 45.127 next2 45.127 pnext 45.127
+Z 3 296 t 45.090 deagle seq 0 clip 7 mode 0 fov 0 max 260 rel 0 next 45.127 next2 45.127 pnext 45.127
+F 3 400
+Z 3 401 t 46.665 deagle seq 1 clip 6 mode 0 fov 0 max 260 rel 0 next 46.935 next2 45.127 pnext 45.127
+Z 3 521 t 48.465 deagle seq 0 clip 6 mode 0 fov 0 max 260 rel 0 next 46.935 next2 45.127 pnext 45.127
+Z 4 8 t 48.885 glock seq 5 clip 20 mode 0 fov 0 max 260 rel 0 next 48.870 next2 48.870 pnext 49.937
+Z 4 76 t 49.905 glock seq 0 clip 20 mode 0 fov 0 max 260 rel 0 next 48.870 next2 48.870 pnext 49.937
+Z 4 80 t 49.965 glock seq 0 clip 20 mode 0 fov 0 max 260 rel 0 next 48.870 next2 48.870 pnext 49.937-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+Z 4 81 t 49.980 glock seq 0 clip 20 mode 0 fov 0 max 260 rel 0 next 48.870 next2 48.870 pnext 49.937
+Z 4 111 t 50.430 glock seq 0 clip 20 mode 1 fov 0 max 260 rel 0 next 48.870 next2 50.775 pnext 49.937
+F 4 150
+Z 4 151 t 51.030 glock seq 2 clip 19 mode 1 fov 0 max 260 rel 0 next 51.575 next2 51.575 pnext 49.937
+Z 4 156 t 51.105 glock seq 2 clip 18 mode 1 fov 0 max 260 rel 0 next 51.575 next2 51.575 pnext 49.937
+Z 4 160 t 51.165 glock seq 2 clip 17 mode 1 fov 0 max 260 rel 0 next 51.575 next2 51.575 pnext 49.937
+Z 4 202 t 51.795 glock seq 0 clip 17 mode 1 fov 0 max 260 rel 0 next 51.575 next2 51.575 pnext 49.937
+F 4 250
+Z 4 251 t 52.530 glock seq 2 clip 16 mode 1 fov 0 max 260 rel 0 next 53.075 next2 53.075 pnext 49.937
+Z 4 255 t 52.590 glock seq 2 clip 15 mode 1 fov 0 max 260 rel 0 next 53.075 next2 53.075 pnext 49.937
+Z 4 259 t 52.650 glock seq 2 clip 14 mode 1 fov 0 max 260 rel 0 next 53.075 next2 53.075 pnext 49.937
+Z 4 301 t 53.280 glock seq 6 clip 14 mode 1 fov 0 max 260 rel 1 next 55.468 next2 55.468 pnext 55.468
+Z 4 444 t 55.425 glock seq 0 clip 20 mode 1 fov 0 max 260 rel 0 next 55.468 next2 55.468 pnext 55.468
+Z 4 521 t 56.580 glock seq 0 clip 20 mode 0 fov 0 max 260 rel 0 next 55.468 next2 56.925 pnext 55.468
+F 4 560
+Z 4 561 t 57.180 glock seq 3 clip 19 mode 0 fov 0 max 260 rel 0 next 57.375 next2 57.375 pnext 55.468
+Z 4 595 t 57.690 glock seq 0 clip 19 mode 0 fov 0 max 260 rel 0 next 57.375 next2 57.375 pnext 55.468
+Z 5 8 t 57.900 usp seq 14 clip 12 mode 0 fov 0 max 260 rel 0 next 57.885 next2 57.885 pnext 58.885
+Z 5 80 t 58.980 usp seq 14 clip 12 mode 0 fov 0 max 260 rel 0 next 57.885 next2 57.885 pnext 58.885-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+Z 5 81 t 58.995 usp seq 14 clip 12 mode 0 fov 0 max 260 rel 0 next 57.885 next2 57.885 pnext 58.885
+F 5 110
+Z 5 111 t 59.445 usp seq 10 clip 11 mode 0 fov 0 max 260 rel 0 next 59.640 next2 59.640 pnext 58.885
+Z 5 131 t 59.745 usp seq 13 clip 11 mode 0 fov 0 max 260 rel 1 next 62.466 next2 62.466 pnext 62.466
+Z 5 310 t 62.430 usp seq 13 clip 12 mode 0 fov 0 max 260 rel 0 next 62.466 next2 62.466 pnext 62.466
+Z 5 371 t 63.345 usp seq 7 clip 12 mode 1 fov 0 max 260 rel 0 next 66.390 next2 66.390 pnext 62.466
+F 5 620
+Z 5 621 t 67.095 usp seq 3 clip 11 mode 1 fov 0 max 260 rel 0 next 67.290 next2 67.290 pnext 62.466
+Z 5 641 t 67.395 usp seq 15 clip 11 mode 0 fov 0 max 260 rel 0 next 70.440 next2 70.440 pnext 62.466
+F 5 860
+Z 5 861 t 70.695 usp seq 10 clip 10 mode 0 fov 0 max 260 rel 0 next 70.890 next2 70.890 pnext 62.466
