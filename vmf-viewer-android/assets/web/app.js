@@ -1947,7 +1947,7 @@ const EYE = { stand: 68, duck: 45 };
 const S = {
   map: null, world: null, group: null,
   pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0,
-  mode: 'walk', ducking: false, onGround: false, eyeZ: null, eyeOfs: 0, gyro: false, spawnIdx: 0,
+  tapped: new Set(), mode: 'walk', ducking: false, onGround: false, eyeZ: null, eyeOfs: 0, gyro: false, spawnIdx: 0,
   move: { x: 0, y: 0 }, keys: new Set(), up: false, down: false, tpCooldown: 0,
   P: newPlayer(), prevPos: new THREE.Vector3(), acc: 0, team: 0, picking: false,
 };
@@ -2861,7 +2861,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && inMap()) { openPause(); return; }
   if (e.code === 'Comma' && inMap()) { openPicker(false); return; }
   if (e.code === 'KeyP' && inMap() && !e.repeat) { setSpeedo(!SET.speedo); return; }
-  S.keys.add(e.code);
+  S.keys.add(e.code); if (!e.repeat) S.tapped.add(e.code);
   if (inMap() && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
     if (e.ctrlKey && !e.metaKey) e.preventDefault(); // Ctrl is crouch here: Ctrl+S, Ctrl+D, Ctrl+F... do nothing
     // Tab must not move focus between HUD buttons, Space/Enter must not press a focused one
@@ -2883,7 +2883,7 @@ addEventListener('keydown', (e) => {
   }
 });
 addEventListener('keyup', (e) => { S.keys.delete(e.code); if (e.code === 'Tab') showScore(false); });
-addEventListener('blur', () => { S.keys.clear(); KNIFE.btn = 0; showScore(false); });
+addEventListener('blur', () => { S.keys.clear(); S.tapped.clear(); KNIFE.btn = KNIFE.hit = 0; showScore(false); });
 // a clicked HUD button gives focus back, so keys keep driving the player
 document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('#hud button'); if (b) b.blur(); });
 
@@ -3097,7 +3097,7 @@ function step(dt) {
   if (S.keys.has('ArrowLeft')) S.yaw += 120 * dt; if (S.keys.has('ArrowRight')) S.yaw -= 120 * dt;
   if (S.keys.has('ArrowUp')) S.pitch = Math.max(-89, S.pitch - 90 * dt); if (S.keys.has('ArrowDown')) S.pitch = Math.min(89, S.pitch + 90 * dt);
   // Ctrl crouches too: in full screen the keyboard is the page's (Keyboard Lock below), so Ctrl+W no longer closes the tab
-  const up = S.up || S.keys.has('Space'), down = S.down || S.keys.has('KeyC') || S.keys.has('ControlLeft') || S.keys.has('ControlRight');
+  const key = (k) => S.keys.has(k) || S.tapped.has(k), up = S.up || key('Space'), down = S.down || key('KeyC') || key('ControlLeft') || key('ControlRight'); // tapped: pressed since the last tick, if only for a moment
 
   const q = lookQuat();
   camera.quaternion.copy(q);
@@ -3129,8 +3129,10 @@ function step(dt) {
     moveEnv.baseVel = S.P.base;
     playerTick(S.P, S.pos, S.vel, awayFromProps(inp), moveEnv);
     setPush(S.P, S.pos, S.ents.pushes(player));
+    gunTick(); // the player has moved: then the gun, then what flies, all in one tick as the game has it
     S.acc -= TICK; ticks++;
   }
+  if (ticks) { S.tapped.clear(); KNIFE.hit = 0; }
   if (ticks === 10) S.acc = 0;
   const riding = S.P.pushed;
   S.onGround = S.P.onGround; S.ducking = S.P.ducking;
@@ -4228,7 +4230,7 @@ const GUN_DOES = {
   },
   launch(kind, damage, speed) {
     const F = flyers(); if (!F) return; const v = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(camera.quaternion).toArray();
-    F.start(F.fire(kind, { eye: [S.pos.x, S.pos.y, S.pos.z + S.P.eye], f: v(0, 0, -1), r: v(1, 0, 0), u: v(0, 1, 0), ducked: S.P.ducking }, damage, speed)); ARMS.shots = (ARMS.shots || 0) + 1;
+    F.fire(kind, { eye: [S.pos.x, S.pos.y, S.pos.z + S.P.eye], f: v(0, 0, -1), r: v(1, 0, 0), u: v(0, 1, 0), ducked: S.P.ducking }, damage, speed); ARMS.shots = (ARMS.shots || 0) + 1;
   },
   has: (kind) => !!(ARMS.more && ARMS.A && ARMS.more.has(ARMS.A.FLYERS[kind] + '.mdl')), // until its files are in the bucket it is only held
   detonate: () => (FLY.list ? FLY.list.detonate() : null),
@@ -4377,12 +4379,12 @@ function flyer(p) {
 }
 const FLY_Q = new THREE.Quaternion(), FLY_R = new THREE.Quaternion(), FLY_X = new THREE.Vector3(), FLY_Y = new THREE.Vector3(), FLY_Z = new THREE.Vector3();
 function moveFlyers(dt) {
-  moveFx(Math.min(0.1, dt)); const L = FLY.list; if (!L || S.paused) return; FLY.t = (FLY.t || 0) + Math.min(0.1, dt); const T = FLY.mod.TICK || 0.015;
-  while (FLY.n * T < FLY.t) L.tick(++FLY.n * T);
-  const a = 1 - (FLY.n * T - FLY.t) / T;
+  moveFx(Math.min(0.1, dt)); const L = FLY.list; if (!L || S.paused) return; const T = TICK;
+  if (S.mode !== 'walk') { FLY.acc = Math.min(0.1, (FLY.acc || 0) + dt); while (FLY.acc >= T) { FLY.acc -= T; L.tick(++FLY.n * T); } } // walking: gunTick has done it
+  const part = S.mode === 'walk' ? S.acc : FLY.acc, a = Math.min(1, part / T), seen = L.time + part; // drawn between the last two ticks, as the eye is
   for (const p of L.list) {
     let o = FLY.objs.get(p.id); if (o === undefined) FLY.objs.set(p.id, (o = flyer(p))); if (!o) continue;
-    o.visible = FLY.t - p.born >= (p.kind === 'rocket' ? 0.2 : p.kind === 'syringe' ? 0 : 0.1); // not seen right after they left (CTFBaseRocket::DrawModel, CTFGrenadePipebombProjectile::DrawModel): a rocket's smoke is. A syringe is: what one sees there is the client's own (ClientsideProjectileCallback)
+    o.visible = seen - p.born >= (p.kind === 'rocket' ? 0.2 : p.kind === 'syringe' ? 0 : 0.1); // not seen right after they left (CTFBaseRocket::DrawModel, CTFGrenadePipebombProjectile::DrawModel): a rocket's smoke is. A syringe is: what one sees there is the client's own (ClientsideProjectileCallback)
     FLY_X.fromArray(p.dir); FLY_Z.set(0, 0, 1); if (Math.abs(p.dir[2]) > 0.999) FLY_Z.set(1, 0, 0); FLY_Y.crossVectors(FLY_Z, FLY_X).normalize(); FLY_Z.crossVectors(FLY_X, FLY_Y);
     if (p.turn) o.matrix.makeRotationFromQuaternion(FLY_Q.fromArray(p.turnWas).slerp(FLY_R.fromArray(p.turn), a)); else o.matrix.makeBasis(FLY_X, FLY_Y, FLY_Z);
     const at = p.pos.map((x, k) => p.prev[k] + (x - p.prev[k]) * a); o.matrix.setPosition(...at); o.matrixWorldNeedsUpdate = true;
@@ -4727,7 +4729,7 @@ function knifeSound(name) {
 }
 if (FINE_POINTER) {
   addEventListener('wheel', (e) => { if (locked() && e.deltaY && armsReady()) ARMS.state.step(e.deltaY > 0 ? 1 : -1, ARMS.t); }, { passive: true });
-  addEventListener('mousedown', (e) => { if (locked() && (e.button === 0 || e.button === 2)) KNIFE.btn |= e.button ? 2 : 1; });
+  addEventListener('mousedown', (e) => { if (locked() && (e.button === 0 || e.button === 2)) { KNIFE.btn |= e.button ? 2 : 1; KNIFE.hit |= e.button ? 2 : 1; } });
   addEventListener('mouseup', (e) => { KNIFE.btn &= e.button === 2 ? ~2 : e.button === 0 ? ~1 : ~0; });
 }
 
@@ -4864,6 +4866,15 @@ function armObject(model) {
   return o;
 }
 function pickWeapon(key) { if (armsReady() && ARMS.set.slots.some((x) => x.key === key)) ARMS.state.draw(key, ARMS.t); }
+// one tick of the gun in hand and of what flies (in step, right after the player's own move)
+function gunTick() {
+  const st = ARMS.state, T = TICK; if (FLY.list) FLY.list.time = (FLY.n + 1) * T;
+  if (st && st.tick && !goHands() && ARMS.set && armsOn() && !S.picking && ARMS.set.cls === armsWho()) {
+    const play = !S.paused && !S.settingsOpen, b = KNIFE.btn | (KNIFE.hit || 0), q = camera.quaternion.clone(); if (S.P.punchUp) camera.rotateX(-S.P.punchUp * DEG); // shots go where the kick turned the view
+    st.tick(play && !!(b & 1 || KNIFE.tap), play && !!(b & 2), play && S.keys.has('KeyR')); camera.quaternion.copy(q);
+  }
+  if (FLY.list && !S.paused) FLY.list.tick(++FLY.n * T);
+}
 function drawArms(dt) {
   const zk = Math.max(0, Math.min(1, ZOOM.k + (ZOOM.on && S.mode === 'walk' ? dt : -dt) / 0.1)); if (zk !== ZOOM.k) { ZOOM.k = zk; setFov(); }
   ammoHud(); moveFlyers(dt);
@@ -4871,10 +4882,10 @@ function drawArms(dt) {
   S.P.aimMax = ARMS.state && ARMS.state.gun && S.mode === 'walk' ? ARMS.state.gun.slow : 0;
   if (!ARMS.set || !armsOn() || S.mode !== 'walk' || S.picking || ARMS.set.cls !== armsWho()) { ZOOM.on = false; sniperDot(); armLoop(null); gunFx(null); if (ARMS.state && S.mode !== 'walk') { ARMS.key = ARMS.state.key; ARMS.state = null; } return; }
   const { A, V } = ARMS;
-  ARMS.t += dt;
+  if (ARMS.state && ARMS.state.tick && !goHands()) ARMS.t = Math.max(ARMS.t, ARMS.state.ticks * TICK + S.acc); else ARMS.t += dt;
   if (!ARMS.state) { ARMS.t = 0; ZOOM.on = false; ARMS.state = new A.Hands(ARMS.set, ARMS.key || (FINE_POINTER ? 1 : 3), ownAmmo(), GUN_DOES); ARMS.sway = new V.Sway(); ARMS.lightAt = null; }
   const st = ARMS.state, f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), play = !S.paused && !S.settingsOpen;
-  st.update(ARMS.t, play && !!(KNIFE.btn & 1 || KNIFE.tap), play && !!(KNIFE.btn & 2), swingHits(f), play && S.keys.has('KeyR')); strike(st);
+  st.update(ARMS.t, play && !!(KNIFE.btn & 1 || KNIFE.tap), play && !!(KNIFE.btn & 2), swingHits(f)); strike(st);
   for (const e of st.events.splice(0)) if (e.loop !== undefined) armLoop(e.loop); else if (e === '#brass') FX.brass = true; else armSound(e);
   sniperDot(); if (ZOOM.on) { gunFx(null); return; } // the scope alone
   // the bob of the game's hands; TF2's do not trail behind a turning view

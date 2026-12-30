@@ -47,8 +47,6 @@ export class Projectiles {
     if (kind === 'sticky') { const mine = this.list.filter((x) => x.kind === 'sticky' && x !== p && !x.due); if (mine.length >= STICKIES) mine[0].due = true; } // one too many: the oldest goes off
     return p;
   }
-  /** one just fired goes on at once, in the tick it was made in */
-  start(p) { if (p && p.kind === 'rocket') { this._rocket(p); this.list = this.list.filter((x) => !x.dead); } }
   get stickies() { return this.list.filter((p) => p.kind === 'sticky').length; }
   /** the right button: every sticky old enough goes off -> 'done', 'early' (some are too new) or null (there are none) */
   detonate() {

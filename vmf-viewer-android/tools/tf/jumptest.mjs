@@ -8,8 +8,9 @@ export function go({ cls = 'soldier', jump = true, da = 999, db = 999, dc = 999,
   const P = M.newPlayer(); P.game = 'tf'; P.cls = M.CLASSES.find((c) => c.id === cls); P.eye = P.cls.eye; const pos = { x: 0, y: 0, z: 0.03125 }, vel = { x: 0, y: 0, z: 0 }; let top = 0, b = null, shot = false; const a = pitch * Math.PI / 180;
   const F = new Projectiles({ trace: box, surf: () => 'concrete', sound() {}, gone() {}, stick() {}, explode(x) { b = blastPush(x.kind, x.at, { pos: [pos.x, pos.y, pos.z], half: M.hullOf(P), ducking: P.ducking, onGround: P.onGround, wet: false, soldier: cls === 'soldier' }); if (b) { vel.x += b.push[0]; vel.y += b.push[1]; vel.z += b.push[2]; } } });
   for (let i = 1; i <= 230; i++) {
-    M.playerTick(P, pos, vel, { fwd: 0, side: 0, jump: jump && i >= 20, duck: (i >= da && i < db) || (i >= dc && i < 170), yaw: 0, pitch }, env); F.tick(i * 0.015); top = Math.max(top, pos.z);
-    if (!shot && i >= 20 + delay) { shot = true; if (cls === 'soldier') F.start(F.fire('rocket', { eye: [pos.x, pos.y, pos.z + P.eye], f: [Math.cos(a), 0, -Math.sin(a)], r: [0, -side, 0], u: [Math.sin(a), 0, Math.cos(a)], ducked: P.ducking }, 90)); else F.env.explode({ kind: 'sticky', at: [0, 0, 1] }); }
+    M.playerTick(P, pos, vel, { fwd: 0, side: 0, jump: jump && i >= 20, duck: (i >= da && i < db) || (i >= dc && i < 170), yaw: 0, pitch }, env); top = Math.max(top, pos.z);
+    if (!shot && i >= 20 + delay) { shot = true; if (cls === 'soldier') F.fire('rocket', { eye: [pos.x, pos.y, pos.z + P.eye], f: [Math.cos(a), 0, -Math.sin(a)], r: [0, -side, 0], u: [Math.sin(a), 0, Math.cos(a)], ducked: P.ducking }, 90); else F.env.explode({ kind: 'sticky', at: [0, 0, 1] }); }
+    F.tick(i * 0.015);
   }
   return Math.round(top);
 }
