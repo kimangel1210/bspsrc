@@ -28,12 +28,12 @@ export class Projectiles {
   /** env: { trace(a, b, half) -> { fraction, normal, startSolid, sky, body, ... }, explode({ at, n, hit, kind, damage, radius, trace }), sound(name, at, volume), near(min, max), surf(trace) (tumble.js), stick(p, trace), gone(p) } */
   constructor(env, random = Math.random) { this.env = env; this.rnd = random; this.list = []; this.id = 0; this.time = 0; }
   _new(kind, pos, vel, more) { const p = { id: ++this.id, kind, pos, prev: pos.slice(), vel, dir: unit(vel), born: this.time, ...more }; this.list.push(p); return p; }
-  /** v: { eye, f, r, u, ducked }; speed: of a sticky, by how long it was held */
+  /** v: { eye, f, r, u, ducked, middle (The Original) }; speed: of a sticky, by how long it was held */
   fire(kind, v, damage, speed) {
     const { trace } = this.env;
     if (kind === 'rocket') {
-      const { src, dir } = setup(v.eye, v.f, v.r, v.u, [23.5, 12, v.ducked ? 8 : -3], trace), t = trace(v.eye, src, NONE);
-      return this._new(kind, add(v.eye, add(src, v.eye, -1), t.fraction), dir.map((x) => x * 1100), { damage });
+      const { src, dir } = setup(v.eye, v.f, v.r, v.u, [23.5, v.middle ? 0 : 12, v.ducked ? 8 : -3], trace), t = trace(v.eye, src, NONE);
+      return this._new(kind, add(v.eye, add(src, v.eye, -1), t.fraction), dir.map((x) => x * 1100), { damage, original: !!v.middle });
     }
     if (kind === 'syringe') {
       const { src, dir } = setup(v.eye, v.f, v.r, v.u, [16, 6, -8], trace), D = Math.PI / 180, off = () => (this.rnd() * 2 - 1) * 1.5 * D, p = -Math.asin(dir[2]) + off(), y = Math.atan2(dir[1], dir[0]) + off();
@@ -70,7 +70,7 @@ export class Projectiles {
     const to = add(p.pos, p.vel, TICK), t = this.env.trace(p.pos, to, NONE);
     if (t.fraction >= 1 && !t.startSolid) { p.pos = to; return; }
     this._end(p); if (t.sky) return; // into the sky: gone without a sound
-    const at = add(p.pos, p.vel, TICK * t.fraction); this.env.explode({ at: add(at, t.normal), hit: at, n: t.normal, kind: p.kind, damage: p.damage, radius: RADIUS, trace: t });
+    const at = add(p.pos, p.vel, TICK * t.fraction); this.env.explode({ at: add(at, t.normal), hit: at, n: t.normal, kind: p.kind, original: p.original, damage: p.damage, radius: RADIUS, trace: t });
   }
   _syringe(p) {
     if (this.time - p.born > FLIES) { this._end(p); return; } if (p.stuck) return;

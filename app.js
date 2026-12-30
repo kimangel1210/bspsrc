@@ -3949,6 +3949,8 @@ function showCross() { for (const b of document.querySelectorAll('#setCross [dat
 settingShows.push(showCross);
 $('setEndless').onchange = (e) => { SET.endless = e.target.checked; };
 settingShows.push(() => { $('setEndless').checked = !!SET.endless; });
+if (!FINE_POINTER) $('rowLauncher').remove(); // no guns on phones
+else { const show = () => { for (const b of document.querySelectorAll('#setLauncher [data-x]')) b.classList.toggle('on', (b.dataset.x === 'original') === (SET.launcher === 'original')); }; for (const b of document.querySelectorAll('#setLauncher [data-x]')) b.onclick = () => { SET.launcher = b.dataset.x; show(); if (S.map) loadArms(); }; settingShows.push(show); }
 $('setCc').onchange = (e) => { SET.cc = e.target.checked; };
 settingShows.push(() => { $('setCc').checked = SET.cc !== false; });
 $('setTitleMotion').onchange = (e) => { SET.titleMotion = e.target.checked; applyTitleMotion(); };
@@ -4228,9 +4230,9 @@ const GUN_DOES = {
     }
     ARMS.shots = (ARMS.shots || 0) + 1; // for tests
   },
-  launch(kind, damage, speed) {
+  launch(kind, damage, speed, middle) {
     const F = flyers(); if (!F) return; const v = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(camera.quaternion).toArray();
-    F.fire(kind, { eye: [S.pos.x, S.pos.y, S.pos.z + S.P.eye], f: v(0, 0, -1), r: v(1, 0, 0), u: v(0, 1, 0), ducked: S.P.ducking }, damage, speed); ARMS.shots = (ARMS.shots || 0) + 1;
+    F.fire(kind, { eye: [S.pos.x, S.pos.y, S.pos.z + S.P.eye], f: v(0, 0, -1), r: v(1, 0, 0), u: v(0, 1, 0), ducked: S.P.ducking, middle }, damage, speed); ARMS.shots = (ARMS.shots || 0) + 1;
   },
   has: (kind) => !!(ARMS.more && ARMS.A && ARMS.more.has(ARMS.A.FLYERS[kind] + '.mdl')), // until its files are in the bucket it is only held
   detonate: () => (FLY.list ? FLY.list.detonate() : null),
@@ -4248,7 +4250,7 @@ function flyers() {
   return (FLY.list = new FLY.mod.Projectiles({ trace, near: flyNear, surf: surfaceOf,
     sound: (name, at, volume) => flySound(name, at, 74, volume),
     explode: (x) => {
-      FLY.log.push([x.kind, x.at.map(Math.round), x.damage]); flySound(x.kind === 'rocket' ? 'baseexplosioneffect.sound' : 'weapon_grenade_pipebomb.explode', x.at, 95, 1, true);
+      FLY.log.push([x.kind, x.at.map(Math.round), x.damage]); if (x.original) flySound('weapon_quakerpg.explode', x.at, 95); else flySound(x.kind === 'rocket' ? 'baseexplosioneffect.sound' : 'weapon_grenade_pipebomb.explode', x.at, 95, 1, true); // The Original's is on CHAN_STATIC: nothing cuts it
       if (x.hit && !x.trace.sky) impact(met(x.trace, x.hit), 'scorch');
       const B = ARMS.A.BOOMS, up = Math.max(...x.n.map(Math.abs)) >= 0.05, wet = moveEnv.inWater(x.at); fxPlay(B[wet ? up ? 'wetWall' : 'wet' : up ? 'wall' : 'air'], x.at, up ? x.n : [1, 0, 0]); // TFExplosionCallback
       S.ents.blast(x.at, x.damage, x.radius, (a, b) => { const t = trace(a, b, [0, 0, 0]); return t.fraction < 1 ? { body: t.body, at: a.map((c, k) => c + (b[k] - c) * t.fraction) } : null; });
@@ -4270,8 +4272,8 @@ function flyNear(mn, mx) {
 // one: every explosion sounds from the world on CHAN_WEAPON (TFExplosionCallback, game_sounds_weapons.txt), a single channel: the next one there
 // cuts the last, so eight stickies at once are as loud as one
 function flySound(name, at, level, volume = 1, one = false) {
-  const s = ARMS.A && ARMS.A.SOUNDS[name]; if (!s || !ARMS.more) return; const p = s.pitch || [100, 100], w = s.waves.filter((x) => ARMS.more.has(x)); if (!w.length) return;
-  playMaterial({ wave: w[Math.floor(Math.random() * w.length)], volume: s.vol * volume, pitch: p[0] + Math.random() * (p[1] - p[0]), level, at }, ARMS.more, ARMS.moreBufs || (ARMS.moreBufs = new Map()), 'Shots', FLY.log, one ? FLY.channel || (FLY.channel = { turn: 0, src: null }) : null);
+  const s = ARMS.A && ARMS.A.SOUNDS[name]; if (!s || !ARMS.more) return; const p = s.pitch || [100, 100], from = s.waves.some((x) => ARMS.more.has(x)) ? ARMS.more : ARMS.set && ARMS.set.files, w = from ? s.waves.filter((x) => from.has(x)) : []; if (!w.length) return;
+  playMaterial({ wave: w[Math.floor(Math.random() * w.length)], volume: s.vol * volume, pitch: p[0] + Math.random() * (p[1] - p[0]), level, at }, from, ARMS.moreBufs || (ARMS.moreBufs = new Map()), 'Shots', FLY.log, one ? FLY.channel || (FLY.channel = { turn: 0, src: null }) : null);
 }
 function clearFlyers(kind) { if (FLY.list) FLY.list.clear(kind); if (!kind) { FLY.list = null; FLY.n = 0; FX.list = []; FX.on.clear(); FX.vm = []; FX.steady = FX.stream = null; for (const s of FX.shells) dropShell(s); FX.shells = []; } }
 // particle systems (particles.js moves them, fxdraw.js draws them): the trails of what flies, explosions. list: those alive; on: the trail of each thing
@@ -4801,15 +4803,16 @@ const armFragment = `
   }`;
 function loadArms(cls = armsWho()) {
   if (armsOn() && goHands() && !ARMS.go) { import('./goweapons.js').then((A) => { ARMS.go = A; loadArms(); }).catch((err) => console.warn('weapons', err)); return; }
-  if (!armsOn() || (ARMS.set && ARMS.set.cls === cls) || (ARMS.job && ARMS.job.cls === cls)) return;
-  const job = ARMS.job = { cls }; // another class picked meanwhile: this one is dropped
+  const original = cls === 'soldier' && FINE_POINTER && SET.launcher === 'original' && !goHands(); // The Original in place of the soldier's usual launcher
+  if (!armsOn() || (ARMS.set && ARMS.set.cls === cls && !!ARMS.set.original === original) || (ARMS.job && ARMS.job.cls === cls && ARMS.job.original === original)) return;
+  const job = ARMS.job = { cls, original }; // another class picked meanwhile: this one is dropped
   (async () => {
     const [A, V] = await Promise.all([goHands() ? ARMS.go : import('./weapons.js'), import('./viewmodel.js')]), game = playing().id;
     if (!A.HANDS[cls]) return;
     await HOSTED.ready;
     const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === game);
     let vpk = null;
-    const files = await Promise.all((A.PARTS || (FINE_POINTER ? ['melee', 'guns'] : ['melee'])).map(async (part) => {
+    const files = await Promise.all((A.PARTS || (FINE_POINTER ? ['melee', 'guns', ...(original ? ['original'] : [])] : ['melee'])).map(async (part) => {
       if (g) try { return [part, V.readBundle(await fetchKept(g, A.bundleFile(cls, part)))]; } catch (err) { console.warn('weapons', err); }
       if (GAME.game !== game || !gameList().length) return null;
       const fs = await (vpk = vpk || openVpks(gameList()));

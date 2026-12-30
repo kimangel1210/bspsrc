@@ -3,6 +3,9 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.18.3', date: '2026-12-30', items: [
+    ['솔저의 원조를 쓸 수 있습니다. 설정에서 로켓 발사기와 바꿉니다. 로켓이 몸 가운데서 나갑니다', 'pc'],
+  ] },
   { v: '1.18.2', date: '2026-12-30', items: [
     ['로켓 점프가 원본 게임보다 높이 뜨던 문제를 고쳤습니다', 'pc'],
     ['점착 폭탄이 터질 준비가 되면 원본 게임처럼 번쩍입니다', 'pc'],

@@ -17,6 +17,8 @@ export const GUNS = {
     2: { damage: 8, pellets: 1, spread: 0.025, delay: 0.1, clip: 25, pool: 'secondary', range: 8192, fire: 'weapon_smg.single', dry: 'weapon_smg.clipempty' } },
   spy: { 1: { damage: 40, pellets: 1, spread: 0.025, delay: 0.5, clip: 6, pool: 'secondary', range: 4096, fire: 'weapon_revolver.single', dry: 'weapon_revolver.clipempty' } },
 };
+// The Original (items_game.txt 513): the soldier's usual launcher with other sounds, and its rockets leave from the middle (centerfire_projectile)
+export const ORIGINAL = { ...GUNS.soldier[1], fire: 'weapon_quakerpg.single', load: 'weapon_quakerpg.reload', middle: true };
 export const CARRY = { scout: [32, 36], soldier: [20, 32], pyro: [200, 32], demoman: [16, 24], heavy: [200, 32], engineer: [32, 200], medic: [150, 150], sniper: [25, 75], spy: [20, 24] };
 const PACK = { small: 0.2, medium: 0.5, full: 1 }; // tf_powerup.cpp PackRatios
 const remap = (x, a, b, c, d) => c + (d - c) * Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -78,7 +80,7 @@ export class Gun {
     if (now < this.next) return;
     if (this.mode === 'start') { timer(this.host.play('reload_start')); this.mode = 'shell'; return; }
     if (now < this.idle) return;
-    if (this.mode === 'shell') { { const t = this.host.play('reload_loop'); timer(g.shell || t); } this.mode = 'in'; }
+    if (this.mode === 'shell') { { const t = this.host.play('reload_loop'); timer(g.shell || t); if (g.load) this.host.sound(g.load); } this.mode = 'in'; }
     else if (this.mode === 'in') { if (this.left > 0 && this.clip < g.clip) { this.clip++; this.ammo.use(g.pool, 1); } this.mode = this.clip >= g.clip || this.left <= 0 ? 'end' : 'shell'; }
     else { this.idle = now + this.host.play('reload_end'); this.mode = 'start'; }
   }
@@ -93,7 +95,7 @@ export class Gun {
     // the first pellet goes where one aims after a rest: a quarter of a second for shotguns, a second and a quarter for the others
     for (let i = 0; i < (g.pellets || 0); i++) dirs.push(i === 0 && since > (g.pellets > 1 ? 0.25 : 1.25) ? [0, 0] : [(r() + r()) * spread, (r() + r()) * spread]);
     if (g.fire) this.host.sound(g.fire);
-    if (g.launch) this.host.launch(g.launch, damage, speed); else this.host.shoot({ dirs, damage, range: g.range });
+    if (g.launch) this.host.launch(g.launch, damage, speed, !!g.middle); else this.host.shoot({ dirs, damage, range: g.range });
     if (g.clip > 0) this.clip--; else this.ammo.use(g.pool, 1);
     this.lastFire = now; this.dried = false; if (this.host.fired) this.host.fired();
     if (g.punch) this.host.punch(-(g.punch - 1 + Math.floor(this.random() * 3))); // up by one less to one more than the script says
