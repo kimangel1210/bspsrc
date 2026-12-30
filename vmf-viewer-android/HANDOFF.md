@@ -6,7 +6,21 @@
 
 > **방향: 원작 위주로 따라간다.** 요청이 원작에서 벗어나면 만들기 전에 사용자에게 방향을 물어본다. 자세한 규칙은 저장소 맨 위의 `CLAUDE.md`.
 
-## 다음 세션 시작점 (2026-12-26) — 먼저 읽을 것
+## 다음 세션 시작점 (2026-12-30) — 먼저 읽을 것
+**지금 상태.** 사이트는 v1.18.1(팀포 총과 투사체, 연사 끊김 고침). `claude/web`과 같고, 배포 안 한 코드는 없다. APK는 1.17.7(versionCode 37) 그대로, 사용자가 말할 때만. 허락받을 것: 배포, R2 올리기와 지우기, 버전 번호(매번).
+
+**다음 일 두 가지. 어느 것부터 할지 사용자에게 물었고 아직 답이 없다(효과 먼저를 추천함).** 사용자의 최종 목표: "최종적으론 폭발 반동까지 넣어보자".
+1. **효과(pcf).** 폭발, 로켓 꼬리, 총구 화염, 총알 궤적, 탄피, 총알 튀는 가루. 게임의 파티클 파일을 읽어 그대로 그리고, 흉내 낸 것은 넣지 않는다.
+   - 파일: `particles/{explosion,rockettrail,muzzle_flash,bullet_tracers,shellejection,impact_fx,rocketbackblast,stickybomb,nailtrails}.pcf`, 거기 적힌 `materials/effects/*.vmt`, `models/weapons/shells/*`는 `tools/tf/tfserver.mjs`로 다시 받으면 된다. pcf는 DMX binary 2, pcf 1. **텍스처(vtf)는 VPK에만 있어서 사용자의 `tf2_guns.zip`(16MB)과 `tf2_shots.zip`(0.3MB)이 필요하다. 둘 다 저장소에 없고 컨테이너와 함께 사라지니, 시작할 때 다시 올려 달라고 부탁할 것**(만드는 페이지는 `tools/tf/gunfiles.html`, `shotfiles.html`).
+   - 폭발 이름: 벽·바닥 `ExplosionCore_Wall`, 공중 `ExplosionCore_MidAir`, 물속 `..._underwater`. 로켓 꼬리 `rockettrail`, 물속 `rockettrail_underwater`. 맵의 `info_particle_system`도 아직 안 그리니 새로 만들어야 한다. 만들면 맵에도 쓸 수 있다.
+   - 묶음에 넣을 때는 두 zip을 한 폴더에 풀고 `gunpack.mjs`를 돌린 뒤 R2의 `weapons/shots.bin.gz`를 바꾼다. 이름이 같아도 된다(`fetchKept`가 매번 새것인지 묻는다). R2 올리기는 `NODE_USE_ENV_PROXY=1 NODE_EXTRA_CA_CERTS=/root/.ccr/ca-bundle.crt`가 있어야 된다(없으면 fetch failed).
+2. **폭발 반동(로켓 점프, 점착 점프).** 공개 SDK에서 읽을 곳: tf_player.cpp(`ApplyPushFromDamage`, `tf_damageforcescale_*`), tf_gamerules.cpp(`RadiusDamage`: 자기 로켓은 반경 121 `TF_ROCKET_RADIUS_FOR_RJS`, 유탄·점착은 자기 피해 0.75배), tf_gamemovement.cpp. 폭발은 모두 app.js `flyers()`의 `explode`를 지나니 거기서 플레이어를 밀면 된다. 체력은 아직 없다: 자기 피해로 죽는지는 사용자에게 물을 것.
+
+**사용자에게 듣기로 한 것:** 실제 PC에서 연사 끊김이 사라졌는지, 유탄이 튀고 구르는 느낌이 원작과 같은지(어림값: `projectiles.js` BOUNCE, SLIDE). 시험 환경에는 그래픽 카드와 소리가 없다.
+**다시 꺼내지 말 것:** 글옵 캐시 텍스처 512로 줄이기, 요철 조명. 폰의 총 버튼은 나중.
+**시험 도구:** `tools/tf/guntest.cjs`(맵에서 쏘고 사진), `firetime.cjs`(연사가 함수별로 먹는 시간)(둘 다 받은 파일을 `CACHE` 폴더에 남긴다. R2 파일을 바꾼 뒤에는 거기 옛것을 지울 것), `flytest.mjs`·`gunrules.mjs`(규칙), `ctx.mjs`(무기 스크립트 풀기), `tools/phonesettings.cjs assets/web`(배포 전마다).
+
+## 그전 기록 (2026-12-26부터)
 **하는 일은 둘뿐(사용자, 2026-12-26: "마지막 배포 버전에서 딱 2가지만 하자. Hdr 적용 후 기존조명 지우기, 맵 압축방법 퀄리티에 손안대고 더 찾아보기. 요철 어쩌고는 잊어버려").** **v1.17.7로 배포하고 새 맵도 R2에 올림(2026-12-26).** 사용자가 시험해 보고 괜찮다고 함. **APK 1.17.7(versionCode 37) 만들어 보냄**(`claude/android`): 타이틀의 "지금 적용" 버튼(`/app/apply` → `recreate()`, `MainActivity.SHELL` 2. `appsite.mjs`의 SHELL은 1 그대로라 옛 앱도 계속 갱신됨). 사이트 v1.17.7-1로 버튼과 새 APK도 나감. 다음 APK는 38. **옛 파일 347개(14.1GB)를 R2에서 지움(사용자 허락): 22.1 → 7.95GB.** `.bsp.gz`·`.bsp.zst`, 2세대 전 묶음, `index.json.gz`, 이전 목록 사본이 없으니 옛 버전으로 되돌릴 수 없고, 아래 기록에 나오는 그 파일들도 이제 없다. `.s.zst`에는 일반 조명과 요철용 조명이 없다: 필요하면 게임에서 다시 뽑을 것(팀포 export 32분, 글옵은 사용자 zip).
 1. **HDR(기본으로 켬, 비교용 `?nohdr`, `?nobloom`).** 팀포·카스에서 덩어리 53·58·51·55·54와 `sp_hdr_*.vhv`, 노출은 exposure.js(맵의 env_tonemap_controller 값. badwater 0.7~1.1), 1.6배와 눌러 주는 곡선은 끔, 번짐은 bloom.js(게임의 컴파일된 셰이더를 읽어 확인한 식: `tfserver.mjs`로 `shaders/fxc/*.vcs`를 받으면 된다. 흐리게 하는 간격만 기억한 값). HDR 조명이 없는 맵(팀포 1개, 카스 18개 중 12개)은 예전 방식. 안 한 것: HDR 하늘 그림, 원작 사진과 대조.
 2. **맵 압축(보이는 것은 같음).** `tools/slimmap.mjs`(팀포의 LZMA도 읽음, 게임 파일은 받아 둔 index3.json.gz로) + `arrange.js`: HDR이 있으면 일반 조명을 빼고, 벽 조명은 읽는 한 장만(요철용 3장과 켜고 끄는 조명은 0으로) 남겨 위 점과의 차이로, 정점은 항목별로, 삼각형 번호는 앞과의 차이로, 압축 안 된 그림은 이웃 점과의 차이로, wav는 FLAC(flac.js). 맵마다 열어서 전부 대조한다. cp_snowplow 127 → 36.5MB, 아누비스 35.8 → 28.0. DXT 텍스처는 여러 배열을 재 봤고 지금 것이 한계. 캐시는 텍스처가 대부분이라 거의 안 줄어 100MB를 넘는다. **새 배열은 새 사이트만 읽는다: 사이트를 먼저 배포하고 맵을 올릴 것. `.bsp.gz` 원본은 옛 앱이 쓰고 뺀 조명도 거기에만 있으니 지우기 전에 물을 것.**
@@ -23,9 +37,7 @@
 - 총구 불꽃, 궤적, 탄피는 파티클 파일(pcf)을 읽는 다음 단계에서. 흉내 낸 것은 넣지 않는다.
 - **1단계(2026-12-30).** `guns.js`(규칙만, 0.015초 틱: `GUNS` 수치, `Ammo`, `Gun`) ← weapons.js `Hands.gun` ← app.js `GUN_DOES`(총알 `bulletHit`, 반동 `P.punchUp`, 확대 `ZOOM`), `ownAmmo`, `wantsItem`(탄약 상자: 모자랄 때만 먹음. 총이 없는 폰은 전처럼 늘 먹음), 보급 캐비닛(entities.js `func_regenerate`, 3초마다). 느려짐 `P.aimMax`(미니건 110, 조준 80). 시험 `tools/tf/gunrules.mjs`. 동작 파일은 이미 병과 묶음에 다 있음. 확인: 투포트에서 스캐터건, 미니건, 저격소총.
 - **2026-12-30: 파일 받음, 1단계 완성, v1.18.0으로 배포함(R2 `weapons/shots.bin.gz`도 올림).** `gunhud.js`: 탄 수(`GunHud`, 원작 그림·글꼴·자리, 40% 아래면 붉게 깜빡임)와 조준경(`SCOPE_GLSL`, app.js `ccEnd`에서 마지막 화면에 덧그림. 모으기 막대 포함). 묶음 `weapons/shots.bin.gz`(4.0MB, 소리 30 + 그림 7 + 글꼴 2)는 `node tools/tf/gunpack.mjs <zip 푼 폴더> <디포 파일> <출력>`. 순서: R2에 먼저 올리고 사이트 배포. 없으면 소리와 표시만 빠진다.
-- **남은 것:** 저격소총 레이저 점(`materials/effects/sniperdot_red|blue.vtf`, gunfiles.html에 경로를 잘못 적어 못 받음. 다음에 파일을 부탁할 때 함께). `scope_dudv_ul`은 vtf 형식을 못 읽지만 셰이더가 안 쓴다. 다음 단계(로켓·유탄, 불꽃·궤적·탄피)의 소리와 그림은 같은 zip에 있다: 사용자 업로드 `tf2_guns.zip`(저장소에 없음, 컨테이너가 사라지면 다시 부탁).
 - **키(사용자, 2026-12-30):** R 재장전(카스, 하프라이프처럼. 글옵·카스 총이 생기면 거기도), 다시 시작은 Y(전 R). 체크포인트 Q·T·G는 그대로.
-- 미니건을 돌리는 동안 점프: 지금 공개 코드에는 막는 부분이 없어 막지 않음(확인 필요).
 - `tf_weapon_*.ctx`의 암호(ICE) 열쇠는 tf_shareddefs.cpp `GetTFEncryptionKey`.
 - surf_kitsune 흰 줄 옆 누런 무늬는 맵의 재질(`ramps/concretefloor039a`)이다. 뷰어 문제 아님(2026-12-30 사용자 질문).
 - 공개 코드: source-sdk-2013 `src/game/shared/tf/`(tf_weaponbase_gun, tf_fx_shared, tf_weapon_*). 피해·간격·탄창은 게임의 `tf_weapon_*.ctx`(`tools/tf/tfserver.mjs`).
