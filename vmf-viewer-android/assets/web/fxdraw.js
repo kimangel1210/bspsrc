@@ -40,6 +40,8 @@ export class FxDraw {
     }
     if (!m) console.warn('particle material', name); this.mats.set(name, m); return m;
   }
+  /** how many pictures a sequence of a material's sheet has */
+  frames(name, seq) { const m = this._material(name), q = m && m.sheet && (m.sheet[seq] || m.sheet[0]); return q ? q.total : 0; }
   /** made ready ahead of the first shot: the shaders and textures of these materials */
   warm(renderer, camera, names) {
     const l = names.map((n) => this._material(n)).filter(Boolean); for (const m of l) renderer.initTexture(m.mat.uniforms.map.value);
@@ -63,11 +65,12 @@ export class FxDraw {
           // from where it is back along the way it came, as long as it flies in so many seconds
           const v = p.vel, sp = Math.hypot(...v); let len = sp * p.trail; const f = r['length fade in time']; if (f > 0 && p.age < f) len *= p.age / f; if (len <= 0) continue; len = Math.min(r['max length'], Math.max(r['min length'], len));
           const w = v.map((x) => -x / sp), t = [D[1] * w[2] - D[2] * w[1], D[2] * w[0] - D[0] * w[2], D[0] * w[1] - D[1] * w[0]], tl = Math.hypot(...t); if (tl < 1e-6) continue; const h = Math.min(rad, len) / 2 / tl; // the radius is its whole width: as wide as on pictures of the game (a minigun's flash)
-          put([[-1, 0], [1, 0], [1, 1], [-1, 1]].map(([x, y]) => [0, 1, 2].map((j) => p.pos[j] + t[j] * h * x + w[j] * len * y)), A, B, next, p.color, a, m); continue;
+          // the picture's lower end is at the front: a tracer is bright there and dies away behind
+          put([[-1, 1], [1, 1], [1, 0], [-1, 0]].map(([x, y]) => [0, 1, 2].map((j) => p.pos[j] + t[j] * h * x + w[j] * len * y)), A, B, next, p.color, a, m); continue;
         }
         if (r.fn !== 'render_animated_sprites') continue;
         if (m.card) { rad = Math.max(rad, m.min * l); if (rad > m.fade * l) { if (rad > m.gone * l) continue; a *= 1 - (rad - m.fade * l) / ((m.gone - m.fade) * l); } rad = Math.min(rad, m.max * l); }
-        const o = p.rot * Math.PI / 180, c = Math.cos(o) * rad, y = Math.sin(o) * rad, X = r.orientation_type === 2 ? [1, 0, 0] : R, Y = r.orientation_type === 2 ? [0, 1, 0] : U;
+        const o = p.rot * Math.PI / 180, c = Math.cos(o) * rad, y = Math.sin(o) * rad, X = r.orientation_type === 2 ? [1, 0, 0] : p.flip ? R.map((x) => -x) : R, Y = r.orientation_type === 2 ? [0, 1, 0] : U;
         put([[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([i, j]) => [0, 1, 2].map((z) => p.pos[z] + X[z] * (i * c - j * y) + Y[z] * (i * y + j * c))), A, B, next, p.color, a, m);
       }
       if (n > from) { g.addGroup(from * 6, (n - from) * 6, mats.length); mats.push(m.mat); }

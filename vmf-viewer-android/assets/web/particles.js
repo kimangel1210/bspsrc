@@ -74,8 +74,11 @@ export class System {
         const t = span(born, i['input minimum'], i['input maximum']), lo = i['output minimum'], hi = i['output maximum'], f = i['output field'];
         if (i.fn === 'remap scalar to vector') { if (f === 0) { const v = lo.map((x, k) => mix(x, hi[k], t)), w = i['use local system'] ? turn(v) : v; p.pos = o.map((x, k) => x + w[k]); } break; }
         const v = mix(lo, hi, t); if (f === 1) p.life = v; else if (f === 3) p.r0 = v; else if (f === 7) p.a0 = v; else if (f === 10) p.trail = v; break; }
+      case 'lifetime from sequence': p.fromSeq = i['Frames Per Second']; break;
+      case 'Rotation Yaw Flip Random': p.flip = this.rnd() < i['Flip Percentage']; break;
       case 'Trail Length Random': p.trail = this._between(i.length_min, i.length_max, i.length_random_exponent); break;
     }
+    if (p.fromSeq && this.env.frames) p.life = this.env.frames(d.material, p.seq) / p.fromSeq || p.life;
     if (ago > 0) p.pos = p.pos.map((x, k) => x + p.vel[k] * ago);
     this.list.push(p);
   }
@@ -111,6 +114,6 @@ const LOOKS = {
     if (o['oscillation field'] !== 4) return; if (p.osc === undefined) p.osc = [s._between(o['oscillation rate min'], o['oscillation rate max']), s._between(o['oscillation frequency min'], o['oscillation frequency max'])];
     p.rot += Math.sin(Math.PI * (o['oscillation multiplier'] * p.osc[1] * (o['proportional 0/1'] ? t : p.age) + o['oscillation start phase'])) * p.osc[0] * dt * 180 / Math.PI; },
 };
-const KNOWN = new Set([...Object.keys(LOOKS), ...PLACES, 'remap initial scalar', 'remap scalar to vector', 'Lifespan Decay', 'Movement Basic', 'Movement Lock to Control Point', 'Rotation Basic', 'Rotation Random', 'Rotation Speed Random', 'Lifetime Random', 'Radius Random', 'Alpha Random', 'Color Random', 'Sequence Random', 'Trail Length Random', 'emit_instantaneously', 'emit_continuously', 'random force', 'Collision via traces']);
+const KNOWN = new Set([...Object.keys(LOOKS), ...PLACES, 'lifetime from sequence', 'Rotation Yaw Flip Random', 'remap initial scalar', 'remap scalar to vector', 'Lifespan Decay', 'Movement Basic', 'Movement Lock to Control Point', 'Rotation Basic', 'Rotation Random', 'Rotation Speed Random', 'Lifetime Random', 'Radius Random', 'Alpha Random', 'Color Random', 'Sequence Random', 'Trail Length Random', 'emit_instantaneously', 'emit_continuously', 'random force', 'Collision via traces']);
 /** a control point that looks along f (VectorAngles, AngleVectors) */
 export function lookingAt(pos, f) { const h = Math.hypot(f[0], f[1]), l = h < 1e-4 ? [0, 1, 0] : [-f[1] / h, f[0] / h, 0]; return { pos, f, l, u: [f[1] * l[2] - f[2] * l[1], f[2] * l[0] - f[0] * l[2], f[0] * l[1] - f[1] * l[0]] }; }
