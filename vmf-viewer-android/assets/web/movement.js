@@ -175,7 +175,7 @@ export function clipBoxToBrush(b, s, e, h, tr, rot = null) {
     else { const f = (d1 + DIST_EPS) / (d1 - d2); if (f < leave) leave = f; }
   }
   if (!startOut) {
-    tr.startSolid = true;
+    tr.startSolid = true; tr.land = false;
     if (!getOut) { tr.allSolid = true; tr.fraction = 0; }
     return true;
   }
@@ -196,7 +196,10 @@ export function clipBoxToBrush(b, s, e, h, tr, rot = null) {
 export function clipBoxToGround(b, s, e, h, tr) {
   if (b.flags & 4) return false;
   const n = b.planes[0].n, x = e[0] - s[0], y = e[1] - s[1], z = e[2] - s[2];
-  if (!x && !y && !z) return clipBoxToBrush(b.sheet, s, e, h, tr);
+  if (!x && !y && !z) { // tr.land: across the ground and nothing else
+    const t = { fraction: 1, startSolid: false, allSolid: false }; clipBoxToBrush(b.sheet, s, e, h, t); if (!t.startSolid) return false;
+    tr.land = !tr.startSolid || !!tr.land; tr.startSolid = true; return true;
+  }
   if (n[0] * x + n[1] * y + n[2] * z > DIST_EPS) return false;
   const t = { fraction: tr.fraction, normal: tr.normal, startSolid: false, allSolid: false };
   if (!clipBoxToBrush(b.sheet, s, e, h, t) || t.startSolid) return false;
@@ -549,9 +552,12 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   // ------------------------------------------------------------ pieces
   // CGameMovement::CheckStuck (server side, as the game decides): returns true while still stuck
   function checkStuck() {
-    if (!env.trace(o, o, hullOf(P)).startSolid) { P.stuckLast = 0; return false; }
+    const held = env.trace(o, o, hullOf(P)); if (!held.startSolid) { P.stuckLast = 0; return false; }
     // in the world: the whole table at once, as the game's client does it, so that nobody stands still for a second over a hair's breadth of ground
     if (!P.stuckLast) for (const d of STUCK_TABLE) { const p = [o[0] + d[0], o[1] + d[1], o[2] + d[2]]; if (!env.trace(p, p, hullOf(P)).startSolid) { o = p; return false; } }
+    // across the ground alone nothing keeps one from walking out of it (clipBoxToGround), so one may: the game would hold one here, but hardly gets one
+    // into this. Not as the game's code
+    if (held.land) { P.stuckLast = 0; return false; }
     if (P.stuckTime !== undefined && P.stuckTime >= P.clock - 0.05) return true; // CHECKSTUCK_MINTIME
     P.stuckTime = P.clock;
     const i = P.stuckLast || 0; P.stuckLast = i + 1;
