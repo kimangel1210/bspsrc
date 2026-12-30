@@ -14,6 +14,7 @@ export const CHANGELOG_EN = {
     'Guns flash at the muzzle and bullets leave tracers',
     'Rocket jumps and sticky jumps, with the push of the game (they do not hurt)',
     'Shotguns, the scattergun, the sniper rifle and the minigun throw out shells',
+    'Walking no longer comes to a standstill for a second or two now and then',
   ],
   '1.18.0': [
     'Team Fortress 2 guns fire: scattergun, pistol, shotgun, SMG, revolver, minigun and sniper rifle, with the rate, spread and reloading of the game, and they leave bullet marks',
