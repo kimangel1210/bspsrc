@@ -62,7 +62,7 @@ export class FxDraw {
         if (r.fn === 'render_sprite_trail') {
           // from where it is back along the way it came, as long as it flies in so many seconds
           const v = p.vel, sp = Math.hypot(...v); let len = sp * p.trail; const f = r['length fade in time']; if (f > 0 && p.age < f) len *= p.age / f; if (len <= 0) continue; len = Math.min(r['max length'], Math.max(r['min length'], len));
-          const w = v.map((x) => -x / sp), t = [D[1] * w[2] - D[2] * w[1], D[2] * w[0] - D[0] * w[2], D[0] * w[1] - D[1] * w[0]], tl = Math.hypot(...t); if (tl < 1e-6) continue; const h = Math.min(rad, len) / tl;
+          const w = v.map((x) => -x / sp), t = [D[1] * w[2] - D[2] * w[1], D[2] * w[0] - D[0] * w[2], D[0] * w[1] - D[1] * w[0]], tl = Math.hypot(...t); if (tl < 1e-6) continue; const h = Math.min(rad, len) / 2 / tl; // the radius is its whole width: as wide as on pictures of the game (a minigun's flash)
           put([[-1, 0], [1, 0], [1, 1], [-1, 1]].map(([x, y]) => [0, 1, 2].map((j) => p.pos[j] + t[j] * h * x + w[j] * len * y)), A, B, next, p.color, a, m); continue;
         }
         if (r.fn !== 'render_animated_sprites') continue;

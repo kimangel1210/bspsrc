@@ -95,7 +95,7 @@ export class Gun {
     if (g.fire) this.host.sound(g.fire);
     if (g.launch) this.host.launch(g.launch, damage, speed); else this.host.shoot({ dirs, damage, range: g.range });
     if (g.clip > 0) this.clip--; else this.ammo.use(g.pool, 1);
-    this.lastFire = now; this.dried = false;
+    this.lastFire = now; this.dried = false; if (this.host.fired) this.host.fired();
     if (g.punch) this.host.punch(-(g.punch - 1 + Math.floor(this.random() * 3))); // up by one less to one more than the script says
     const len = this.host.play('fire'); this.next = now + g.delay; this.idle = now + len; return len;
   }

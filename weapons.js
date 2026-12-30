@@ -85,11 +85,16 @@ export const SHOTS_FILE = 'weapons/shots.bin.gz'; // the sounds of shooting and 
 const wm = (n) => `models/weapons/w_models/w_${n}`;
 export const FLYERS = { rocket: wm('rocket'), grenade: wm('grenade_grenadelauncher'), sticky: wm('stickybomb'), syringe: wm('syringe_proj') };
 // the particle systems (particles.js) of what flies and goes off, by team where they differ: tf_fx_explosions.cpp, GetTrailParticleName of each
-export const FX_FILES = ['explosion', 'rockettrail', 'stickybomb', 'nailtrails'].map((n) => `particles/${n}.pcf`);
+export const FX_FILES = ['explosion', 'rockettrail', 'stickybomb', 'nailtrails', 'muzzle_flash', 'bullet_tracers'].map((n) => `particles/${n}.pcf`);
 const team = (n) => [`${n}_red`, `${n}_blue`];
 export const TRAILS = { rocket: ['rockettrail', 'rockettrail'], grenade: team('pipebombtrail'), sticky: team('stickybombtrail'), syringe: team('nailtrails_medic') };
 export const TRAIL_WET = 'rockettrail_underwater', BOOMS = { wall: 'ExplosionCore_Wall', air: 'ExplosionCore_MidAir', wet: 'ExplosionCore_MidAir_underwater', wetWall: 'ExplosionCore_Wall_underwater' };
-export const FX_USED = [...Object.values(TRAILS).flat(), TRAIL_WET, ...Object.values(BOOMS)];
+// by class and weapon key (tf_weapon_*.ctx MuzzleFlashParticleEffect, TracerEffect): what flashes at the muzzle, what a bullet leaves in the air, one bullet in so many
+// (FX_FireBullets: 2, the minigun the usual 4). A rocket launcher shows nothing in the first person, a sniper's bullet leaves nothing
+const flash = (muzzle, tracer = null, every = 2) => ({ muzzle, tracer: tracer && team(tracer), every }), SG = flash('muzzle_shotgun', 'bullet_shotgun_tracer01'), PS = flash('muzzle_pistol', 'bullet_pistol_tracer01');
+export const FLASH = { scout: { 1: flash('muzzle_scattergun', 'bullet_scattergun_tracer01'), 2: PS }, soldier: { 2: SG }, pyro: { 2: SG }, demoman: { 1: flash('muzzle_grenadelauncher'), 2: flash('muzzle_pipelauncher') },
+  heavy: { 1: { ...flash('muzzle_minigun_constant', 'bullet_tracer01', 4), constant: true }, 2: SG }, engineer: { 1: SG, 2: PS }, medic: { 1: flash('muzzle_syringe') }, sniper: { 1: flash('muzzle_sniperrifle'), 2: flash('muzzle_smg', 'bullet_pistol_tracer01') }, spy: { 1: flash('muzzle_revolver', 'bullet_pistol_tracer01') } };
+export const FX_USED = [...Object.values(FLASH).flatMap((c) => Object.values(c).flatMap((x) => [x.muzzle, ...(x.tracer || [])])), ...Object.values(TRAILS).flat(), TRAIL_WET, ...Object.values(BOOMS)];
 export const DOT_FILES = ['red', 'blue'].map((c) => `materials/effects/sniperdot_${c}.vtf`); // a sniper's dot, by team
 // Two bundles per class in the bucket: 'melee' (arms, motions, the melee weapon: all a phone needs) and 'guns'.
 export const bundleFile = (cls, part) => `weapons/${cls}-${part}.bin.gz`;
@@ -136,6 +141,12 @@ const num = (v, d) => { const x = parseFloat(v); return Number.isFinite(x) ? x :
 const vec = (v, d) => { const a = (String(v || '').match(/-?\d*\.?\d+/g) || []).map(Number); return a.length > 2 ? a.slice(0, 3) : d; };
 /** one model with its materials and decoded textures; anim: only its bones matter */
 export const texturesOf = (kv) => TEX_KEYS.filter((k) => kv[k] && /[\\/]/.test(kv[k])).map((k) => `materials/${slash(kv[k])}.vtf`);
+/** a model's attachment "muzzle": { bone, m: 3x4 in that bone's space }, or null */
+export function muzzleOf(u8) {
+  const d = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), n = d.getInt32(240, true), at = d.getInt32(244, true);
+  for (let i = 0; i < n; i++) { const p = at + i * 92; let s = p + d.getInt32(p, true), name = ''; while (u8[s]) name += String.fromCharCode(u8[s++]); if (name.toLowerCase() === 'muzzle') return { bone: d.getInt32(p + 8, true), m: Array.from({ length: 12 }, (_, k) => d.getFloat32(p + 12 + k * 4, true)) }; }
+  return null;
+}
 export function buildModel(path, files, tex, held = true) { // held: its bones follow the arms'; otherwise it stands as it was made
   const m = parseModel(...mdlSet(path).map((f) => files.get(f)), 0, held ? () => /v_pda_spy/.test(path) : null); // the others move with the arms' motions
   const materials = m.textures.map((t) => {
@@ -149,7 +160,7 @@ export function buildModel(path, files, tex, held = true) { // held: its bones f
       fresnel: vec(kv.$phongfresnelranges, [0, 0.5, 1]), maskInBase: flag('$basemapalphaphongmask'), invertMask: flag('$invertphongmask'), albedoTint: flag('$phongalbedotint'),
       rim: flag('$rimlight'), rimExponent: num(kv.$rimlightexponent, 4), rimBoost: num(kv.$rimlightboost, 1), rimMask: flag('$rimmask') };
   });
-  return { name: path, meshes: m.meshes, skins: m.skins, materials, anim: m.anim, bones: m.anim ? m.anim.bones : [] };
+  return { name: path, muzzle: muzzleOf(files.get(path + '.mdl')), meshes: m.meshes, skins: m.skins, materials, anim: m.anim, bones: m.anim ? m.anim.bones : [] };
 }
 /** path -> which of the set's decoded textures it is, decoded the first time */
 export const texturePath = (set) => (p) => {
