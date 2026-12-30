@@ -3,6 +3,9 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.17.9', date: '2026-12-30', items: [
+    '카스 소스 맵이 눈부시게 하얗던 문제를 고쳤습니다. 밝기를 원본 카스 소스의 방식으로 맞춥니다',
+  ] },
   { v: '1.17.8', date: '2026-12-27', items: [
     '프레임이 올랐습니다. 보이는 모습은 그대로입니다. 글옵 맵과 물이 있는 맵에서 특히 가벼워집니다',
     '캐시의 사다리가 중간에서 막히던 문제를 고쳤습니다. 얇은 지형 뒤에 보이지 않는 벽이 튀어나와 있던 것으로, 다른 맵에서도 사라졌습니다',
