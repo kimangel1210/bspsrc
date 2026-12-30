@@ -4110,7 +4110,7 @@ async function loadCross() {
 }
 async function fetchKept(g, file) {
   const st = g.store, key = '#' + file; let gz = null;
-  try { const r = await fetch(g.base + file); if (!r.ok) throw new Error(`HTTP ${r.status}`); gz = new Uint8Array(await r.arrayBuffer()); if (st && hostedKeep()) st.putKept(key, gz).catch(() => {}); }
+  try { const r = await fetch(g.base + file, { cache: 'no-cache' }); if (!r.ok) throw new Error(`HTTP ${r.status}`); gz = new Uint8Array(await r.arrayBuffer()); if (st && hostedKeep()) st.putKept(key, gz).catch(() => {}); }
   catch (err) { gz = st ? await st.getKept(key).catch(() => null) : null; if (!gz) throw err; }
   return HOSTED.mod.gunzipBytes(gz);
 }
