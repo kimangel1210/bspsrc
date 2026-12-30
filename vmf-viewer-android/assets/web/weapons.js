@@ -5,7 +5,7 @@ import { parseModel, parseAnimations, modelMaterials } from './mdl.js';
 import { decodeVtf } from './bsp.js';
 import { parseKeyValues } from './vmf.js';
 import { envKeys, envOf } from './envmap.js';
-import { GUNS, Gun, TICK } from './guns.js';
+import { GUNS, ORIGINAL, Gun, TICK } from './guns.js';
 import { localPose, blendPose, worldPose, skinPose, seqDuration } from './anim.js';
 
 const C = 'models/weapons/c_models/', c = (n) => `${C}c_${n}/c_${n}`;
@@ -14,7 +14,7 @@ const shotgun = (key, pre = '') => gun(key, c('shotgun'), pre);
 // per class: its arms and what the number keys draw. pre: the names of its motions in the arms' animations
 export const HANDS = {
   scout: { arms: 'scout', slots: [gun(1, C + 'c_scattergun', 'sg_'), gun(2, c('pistol'), 'p_'), melee(C + 'c_bat', 'b_', 'bat', { every: 0.5, damage: 35 })] },
-  soldier: { arms: 'soldier', slots: [gun(1, c('rocketlauncher'), 'dh_'), shotgun(2), melee(c('shovel'), 's_', 'shovel')] },
+  soldier: { arms: 'soldier', original: gun(1, 'models/workshop_partner/weapons/c_models/c_bet_rocketlauncher/c_bet_rocketlauncher', 'bet_'), slots: [gun(1, c('rocketlauncher'), 'dh_'), shotgun(2), melee(c('shovel'), 's_', 'shovel')] },
   pyro: { arms: 'pyro', slots: [gun(1, c('flamethrower'), 'ft_'), shotgun(2), melee(c('fireaxe_pyro'), 'fa_', 'fireaxe')] },
   demoman: { arms: 'demo', slots: [gun(1, c('grenadelauncher'), 'g_'), gun(2, c('stickybomb_launcher'), 'sb_'), melee(c('bottle'), 'b_', 'bottle')] },
   heavy: { arms: 'heavy', slots: [gun(1, c('minigun'), 'm_'), shotgun(2), melee(null, 'f_', 'fist', { fists: true })] },
@@ -55,6 +55,7 @@ export const SOUNDS = {
   'weapon_minigun.fire': s(1, 'minigun_shoot'), 'weapon_minigun.spin': s(1, 'minigun_spin'), 'weapon_minigun.windup': s(1, 'minigun_wind_up'), 'weapon_minigun.winddown': s(1, 'minigun_wind_down'), 'weapon_minigun.clipempty': s(1, 'minigun_empty'),
   'weapon_sniperrifle.single': on(s(1, 'sniper_shoot')), 'weapon_sniperrifle.clipempty': s(0.7, 'pistol/pistol_empty'), 'weapon_sniperrifle.boltback': s(0.45, 'sniper_bolt_forward'), 'weapon_sniperrifle.boltforward': s(0.45, 'sniper_bolt_back'),
   'weapon_rpg.single': on(s(1, 'rocket_shoot')), 'weapon_rpg.reload': s(1, 'rocket_reload'), 'baseexplosioneffect.sound': s(1, 'explode1', 'explode2', 'explode3'),
+  'weapon_quakerpg.single': on(s(1, 'quake_rpg_fire_remastered')), 'weapon_quakerpg.reload': s(1, 'quake_rpg_reload_remastered'), 'weapon_quakerpg.draw': s(1, 'quake_ammo_pickup_remastered'), 'weapon_quakerpg.explode': s(1, 'quake_explosion_remastered'),
   'weapon_grenadelauncher.single': on(s(1, 'grenade_launcher_shoot')), 'weapon_grenadelauncher.drumstart': s(0.4, 'grenade_launcher_drum_start'), 'weapon_grenadelauncher.drumstop': s(0.4, 'grenade_launcher_drum_stop'),
   'weapon_grenadelauncher.drumopen': s(1, 'grenade_launcher_drum_open'), 'weapon_grenadelauncher.drumload': s(1, 'grenade_launcher_drum_load'), 'weapon_grenadelauncher.drumclose': s(1, 'grenade_launcher_drum_close'),
   'weapon_stickybomblauncher.single': on(s(1, 'stickybomblauncher_shoot')), 'weapon_stickybomblauncher.chargeup': on(s(1, 'stickybomblauncher_charge_up')), 'weapon_stickybomblauncher.modeswitch': on(s(1, 'stickybomblauncher_det')),
@@ -100,11 +101,11 @@ export const FX_USED = [...Object.values(FLASH).flatMap((c) => Object.values(c).
 export const DOT_FILES = ['red', 'blue'].map((c) => `materials/effects/sniperdot_${c}.vtf`); // a sniper's dot, by team
 // Two bundles per class in the bucket: 'melee' (arms, motions, the melee weapon: all a phone needs) and 'guns'.
 export const bundleFile = (cls, part) => `weapons/${cls}-${part}.bin.gz`;
-const slotsOf = (cls, part) => HANDS[cls].slots.filter((w) => part === 'melee' ? w.melee : !w.melee);
+const slotsOf = (cls, part) => part === 'original' ? [HANDS[cls].original] : HANDS[cls].slots.filter((w) => part === 'melee' ? w.melee : !w.melee);
 const mdlSet = (m) => [m + '.mdl', m + '.vvd', m + '.dx90.vtx'];
 const armsOf = (cls) => `${C}c_${HANDS[cls].arms}_arms`, animsOf = (cls) => `${C}c_${HANDS[cls].arms}_animations.mdl`;
 const used = (cls) => { // the motions a class needs out of the hundred in its file
-  const ok = new Set(HANDS[cls].slots.filter((w) => !w.whole).flatMap((w) => ['draw', 'idle', 'idle_tap', ...((GUNS[cls] || {})[w.key] ? ['fire', 'reload', 'reload_start', 'reload_loop', 'reload_end', 'spool_up', 'spool_idle', 'spool_down', 'autofire', 'reload_finish'] : []), ...(w.melee ? ['swing_a', 'swing_b', 'stab_a', 'stab_b', 'stab_c', 'swing_left', 'swing_right'] : [])].map((n) => w.pre + n)));
+  const ok = new Set([...HANDS[cls].slots, ...(HANDS[cls].original ? [HANDS[cls].original] : [])].filter((w) => !w.whole).flatMap((w) => ['draw', 'idle', 'idle_tap', ...((GUNS[cls] || {})[w.key] ? ['fire', 'reload', 'reload_start', 'reload_loop', 'reload_end', 'spool_up', 'spool_idle', 'spool_down', 'autofire', 'reload_finish'] : []), ...(w.melee ? ['swing_a', 'swing_b', 'stab_a', 'stab_b', 'stab_c', 'swing_left', 'swing_right'] : [])].map((n) => w.pre + n)));
   return (n) => ok.has(n);
 };
 const slash = (p) => String(p).toLowerCase().replace(/\\/g, '/').replace(/\.vtf$/, '');
@@ -133,6 +134,7 @@ export async function collect(cls, part, read) {
   const names = new Set(slotsOf(cls, part).filter((w) => w.melee).flatMap((w) => [`weapon_${w.melee.snd}.miss`, `weapon_${w.melee.snd}.hitworld`]));
   const evs = part === 'melee' ? parseAnimations(files.get(animsOf(cls)), () => false).seqs.filter((q) => used(cls)(q.name)).flatMap((q) => q.events) : [];
   for (const [, n] of evs) names.add(n);
+  if (part === 'original') for (const n of ['single', 'reload', 'draw', 'explode']) names.add('weapon_quakerpg.' + n);
   if (cls === 'spy') names.add('weapon_pda.drawspy');
   for (const n of names) for (const w of (SOUNDS[n] || { waves: [] }).waves) await get(w);
   return files;
@@ -179,6 +181,7 @@ export function build(cls, part, files, set) {
     set.arms = buildModel(armsOf(cls), files, tex);
     set.boneAt = new Map(set.anims.bones.map((b, i) => [b.name, i]));
   }
+  if (part === 'original') { set.slots = set.slots.filter((w) => w.key !== 1); set.original = true; } // in place of the usual launcher
   for (const w of slotsOf(cls, part)) set.slots.push({ ...w, model: w.model || w.whole ? buildModel(w.model || w.whole, set.files, tex) : null });
   set.slots.sort((a, b) => a.key - b.key);
   return set;
@@ -194,7 +197,7 @@ export class Hands {
   constructor(set, key, own = null, does = null) {
     this.set = set; this.guns = {}; this.gun = null; this.ticks = 0;
     const play = (n) => { const i = this.find(n === 'idle' ? [this.weapon.pre + 'idle', this.weapon.pre + 'idle_tap'] : [this.weapon.pre + n, ...(MOTION[n] ? [this.weapon.pre + MOTION[n]] : [])]); if (i < 0) return 0; this.play(i, this.t); return seqDuration(this.anims, i); };
-    if (own && does) for (const [k, spec] of Object.entries(GUNS[set.cls] || {})) if (!spec.launch || does.has(spec.launch)) this.guns[k] = new Gun(spec, k, own, { ...does, play, sound: (n) => this.events.push(n), loop: (n) => this.events.push({ loop: n }) });
+    if (own && does) for (const [k, spec] of Object.entries(GUNS[set.cls] || {})) if (!spec.launch || does.has(spec.launch)) this.guns[k] = new Gun(set.original && k === '1' ? ORIGINAL : spec, k, own, { ...does, play, sound: (n) => this.events.push(n), loop: (n) => this.events.push({ loop: n }) });
     this.events = []; this.fades = []; this.next = 0; this.t = 0; this.draw(key, 0); }
   get anims() { return this.weapon.whole ? this.weapon.model.anim : this.set.anims; }
   find(names) { const q = this.anims.seqs.map((x, i) => [x, i]).filter(([x]) => names.includes(x.name)); return q.length ? q[Math.floor(Math.random() * q.length)][1] : -1; }
@@ -212,6 +215,7 @@ export class Hands {
     this.weapon = w; this.key = w.key; this.smack = 0;
     this.play(this.find([w.pre + 'draw']), now, DRAW_RATE);
     if (w.whole) this.events.push('weapon_pda.drawspy');
+    if (this.set.original && w.key === 1) this.events.push('weapon_quakerpg.draw');
     this.next = Math.max(this.next, now + SWITCH);
     this.gun = this.guns[w.key] || null; if (this.gun) this.gun.draw(now, now + SWITCH, (this.idleAt - now) / DRAW_RATE);
   }
