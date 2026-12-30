@@ -84,6 +84,12 @@ export const SHOTS_FILE = 'weapons/shots.bin.gz'; // the sounds of shooting and 
 // what flies (projectiles.js) and its model
 const wm = (n) => `models/weapons/w_models/w_${n}`;
 export const FLYERS = { rocket: wm('rocket'), grenade: wm('grenade_grenadelauncher'), sticky: wm('stickybomb'), syringe: wm('syringe_proj') };
+// the particle systems (particles.js) of what flies and goes off, by team where they differ: tf_fx_explosions.cpp, GetTrailParticleName of each
+export const FX_FILES = ['explosion', 'rockettrail', 'stickybomb', 'nailtrails'].map((n) => `particles/${n}.pcf`);
+const team = (n) => [`${n}_red`, `${n}_blue`];
+export const TRAILS = { rocket: ['rockettrail', 'rockettrail'], grenade: team('pipebombtrail'), sticky: team('stickybombtrail'), syringe: team('nailtrails_medic') };
+export const TRAIL_WET = 'rockettrail_underwater', BOOMS = { wall: 'ExplosionCore_Wall', air: 'ExplosionCore_MidAir', wet: 'ExplosionCore_MidAir_underwater', wetWall: 'ExplosionCore_Wall_underwater' };
+export const FX_USED = [...Object.values(TRAILS).flat(), TRAIL_WET, ...Object.values(BOOMS)];
 export const DOT_FILES = ['red', 'blue'].map((c) => `materials/effects/sniperdot_${c}.vtf`); // a sniper's dot, by team
 // Two bundles per class in the bucket: 'melee' (arms, motions, the melee weapon: all a phone needs) and 'guns'.
 export const bundleFile = (cls, part) => `weapons/${cls}-${part}.bin.gz`;
