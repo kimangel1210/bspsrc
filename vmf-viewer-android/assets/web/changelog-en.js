@@ -4,6 +4,7 @@ export const CHANGELOG_EN = {
   '1.17.8': [
     'Higher frame rates with the same picture, most of all in CS:GO maps and maps with water',
     'The ladders of Cache no longer stop halfway: thin terrain had an unseen wall sticking out behind it, now gone on every map',
+    'Counter-Strike: Source maps are no longer blindingly bright: they find their brightness the way that game does',
   ],
   '1.17.7': [
     'Team Fortress 2 and Counter-Strike: Source maps have the HDR light of the game: the eye gets used to light and dark, and bright places glow a little',

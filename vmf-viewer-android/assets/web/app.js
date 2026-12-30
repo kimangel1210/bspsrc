@@ -838,7 +838,7 @@ function ccTable(file) {
 var EXPO = { on: false, eye: null, rt: null, quad: null, buf: new Uint8Array(64 * 36 * 4), next: 0, busy: false };
 function setupExposure(map) {
   EXPO.on = !!playing().exposure || !!map.hdr; EXPO.eye = null; if (EXPO.bloom) { EXPO.bloom.dispose(); EXPO.bloom = null; } uniforms.expo.value.set(1, EXPO.on ? 0 : 0.25, EXPO.on ? 1 : 1.6);
-  if (EXPO.on) import('./exposure.js').then((M) => { if (S.map === map) { EXPO.eye = new M.Exposure(map.entities); EXPO.every = M.EVERY; } }).catch((err) => console.warn('exposure', err));
+  if (EXPO.on) import('./exposure.js').then((M) => { if (S.map === map) { EXPO.eye = new M.Exposure(map.entities, playing().id); EXPO.every = M.EVERY; } }).catch((err) => console.warn('exposure', err));
   if (map.hdr && !/[?&]nobloom\b/.test(location.search)) import('./bloom.js').then((M) => { if (S.map === map) EXPO.bloom = new M.Bloom(renderer, playing().id === 'css'); }).catch((err) => console.warn('bloom', err));
 }
 function applyExposure(dt) {
@@ -857,7 +857,8 @@ function measureExposure(pic) {
   EXPO.quad.m.uniforms.pic.value = pic; renderer.setRenderTarget(EXPO.rt); renderer.render(EXPO.quad.scene, EXPO.quad.cam);
   const eye = EXPO.eye, drawn = eye.scale; EXPO.busy = true;
   renderer.readRenderTargetPixelsAsync(EXPO.rt, 0, 0, 64, 36, EXPO.buf).then(() => {
-    const b = EXPO.buf, l = []; for (let i = 0; i < b.length; i += 4) l.push(0.2125 * Math.pow(b[i] / 255, 2.2) + 0.7154 * Math.pow(b[i + 1] / 255, 2.2) + 0.0721 * Math.pow(b[i + 2] / 255, 2.2));
+    const b = EXPO.buf, l = [], mx = Math.round(32 * (1 - eye.part[0])), my = Math.round(18 * (1 - eye.part[1]));
+    for (let y = my; y < 36 - my; y++) for (let x = mx; x < 64 - mx; x++) { const i = (y * 64 + x) * 4; l.push(0.2125 * Math.pow(b[i] / 255, 2.2) + 0.7154 * Math.pow(b[i + 1] / 255, 2.2) + 0.0721 * Math.pow(b[i + 2] / 255, 2.2)); }
     eye.measure(l, drawn);
   }).catch(() => {}).finally(() => { EXPO.busy = false; });
 }

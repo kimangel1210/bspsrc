@@ -9,4 +9,5 @@ ok('the sun: down to the least', Math.abs(settle(new Exposure(), flat(4)) - 0.5)
 const m = settle(new Exposure(), flat(0.45)); ok('in between: the bright part near 60 %', m * 0.45 > 0.5 && m * 0.45 < 0.72, (m * 0.45).toFixed(2));
 const E = new Exposure(ents(out('setautoexposuremax', '5'), out('settonemaprate', '.1'), out('settonemappercentbrightpixels', '8'))); ok('the map sets its own', E.max === 5 && E.rate === 0.1 && E.bright === 8 && E.min === 0.5, [E.max, E.rate, E.bright]);
 const s = settle(E, flat(0.02), 3); ok('a slow map is still on its way after 3 s', s > 1.1 && s < 3, s.toFixed(2));
+const c = settle(new Exposure([], 'css'), flat(0.3)), d = settle(new Exposure([], 'css'), flat(0.004)); ok('CS:S: the least by day, more only in the dark', Math.abs(c - 0.5) < 0.01 && d > 0.9, c.toFixed(2) + ' ' + d.toFixed(2));
 process.exit(bad ? 1 : 0);
