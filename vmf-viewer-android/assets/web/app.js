@@ -2708,17 +2708,16 @@ function restart() {
 // checkpoints (PC): saved standing on the ground, so a hard jump cannot be skipped in mid-air; gone with the map
 function saveCheckpoint() {
   if (S.mode !== 'walk' || !S.P.onGround) { toast(L('땅에 서 있을 때만 저장할 수 있어요', 'Checkpoints can only be saved on the ground')); return; }
-  S.checkpoints.push({ pos: S.pos.clone(), yaw: S.yaw, pitch: S.pitch, duck: S.P.ducking });
-  toast(L(`체크포인트 ${S.checkpoints.length} 저장`, `Checkpoint ${S.checkpoints.length} saved`));
+  S.checkpoints = [{ pos: S.pos.clone(), yaw: S.yaw, pitch: S.pitch, duck: S.P.ducking }]; // the latest alone
+  toast(L('체크포인트 저장', 'Checkpoint saved'));
 }
-function gotoCheckpoint(back) {
-  if (back && S.checkpoints.length > 1) S.checkpoints.pop();
-  const c = S.checkpoints[S.checkpoints.length - 1];
-  if (!c) { toast(L('저장한 체크포인트가 없어요 (Q로 저장)', 'No checkpoint saved yet (Q saves one)')); return; }
+function gotoCheckpoint() {
+  const c = S.checkpoints[0];
+  if (!c) { toast(L('저장한 체크포인트가 없어요 (Z로 저장)', 'No checkpoint saved yet (Z saves one)')); return; }
   S.pos.copy(c.pos); S.prevPos.copy(c.pos); S.vel.set(0, 0, 0); S.eyeZ = null; S.acc = 0;
   S.yaw = c.yaw; S.pitch = c.pitch;
   S.P = { ...newPlayer(), cls: S.P.cls, gravity: S.P.gravity, ducking: c.duck, duckFrac: c.duck ? 1 : 0, oldDuck: c.duck, oldJump: S.P.oldJump };
-  toast(L(`체크포인트 ${S.checkpoints.length}`, `Checkpoint ${S.checkpoints.length}`));
+  toast(L('체크포인트', 'Checkpoint'));
 }
 // go to a spawn group (picking the other team's spawn switches the team too, so its doors and walls let you out)
 function useSpawnGroup(g) {
@@ -2879,9 +2878,8 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyH' && !e.repeat && FINE_POINTER) { KEYS.due = false; showKeys(!KEYS.on); }
   if (e.code === 'KeyM' && !e.repeat) setMarkers(!SET.markers);
   if (FINE_POINTER && !e.repeat && !e.ctrlKey && !e.metaKey) {
-    if (e.code === 'KeyQ') saveCheckpoint();
-    if (e.code === 'KeyT') gotoCheckpoint(false);
-    if (e.code === 'KeyG') gotoCheckpoint(true);
+    if (e.code === 'KeyZ') saveCheckpoint();
+    if (e.code === 'KeyX') gotoCheckpoint();
   }
 });
 addEventListener('keyup', (e) => { S.keys.delete(e.code); if (e.code === 'Tab') showScore(false); });
@@ -4750,7 +4748,7 @@ function showKeys(on, till = null) {
       ...(!armsOn() ? [] : [[L('클릭', 'Click'), L('쏘기, 근접 무기 휘두르기', 'Shoot, swing the melee weapon')], [`1–${Math.max(3, ...(ARMS.set ? ARMS.set.slots.map((x) => x.key) : []))} · ${L('휠', 'wheel')}`, L('무기 바꾸기', 'Switch weapons')], ...(ARMS.guns && !goHands() ? [['R', L('재장전', 'Reload')]] : [])]),
       ...(S.P.cls.rules && S.P.cls.rules.walk ? [['Shift', L('조용히 걷기', 'Walk quietly')]] : []),
       ...(classList().length < 2 ? [] : [[',', L('병과 변경', 'Change class')]]),
-      ['F', L('노클립', 'Noclip')], ['[ / ]', L('노클립 속도 -100 / +100', 'Noclip speed -100 / +100')], ['Y', L('다시 시작', 'Restart')], ['Q', L('체크포인트 저장', 'Save a checkpoint')], ['T / G', L('최근 / 그 전 체크포인트', 'Last / earlier checkpoint')],
+      ['F', L('노클립', 'Noclip')], ['[ / ]', L('노클립 속도 -100 / +100', 'Noclip speed -100 / +100')], ['Y', L('다시 시작', 'Restart')], ['Z', L('체크포인트 저장', 'Save a checkpoint')], ['X', L('체크포인트로 가기', 'Back to the checkpoint')],
       ['E', L('사용', 'Use')], ['Tab', L('맵 정보', 'Map info')], ['Esc', L('메뉴', 'Menu')], ['H', L('이 안내 켜기 · 끄기', 'Show / hide this')]];
     $('keyHelp').innerHTML = rows.map(([k, v]) => `<b>${esc(k)}</b><span>${esc(v)}</span>`).join('');
   }
@@ -5163,9 +5161,9 @@ function selectPause(i) {
   items.forEach((el, k) => el.classList.toggle('sel', k === Math.max(0, Math.min(items.length - 1, i))));
 }
 const CONTROLS_PC = EN ? [['W A S D', 'Move'], ['Space', 'Jump'], ['C or Ctrl', 'Crouch'], ['Shift', 'Faster in noclip · walk quietly (Counter-Strike)'], ['E', 'Use (the button or door you aim at)'], ['Mouse', 'Look around (click the screen to lock the mouse)'], ['Left / right click', 'Shoot, swing the melee weapon · Counter-Strike: slash / stab'], ['1–5, wheel', 'Switch weapons (TF2) · 3 draws the knife again (Counter-Strike)'],
-  ['F', 'Noclip on/off'], ['[ / ]', 'Noclip speed down / up by 100'], ['R', 'Reload (TF2)'], ['Y', 'Restart from your team\'s first spawn'], ['Q', 'Save a checkpoint (on the ground)'], ['T', 'Back to the last checkpoint'], ['G', 'Back to the checkpoint before it'], [',', 'Change class'], ['V', 'Collision view'], ['M', 'Markers (spawn points, boxes for props with missing models)'], ['Tab', 'Map info (while held)'], ['P', 'Speedometer'], ['H', 'Show or hide the key list'], ['Esc', 'Menu'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Hold Esc', 'Leave full screen']] : [])]
+  ['F', 'Noclip on/off'], ['[ / ]', 'Noclip speed down / up by 100'], ['R', 'Reload (TF2)'], ['Y', 'Restart from your team\'s first spawn'], ['Z', 'Save a checkpoint (on the ground)'], ['X', 'Back to the checkpoint'], [',', 'Change class'], ['V', 'Collision view'], ['M', 'Markers (spawn points, boxes for props with missing models)'], ['Tab', 'Map info (while held)'], ['P', 'Speedometer'], ['H', 'Show or hide the key list'], ['Esc', 'Menu'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Hold Esc', 'Leave full screen']] : [])]
   : [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게 · 조용히 걷기 (카운터 스트라이크)'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'], ['왼쪽 · 오른쪽 클릭', '쏘기, 근접 무기 휘두르기 · 카운터 스트라이크는 베기 · 찌르기'], ['1~5 · 휠', '무기 바꾸기 (팀포 2) · 3은 칼 다시 꺼내기 (카운터 스트라이크)'],
-  ['F', '노클립 켜기·끄기'], ['[ / ]', '노클립 속도 100씩 줄이기 / 늘리기'], ['R', '재장전 (팀포 2)'], ['Y', '다시 시작 (팀의 첫 스폰으로)'], ['Q', '체크포인트 저장 (땅에서만)'], ['T', '최근 체크포인트로'], ['G', '한 단계 이전 체크포인트로'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['H', '키 안내 켜기·끄기'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
+  ['F', '노클립 켜기·끄기'], ['[ / ]', '노클립 속도 100씩 줄이기 / 늘리기'], ['R', '재장전 (팀포 2)'], ['Y', '다시 시작 (팀의 첫 스폰으로)'], ['Z', '체크포인트 저장 (땅에서만)'], ['X', '체크포인트로 가기'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['H', '키 안내 켜기·끄기'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
 const CONTROLS_TOUCH = EN ? [['Left half', 'Where you press is the joystick center: drag to move'], ['Right half', 'Drag to look around'], ['Jump / Crouch', 'Up / down in noclip'], ['Noclip · Spawn · Settings', 'Top left, next to the menu button'],
   ['Use', 'Use the button or door you aim at'], ['Attack', 'Swing the melee weapon in hand'], ['☰', 'Menu'], ['Gyro', 'Turn it on in the menu to look around by tilting the phone']]
   : [['왼쪽 절반', '누른 자리가 조이스틱 중심: 끌어서 이동'], ['오른쪽 절반', '끌어서 둘러보기'], ['점프 / 앉기', '노클립 중에는 위로 / 아래로'], ['노클립 · 스폰 · 설정', '왼쪽 위, 메뉴 버튼 옆'],
