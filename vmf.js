@@ -155,7 +155,7 @@ const NONSOLID_CLASS = /^(fog_volume$|func_precipitation|func_clip_vphysics$|fun
 // brush entities that move, toggle or detect the player get their own body
 const MOVER_CLASS = /^(func_door|func_door_rotating|func_button|func_rot_button|func_movelinear|func_rotating|func_water_analog|func_tracktrain)$/;
 const TOGGLE_CLASS = /^(func_brush|func_wall_toggle|func_illusionary|func_breakable|func_wall|func_physbox|func_reflective_glass|func_lod)$/;
-const TRIGGER_BODY = /^(trigger_teleport|trigger_multiple|trigger_once|trigger_push|trigger_hurt|trigger_capture_area|trigger_soundscape)$/;
+const TRIGGER_BODY = /^(trigger_teleport|trigger_multiple|trigger_once|trigger_push|trigger_hurt|trigger_capture_area|trigger_soundscape|func_regenerate)$/;
 export { RENDER_SKIP_CLASS, NONSOLID_CLASS };
 const NONSOLID_ONLY = /^(func_areaportal|func_occluder|func_viscluster|func_nav_|func_ladder)/;
 

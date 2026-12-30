@@ -3,6 +3,12 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.18.0', date: '2026-12-30', items: [
+    ['팀포의 총을 쏠 수 있습니다: 스캐터건, 권총, 샷건, 기관단총, 리볼버, 미니건, 저격소총. 공격 간격, 탄 퍼짐, 재장전이 원본 게임과 같고 총알 자국이 남습니다', 'pc'],
+    ['저격소총은 오른쪽 클릭으로 조준경을 봅니다', 'pc'],
+    ['탄약이 줄어듭니다. 탄약 상자와 보급 캐비닛에서 채우고, 상자는 모자랄 때만 먹힙니다. 설정에 무한 탄약이 있습니다', 'pc'],
+    ['R 키가 재장전이 되었습니다. 다시 시작은 Y로 옮겼습니다', 'pc'],
+  ] },
   { v: '1.17.9', date: '2026-12-30', items: [
     '카스 소스 맵이 눈부시게 하얗던 문제를 고쳤습니다. 밝기를 원본 카스 소스의 방식으로 맞춥니다',
   ] },

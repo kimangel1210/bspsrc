@@ -431,7 +431,7 @@
   </nav>
   <div id="tLoad"><div id="status"></div><div id="bar"><i></i></div><button id="dlCancel" style="display:none" data-en="Cancel">취소</button></div>
   <div id="tRecent"></div>
-  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel" data-en="App v1.17.9">앱 v1.17.9</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div><div id="appUpd" role="status"></div></div>
+  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel" data-en="App v1.18.0">앱 v1.18.0</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div><div id="appUpd" role="status"></div></div>
   <div id="tFoot"><div id="tCredit"></div><div id="tLegal" class="legalText"></div></div>
 
   <div class="tpop" id="mapsPop"><div class="tbox">
@@ -595,6 +595,7 @@
       <p class="vg-note" data-en="When TF2 textures are missing (official maps from Steam, no game folder linked), faces and models get patterns and colors that match their material, like wood, brick or metal. They are look-alikes, not the real textures. Changes the next time a map opens.">TF2 텍스처가 없을 때(공식 맵 받기, 게임 폴더 연결 안 함) 면과 모델에 나무·벽돌·금속 같은 재질에 맞춘 무늬와 색을 그립니다. 진짜 텍스처가 아니라 비슷하게 꾸민 것입니다. 다음에 맵을 열 때 바뀝니다.</p>
       <h4 class="vg-sec" data-en="HUD">HUD</h4>
       <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setKnife"><b></b><span data-en="Show the weapon in hand">손에 든 무기 표시</span></label></div>
+      <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setEndless"><b></b><span data-en="Endless ammo (TF2)">무한 탄약 (팀포)</span></label></div>
       <div class="vg-row"><label for="set_vmFovN" data-en="Weapon size (viewmodel_fov)">무기 크기 (viewmodel_fov)</label>
         <div class="vg-slide"><input type="range" id="set_vmFovR"><i class="ticks"></i></div><input type="number" id="set_vmFovN"></div>
       <p class="vg-note" data-en="Same scale as TF2's viewmodel_fov, whose own default is 54. A higher number makes the weapon smaller. TF2 maps only.">TF2의 viewmodel_fov와 같은 기준입니다. 게임의 기본값은 54입니다. 숫자가 클수록 무기가 작게 보입니다. 팀포 2 맵에만 적용됩니다.</p>
