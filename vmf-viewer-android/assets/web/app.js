@@ -4228,7 +4228,7 @@ const GUN_DOES = {
     const p = [S.pos.x, S.pos.y, S.pos.z + S.P.eye], v = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(camera.quaternion).toArray(), f = v(0, 0, -1), r = v(1, 0, 0), u = v(0, 1, 0);
     for (const [x, y] of dirs) {
       const d = f.map((c, k) => c + r[k] * x + u[k] * y), l = Math.hypot(...d), hit = bulletHit(p, d.map((c) => c / l), range);
-      tracer(p.map((c, k) => c + r[k] * 4 - (k === 2 ? 0.5 : 0)), hit ? hit.at : p.map((c, k) => c + d[k] / l * range)); if (!hit) continue;
+      tracer(hit ? hit.at : p.map((c, k) => c + d[k] / l * range)); if (!hit) continue;
       if (!moveEnv.inWater(p) && moveEnv.inWater(hit.at)) { splash(p, hit.at); if (hit.body !== undefined) S.ents.hurt(hit.body, damage, 'bullet', hit.at); continue; } // into water: a splash, and no mark on what is under it (FireBullet)
       impact(hit, 'bullet'); if (hit.body !== undefined) S.ents.hurt(hit.body, damage, 'bullet', hit.at);
     }
@@ -4280,9 +4280,9 @@ function flySound(name, at, level, volume = 1, one = false) {
   const s = ARMS.A && ARMS.A.SOUNDS[name]; if (!s || !ARMS.more) return; const p = s.pitch || [100, 100], from = s.waves.some((x) => ARMS.more.has(x)) ? ARMS.more : ARMS.set && ARMS.set.files, w = from ? s.waves.filter((x) => from.has(x)) : []; if (!w.length) return;
   playMaterial({ wave: w[Math.floor(Math.random() * w.length)], volume: s.vol * volume, pitch: p[0] + Math.random() * (p[1] - p[0]), level, at }, from, ARMS.moreBufs || (ARMS.moreBufs = new Map()), 'Shots', FLY.log, one ? FLY.channel || (FLY.channel = { turn: 0, src: null }) : null);
 }
-function clearFlyers(kind) { if (FLY.list) FLY.list.clear(kind); if (!kind) { FLY.list = null; FLY.n = 0; FX.list = []; FX.wait = []; FX.on.clear(); FX.vm = []; FX.steady = FX.stream = null; for (const s of FX.shells) dropShell(s); FX.shells = []; } }
+function clearFlyers(kind) { if (FLY.list) FLY.list.clear(kind); if (!kind) { FLY.list = null; FLY.n = 0; FX.list = []; FX.wait = []; FX.shots = []; FX.on.clear(); FX.vm = []; FX.steady = FX.stream = null; for (const s of FX.shells) dropShell(s); FX.shells = []; } }
 // particle systems (particles.js moves them, fxdraw.js draws them): the trails of what flies, explosions. list: those alive; on: the trail of each thing
-var FX = { I: null, wait: [], fired: false, brass: false, shells: [], count: 0, vm: [], muzzle: null, steady: null, stream: null, dt: 0, P: null, defs: null, draw: null, list: [], on: new Map(), n: 0, of: null };
+var FX = { I: null, wait: [], shots: [], fired: false, brass: false, shells: [], count: 0, vm: [], muzzle: null, steady: null, stream: null, dt: 0, P: null, defs: null, draw: null, list: [], on: new Map(), n: 0, of: null };
 async function loadFx(A, files) {
   if (FX.defs || !files || !A.FX_FILES.every((f) => files.has(f))) return;
   try {
@@ -4333,11 +4333,14 @@ function splash(from, to) {
   let a = 0, b = 1; for (let i = 0; i < 18; i++) { const m = (a + b) / 2; if (moveEnv.inWater(from.map((x, k) => x + (to[k] - x) * m))) b = m; else a = m; }
   FX.list.push(new FX.P.System(FX.defs, n, { pos: from.map((x, k) => x + (to[k] - x) * b), f: [1, 0, 0], l: [0, 1, 0], u: [0, 0, 1] }, fxEnv));
 }
-// what a bullet leaves in the air. It starts at the eye, four to the right and half a unit down, wherever the gun points (ParticleTracerCallback)
 const gunFlash = () => (FX.defs && ARMS.state && ARMS.state.gun && ARMS.A.FLASH[ARMS.set.cls] ? ARMS.A.FLASH[ARMS.set.cls][ARMS.state.key] : null);
-function tracer(from, to) {
-  const g = gunFlash(); if (!g || !g.tracer || FX.count++ % g.every) return;
-  const d = to.map((x, i) => x - from[i]), l = Math.hypot(...d) || 1; FX.list.push(new FX.P.System(FX.defs, g.tracer[S.team === 3 ? 1 : 0], { ...FX.P.lookingAt(from, d.map((x) => x / l)), end: to }, fxEnv));
+// what a bullet leaves in the air. The bullet itself goes from the eye; what is seen starts at the muzzle, four to the right and half a unit down
+// (CTFPlayer::FireBullet puts the muzzle in vecStart, ParticleTracerCallback the rest). It waits for the hands of this frame
+function tracer(to) { const g = gunFlash(); if (g && g.tracer && FX.count++ % g.every === 0) FX.shots.push(to); }
+function sendTracers(muzzle) {
+  const l = FX.shots, g = gunFlash(); if (!l.length) return; FX.shots = []; if (!g || !g.tracer) return;
+  const r = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion).toArray(), at = muzzle || [S.pos.x, S.pos.y, S.pos.z + S.P.eye], from = at.map((x, k) => x + r[k] * 4 - (k === 2 ? 0.5 : 0));
+  for (const to of l) { const d = to.map((x, i) => x - from[i]), n = Math.hypot(...d) || 1; FX.list.push(new FX.P.System(FX.defs, g.tracer[S.team === 3 ? 1 : 0], { ...FX.P.lookingAt(from, d.map((x) => x / n)), end: to }, fxEnv)); }
 }
 // flashes and shells of the gun in hand. spots: the matrices in the world of its muzzle and of where shells come out, or null when no gun is seen. What
 // hangs on them is kept as the eye sees it, so that it stays there as one turns. The hands are drawn with another field of view than the map: moved so
@@ -4929,13 +4932,21 @@ function drawArms(dt) {
   const st = ARMS.state, f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), play = !S.paused && !S.settingsOpen;
   st.update(ARMS.t, play && !!(KNIFE.btn & 1 || KNIFE.tap), play && !!(KNIFE.btn & 2), swingHits(f)); strike(st);
   for (const e of st.events.splice(0)) if (e.loop !== undefined) armLoop(e.loop); else if (e === '#brass') FX.brass = true; else armSound(e);
-  sniperDot(); if (ZOOM.on || !handsShown()) { gunFx(null); return; } // the scope alone; nor a flash or a shell from hidden hands (CreateMuzzleFlashEffects)
+  const hidden = ZOOM.on || !handsShown(); sniperDot(); if (hidden && !FX.shots.length) { gunFx(null); return; } // the scope alone; nor a flash or a shell from hidden hands (CreateMuzzleFlashEffects)
   // the bob of the game's hands; TF2's do not trail behind a turning view
   const b = ARMS.sway.update(dt, Math.hypot(S.vel.x, S.vel.y), [f.x, f.y, f.z]);
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), upv = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
   const m = new THREE.Matrix4().makeBasis(f, right.clone().negate(), upv).multiply(angleMatrix4([-b.v * 0.4, -b.l * 0.3, b.v * 0.5]));
   const at = camera.position.clone().addScaledVector(f, b.v * 0.4).addScaledVector(right, b.l * 0.2); at.z += b.v * 0.1;
   m.setPosition(at);
+  const row = (a, o = 0) => new THREE.Matrix4().set(a[o], a[o + 1], a[o + 2], a[o + 3], a[o + 4], a[o + 5], a[o + 6], a[o + 7], a[o + 8], a[o + 9], a[o + 10], a[o + 11], 0, 0, 0, 1);
+  const spot = (a, pose, w) => { const b = a && w.bones[a.bone]; return b ? m.clone().multiply(row(pose.weapon, a.bone * 12)).multiply(row(b.poseToBone).invert()).multiply(row(a.m)) : null; };
+  if (FX.shots.length) { // from where the muzzle is in the motion of the shot alone: while the game predicts a shot it does not blend in the motion before (MaintainSequenceTransitions), so a gun turned aside to reload still sends them from its usual place
+    const W = !goHands() && st.weapon.model, was = st.fades; st.fades = []; const e = W && W.muzzle && spot(W.muzzle, st.pose(), W); st.fades = was; let at = null;
+    if (e) { knifeCam.fov = 2 * Math.atan(Math.tan(SET.vmFov * DEG / 2) * 3 / 4) / DEG; const v = new THREE.Vector3().setFromMatrixPosition(e.premultiply(new THREE.Matrix4().compose(camera.position, camera.quaternion, FX_ONE).invert())), k = Math.tan(camera.fov * DEG / 2) / Math.tan(knifeCam.fov * DEG / 2); v.x *= k; v.y *= k; at = v.applyQuaternion(camera.quaternion).add(camera.position).toArray(); }
+    sendTracers(FX.muzzleAt = at);
+  }
+  if (hidden) { gunFx(null); return; }
   const pose = st.pose(), show = (pose.parts || [[ARMS.set.arms, pose.arms], [st.weapon.model, pose.weapon]]).filter(([x, p]) => x && p).map(([x, p]) => [armObject(x), p]);
   for (const o of armsScene.children) o.visible = false;
   for (const [o, p] of show) {
@@ -4947,9 +4958,8 @@ function drawArms(dt) {
   }
   handLight(ARMS, V, ARMS.u, dt); handMirror(ARMS, armsScene);
   renderHands(armsScene, goHands() ? 54 : SET.vmFov); // viewmodel_fov
-  const w = st.gun && !goHands() && pose.weapon && st.weapon.model, row = (a, o = 0) => new THREE.Matrix4().set(a[o], a[o + 1], a[o + 2], a[o + 3], a[o + 4], a[o + 5], a[o + 6], a[o + 7], a[o + 8], a[o + 9], a[o + 10], a[o + 11], 0, 0, 0, 1);
-const spot = (a) => { const b = a && w.bones[a.bone]; return b ? m.clone().multiply(row(pose.weapon, a.bone * 12)).multiply(row(b.poseToBone).invert()).multiply(row(a.m)) : null; };
-  gunFx(w ? { muzzle: spot(w.muzzle), brass: spot(w.brass) } : null);
+  const w = st.gun && !goHands() && pose.weapon && st.weapon.model;
+  gunFx(w ? { muzzle: spot(w.muzzle, pose, w), brass: spot(w.brass, pose, w) } : null);
 }
 // how many shots are left, as the game shows it, while a gun is in hand
 function ammoHud() {
