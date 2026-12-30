@@ -3,7 +3,7 @@
 // usage: node gunpack.mjs <tf2_guns.zip of gunfiles.html and tf2_shots.zip of shotfiles.html, unpacked into one folder> <files of tfserver.mjs (tf/resource/*.ttf)> <out>
 // Then: node ../r2upload.mjs <out> <account> <bucket>
 import fs from 'fs'; import path from 'path'; import { gzipSync } from 'zlib';
-const at = (n) => import(new URL('../../assets/web/' + n, import.meta.url)), { SOUNDS, SHOTS_FILE, FLYERS, FX_FILES, FX_USED, DOT_FILES, TEX_KEYS, readMaterial } = await at('weapons.js'), { packBundle } = await at('viewmodel.js'), { HUD_FILES } = await at('gunhud.js');
+const at = (n) => import(new URL('../../assets/web/' + n, import.meta.url)), { SOUNDS, SHOTS_FILE, FLYERS, FX_FILES, FX_USED, FX_MORE, SPLASH, DOT_FILES, TEX_KEYS, readMaterial } = await at('weapons.js'), { packBundle } = await at('viewmodel.js'), { HUD_FILES } = await at('gunhud.js'), { IMPACT_MATS, BLINK } = await at('impacts.js');
 const [zip, dep, out] = process.argv.slice(2), read = (p) => { const f = ['tf2_sound_misc', 'hl2_sound_misc', 'tf2_textures', 'hl2_textures'].map((a) => path.join(zip, a, p)).concat(path.join(dep, p)).find((x) => fs.existsSync(x)); return f && new Uint8Array(fs.readFileSync(f)); };
 const list = [...new Set(Object.entries(SOUNDS).flatMap(([, s]) => s.waves))].map((w) => [w, read(w)]).filter(([, b]) => b), pics = HUD_FILES.map((p) => [p, read(p)]), lost = pics.filter(([, b]) => !b).map(([p]) => p);
 if (lost.length) { console.error('missing', lost); process.exit(1); }
@@ -19,6 +19,9 @@ const { parsePcf } = await at('pcf.js'), defs = new Map(); for (const f of FX_FI
 const done = new Set(), fx = (n) => { n = n.toLowerCase(); if (done.has(n)) return; done.add(n); const d = defs.get(n); if (!d) { gone.push(n); return; }
   if (d.renderers.length) { const v = take('materials/' + d.material), kv = v && readMaterial(v); if (kv && kv.$basetexture) take(`materials/${String(kv.$basetexture).toLowerCase().replace(/\\/g, '/').replace(/\.vtf$/, '')}.vtf`); } d.children.forEach((c) => fx(c.name)); };
 FX_USED.forEach(fx);
+if (take(FX_MORE)) { for (const [k, v] of parsePcf(more.get(FX_MORE))) if (!defs.has(k)) defs.set(k, v); SPLASH.forEach(fx); }
+// walls' dust and sparks (impacts.js)
+for (const m of [...IMPACT_MATS, BLINK]) { const v = take('materials/' + m); if (v) take(`materials/${String(readMaterial(v).$basetexture).toLowerCase().replace(/\\/g, '/')}.vtf`); }
 // scorches: cut out of the game's sheet, as markpack.mjs does with bullet marks
 const txt = (p) => { const b = read(p); return b && parseKeyValues(new TextDecoder().decode(b)).children[0].kv, b ? Object.fromEntries(Object.entries(parseKeyValues(new TextDecoder().decode(b)).children[0].kv).map(([k, v]) => [k.toLowerCase(), v])) : null; }, scorch = [];
 const pic = (name, t, x, y, w, h, k) => { const d = new Uint8Array(w * h * 4); for (let j = 0; j < h; j++) d.set(t.data.subarray(((y + j) * t.w + x) * 4, ((y + j) * t.w + x + w) * 4), j * w * 4); more.set('scorch/' + name, d); return { file: 'scorch/' + name, pw: w, ph: h, w: w * k, h: h * k, lit: 0 }; };

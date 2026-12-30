@@ -226,7 +226,7 @@ export class EntitySystem {
         st.value = num(kv.initialvalue, 0) !== 0;
         break;
       default:
-        if (/^trigger_|^func_regenerate$/.test(e.cls)) st.enabled = kv.startdisabled !== '1';
+        if (/^trigger_|^func_(regenerate|nogrenades)$/.test(e.cls)) st.enabled = kv.startdisabled !== '1';
         if (e.cls === 'logic_relay') st.enabled = kv.startdisabled !== '1';
     }
     if (st.kind === 'linear' || st.kind === 'rotate') this._applyMover(e);
@@ -327,7 +327,7 @@ export class EntitySystem {
       else if (input === 'setspeed') { st.on = num(param, 1) !== 0; st.scale = num(param, 1); }
       return;
     }
-    if (/^trigger_|^func_regenerate$/.test(e.cls)) {
+    if (/^trigger_|^func_(regenerate|nogrenades)$/.test(e.cls)) {
       if (input === 'enable') st.enabled = true;
       else if (input === 'disable') st.enabled = false;
       else if (input === 'toggle') st.enabled = !st.enabled;
@@ -1306,6 +1306,11 @@ export class EntitySystem {
     if (!at) return null;
     const a = vec(at.kv.angles);
     return { pos: at.origin, pitch: a[0] || 0, yaw: a[1] || 0, fov: num(at.kv.fov, 0) };
+  }
+  /** InNoGrenadeZone: is a point in a func_nogrenades that holds for this team? */
+  noGrenades(p, team) {
+    this._noGren = this._noGren || this.ents.filter((e) => e.cls === 'func_nogrenades' && e.body >= 0);
+    return this._noGren.some((e) => e.alive && e.st.enabled && (!num(e.kv.teamnum, 0) || num(e.kv.teamnum, 0) === team) && this.bodyHit(this.bodies[e.body], p, [0, 0, 0], 0));
   }
   pushes(player) {
     this._push = this._push || this.ents.filter((e) => e.cls === 'trigger_push' && e.body >= 0 && !(sf(e) & 128));

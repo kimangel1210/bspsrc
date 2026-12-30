@@ -71,7 +71,7 @@ export class Projectiles {
     const to = add(p.pos, p.vel, TICK), t = this.env.trace(p.pos, to, NONE);
     if (t.fraction >= 1 && !t.startSolid) { p.pos = to; return; }
     this._end(p); if (t.sky) return; // into the sky: gone without a sound
-    const at = add(p.pos, p.vel, TICK * t.fraction); this.env.explode({ at: add(at, t.normal), hit: at, n: t.normal, kind: p.kind, original: p.original, damage: p.damage, radius: RADIUS, trace: t });
+    const at = add(p.pos, p.vel, TICK * t.fraction); if (this._out(at)) return; this.env.explode({ at: add(at, t.normal), hit: at, n: t.normal, kind: p.kind, original: p.original, damage: p.damage, radius: RADIUS, trace: t });
   }
   _syringe(p) {
     if (this.time - p.born > FLIES) { this._end(p); return; } if (p.stuck) return;
@@ -89,9 +89,11 @@ export class Projectiles {
     // PhysCollisionSound: from 70 inches a second on, all of it at 320, not twice within 0.05 s
     const since = this.time - p.knocked; p.knocked = this.time; if (p.kind === 'grenade' && since >= 0.05 && met.speed >= 70) this.env.sound('grenade.impacthard', p.pos, Math.min(1, (met.speed / 320) ** 2));
   }
+  // ShouldNotDetonate: in a func_nogrenades it only goes out
+  _out(at) { if (!this.env.barred || !this.env.barred(at)) return false; if (this.env.blink) this.env.blink(at); return true; }
   // CTFWeaponBaseGrenadeProj::Detonate: the ground just below it takes the mark
   _blow(p) {
-    this._end(p); const from = add(p.pos, [0, 0, 8]), t = this.env.trace(from, add(from, [0, 0, -32]), NONE), hit = t.fraction < 1 ? add(from, [0, 0, -32], t.fraction) : null, n = p.n || (hit ? t.normal : NONE);
+    this._end(p); if (this._out(p.pos)) return; const from = add(p.pos, [0, 0, 8]), t = this.env.trace(from, add(from, [0, 0, -32]), NONE), hit = t.fraction < 1 ? add(from, [0, 0, -32], t.fraction) : null, n = p.n || (hit ? t.normal : NONE);
     // a sticky set off in the air reaches less far, until it is two seconds older
     const young = p.kind === 'sticky' && !p.stuck ? 0.85 + 0.15 * Math.min(1, Math.max(0, (this.time - p.born - LIVE) / 2)) : 1;
     this.env.explode({ at: hit ? add(hit, t.normal) : p.pos, hit, n, kind: p.kind, damage: p.damage, radius: RADIUS * young, trace: t });
