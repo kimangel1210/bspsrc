@@ -59,7 +59,7 @@ export const SOUNDS = {
   'weapon_grenadelauncher.drumopen': s(1, 'grenade_launcher_drum_open'), 'weapon_grenadelauncher.drumload': s(1, 'grenade_launcher_drum_load'), 'weapon_grenadelauncher.drumclose': s(1, 'grenade_launcher_drum_close'),
   'weapon_stickybomblauncher.single': on(s(1, 'stickybomblauncher_shoot')), 'weapon_stickybomblauncher.chargeup': on(s(1, 'stickybomblauncher_charge_up')), 'weapon_stickybomblauncher.modeswitch': on(s(1, 'stickybomblauncher_det')),
   'weapon_stickybomblauncher.boltback': s(0.45, 'stickybomblauncher_boltback'), 'weapon_stickybomblauncher.boltforward': s(0.45, 'stickybomblauncher_boltforward'), 'player.usedeny': { vol: 0.32, waves: ['sound/common/wpn_denyselect.wav'] },
-  'weapon_grenade_pipebomb.explode': s(1, 'pipe_bomb1', 'pipe_bomb2', 'pipe_bomb3'), 'weapon_grenade_pipebomb.bounce': { ...s(0.5, 'grenade_impact'), pitch: [96, 100] },
+  'weapon_grenade_pipebomb.explode': s(1, 'pipe_bomb1', 'pipe_bomb2', 'pipe_bomb3'), 'grenade.impacthard': s(1, 'grenade_impact', 'grenade_impact2', 'grenade_impact3'),
   'weapon_syringegun.single': on(s(1, 'syringegun_shoot')), 'weapon_syringegun.clipempty': s(0.7, 'pistol/pistol_empty'), 'weapon_syringegun.reload1': on(s(0.75, 'syringegun_reload_air1')), 'weapon_syringegun.reload2': s(0.5, 'syringegun_reload_glass2'), 'weapon_syringegun.reload3': s(0.75, 'syringegun_reload_air2'),
   'regenerate.touch': { vol: 1, waves: ['sound/items/regenerate.wav'] },
   'tfplayer.recharged': { vol: 1, waves: ['sound/player/recharged.wav'] },
@@ -84,6 +84,12 @@ export const SHOTS_FILE = 'weapons/shots.bin.gz'; // the sounds of shooting and 
 // what flies (projectiles.js) and its model
 const wm = (n) => `models/weapons/w_models/w_${n}`;
 export const FLYERS = { rocket: wm('rocket'), grenade: wm('grenade_grenadelauncher'), sticky: wm('stickybomb'), syringe: wm('syringe_proj') };
+// the particle systems (particles.js) of what flies and goes off, by team where they differ: tf_fx_explosions.cpp, GetTrailParticleName of each
+export const FX_FILES = ['explosion', 'rockettrail', 'stickybomb', 'nailtrails'].map((n) => `particles/${n}.pcf`);
+const team = (n) => [`${n}_red`, `${n}_blue`];
+export const TRAILS = { rocket: ['rockettrail', 'rockettrail'], grenade: team('pipebombtrail'), sticky: team('stickybombtrail'), syringe: team('nailtrails_medic') };
+export const TRAIL_WET = 'rockettrail_underwater', BOOMS = { wall: 'ExplosionCore_Wall', air: 'ExplosionCore_MidAir', wet: 'ExplosionCore_MidAir_underwater', wetWall: 'ExplosionCore_Wall_underwater' };
+export const FX_USED = [...Object.values(TRAILS).flat(), TRAIL_WET, ...Object.values(BOOMS)];
 export const DOT_FILES = ['red', 'blue'].map((c) => `materials/effects/sniperdot_${c}.vtf`); // a sniper's dot, by team
 // Two bundles per class in the bucket: 'melee' (arms, motions, the melee weapon: all a phone needs) and 'guns'.
 export const bundleFile = (cls, part) => `weapons/${cls}-${part}.bin.gz`;

@@ -4241,21 +4241,66 @@ function flyers() {
   if (FLY.list || !FLY.mod) return FLY.list;
   const trace = (a, b, h) => { const t = swingTrace(a, b, h); t.sky = !!(t.brush && t.brush.sky); return t; };
   const met = (t, at) => ({ body: t.body, item: t.item, dir: [0, 0, -1], at, surf: surfaceOf(t), mark: t.brush ? { at, n: t.normal, surf: surfaceOf(t), model: !!t.item || t.brush.k === 'prop' } : null });
-  return (FLY.list = new FLY.mod.Projectiles({ trace,
-    sound: (name, at) => flySound(name, at, 74),
+  return (FLY.list = new FLY.mod.Projectiles({ trace, near: flyNear, surf: surfaceOf,
+    sound: (name, at, volume) => flySound(name, at, 74, volume),
     explode: (x) => {
-      FLY.log.push([x.kind, x.at.map(Math.round), x.damage]); flySound(x.kind === 'rocket' ? 'baseexplosioneffect.sound' : 'weapon_grenade_pipebomb.explode', x.at, 95);
+      FLY.log.push([x.kind, x.at.map(Math.round), x.damage]); flySound(x.kind === 'rocket' ? 'baseexplosioneffect.sound' : 'weapon_grenade_pipebomb.explode', x.at, 95, 1, true);
       if (x.hit && !x.trace.sky) impact(met(x.trace, x.hit), 'scorch');
+      const B = ARMS.A.BOOMS, up = Math.max(...x.n.map(Math.abs)) >= 0.05, wet = moveEnv.inWater(x.at); fxPlay(B[wet ? up ? 'wetWall' : 'wet' : up ? 'wall' : 'air'], x.at, up ? x.n : [1, 0, 0]); // TFExplosionCallback
       S.ents.blast(x.at, x.damage, x.radius, (a, b) => { const t = trace(a, b, [0, 0, 0]); return t.fraction < 1 ? { body: t.body, at: a.map((c, k) => c + (b[k] - c) * t.fraction) } : null; });
     },
     stick: (p, t) => { const h = met(t, p.pos.slice()); impact(h, 'bullet'); if (t.body !== undefined) S.ents.hurt(t.body, p.damage, 'bullet', p.pos); },
-    gone: (p) => { const o = FLY.objs.get(p.id); if (o) { o.removeFromParent(); for (const m of o.children) m.material.dispose(); FLY.objs.delete(p.id); } } }));
+    gone: (p) => { const fx = FX.on.get(p.id); if (fx) { fx.stop(); FX.on.delete(p.id); } const o = FLY.objs.get(p.id); if (o) { o.removeFromParent(); for (const m of o.children) m.material.dispose(); FLY.objs.delete(p.id); } } }));
 }
-function flySound(name, at, level) {
-  const s = ARMS.A && ARMS.A.SOUNDS[name]; if (!s || !ARMS.more) return; const p = s.pitch || [100, 100];
-  playMaterial({ wave: s.waves[Math.floor(Math.random() * s.waves.length)], volume: s.vol, pitch: p[0] + Math.random() * (p[1] - p[0]), level, at }, ARMS.more, ARMS.moreBufs || (ARMS.moreBufs = new Map()), 'Shots', FLY.log);
+// what a point can meet in a box, for the many short looks a tumbling grenade takes (tumble.js): as swingTrace has it, gathered once
+function flyNear(mn, mx) {
+  const walls = [], out = (b) => [0, 1, 2].some((k) => mx[k] <= b.wmin[k] || mn[k] >= b.wmax[k]), none = [0, 0, 0];
+  S.world.query(mn, mx, (br) => { if (br.k !== 'clip' && !(br.flags & 2)) walls.push(br); }); // 2: ground the mapper let loose things through
+  const past = swingPast(); let moving = false; S.ents.bodies.forEach((b, i) => { if (!S.ents.blocks(b) || past.has(i) || out(b)) past.add(i); else moving = true; });
+  if ((S.phys ? S.phys.items : S.map.loose || []).some((it) => it.hit && !it.dead && !(it.wmin && out(it)))) return (a, b) => swingTrace(a, b, none);
+  if (!walls.length && !moving) return null;
+  return (a, b) => { const tr = { fraction: 1, normal: [0, 0, 1], startSolid: false, allSolid: false }; for (const br of walls) clipBoxToBrush(br, a, b, none, tr); if (moving) S.ents.traceBodies(a, b, none, tr, past); return tr; };
 }
-function clearFlyers(kind) { if (FLY.list) FLY.list.clear(kind); if (!kind) { FLY.list = null; FLY.n = 0; } }
+// one: every explosion sounds from the world on CHAN_WEAPON (TFExplosionCallback, game_sounds_weapons.txt), a single channel: the next one there
+// cuts the last, so eight stickies at once are as loud as one
+function flySound(name, at, level, volume = 1, one = false) {
+  const s = ARMS.A && ARMS.A.SOUNDS[name]; if (!s || !ARMS.more) return; const p = s.pitch || [100, 100], w = s.waves.filter((x) => ARMS.more.has(x)); if (!w.length) return;
+  playMaterial({ wave: w[Math.floor(Math.random() * w.length)], volume: s.vol * volume, pitch: p[0] + Math.random() * (p[1] - p[0]), level, at }, ARMS.more, ARMS.moreBufs || (ARMS.moreBufs = new Map()), 'Shots', FLY.log, one ? FLY.channel || (FLY.channel = { turn: 0, src: null }) : null);
+}
+function clearFlyers(kind) { if (FLY.list) FLY.list.clear(kind); if (!kind) { FLY.list = null; FLY.n = 0; FX.list = []; FX.on.clear(); } }
+// particle systems (particles.js moves them, fxdraw.js draws them): the trails of what flies, explosions. list: those alive; on: the trail of each thing
+var FX = { P: null, defs: null, draw: null, list: [], on: new Map(), n: 0, of: null };
+async function loadFx(A, files) {
+  if (FX.defs || !files || !A.FX_FILES.every((f) => files.has(f))) return;
+  try {
+    const [M, P, D] = await Promise.all([import('./pcf.js'), import('./particles.js'), import('./fxdraw.js')]), defs = new Map();
+    for (const f of A.FX_FILES) for (const [k, v] of M.parsePcf(files.get(f))) defs.set(k, v);
+    Object.assign(FX, { P, D, defs, files });
+  } catch (err) { console.warn('particles', err); }
+}
+// debris against the map's walls
+const fxEnv = { ray(a, b) {
+  const tr = { fraction: 1, normal: [0, 0, 1], startSolid: false, allSolid: false }, none = [0, 0, 0];
+  S.world.query([0, 1, 2].map((k) => Math.min(a[k], b[k])), [0, 1, 2].map((k) => Math.max(a[k], b[k])), (br) => { if (br.k !== 'clip') clipBoxToBrush(br, a, b, none, tr); }); return tr;
+} };
+function fxPlay(name, pos, f) {
+  if (!FX.defs) return null; const s = new FX.P.System(FX.defs, name, FX.P.lookingAt(pos, f), fxEnv); FX.list.push(s); return s;
+}
+function moveFx(dt) {
+  if (!FX.defs || S.paused) return; for (const s of FX.list) s.step(dt); if (FX.list.length) FX.list = FX.list.filter((s) => !s.done);
+}
+// over the map and its water, under the hands. Only with a picture whose depth can be read, as every PC's is
+function drawFx() {
+  FX.n = 0; if (!FX.defs || !CC.hold || !CC.rt.depthTexture) return;
+  if (FX.of !== renderer) { // ahead of the first shot
+    if (FX.draw) FX.draw.dispose(); FX.draw = new FX.D.FxDraw(FX.files, uniforms.expo); FX.of = renderer; const names = new Set(), add = (n) => { const d = FX.defs.get(n.toLowerCase()); if (d.renderers.length) names.add(d.material); d.children.forEach((c) => add(c.name)); };
+    ARMS.A.FX_USED.forEach(add); FX.draw.warm(renderer, camera, [...names]);
+  }
+  if (!FX.list.length) return;
+  // the furthest effect first
+  const c = camera.position, far = (s) => (s.cp.pos[0] - c.x) ** 2 + (s.cp.pos[1] - c.y) ** 2 + (s.cp.pos[2] - c.z) ** 2, l = FX.list.slice().sort((a, b) => far(b) - far(a));
+  if ((FX.n = FX.draw.fill(l.flatMap((s) => [...s.all()]), camera))) { settle(true); FX.draw.draw(renderer, camera, CC.rt); }
+}
 // their models, out of the guns' bundle, lit as the thing in one's hands is, by the light where they are
 function flyer(p) {
   const A = ARMS.A, V = ARMS.V; if (!A || !ARMS.more || !A.FLYERS) return null;
@@ -4274,18 +4319,20 @@ function flyer(p) {
   }
   scene.add(o); return o;
 }
-const FLY_M = new THREE.Matrix4(), FLY_X = new THREE.Vector3(), FLY_Y = new THREE.Vector3(), FLY_Z = new THREE.Vector3();
+const FLY_Q = new THREE.Quaternion(), FLY_R = new THREE.Quaternion(), FLY_X = new THREE.Vector3(), FLY_Y = new THREE.Vector3(), FLY_Z = new THREE.Vector3();
 function moveFlyers(dt) {
-  const L = FLY.list; if (!L || S.paused) return; FLY.t = (FLY.t || 0) + Math.min(0.1, dt); const T = FLY.mod.TICK || 0.015;
+  moveFx(Math.min(0.1, dt)); const L = FLY.list; if (!L || S.paused) return; FLY.t = (FLY.t || 0) + Math.min(0.1, dt); const T = FLY.mod.TICK || 0.015;
   while (FLY.n * T < FLY.t) L.tick(++FLY.n * T);
   const a = 1 - (FLY.n * T - FLY.t) / T;
   for (const p of L.list) {
     let o = FLY.objs.get(p.id); if (o === undefined) FLY.objs.set(p.id, (o = flyer(p))); if (!o) continue;
-    o.visible = FLY.t - p.born >= (p.kind === 'rocket' ? 0.2 : p.kind === 'syringe' ? 0.1 : 0); // not seen right after it left (DrawModel)
+    o.visible = FLY.t - p.born >= (p.kind === 'rocket' ? 0.2 : p.kind === 'syringe' ? 0 : 0.1); // not seen right after they left (CTFBaseRocket::DrawModel, CTFGrenadePipebombProjectile::DrawModel): a rocket's smoke is. A syringe is: what one sees there is the client's own (ClientsideProjectileCallback)
     FLY_X.fromArray(p.dir); FLY_Z.set(0, 0, 1); if (Math.abs(p.dir[2]) > 0.999) FLY_Z.set(1, 0, 0); FLY_Y.crossVectors(FLY_Z, FLY_X).normalize(); FLY_Z.crossVectors(FLY_X, FLY_Y);
-    if (p.face) { FLY_X.fromArray(p.face[0]); FLY_Y.fromArray(p.face[1]).negate(); FLY_Z.fromArray(p.face[2]); }
-    o.matrix.makeBasis(FLY_X, FLY_Y, FLY_Z); if (p.turned) o.matrix.multiply(FLY_M.makeRotationFromEuler(new THREE.Euler(p.turned[0] * DEG, p.turned[1] * DEG, 0)));
-    o.matrix.setPosition(...p.pos.map((x, k) => p.prev[k] + (x - p.prev[k]) * a)); o.matrixWorldNeedsUpdate = true;
+    if (p.turn) o.matrix.makeRotationFromQuaternion(FLY_Q.fromArray(p.turnWas).slerp(FLY_R.fromArray(p.turn), a)); else o.matrix.makeBasis(FLY_X, FLY_Y, FLY_Z);
+    const at = p.pos.map((x, k) => p.prev[k] + (x - p.prev[k]) * a); o.matrix.setPosition(...at); o.matrixWorldNeedsUpdate = true;
+    // its trail: a rocket's from the model's "trail", 9.64 behind its middle and looking back; the others' from the middle
+    if (!FX.defs) continue; const back = p.kind === 'rocket', cp = FX.P.lookingAt(back ? at.map((x, k) => x - p.dir[k] * 9.64) : at, back ? p.dir.map((x) => -x) : p.dir); let fx = FX.on.get(p.id);
+    if (!fx) FX.on.set(p.id, (fx = fxPlay(back && moveEnv.inWater(p.pos) ? ARMS.A.TRAIL_WET : ARMS.A.TRAILS[p.kind][S.team === 3 ? 1 : 0], cp.pos, cp.f))); else fx.move(cp);
   }
 }
 // the sniper's dot where the scope points (CSniperDot): 4 off what is hit but never seen further than 384, 2 across; a bright middle that grows with the charge
@@ -4540,19 +4587,20 @@ function knockSounds(list, now) {
   }
 }
 // a material's sound { wave, volume, pitch, level, at } where it is made
-function playMaterial(s, files, bufs, kind, log) {
+function playMaterial(s, files, bufs, kind, log, channel = null) { // channel { turn, src }: only the newest sound there goes on
   log.push(`${s.wave.split('/').pop()} ${s.volume.toFixed(2)}`); if (log.length > 80) log.shift(); // for tests
   const d = s.at.map((x, k) => x - camera.position.getComponent(k)), far = Math.hypot(...d), g = s.volume * (s.go ? s.go * Math.max(0, Math.min(1, (600 - far) / 480)) : distGain(s.level, far)); // CS:GO: CS_update_physics, from 120 to 600 units
   if (!audioCtx || g * snd('volume') < 0.004) return;
-  const u8 = files.get(s.wave);
+  const u8 = files.get(s.wave), turn = channel ? ++channel.turn : 0;
   if (!bufs.has(s.wave)) bufs.set(s.wave, u8 ? audioCtx.decodeAudioData(u8.slice().buffer).catch(() => null) : Promise.resolve(null));
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), pan = far > 1 ? (d[0] * right.x + d[1] * right.y + d[2] * right.z) / far : 0;
   bufs.get(s.wave).then((buf) => {
-    if (!buf) return;
+    if (!buf || (channel && turn !== channel.turn)) return;
+    if (channel && channel.src) try { channel.src.stop(); } catch {}
     const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), p = audioCtx.createStereoPanner ? audioCtx.createStereoPanner() : null;
     src.buffer = buf; src.playbackRate.value = Math.max(0.1, s.pitch / 100); gain.gain.value = g * fxVolume(kind);
     if (p) { p.pan.value = pan * 0.8; src.connect(gain).connect(p).connect(audioCtx.destination); } else src.connect(gain).connect(audioCtx.destination);
-    src.start();
+    src.start(); if (channel) channel.src = src;
   });
 }
 function drawKnife(dt) {
@@ -4715,6 +4763,7 @@ function loadArms(cls = armsWho()) {
       ARMS.guns = await import('./guns.js'); FLY.mod = await import('./projectiles.js');
       if (g && !ARMS.more) ARMS.more = await fetchKept(g, A.SHOTS_FILE).then((u8) => V.readBundle(u8)).catch((err) => { console.warn('gun sounds', err); return null; });
       if (ARMS.more && !ARMS.hud) { ARMS.hud = new GunHud(ARMS.more); $('hud').appendChild(ARMS.hud.canvas); }
+      await loadFx(A, ARMS.more);
       if (ARMS.job !== job) return;
     }
     clearArms(); Object.assign(ARMS, { set, A, V });
@@ -4922,6 +4971,7 @@ function frame(now) {
     if (WATER.meshes.length) renderWithWater(); else renderView();
   } finally { scene.matrixWorldAutoUpdate = true; S.group.children = all; }
   if (S.collView) showTriggers();
+  drawFx();
   if (GPUT) GPUT.part('hands'); drawKnife(dt); drawArms(dt); if (GPUT) GPUT.part('finish'); ccEnd(colors); if (GPUT) GPUT.end(); attackUi();
   if (S.note && S.note.length && !S.picking) showMapNote();
   if (KEYS.due && !S.picking) { KEYS.due = false; showKeys(true, now + 10000); }
@@ -5426,4 +5476,4 @@ if (IN_ANDROID_APP) {
   look([6, 3, 4, 6, 10, 15, 30, 60, 120]);
 }
 
-window.__viewer = { S, get HITS() { return HITS; }, get MARKS() { return MARKS; }, get EXPO() { return EXPO; }, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, FLY, BREAKS, KEYS, RES, updatePvs, AMB, SET, get actx() { return audioCtx; } };
+window.__viewer = { S, get FX() { return FX; }, get HITS() { return HITS; }, get MARKS() { return MARKS; }, get EXPO() { return EXPO; }, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, FLY, BREAKS, KEYS, RES, updatePvs, AMB, SET, get actx() { return audioCtx; } };
