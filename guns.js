@@ -1,4 +1,4 @@
-// TF2's guns that hit where they point at once: when they fire, how the shots spread, clips, reloading, the sniper's scope. After the public
+// TF2's guns: when they fire, how the shots spread, clips, reloading, the sniper's scope. After the public
 // Source SDK 2013 (tf_weaponbase, tf_weaponbase_gun, tf_fx_shared, tf_weapon_minigun, tf_weapon_sniperrifle, basecombatweapon) and the numbers of
 // the game's own scripts (tf_weapon_*.ctx, playerclasses/*.ctx). Runs on the game's ticks. No critical hits (the user's wish). Pure JavaScript.
 export const TICK = 0.015, ZOOM_FOV = 20, ZOOM_TIME = 0.1;
@@ -7,7 +7,10 @@ const pistol = { damage: 15, pellets: 1, spread: 0.04, delay: 0.15, clip: 12, po
 // class -> weapon key -> its script. No clip: it fires from what is carried
 export const GUNS = {
   scout: { 1: shot({ pool: 'primary', punch: 3, fire: 'weapon_scatter_gun.single', dry: 'weapon_scatter_gun.empty' }), 2: pistol },
-  soldier: { 2: shot() }, pyro: { 2: shot() },
+  soldier: { 1: { launch: 'rocket', damage: 90, delay: 0.8, clip: 4, pool: 'primary', singly: true, fire: 'weapon_rpg.single' }, 2: shot() }, pyro: { 2: shot() },
+  demoman: { 1: { launch: 'grenade', damage: 100, delay: 0.6, clip: 4, pool: 'primary', singly: true, shell: 0.6, punch: 3, fire: 'weapon_grenadelauncher.single' },
+    2: { kind: 'sticky', launch: 'sticky', damage: 120, delay: 0.6, clip: 8, pool: 'secondary', singly: true, punch: 3, fire: 'weapon_stickybomblauncher.single' } },
+  medic: { 1: { launch: 'syringe', damage: 10, delay: 0.1, clip: 40, pool: 'primary', fire: 'weapon_syringegun.single', dry: 'weapon_syringegun.clipempty' } },
   heavy: { 1: { kind: 'minigun', damage: 9, pellets: 4, spread: 0.08, delay: 0.1, clip: -1, pool: 'primary', range: 8192 }, 2: shot() },
   engineer: { 1: shot({ pool: 'primary', punch: 3 }), 2: pistol },
   sniper: { 1: { kind: 'rifle', damage: 50, pellets: 1, spread: 0, delay: 1.5, clip: -1, pool: 'primary', range: 8192, fire: 'weapon_sniperrifle.single', dry: 'weapon_sniperrifle.clipempty' },
@@ -30,22 +33,24 @@ export class Ammo {
 
 /**
  * One gun in hand. host: { play(motion) -> its length, sound(name), loop(name or null), shoot({ dirs: [[x, y]...] to the right and up, damage, range }),
- * punch(degrees), zoom(on), jumping() }. Motions: fire, reload, reload_start, reload_loop, reload_end, idle, spool_up, spool_idle, spool_down.
+ * launch(what, damage, speed), detonate(), punch(degrees), zoom(on), jumping() }. Motions: fire, pull, reload, reload_start, reload_loop, reload_end, idle, spool_up, spool_idle, spool_down.
  */
 export class Gun {
   constructor(spec, key, ammo, host, random = Math.random) {
     Object.assign(this, { spec, key, ammo, host, random }); this.next = this.next2 = this.idle = this.prior = 0; this.lastFire = -10; this.mode = 'start'; this.reloading = false;
-    this.state = 'idle'; this.emptyAt = 0; this.dried = false; this.spun = -1; this.firing = -1; this.charge = 0; this.zoomed = false; this.unzoomAt = this.rezoomAt = -1; this.rezoom = false; this.rang = false; this.slowing = this.now = 0;
+    this.state = 'idle'; this.emptyAt = 0; this.dried = false; this.spun = -1; this.firing = -1; this.charge = 0; this.zoomed = false; this.unzoomAt = this.rezoomAt = -1; this.rezoom = false; this.rang = false; this.slowing = this.now = 0; this.held = 0; this.denied = 0;
   }
   get clip() { return this.ammo.clips[this.key]; } set clip(n) { this.ammo.clips[this.key] = n; }
   get left() { return this.ammo[this.spec.pool]; }
   /** aiming slows one down (TeamFortress_CalculateMaxSpeed); 0: it does not */
   get slow() { return this.spec.kind === 'minigun' ? (this.state !== 'idle' ? 110 : 0) : this.zoomed ? 80 : 0; }
+  /** no jumping with a spinning minigun (the user's word: not in the public code) */
+  get heavy() { return this.spec.kind === 'minigun' && this.state !== 'idle'; }
   /** a spinning minigun is not put away */
   get stuck() { return this.spec.kind === 'minigun' && (this.state !== 'idle' || this.now < this.slowing); }
   /** drawn: ready at `ready` */
-  draw(now, ready, len) { this.next = Math.max(this.next, ready); this.next2 = Math.max(this.next2, ready); this.idle = now + len; this.mode = 'start'; this.reloading = false; this.dried = false; }
-  holster() { this.mode = 'start'; this.reloading = false; this.state = 'idle'; this.spun = this.firing = -1; this.zoomOut(); this.host.loop(null); }
+  draw(now, ready, len) { this.next = Math.max(this.next, ready); this.next2 = Math.max(this.next2, ready); this.idle = now + len; this.mode = 'start'; this.reloading = false; this.dried = false; this.held = 0; }
+  holster() { this.held = 0; this.mode = 'start'; this.reloading = false; this.state = 'idle'; this.spun = this.firing = -1; this.zoomOut(); this.host.loop(null); }
   /** b: { attack, attack2, reload } held */
   tick(now, b) {
     this.now = now;
@@ -53,14 +58,15 @@ export class Gun {
   }
   // ---------------------------------------------------------------- guns with clips (CTFWeaponBase::ItemPostFrame, ItemBusyFrame)
   plain(now, b) {
-    const g = this.spec; let reload = b.reload;
+    const g = this.spec; let reload = b.reload; if (g.kind === 'sticky' && b.attack2) this.press(now);
     // a trigger pulled while reloading ends that, but not before the gun would have been ready anyway
     if (now < this.next && b.attack && this.clip > 0 && (this.mode !== 'start' || (this.reloading && now >= this.prior))) { this.mode = 'start'; this.reloading = false; this.next = Math.max(now, this.prior); this.idle = this.next; }
     if (!b.attack && !b.attack2 && this.clip < g.clip && this.left > 0) reload = true; // cl_autoreload
     if (now < this.next) return;
     if (this.reloading) { const n = Math.min(g.clip - this.clip, this.left); this.clip += n; this.ammo.use(g.pool, n); this.reloading = false; this.next = now; }
     let shotNow = false;
-    if (b.attack) { if (this.clip > 0) { this.mode = 'start'; this.shoot(now); shotNow = true; } else this.dry(now); }
+    if (b.attack) { if (this.clip > 0) { this.mode = 'start'; if (g.kind === 'sticky') this.hold(now); else this.shoot(now); shotNow = true; } else this.dry(now); }
+    if (this.held && !b.attack) { this.throw(now); shotNow = true; }
     if (reload && !shotNow && !this.reloading) this.load(now);
     if (g.singly && now >= this.idle && ((this.clip === 0 && this.left > 0) || this.mode !== 'start')) this.load(now);
     if (!b.attack && !this.reloading && this.mode === 'start' && now >= this.idle) this.idle = now + this.host.play('idle');
@@ -72,18 +78,22 @@ export class Gun {
     if (now < this.next) return;
     if (this.mode === 'start') { timer(this.host.play('reload_start')); this.mode = 'shell'; return; }
     if (now < this.idle) return;
-    if (this.mode === 'shell') { timer(this.host.play('reload_loop')); this.mode = 'in'; }
+    if (this.mode === 'shell') { { const t = this.host.play('reload_loop'); timer(g.shell || t); } this.mode = 'in'; }
     else if (this.mode === 'in') { if (this.left > 0 && this.clip < g.clip) { this.clip++; this.ammo.use(g.pool, 1); } this.mode = this.clip >= g.clip || this.left <= 0 ? 'end' : 'shell'; }
     else { this.idle = now + this.host.play('reload_end'); this.mode = 'start'; }
   }
+  // the stickybomb launcher: held up to four seconds it throws further (CTFPipebombLauncher)
+  hold(now) { if (!this.held) { this.held = now; this.host.play('pull'); this.host.sound('weapon_stickybomblauncher.chargeup'); } else if (now - this.held >= 4) this.throw(now); }
+  throw(now) { const t = now - this.held; this.held = 0; this.shoot(now, this.spec.damage, 0, remap(t, 0, 4, 900, 2400)); this.denied = now; }
+  press(now) { const r = this.host.detonate(); if (r === 'done') this.host.sound('weapon_stickybomblauncher.modeswitch'); else if (r === 'early' && this.denied <= now) { this.denied = now + 1; this.host.sound('player.usedeny'); } }
   dry(now) { if (this.dried) { if (this.left > 0) this.load(now); return; } if (now >= this.emptyAt) { if (this.spec.dry) this.host.sound(this.spec.dry); this.emptyAt = now + 0.5; } this.dried = true; }
   // ---------------------------------------------------------------- a shot (CTFWeaponBaseGun::PrimaryAttack, FX_FireBullets)
-  shoot(now, damage = this.spec.damage, spread = this.spec.spread) {
+  shoot(now, damage = this.spec.damage, spread = this.spec.spread, speed = 0) {
     const g = this.spec, since = now - this.lastFire, dirs = [], r = () => this.random() - 0.5;
     // the first pellet goes where one aims after a rest: a quarter of a second for shotguns, a second and a quarter for the others
-    for (let i = 0; i < g.pellets; i++) dirs.push(i === 0 && since > (g.pellets > 1 ? 0.25 : 1.25) ? [0, 0] : [(r() + r()) * spread, (r() + r()) * spread]);
+    for (let i = 0; i < (g.pellets || 0); i++) dirs.push(i === 0 && since > (g.pellets > 1 ? 0.25 : 1.25) ? [0, 0] : [(r() + r()) * spread, (r() + r()) * spread]);
     if (g.fire) this.host.sound(g.fire);
-    this.host.shoot({ dirs, damage, range: g.range });
+    if (g.launch) this.host.launch(g.launch, damage, speed); else this.host.shoot({ dirs, damage, range: g.range });
     if (g.clip > 0) this.clip--; else this.ammo.use(g.pool, 1);
     this.lastFire = now; this.dried = false;
     if (g.punch) this.host.punch(-(g.punch - 1 + Math.floor(this.random() * 3))); // up by one less to one more than the script says

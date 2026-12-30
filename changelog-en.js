@@ -1,6 +1,13 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.18.1': [
+    'Team Fortress 2 rockets, grenades, stickybombs and syringes fly, and go off or stick. Hold to throw a sticky further, right click sets them off. Explosions leave scorches and break glass and wood',
+    'Firing fast no longer makes the picture stutter',
+    'The scope of the sniper rifle has its red dot (blue on BLU)',
+    'As in the game, there is no jumping while the minigun spins',
+    'Gunfire and explosions have their own volume in the sound details',
+  ],
   '1.18.0': [
     'Team Fortress 2 guns fire: scattergun, pistol, shotgun, SMG, revolver, minigun and sniper rifle, with the rate, spread and reloading of the game, and they leave bullet marks',
     'Right click looks through the scope of the sniper rifle',

@@ -11,6 +11,7 @@ export class MarkTable {
   surf(name) { return this.t.surf[(name || '').toLowerCase()] || this.t.surf.default; }
   /** type: 'club' or 'slash'; see: the entity's rendermode -> one of the pictures { file, w, h, lit }, or null */
   pick(type, surf, see, model, rnd = Math.random) {
+    if (type === 'scorch') { const l = this.t.marks.Scorch; return l && see !== 4 ? l[Math.floor(rnd() * l.length) % l.length][model ? 'model' : 'world'] || null : null; } // an explosion's, whatever it is on
     const letter = this.surf(surf)[0]; let name = 'Impact.Concrete';
     if (see === 4) return null;
     if (see && letter === 'G') name = 'BulletProof'; else if (type === 'slash') name = 'ManhackCut';
@@ -32,10 +33,27 @@ export function axesOf(n) {
   const up = Math.abs(n[2]) > Math.SQRT1_2 ? unit(cross(n, [1, 0, 0])) : unit([-n[2] * n[0], -n[2] * n[1], 1 - n[2] * n[2]]);
   return { up, right: cross(up, n) };
 }
-/** triangles of a mesh near p (in the mesh's own space): calls f([a, b, c], normal), corners as indices */
-export function near(P, index, p, r, f) {
-  const n = index ? index.length : P.length / 3, x0 = p[0] - r, x1 = p[0] + r, y0 = p[1] - r, y1 = p[1] + r, z0 = p[2] - r, z1 = p[2] + r;
-  for (let t = 0; t + 2 < n; t += 3) {
+// A map's walls are few meshes of very many triangles: the box of every 32 of them, so that a mark need not look at them all. Made once for a mesh
+const BLOCK = 96, BOXES = new WeakMap();
+export function boxes(P, index) {
+  const key = index || P; let B = BOXES.get(key); if (B) return B; const n = index ? index.length : P.length / 3; B = new Float32Array(Math.ceil(n / BLOCK) * 6);
+  for (let b = 0, t = 0; t < n; b += 6) {
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    for (const end = Math.min(n, t + BLOCK); t < end; t++) { const i = (index ? index[t] : t) * 3, x = P[i], y = P[i + 1], z = P[i + 2]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+    B[b] = x0; B[b + 1] = y0; B[b + 2] = z0; B[b + 3] = x1; B[b + 4] = y1; B[b + 5] = z1;
+  }
+  BOXES.set(key, B); return B;
+}
+/** triangles of a mesh near p (in the mesh's own space): calls f([a, b, c], normal), corners as indices. still: its dots never move */
+export function near(P, index, p, r, f, still = false) {
+  const n = index ? index.length : P.length / 3;
+  if (!still || n < BLOCK * 4) { some(P, index, p, r, f, 0, n); return; }
+  const B = boxes(P, index);
+  for (let b = 0, t = 0; t < n; b += 6, t += BLOCK) if (B[b] <= p[0] + r && B[b + 3] >= p[0] - r && B[b + 1] <= p[1] + r && B[b + 4] >= p[1] - r && B[b + 2] <= p[2] + r && B[b + 5] >= p[2] - r) some(P, index, p, r, f, t, Math.min(n, t + BLOCK));
+}
+function some(P, index, p, r, f, from, n) {
+  const x0 = p[0] - r, x1 = p[0] + r, y0 = p[1] - r, y1 = p[1] + r, z0 = p[2] - r, z1 = p[2] + r;
+  for (let t = from; t + 2 < n; t += 3) {
     const a = (index ? index[t] : t) * 3, b = (index ? index[t + 1] : t + 1) * 3, c = (index ? index[t + 2] : t + 2) * 3;
     if ((P[a] < x0 && P[b] < x0 && P[c] < x0) || (P[a] > x1 && P[b] > x1 && P[c] > x1) || (P[a + 1] < y0 && P[b + 1] < y0 && P[c + 1] < y0) || (P[a + 1] > y1 && P[b + 1] > y1 && P[c + 1] > y1)
       || (P[a + 2] < z0 && P[b + 2] < z0 && P[c + 2] < z0) || (P[a + 2] > z1 && P[b + 2] > z1 && P[c + 2] > z1)) continue;

@@ -882,17 +882,25 @@ export class EntitySystem {
       if ((sf(e) & 512 || num(e.kv.health, 0)) && !st.locked) this.press(e, this.player);
       return true;
     }
-    if (e.cls === 'func_breakable_surf') { this._hitPane(e, at); return true; }
+    if (e.cls === 'func_breakable_surf') { if (type === 'blast') this._blowPanes(e, at); else this._hitPane(e, at); return true; }
     if (!/^func_(breakable|physbox)$/.test(e.cls)) return false;
     const max = num(e.kv.health, 0);
     if (!(max > 0) || sf(e) & 1 || damage < num(e.kv.minhealthdmg, 0)) return false;
     if (e.kv.damagefilter && !this._playerPasses(e.kv.damagefilter, 0, true)) return true;
     if (st.health === undefined) st.health = max;
-    st.health = Math.trunc(st.health - damage * (type === 'bullet' ? 0.5 : 1.5)); // func_breakdmg_bullet, _club
+    st.health = Math.trunc(st.health - damage * (type === 'bullet' ? 0.5 : type === 'blast' ? 1.25 : 1.5)); // func_breakdmg_bullet, _explosive, _club
     this.fire(e, 'onhealthchanged', this.player, Math.max(0, st.health / max));
     const mat = Math.min(10, Math.max(0, num(e.kv.material, 0)));
     if (st.health <= 0) { this.input(e, 'break', '', null, this.player); this._sound(BREAK_SOUND[mat]); } else this._sound(HIT_SOUND[mat]);
     return true;
+  }
+  /** an explosion (CTFGameRules::RadiusDamage): whatever breaks within reach and in its sight takes less the further it is, half at the edge. sees(from, to) -> the body met, null: nothing between */
+  blast(at, damage, radius, sees) {
+    for (const e of this.ents.filter((x) => x.alive && x.body >= 0 && /^func_(breakable|breakable_surf|physbox|button)$/.test(x.cls))) {
+      const b = this.bodies[e.body]; if (!b || !b.active || !b.wmin) continue; const near = at.map((x, k) => Math.max(b.wmin[k], Math.min(b.wmax[k], x))); if (Math.hypot(...near.map((x, k) => x - at[k])) > radius) continue;
+      const mid = at.map((x, k) => (b.wmin[k] + b.wmax[k]) / 2), met = sees(at, mid); if (met && met.body !== e.body) continue;
+      const end = met ? met.at : mid, d = Math.hypot(...end.map((x, k) => x - at[k])); this.hurt(e.body, damage * (1 - 0.5 * Math.min(1, d / radius)), 'blast', near);
+    }
   }
   _sound(name) { if (name && this.hooks.sound) this.hooks.sound(name); }
 
@@ -922,6 +930,13 @@ export class EntitySystem {
       if (ry > 0.8) this._shatter(e, x, y + 1); else if (ry < 0.2) this._shatter(e, x, y - 1);
       if (coin()) { this._shatter(e, x, y + 1); if (coin()) this._shatter(e, x, y + 2); }
     }
+  }
+  // an explosion takes the whole window; of tiles a rough patch (CBreakableSurface::TraceAttack)
+  _blowPanes(e, at) {
+    if (!e.st.glass) this._crack(e); const g = e.st.glass;
+    if (e.kv.surfacetype !== '1') { for (let y = 0; y < g.nh; y++) for (let x = 0; x < g.nw; x++) this._shatter(e, x, y); return; }
+    const [cx, cy] = this._paneAt(g, at).map(Math.trunc);
+    for (let x = cx - 4; x < cx + 4; x++) for (let y = cy - 4; y < cy + 4; y++) if (Math.abs(cx - x) + Math.abs(cy - y) < 2 + Math.floor(Math.random() * 4)) this._shatter(e, x, y);
   }
   // each engine tick: panes the rest no longer holds up fall, and the player breaks those they touch
   _glass(player) {

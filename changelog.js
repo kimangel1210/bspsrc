@@ -3,6 +3,13 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.18.1', date: '2026-12-30', items: [
+    ['팀포의 로켓, 유탄, 점착 폭탄, 주사기가 날아가 터지거나 박힙니다. 점착 폭탄은 누르고 있으면 멀리 나가고 오른쪽 클릭으로 터집니다. 폭발은 그을음을 남기고 유리와 나무를 부숩니다', 'pc'],
+    ['총을 연사할 때 화면이 뚝뚝 끊기던 문제를 고쳤습니다', 'pc'],
+    ['저격소총 조준경에 빨간 점(블루 팀은 파란 점)이 나옵니다', 'pc'],
+    ['미니건이 도는 동안에는 원본 게임처럼 점프하지 못합니다', 'pc'],
+    ['소리 세부 설정에 총 쏘는 소리와 폭발 소리의 크기가 따로 생겼습니다', 'pc'],
+  ] },
   { v: '1.18.0', date: '2026-12-30', items: [
     ['팀포의 총을 쏠 수 있습니다: 스캐터건, 권총, 샷건, 기관단총, 리볼버, 미니건, 저격소총. 공격 간격, 탄 퍼짐, 재장전이 원본 게임과 같고 총알 자국이 남습니다', 'pc'],
     ['저격소총은 오른쪽 클릭으로 조준경을 봅니다', 'pc'],

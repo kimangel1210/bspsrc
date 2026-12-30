@@ -431,7 +431,7 @@
   </nav>
   <div id="tLoad"><div id="status"></div><div id="bar"><i></i></div><button id="dlCancel" style="display:none" data-en="Cancel">취소</button></div>
   <div id="tRecent"></div>
-  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel" data-en="App v1.18.0">앱 v1.18.0</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div><div id="appUpd" role="status"></div></div>
+  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel" data-en="App v1.18.1">앱 v1.18.1</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div><div id="appUpd" role="status"></div></div>
   <div id="tFoot"><div id="tCredit"></div><div id="tLegal" class="legalText"></div></div>
 
   <div class="tpop" id="mapsPop"><div class="tbox">
@@ -673,6 +673,8 @@
       <h4 class="vg-sec" data-en="Effects">효과음</h4>
       <div class="vg-row"><label for="set_mixStepsN" data-en="Footsteps">발소리</label>
         <div class="vg-slide"><input type="range" id="set_mixStepsR"><i class="ticks"></i></div><input type="number" id="set_mixStepsN"></div>
+      <div class="vg-row"><label for="set_mixShotsN" data-en="Gunfire and explosions">총 쏘는 소리, 폭발</label>
+        <div class="vg-slide"><input type="range" id="set_mixShotsR"><i class="ticks"></i></div><input type="number" id="set_mixShotsN"></div>
       <div class="vg-row"><label for="set_mixDrawN" data-en="Drawing weapons">무기 꺼내는 소리</label>
         <div class="vg-slide"><input type="range" id="set_mixDrawR"><i class="ticks"></i></div><input type="number" id="set_mixDrawN"></div>
       <div class="vg-row"><label for="set_mixHitN" data-en="Weapon swings and hits">무기 타격 소리</label>
