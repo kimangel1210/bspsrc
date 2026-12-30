@@ -1,6 +1,12 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.18.0': [
+    'Team Fortress 2 guns fire: scattergun, pistol, shotgun, SMG, revolver, minigun and sniper rifle, with the rate, spread and reloading of the game, and they leave bullet marks',
+    'Right click looks through the scope of the sniper rifle',
+    'Ammo runs out. Ammo boxes and resupply lockers fill it up, and a box is only taken when something is missing. Endless ammo is in the settings',
+    'R now reloads. Restart has moved to Y',
+  ],
   '1.17.9': [
     'Counter-Strike: Source maps are no longer blindingly bright: they find their brightness the way that game does',
   ],

@@ -17,8 +17,8 @@
 - 순서: ① 쏘는 즉시 맞는 총(스캐터건, 권총, 샷건, 기관단총, 리볼버, 미니건, 저격소총) → ② 로켓과 유탄이 날아가 터짐 → ③ 폭발에 몸이 밀림(전에 범위 밖이라고 한 것을 바꿈).
 - 저격소총은 확대, 조준경 화면, 모으기까지. 탄 퍼짐은 무작위(게임 기본값). 탄약은 원작 그대로: 재장전, 여분 탄, 탄약 상자와 보급 캐비닛. 스폰과 병과 고르기에서 가득 차고 체크포인트(Q)는 안 채움. **설정에 "무한 탄약"**(기본은 꺼짐). 탄 수는 원작 그림과 글꼴로(파일 필요). 폰은 나중.
 - 총구 불꽃, 궤적, 탄피는 파티클 파일(pcf)을 읽는 다음 단계에서. 흉내 낸 것은 넣지 않는다.
-- **1단계 진행(2026-12-30, 커밋함, 배포 전. 사이트에는 없음).** `guns.js`(규칙만, 0.015초 틱: `GUNS` 수치, `Ammo`, `Gun`) ← weapons.js `Hands.gun` ← app.js `GUN_DOES`(총알 `bulletHit`, 반동 `P.punchUp`, 확대 `ZOOM`), `ownAmmo`, `wantsItem`(탄약 상자: 모자랄 때만 먹음. 총이 없는 폰은 전처럼 늘 먹음), 보급 캐비닛(entities.js `func_regenerate`, 3초마다). 느려짐 `P.aimMax`(미니건 110, 조준 80). 시험 `tools/tf/gunrules.mjs`. 동작 파일은 이미 병과 묶음에 다 있음. 확인: 투포트에서 스캐터건, 미니건, 저격소총.
-- **2026-12-30: 파일 받음, 1단계 완성(커밋함, 배포·R2 올리기 전).** `gunhud.js`: 탄 수(`GunHud`, 원작 그림·글꼴·자리, 40% 아래면 붉게 깜빡임)와 조준경(`SCOPE_GLSL`, app.js `ccEnd`에서 마지막 화면에 덧그림. 모으기 막대 포함). 묶음 `weapons/shots.bin.gz`(4.0MB, 소리 30 + 그림 7 + 글꼴 2)는 `node tools/tf/gunpack.mjs <zip 푼 폴더> <디포 파일> <출력>`. 순서: R2에 먼저 올리고 사이트 배포. 없으면 소리와 표시만 빠진다.
+- **1단계(2026-12-30).** `guns.js`(규칙만, 0.015초 틱: `GUNS` 수치, `Ammo`, `Gun`) ← weapons.js `Hands.gun` ← app.js `GUN_DOES`(총알 `bulletHit`, 반동 `P.punchUp`, 확대 `ZOOM`), `ownAmmo`, `wantsItem`(탄약 상자: 모자랄 때만 먹음. 총이 없는 폰은 전처럼 늘 먹음), 보급 캐비닛(entities.js `func_regenerate`, 3초마다). 느려짐 `P.aimMax`(미니건 110, 조준 80). 시험 `tools/tf/gunrules.mjs`. 동작 파일은 이미 병과 묶음에 다 있음. 확인: 투포트에서 스캐터건, 미니건, 저격소총.
+- **2026-12-30: 파일 받음, 1단계 완성, v1.18.0으로 배포함(R2 `weapons/shots.bin.gz`도 올림).** `gunhud.js`: 탄 수(`GunHud`, 원작 그림·글꼴·자리, 40% 아래면 붉게 깜빡임)와 조준경(`SCOPE_GLSL`, app.js `ccEnd`에서 마지막 화면에 덧그림. 모으기 막대 포함). 묶음 `weapons/shots.bin.gz`(4.0MB, 소리 30 + 그림 7 + 글꼴 2)는 `node tools/tf/gunpack.mjs <zip 푼 폴더> <디포 파일> <출력>`. 순서: R2에 먼저 올리고 사이트 배포. 없으면 소리와 표시만 빠진다.
 - **남은 것:** 저격소총 레이저 점(`materials/effects/sniperdot_red|blue.vtf`, gunfiles.html에 경로를 잘못 적어 못 받음. 다음에 파일을 부탁할 때 함께). `scope_dudv_ul`은 vtf 형식을 못 읽지만 셰이더가 안 쓴다. 다음 단계(로켓·유탄, 불꽃·궤적·탄피)의 소리와 그림은 같은 zip에 있다: 사용자 업로드 `tf2_guns.zip`(저장소에 없음, 컨테이너가 사라지면 다시 부탁).
 - **키(사용자, 2026-12-30):** R 재장전(카스, 하프라이프처럼. 글옵·카스 총이 생기면 거기도), 다시 시작은 Y(전 R). 체크포인트 Q·T·G는 그대로.
 - 미니건을 돌리는 동안 점프: 지금 공개 코드에는 막는 부분이 없어 막지 않음(확인 필요).
@@ -57,7 +57,7 @@
 
 **v1.17.7-2로 배포함(2026-12-27):** 글옵 맵이 화질 "낮음"에서 벽·바닥 없이 보이던 것(1.17.6부터: 그림자 그림을 한 번도 안 그려 카드가 비교용 텍스처로 모름) 고침, sunshadow.js `blank`. 앱의 "지금 적용" 버튼이 실제 폰에서 되는지는 이 업데이트로 사용자가 처음 볼 것. 화질 "낮음"도 배포 전에 볼 것.
 
-**지금 상태**: 사이트는 **v1.17.9**(화면 표시는 1.17.8). 글옵 맵 33개. `claude/vigilant-babbage-havbou` = `claude/web` = 배포한 코드. 다음 APK는 versionCode 38(사용자가 요청할 때만).
+**지금 상태**: 사이트는 **v1.18.0**(화면 표시는 1.17.8). 글옵 맵 33개. `claude/vigilant-babbage-havbou` = `claude/web` = 배포한 코드. 다음 APK는 versionCode 38(사용자가 요청할 때만).
 
 **하던 일: 맵 용량 줄이기 (사용자 말, 2026-12-26: "cache같은거 용량 어마무시하다 100메가가 넘는 파일들은 우리 사이트에 있으면안돼").** 재기만 했고 만든 것은 없다.
 - **100MB 넘는 맵 파일**(R2 전체 17.0GB, 파일 444개): 글옵 지금 쓰는 것은 `de_cache.s.zst` 140.6MB 하나. 옛 글옵 파일 3개(`de_cache.bsp.zst` 162, `de_dust2.bsp.gz` 119, `de_tuscan.bsp.zst` 113)는 안 쓰니 지우면 된다. 팀포 `.bsp.gz` 13개: pl_embargo 143, pl_patagonia 133, pl_odyssey 131, cp_snowplow 127, cp_holyhell 124, koth_synthetic_event 119, pd_farmageddon 116, pl_enclosure_final 112, ctf_helltrain_event 104, pd_monster_bash 104, pl_citadel 103, koth_slaughter_event 101, pd_mannsylvania 100.4. `packs/*.bin`도 100~105MB이지만 필요한 조각만 받는다.
