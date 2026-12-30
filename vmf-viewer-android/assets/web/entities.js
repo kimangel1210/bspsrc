@@ -226,7 +226,7 @@ export class EntitySystem {
         st.value = num(kv.initialvalue, 0) !== 0;
         break;
       default:
-        if (/^trigger_/.test(e.cls)) st.enabled = kv.startdisabled !== '1';
+        if (/^trigger_|^func_regenerate$/.test(e.cls)) st.enabled = kv.startdisabled !== '1';
         if (e.cls === 'logic_relay') st.enabled = kv.startdisabled !== '1';
     }
     if (st.kind === 'linear' || st.kind === 'rotate') this._applyMover(e);
@@ -327,7 +327,7 @@ export class EntitySystem {
       else if (input === 'setspeed') { st.on = num(param, 1) !== 0; st.scale = num(param, 1); }
       return;
     }
-    if (/^trigger_/.test(e.cls)) {
+    if (/^trigger_|^func_regenerate$/.test(e.cls)) {
       if (input === 'enable') st.enabled = true;
       else if (input === 'disable') st.enabled = false;
       else if (input === 'toggle') st.enabled = !st.enabled;
@@ -1086,7 +1086,7 @@ export class EntitySystem {
   }
 
   // ------------------------------------------------------------ health kits and ammo boxes (tf_powerup.cpp)
-  // The viewer has no health or ammo, so a box is always taken; it is back 10 s later. player: null while flying
+  // The viewer has no health, so a kit is always taken; an ammo box if something is missing (hooks.wants); it is back 10 s later. player: null while flying
   _items(player) {
     for (const e of this.items) {
       const st = e.st;
@@ -1101,6 +1101,7 @@ export class EntitySystem {
       const p = this.props[e.prop], m = this.map.models && this.map.models[p.modelIndex], lo = (m && m.hullMin) || [-12, -12, 0], hi = (m && m.hullMax) || [12, 12, 20], c = player.center(), h = player.half();
       // the model's box, 24 wider all round and higher (ITEM_PICKUP_BOX_BLOAT), as it stands in the map
       if ([0, 1, 2].some((k) => c[k] + h[k] < p.origin[k] + lo[k] - (k < 2 ? 24 : 0) || c[k] - h[k] > p.origin[k] + hi[k] + 24)) continue;
+      if (this.hooks.wants && !this.hooks.wants(p)) continue;
       st.back = this.time + 10;
       this._setProp(e.prop, false);
       if (this.hooks.item) this.hooks.item('take', p);
@@ -1263,6 +1264,7 @@ export class EntitySystem {
 
   // does the trigger take the player at all (enabled, clients, filter)?
   _takes(e, b) {
+    if (e.cls === 'func_regenerate') return e.st.enabled && b.active;
     return e.st.enabled && b.active && (!!(sf(e) & (1 | 4096 | 64)) || sf(e) === 0)
       && !(e.kv.filtername && !this._playerPasses(e.kv.filtername)); // e.g. the cart's "filter_noplayers" hurt
   }
@@ -1334,6 +1336,11 @@ export class EntitySystem {
           if (sf(e) & 128 && first) { this.hooks.push(angleDir(vec(e.kv.pushdir)), num(e.kv.speed, 40)); e.st.enabled = false; }
           break;
         }
+        case 'func_regenerate': // a resupply locker (func_regenerate.cpp): once in 3 s, for its own team
+          if (now.regen || this.time < (this._regen || 0) || (num(e.kv.teamnum, 0) && num(e.kv.teamnum, 0) !== this.playerTeam)) break;
+          now.regen = true; this._regen = this.time + 3; if (this.hooks.regen) this.hooks.regen();
+          if (e.kv.associatedmodel) { this.queue.push({ at: this.time, target: e.kv.associatedmodel, input: 'SetAnimation', param: 'open', caller: e, activator: this.player }, { at: this.time + 2, target: e.kv.associatedmodel, input: 'SetAnimation', param: 'close', caller: e, activator: this.player }); }
+          break;
         case 'trigger_hurt':
           if (num(e.kv.damage, 10) >= 100 && first) this.hooks.kill('trigger_hurt');
           break;

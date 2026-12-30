@@ -1,10 +1,11 @@
 // TF2's weapons in hand: each class's default weapons, the files they need, how they are drawn, swung and heard.
 // Behaviour after the public Source SDK 2013 (tf_weaponbase, tf_weaponbase_melee, tf_weapon_fists, tf_weapon_knife) and
-// the game's own weapon scripts. Guns are only held; melee weapons swing. Pure JavaScript; app.js draws and plays it.
+// the game's own weapon scripts. Guns that hit at once fire (guns.js); the others are only held; melee weapons swing. Pure JavaScript; app.js draws and plays it.
 import { parseModel, parseAnimations, modelMaterials } from './mdl.js';
 import { decodeVtf } from './bsp.js';
 import { parseKeyValues } from './vmf.js';
 import { envKeys, envOf } from './envmap.js';
+import { GUNS, Gun, TICK } from './guns.js';
 import { localPose, blendPose, worldPose, skinPose, seqDuration } from './anim.js';
 
 const C = 'models/weapons/c_models/', c = (n) => `${C}c_${n}/c_${n}`;
@@ -45,6 +46,16 @@ export const SOUNDS = {
   'weapon_fist.draw': draw3, 'weapon_fist.hithand': s(1, ...handHit), 'weapon_fist.miss': on(s(1, 'bat_draw_swoosh1', 'bat_draw_swoosh2')), 'weapon_fist.hitworld': s(1, 'fist_hit_world1', 'fist_hit_world2'),
   'weapon_wrench.draw': primary, 'weapon_wrench.draw2': s(1, 'draw_wrench_engineer'), 'weapon_wrench.hithand': s(0.1, ...handHit),
   'weapon_wrench.miss': on(s(0.6, 'wrench_swing')), 'weapon_wrench.hitworld': { ...s(0.5, 'wrench_hit_world'), pitch: [95, 105] },
+  'weapon_scatter_gun.single': on(s(1, 'scatter_gun_shoot')), 'weapon_scatter_gun.empty': s(1, 'shotgun_empty'), 'weapon_scatter_gun.reload': s(1, 'scatter_gun_reload'),
+  'weapon_shotgun.single': on(s(1, 'shotgun_shoot')), 'weapon_shotgun.empty': s(1, 'shotgun_empty'), 'weapon_shotgun.reload': s(1, 'shotgun_reload'),
+  'weapon_shotgunengineer.cock_back': s(0.5, 'shotgun_cock_back'), 'weapon_shotgunengineer.cock_forward': s(0.5, 'shotgun_cock_forward'),
+  'weapon_pistol.single': on(s(1, 'pistol_shoot')), 'weapon_pistol.clipempty': s(0.7, 'pistol/pistol_empty'), 'weapon_pistol.reloadscout': s(0.5, 'pistol_reload_scout'), 'weapon_pistol.clipin': s(0.35, 'pistol_clipin'),
+  'weapon_smg.single': on(s(1, 'smg_shoot')), 'weapon_smg.clipempty': s(0.7, 'pistol/pistol_empty'), 'weapon_smg.clipout': s(0.35, 'smg_clip_out'), 'weapon_smg.clipin': s(0.35, 'smg_clip_in'),
+  'weapon_revolver.single': on(s(1, 'revolver_shoot')), 'weapon_revolver.clipempty': s(0.7, 'pistol/pistol_empty'), 'weapon_revolver.reload1': s(1, 'revolver_reload_cylinder_open'), 'weapon_revolver.reload2': s(1, 'revolver_reload_cylinder_arm'), 'weapon_revolver.reload3': s(1, 'revolver_reload_cylinder_close'),
+  'weapon_minigun.fire': s(1, 'minigun_shoot'), 'weapon_minigun.spin': s(1, 'minigun_spin'), 'weapon_minigun.windup': s(1, 'minigun_wind_up'), 'weapon_minigun.winddown': s(1, 'minigun_wind_down'), 'weapon_minigun.clipempty': s(1, 'minigun_empty'),
+  'weapon_sniperrifle.single': on(s(1, 'sniper_shoot')), 'weapon_sniperrifle.clipempty': s(0.7, 'pistol/pistol_empty'), 'weapon_sniperrifle.boltback': s(0.45, 'sniper_bolt_forward'), 'weapon_sniperrifle.boltforward': s(0.45, 'sniper_bolt_back'),
+  'regenerate.touch': { vol: 1, waves: ['sound/items/regenerate.wav'] },
+  'tfplayer.recharged': { vol: 1, waves: ['sound/player/recharged.wav'] },
   'weapon_bonesaw.miss': swing, 'weapon_bonesaw.hitworld': metal,
   'weapon_machete.draw': s(1, 'draw_machete_sniper'), 'weapon_machete.miss': on(s(0.6, 'machete_swing')), 'weapon_machete.hitworld': metal,
   'weapon_knife.draw': draw3, 'weapon_knife.open1': s(1, 'knife_open1'), 'weapon_knife.open5': s(1, 'knife_open5'), 'weapon_knife.open8': s(1, 'knife_open8'),
@@ -62,13 +73,14 @@ export const BREAKS = {
 };
 
 // ---------------------------------------------------------------- files
+export const SHOTS_FILE = 'weapons/shots.bin.gz'; // the sounds of shooting and the pictures of the ammo count and the scope, for all classes
 // Two bundles per class in the bucket: 'melee' (arms, motions, the melee weapon: all a phone needs) and 'guns'.
 export const bundleFile = (cls, part) => `weapons/${cls}-${part}.bin.gz`;
 const slotsOf = (cls, part) => HANDS[cls].slots.filter((w) => part === 'melee' ? w.melee : !w.melee);
 const mdlSet = (m) => [m + '.mdl', m + '.vvd', m + '.dx90.vtx'];
 const armsOf = (cls) => `${C}c_${HANDS[cls].arms}_arms`, animsOf = (cls) => `${C}c_${HANDS[cls].arms}_animations.mdl`;
 const used = (cls) => { // the motions a class needs out of the hundred in its file
-  const ok = new Set(HANDS[cls].slots.filter((w) => !w.whole).flatMap((w) => ['draw', 'idle', 'idle_tap', ...(w.melee ? ['swing_a', 'swing_b', 'stab_a', 'stab_b', 'stab_c', 'swing_left', 'swing_right'] : [])].map((n) => w.pre + n)));
+  const ok = new Set(HANDS[cls].slots.filter((w) => !w.whole).flatMap((w) => ['draw', 'idle', 'idle_tap', ...((GUNS[cls] || {})[w.key] ? ['fire', 'reload', 'reload_start', 'reload_loop', 'reload_end', 'spool_up', 'spool_idle', 'spool_down'] : []), ...(w.melee ? ['swing_a', 'swing_b', 'stab_a', 'stab_b', 'stab_c', 'swing_left', 'swing_right'] : [])].map((n) => w.pre + n)));
   return (n) => ok.has(n);
 };
 const slash = (p) => String(p).toLowerCase().replace(/\\/g, '/').replace(/\.vtf$/, '');
@@ -147,8 +159,12 @@ const SWITCH = 0.5, DRAW_RATE = 0.67 / SWITCH; // weapons are ready half a secon
 const FADE = 0.2, REACH = 48, BOX = [18, 18, 18];
 const spline = (x) => x * x * (3 - 2 * x);
 export class Hands {
-  /** set: build()'s; key: the weapon to start with */
-  constructor(set, key) { this.set = set; this.events = []; this.fades = []; this.next = 0; this.t = 0; this.draw(key, 0); }
+  /** set: build()'s; key: the weapon to start with; own: what the class carries (guns.js Ammo); does: { shoot, punch, zoom, jumping } for its guns */
+  constructor(set, key, own = null, does = null) {
+    this.set = set; this.guns = {}; this.gun = null; this.ticks = 0;
+    const play = (n) => { const i = this.find(n === 'idle' ? [this.weapon.pre + 'idle', this.weapon.pre + 'idle_tap'] : [this.weapon.pre + n]); if (i < 0) return 0; this.play(i, this.t); return seqDuration(this.anims, i); };
+    if (own && does) for (const [k, spec] of Object.entries(GUNS[set.cls] || {})) this.guns[k] = new Gun(spec, k, own, { ...does, play, sound: (n) => this.events.push(n), loop: (n) => this.events.push({ loop: n }) });
+    this.events = []; this.fades = []; this.next = 0; this.t = 0; this.draw(key, 0); }
   get anims() { return this.weapon.whole ? this.weapon.model.anim : this.set.anims; }
   find(names) { const q = this.anims.seqs.map((x, i) => [x, i]).filter(([x]) => names.includes(x.name)); return q.length ? q[Math.floor(Math.random() * q.length)][1] : -1; }
   play(si, now, rate = 1) {
@@ -160,16 +176,20 @@ export class Hands {
   }
   /** draws a weapon, also the one already in hand (the viewer's own: the game ignores that key) */
   draw(key, now) {
+    if (this.gun) { if (this.gun.stuck) return; this.gun.holster(); }
     const w = this.set.slots.find((x) => x.key === key) || this.set.slots.find((x) => x.melee);
     this.weapon = w; this.key = w.key; this.smack = 0;
     this.play(this.find([w.pre + 'draw']), now, DRAW_RATE);
     if (w.whole) this.events.push('weapon_pda.drawspy');
     this.next = Math.max(this.next, now + SWITCH);
+    this.gun = this.guns[w.key] || null; if (this.gun) this.gun.draw(now, now + SWITCH, (this.idleAt - now) / DRAW_RATE);
   }
   /** the next weapon (step 1 or -1), round the end */
   step(step, now) { const l = this.set.slots, i = l.indexOf(this.weapon); if (l.length > 1) this.draw(l[(i + step + l.length) % l.length].key, now); }
   /** a, b: the mouse buttons; hit(reach, box): what is solid that far ahead, or null */
-  update(now, a, b, hit) {
+  update(now, a, b, hit, r = false) {
+    // a gun goes by the game's ticks
+    for (const n = Math.floor(now / TICK); this.ticks < n;) { this.ticks++; if (this.gun) { this.t = this.ticks * TICK; this.gun.tick(this.t, { attack: a, attack2: b, reload: r }); } }
     this.t = now;
     // sounds written into the motion
     const q = this.anims.seqs[this.seq], len = seqDuration(this.anims, this.seq), cyc = len ? (now - this.at) * this.rate / len : 1;
@@ -183,12 +203,18 @@ export class Hands {
       this.events.push(`weapon_${m.snd}.miss`);
       if (m.smack) this.smack = now + m.smack; else this.land(hit); // the spy's knife lands at once
     }
-    if (now > this.idleAt) this.play(this.find([this.weapon.pre + 'idle', this.weapon.pre + 'idle_tap']), now);
+    if (now > this.idleAt && !this.gun) this.play(this.find([this.weapon.pre + 'idle', this.weapon.pre + 'idle_tap']), now);
     this.fades = this.fades.filter((f) => now - f.since < FADE);
   }
   land(hit) {
     const met = hit(REACH, null) || hit(REACH, BOX), m = this.weapon.melee; if (!met) return;
     this.events.push(`weapon_${m.snd}.hitworld`); this.struck = { hit: met, damage: m.damage, type: 'club' }; // what app.js hurts
+  }
+  // how far the minigun's barrel has turned: up to 20 radians a second, a tenth more or less every tick
+  barrel(now) {
+    const B = this.turn = this.turn || { v: 0, a: 0, at: now, n: this.ticks }, to = this.gun.state === 'idle' ? 0 : 20;
+    for (; B.n < this.ticks; B.n++) B.v += Math.max(-0.1, Math.min(0.1, to - B.v));
+    B.a = (B.a + B.v * Math.min(0.1, now - B.at)) % (Math.PI * 2); B.at = now; return B.a;
   }
   /** skinning matrices now: { arms, weapon } (weapon's bones of the same name follow the hands') */
   pose() {
@@ -198,6 +224,8 @@ export class Hands {
     if (this.weapon.whole) return { arms: null, weapon: skinPose(A.bones, world) };
     const at = (bone) => { const i = this.set.boneAt.get(bone.name); return i === undefined ? null : [world, i * 12]; };
     const arms = this.set.arms.bones, w = this.weapon.model, rest = (bones) => { const r = new Float32Array(bones.length * 7); bones.forEach((x, i) => { r.set(x.pos, i * 7); r.set(x.quat, i * 7 + 3); }); return r; };
-    return { arms: skinPose(arms, worldPose(arms, rest(arms), at)), weapon: w && w.bones.length ? skinPose(w.bones, worldPose(w.bones, rest(w.bones), at)) : null };
+    let own = w && w.bones.length ? rest(w.bones) : null;
+    if (own && this.gun && this.gun.spec.kind === 'minigun') { const i = w.bones.findIndex((x) => x.name === 'barrel'); if (i >= 0) { const h = this.barrel(now) / 2; own.set([0, 0, Math.sin(h), Math.cos(h)], i * 7 + 3); } } // turned by hand (CTFMinigun::StandardBlendingRules)
+    return { arms: skinPose(arms, worldPose(arms, rest(arms), at)), weapon: own ? skinPose(w.bones, worldPose(w.bones, own, at)) : null };
   }
 }

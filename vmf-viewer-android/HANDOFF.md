@@ -17,6 +17,12 @@
 - 순서: ① 쏘는 즉시 맞는 총(스캐터건, 권총, 샷건, 기관단총, 리볼버, 미니건, 저격소총) → ② 로켓과 유탄이 날아가 터짐 → ③ 폭발에 몸이 밀림(전에 범위 밖이라고 한 것을 바꿈).
 - 저격소총은 확대, 조준경 화면, 모으기까지. 탄 퍼짐은 무작위(게임 기본값). 탄약은 원작 그대로: 재장전, 여분 탄, 탄약 상자와 보급 캐비닛. 스폰과 병과 고르기에서 가득 차고 체크포인트(Q)는 안 채움. **설정에 "무한 탄약"**(기본은 꺼짐). 탄 수는 원작 그림과 글꼴로(파일 필요). 폰은 나중.
 - 총구 불꽃, 궤적, 탄피는 파티클 파일(pcf)을 읽는 다음 단계에서. 흉내 낸 것은 넣지 않는다.
+- **1단계 진행(2026-12-30, 커밋함, 배포 전. 사이트에는 없음).** `guns.js`(규칙만, 0.015초 틱: `GUNS` 수치, `Ammo`, `Gun`) ← weapons.js `Hands.gun` ← app.js `GUN_DOES`(총알 `bulletHit`, 반동 `P.punchUp`, 확대 `ZOOM`), `ownAmmo`, `wantsItem`(탄약 상자: 모자랄 때만 먹음. 총이 없는 폰은 전처럼 늘 먹음), 보급 캐비닛(entities.js `func_regenerate`, 3초마다). 느려짐 `P.aimMax`(미니건 110, 조준 80). 시험 `tools/tf/gunrules.mjs`. 동작 파일은 이미 병과 묶음에 다 있음. 확인: 투포트에서 스캐터건, 미니건, 저격소총.
+- **남은 것:** 사용자가 `tools/tf/gunfiles.html`로 뽑은 `tf2_guns.zip`(147개: 총 소리, 탄 수·조준경 그림, 다음 단계 로켓·유탄·효과까지) → R2 `weapons/shots.bin.gz`(weapons.js `SHOTS_FILE`, 소리 경로 그대로 + HUD 그림 + 글꼴 tf2build·tf2secondary·tf2.ttf는 디포에서) → 탄 수와 조준경 화면. 배치는 `resource/ui/hudammoweapons.res`, `hudlayout.res`, tf_hud_scope.cpp.
+- **결정 필요:** 원작의 재장전 키 R은 뷰어에서 "처음부터"다. 자동 재장전(원작 기본값)은 됨.
+- 미니건을 돌리는 동안 점프: 지금 공개 코드에는 막는 부분이 없어 막지 않음(확인 필요).
+- `tf_weapon_*.ctx`의 암호(ICE) 열쇠는 tf_shareddefs.cpp `GetTFEncryptionKey`.
+- surf_kitsune 흰 줄 옆 누런 무늬는 맵의 재질(`ramps/concretefloor039a`)이다. 뷰어 문제 아님(2026-12-30 사용자 질문).
 - 공개 코드: source-sdk-2013 `src/game/shared/tf/`(tf_weaponbase_gun, tf_fx_shared, tf_weapon_*). 피해·간격·탄창은 게임의 `tf_weapon_*.ctx`(`tools/tf/tfserver.mjs`).
 
 **카스 소스가 하얗게 타던 것(2026-12-30, v1.17.9로 배포함).** 사용자 제보 de_dust (978.64, 3074.5, 96.63) (4.16, 37.03). viewpostprocess.cpp `UpdateLuminanceRanges`는 cstrike와 dod에 **옛 방식**을 쓴다: 목표 = 0.005 ÷ 화면 평균 밝기, 곧 아주 어두운 곳이 아니면 늘 최소값(0.5). 뷰어는 팀포 방식을 써서 더 밝았고 번짐이 겹쳐 탔다. 번짐 식은 셰이더 원문(Downsample_nohdr CSTRIKE)과 같음을 확인. 함께: 최소·최대가 0 이하면 기본값(카스 뉴크는 최소 0), 팀포·카스는 화면 가운데 90%×85%만 재고 어두워지는 빠르기 3배(글옵은 40 그대로). 탄 곳 43% → 16%. 카스 뉴크 바깥은 전보다 어두워짐(0.87 → 0.5). 원작 사진과 대조는 아직. 팀포 두 맵은 화면 그대로.

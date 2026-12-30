@@ -273,7 +273,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   const bv = env.baseVel || [0, 0, 0];
   const yaw = inp.yaw * Math.PI / 180, pitch = inp.pitch * Math.PI / 180;
   const fwd = [Math.cos(yaw), Math.sin(yaw), 0], right = [Math.sin(yaw), -Math.cos(yaw), 0];
-  const maxSpeed = P.cls.speed;
+  const maxSpeed = P.aimMax ? Math.min(P.cls.speed, P.aimMax) : P.cls.speed; // aiming (guns.js slow)
   const R = rulesOf(P), HULL = R.hull, STOP_SPEED = R.stopSpeed, ACCEL = R.accel, FRICTION = R.friction ?? 4, JUMP_SPEED = R.jump;
   const DUCK_TIME = R.duckTime, UNDUCK_TIME = R.unduckTime, AIR_DUCKS = R.airDucks, NON_JUMP_VELOCITY = R.nonJump;
   const DUCK_LIFT = HULL.stand[2] * 2 - HULL.duck[2] * 2; // TF2 20, CS:S 18: ducking in the air pulls the feet up
@@ -301,7 +301,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   decayPunch();
   if (v[2] > 250) P.onGround = false;
   if (P.ladder) categorizePosition(); // PlayerMove does this first for anyone not walking
-  if (!P.onGround) P.fallVel = -v[2];
+  if (!P.onGround) P.fallVel = -v[2]; else P.jumping = false;
   // ---- ducking (TF2: the eye glides 0.2 s on the ground and the hull changes when it ends; in the air at once)
   duck();
   // ---- water
@@ -410,6 +410,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     P.onGround = false;
     // on top of the half tick of gravity already taken (while ducking it is set instead); then the other half:
     // TF2 50 units standing, 52.2 for a crouch jump; CS:S 54.7 standing, not the 57 its formula is named after
+    P.jumping = true; // m_bJumping: until one stands again
     v[2] = (P.inTrans || P.ducking ? 0 : v[2]) + JUMP_SPEED * (P.surf === 'slipperyslime' ? 0.7 : 1);
     if (tired) { v[2] *= 1 - P.stamina / tired.max; P.stamina = tired.jump; }
     if (weary) { v[2] *= 1 - P.stamina / 100; P.stamina = Math.min(weary.max, P.stamina + weary.jump * JUMP_SPEED); }
@@ -730,13 +731,12 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     P.stepTime = 0.4;
     stepEvent('land', vol);
   }
-  // the view punch springs back (Source DecayPunchAngle, roll only)
+  // the view punch springs back (Source DecayPunchAngle): roll from a hard landing, pitch from a shotgun
   function decayPunch() {
-    if (P.punch * P.punch + P.punchVel * P.punchVel <= 0.001) { P.punch = P.punchVel = 0; return; }
-    P.punch += P.punchVel * dt;
-    P.punchVel *= Math.max(0, 1 - PUNCH_DAMPING * dt);
-    P.punchVel -= P.punch * Math.min(2, Math.max(0, PUNCH_SPRING * dt));
-    P.punch = Math.max(-89, Math.min(89, P.punch));
+    const p = P.punchUp || 0, q = P.punchUpVel || 0;
+    if (P.punch * P.punch + P.punchVel * P.punchVel + p * p + q * q <= 0.001) { P.punch = P.punchVel = P.punchUp = P.punchUpVel = 0; return; }
+    const step = (x, v) => { x += v * dt; v *= Math.max(0, 1 - PUNCH_DAMPING * dt); v -= x * Math.min(2, Math.max(0, PUNCH_SPRING * dt)); return [Math.max(-89, Math.min(89, x)), v]; };
+    [P.punch, P.punchVel] = step(P.punch, P.punchVel); [P.punchUp, P.punchUpVel] = step(p, q);
   }
   // footsteps (TF2 CTFPlayer::GetStepSoundVelocities / SetStepSoundTime). Ankle-deep water splashes, knee-deep
   // water wades (Source UpdateStepSound); otherwise the floor's own material
