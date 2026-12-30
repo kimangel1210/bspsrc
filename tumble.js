@@ -1,8 +1,9 @@
 // A grenade's body (tf_weapon_grenade_pipebomb: a VPhysics object of the model's own .phy): a tapering cylinder that tumbles, bounces and rolls.
-// The game's physics engine is not public. Its inputs are: the shape and 5 kg (.phy), friction and elasticity of both sides multiplied
-// (surfaceproperties*.txt), air drag by the area it shows (vphysics_interface.h: drag coefficient 1, air of density 2), the engine's most speeds
-// (performance.h). What is done with them here is plain rigid body mechanics, impulses where corners touch. Pure JavaScript.
-const G = 800, D = Math.PI / 180, MOST = 2000, SPIN = 3600 * D, M = 0.0254, AIR = 2, KG = 5;
+// The game's physics engine is not public, but it can be asked: the numbers here were measured by running the one of Valve's public dedicated server
+// with this very model (tools/tf/physprobe.cpp, 2026-12-30): weight, inertia, air drag, the most spin, how much bounces back (the root of both
+// sides' elasticity multiplied, never under 0.2) and rubs (both frictions multiplied). What is done with them is plain rigid body
+// mechanics, impulses where corners touch: close to the engine's (physcompare.mjs), not the same. Pure JavaScript.
+const G = 800, D = Math.PI / 180, MOST = 2000, SPIN = 3240 * D, M = 0.0254, AIR = 2, LIFT = 7.5; // LIFT: what every bounce there gets on top, inches a second
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 // name: elasticity, friction, where they are not the default's 0.25 and 0.8
 const of = (e, f, names) => names.split(' ').map((n) => [n, [e, f]]);
@@ -11,13 +12,13 @@ const STUFF = new Map([...of(0.1, 0.8, 'solidmetal metal_box metal_barrel floati
   ...of(0.01, 0.6, 'mud'), ...of(0.01, 0.1, 'slipperyslime'), ...of(0.3, 0.8, 'tile'), ...of(0.1, 0.9, 'slime'), ...of(0.2, 0.5, 'glass combine_glass'), ...of(0.2, 0.4, 'gravel'), ...of(0.1, 0.1, 'ice'), ...of(0.15, 0.1, 'slipperymetal'),
   ...of(0.3, 0.4, 'glassbottle pottery'), ...of(0.2, 1, 'rubbertire'), ...of(0.99, 0.3, 'popcan paintcan')]);
 const OWN = [0.25, 0.8]; // demoman_grenade, and the sticky's default
-export const matter = (name) => { const [e, f] = STUFF.get((name || '').toLowerCase()) || OWN; return [e * OWN[0], f * OWN[1]]; };
+export const matter = (name) => { const [e, f] = STUFF.get((name || '').toLowerCase()) || OWN; return [Math.max(0.2, Math.sqrt(e * OWN[0])), f * OWN[1]]; };
 // the .phy's corners: rings of twelve [along, radius]. One more ring half way, for edges that come between
 const ring = (x, r, n = 12) => (r ? Array.from({ length: n }, (_, i) => [x, r * Math.cos(i * 2 * Math.PI / n), r * Math.sin(i * 2 * Math.PI / n)]) : [[x, 0, 0]]);
-const shape = (points, com, inertia, area) => ({ at: points.map((p) => [p[0] - com, p[1], p[2]]), com, inertia, area: area.map((a) => a / KG), reach: Math.max(...points.map((p) => Math.hypot(p[0] - com, p[1], p[2]))) });
+const shape = (points, com, inertia, area, turn) => ({ turn, at: points.map((p) => [p[0] - com, p[1], p[2]]), com, inertia, area, reach: Math.max(...points.map((p) => Math.hypot(p[0] - com, p[1], p[2]))) });
 export const SHAPES = {
-  grenade: shape([...ring(-6.19, 3.25), ...ring(-1.3, 3.18), ...ring(3.59, 3.12), ...ring(4.82, 2.75), ...ring(5.93, 1.64), [6.39, 0, 0]], -0.518, [4.66, 13.56, 13.56], [0.0204, 0.0485, 0.0485]),
-  sticky: shape([-3.82, -2.2, 0, 2.2, 3.82].flatMap((x) => ring(x, Math.sqrt(4.41 ** 2 - x * x))).concat([[4.41, 0, 0], [-4.41, 0, 0]]), 0, [7.78, 7.78, 7.78], [0.0389, 0.0389, 0.0376]),
+  grenade: shape([...ring(-6.19, 3.25), ...ring(-1.3, 3.18), ...ring(3.59, 3.12), ...ring(4.82, 2.75), ...ring(5.93, 1.64), [6.39, 0, 0]], -0.518, [3.297, 11.46, 11.46], [0.0039, 0.00996, 0.00996], [0.00727, 0.00303, 0.00303]),
+  sticky: shape([-3.82, -2.2, 0, 2.2, 3.82].flatMap((x) => ring(x, Math.sqrt(4.41 ** 2 - x * x))).concat([[4.41, 0, 0], [-4.41, 0, 0]]), 0, [5.31, 5.31, 5.19], [0.00749, 0.00731, 0.00749], [0.006, 0.006, 0.006]),
 };
 /** a turn (x, y, z, w) out of three axes: ahead, left, up */
 export function turnOf(f, l, u) {
@@ -50,7 +51,7 @@ export class Tumble {
     const A = axes(this.q), d = into(A, v), drag = Math.min(1, AIR / 2 * M * dt * d.reduce((x, c, k) => x + Math.abs(c) * this.s.area[k], 0)), l = Math.hypot(...v), k = (1 - drag) * Math.min(1, MOST / (l || 1));
     for (let i = 0; i < 3; i++) { v[i] *= k; this.c[i] += v[i] * dt; }
     // nothing turns it in the air: what it keeps is its angular momentum
-    const I = this.s.inertia, a = into(A, this.w), g = cross(a, a.map((x, j) => x * I[j])), b = a.map((x, j) => x - g[j] / I[j] * dt), e = Math.hypot(...a), f = Math.hypot(...b); this.w = out(A, b.map((x) => x * Math.min(e, SPIN) / (f || 1)));
+    const I = this.s.inertia, a = into(A, this.w), g = cross(a, a.map((x, j) => x * I[j])), b = a.map((x, j) => x - g[j] / I[j] * dt), e = Math.hypot(...a), f = Math.hypot(...b); const slow = Math.max(0, 1 - dt * a.reduce((x, c, j) => x + Math.abs(c) * this.s.turn[j], 0)); this.w = out(A, b.map((x) => x * Math.min(e * slow, SPIN) / (f || 1)));
     const [x, y, z] = this.w.map((c) => c * dt / 2), [p, q, r, w] = this.q, t = [p + x * w + y * r - z * q, q + y * w + z * p - x * r, r + z * w + x * q - y * p, w - x * p - y * q - z * r], u = Math.hypot(...t); this.q = t.map((c) => c / u);
   }
   _touch(ray, surf) {
@@ -64,10 +65,17 @@ export class Tumble {
     if (!hits.length) return null;
     for (const h of hits) { [h.e, h.f] = matter(surf ? surf(h.t) : ''); }
     const push = (h, j) => { for (let k = 0; k < 3; k++) this.v[k] += j[k]; const a = into(A, cross(h.r, j)).map((x, k) => x / I[k]), w = out(A, a); for (let k = 0; k < 3; k++) this.w[k] += w[k]; };
-    for (let i = 0; i < 10; i++) for (const h of hits) {
-      let u = cross(this.w, h.r); u = this.v.map((x, k) => x + u[k]); const j = Math.max(0, h.j + (Math.max(0, -h.vn) * h.e - dot(u, h.n)) * h.m), dj = j - h.j; h.j = j; if (dj) push(h, h.n.map((x) => x * dj));
-      u = cross(this.w, h.r); u = this.v.map((x, k) => x + u[k]); const c = dot(u, h.n), s = u.map((x, k) => x - h.n[k] * c), l = Math.hypot(...s); if (l < 1e-6) continue;
-      const d = s.map((x) => x / l), a = into(A, cross(h.r, d)), m = 1 / (1 + a[0] * a[0] / I[0] + a[1] * a[1] / I[1] + a[2] * a[2] / I[2]), was = h.jt, next = was.map((x, k) => x - s[k] * m), z = Math.hypot(...next), g = Math.min(1, h.f * h.j / (z || 1)); h.jt = next.map((x) => x * g); push(h, h.jt.map((x, k) => x - was[k]));
+    // one corner at a time, the one that comes in hardest first, as the engine does: together they would take too much of its speed
+    const at = (h) => { const u = cross(this.w, h.r); return this.v.map((x, k) => x + u[k]); };
+    for (let i = 0; i < 6; i++) {
+      let h = null, c = -0.5; for (const x of hits) { const v = dot(at(x), x.n); if (v < c) { c = v; h = x; } } if (!h) break;
+      const goal = c < -5 ? -c * h.e + LIFT * (i ? 0 : 1) : 0; h.j = 0; h.jt = [0, 0, 0];
+      for (let q = 0; q < 4; q++) {
+        const j = Math.max(0, h.j + (goal - dot(at(h), h.n)) * h.m), dj = j - h.j; h.j = j; push(h, h.n.map((x) => x * dj));
+        const u = at(h), k = dot(u, h.n), s = u.map((x, y) => x - h.n[y] * k), l = Math.hypot(...s); if (l < 1e-6) continue;
+        const d = s.map((x) => x / l), a = into(A, cross(h.r, d)), m = 1 / (1 + a[0] * a[0] / I[0] + a[1] * a[1] / I[1] + a[2] * a[2] / I[2]), was = h.jt, next = was.map((x, y) => x - s[y] * m), z = Math.hypot(...next), g = Math.min(1, h.f * h.j / (z || 1)); h.jt = next.map((x) => x * g); push(h, h.jt.map((x, y) => x - was[y]));
+      }
+      const w = Math.hypot(...this.w); if (w > SPIN) this.w = this.w.map((x) => x * SPIN / w);
     }
     // out of what it went into, each surface once
     const seen = []; for (const h of hits.sort((a, b) => b.d - a.d)) { if (seen.some((n) => dot(n, h.n) > 0.95)) continue; seen.push(h.n); deep = Math.max(0, h.d - 0.03); for (let k = 0; k < 3; k++) this.c[k] += h.n[k] * deep; }
