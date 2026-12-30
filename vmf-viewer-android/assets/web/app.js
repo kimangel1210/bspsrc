@@ -3934,7 +3934,7 @@ $('setAutoFull').onchange = (e) => { SET.autoFull = e.target.checked; };
 if (!(FINE_POINTER && navigator.keyboard && navigator.keyboard.lock)) for (const id of ['setAutoFullRow', 'setAutoFullNote']) $(id).remove();
 settingShows.push(() => { if ($('setAutoFull')) $('setAutoFull').checked = SET.autoFull !== false; });
 $('setFill').onchange = (e) => { SET.fill = e.target.checked; };
-$('setKnife').onchange = (e) => { SET.knife = e.target.checked; loadKnife(); loadArms(); if (KEYS.on) showKeys(true, KEYS.till); };
+$('setKnife').onchange = (e) => { SET.knife = e.target.checked; };
 $('setKeys').onchange = (e) => { SET.keys = e.target.checked; };
 settingShows.push(() => { if ($('setKeys')) $('setKeys').checked = SET.keys !== false; });
 if (!FINE_POINTER) for (const el of document.querySelectorAll('.keysOnly')) el.remove();
@@ -4082,7 +4082,8 @@ function updateAnims() {
 // Drawn over the finished picture with its own field of view, placed at the camera and lit by the light there.
 // The mouse swings it only while the mouse is locked (PC); phones just see it.
 var KNIFE = { data: null, job: null, obj: null, state: null, sway: null, btn: 0, t: 0, light: null, lightAt: null, log: [] };
-const knifeOn = () => SET.knife !== false && !!S.map && playing().hands === 'knife';
+const handsShown = () => SET.knife !== false; // off is the game's r_drawviewmodel 0: out of sight, but it still shoots and swings
+const knifeOn = () => !!S.map && playing().hands === 'knife';
 // a bundle from the bucket (gzipped there), kept in the browser's store for offline if maps are
 // The crosshair of the game the map is played as (crosshair.js): TF2's follows the weapon in hand, and stays that of the last one in noclip.
 // Without the picture (offline, not there): the plain cross
@@ -4673,6 +4674,7 @@ function drawKnife(dt) {
   const play = !S.paused && !S.settingsOpen;
   KNIFE.state.update(KNIFE.t, play && !!(KNIFE.btn & 1 || KNIFE.tap), play && !!(KNIFE.btn & 2), swingHits(f)); strike(KNIFE.state);
   for (const e of KNIFE.state.events.splice(0)) knifeSound(e);
+  if (!handsShown()) return;
   // pose
   const st = KNIFE.state, pose = KNIFE.pose = poseAt(anim, st.seq, KNIFE.t - st.at, KNIFE.pose);
   for (const { me, geo } of KNIFE.obj.userData.skin) {
@@ -4739,7 +4741,7 @@ if (FINE_POINTER) {
 // Lit like the game's phong materials (public SDK, skin_ps20b): half-Lambert through the material's light warp, highlights
 // and rim light. No cube-map reflections.
 var ARMS = { set: null, job: null, state: null, sway: null, t: 0, key: 0, objs: new Map(), bufs: new Map(), log: [], u: null };
-const armsOn = () => SET.knife !== false && !!S.map && ['weapons', 'go'].includes(playing().hands) && !!S.P.cls.id;
+const armsOn = () => !!S.map && ['weapons', 'go'].includes(playing().hands) && !!S.P.cls.id;
 const goHands = () => playing().hands === 'go';
 const armsWho = () => (goHands() ? ARMS.go ? ARMS.go.whoOf(mapBase(S.mapName || ''), S.team) : '' : S.P.cls.id); // a class, or a side's soldier
 const armsReady = () => !!ARMS.state && armsOn() && S.mode === 'walk' && !S.picking && !S.paused && !S.settingsOpen;
@@ -4890,7 +4892,7 @@ function drawArms(dt) {
   const st = ARMS.state, f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), play = !S.paused && !S.settingsOpen;
   st.update(ARMS.t, play && !!(KNIFE.btn & 1 || KNIFE.tap), play && !!(KNIFE.btn & 2), swingHits(f)); strike(st);
   for (const e of st.events.splice(0)) if (e.loop !== undefined) armLoop(e.loop); else if (e === '#brass') FX.brass = true; else armSound(e);
-  sniperDot(); if (ZOOM.on) { gunFx(null); return; } // the scope alone
+  sniperDot(); if (ZOOM.on || !handsShown()) { gunFx(null); return; } // the scope alone; nor a flash or a shell from hidden hands (CreateMuzzleFlashEffects)
   // the bob of the game's hands; TF2's do not trail behind a turning view
   const b = ARMS.sway.update(dt, Math.hypot(S.vel.x, S.vel.y), [f.x, f.y, f.z]);
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), upv = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
