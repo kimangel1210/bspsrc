@@ -1,6 +1,9 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.18.3': [
+    'The Original for the soldier: choose it in the settings. Its rockets leave from the middle',
+  ],
   '1.18.2': [
     'Rocket jumps no longer go higher than in the game',
     'Stickybombs flash when they are ready to go off, as in the game',
