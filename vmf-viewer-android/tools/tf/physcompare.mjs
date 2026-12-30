@@ -1,0 +1,10 @@
+// How grenades bounce and roll in the game's own physics engine and in ours (physprobe.cpp has the how). usage: node physcompare.mjs <folder with probe, dep/>
+import {execFileSync} from 'child_process'; import {Tumble,SHAPES,turnOf} from '../../assets/web/tumble.js';
+const D=process.argv[2],trace=(a,b)=>{const d0=a[2],d1=b[2];const f=d0<0?0:d1<0?Math.max(0,(d0-.03)/(d0-d1)):1;return{fraction:f,normal:[0,0,1],startSolid:d0<0}};
+let seed=11;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647,runs=[];for(const s of ['concrete','dirt'])for(const pitch of [0,-20,15])for(let k=0;k<30;k++)runs.push({s,pitch,spin:Math.floor(rnd()*2401)-1200});
+const V=(pitch)=>{const c=pitch*Math.PI/180,f=[Math.cos(c),0,Math.sin(c)],u=[-Math.sin(c),0,Math.cos(c)];return{f,u,v:f.map((x,k)=>x*1200+u[k]*200)}};
+const out=execFileSync(D+'/probe',[D],{input:runs.map(r=>`w_grenade_grenadelauncher ${r.s} 0 0 62 ${-r.pitch} 0 0 ${V(r.pitch).v.join(' ')} 600 ${r.spin} 0 133`).join('\n'),maxBuffer:1e9}).toString().split('@ ').slice(1).map(b=>b.trim().split('\n').slice(1).map(l=>l.split(' ').map(Number).slice(1,4)));
+const t0={'0':46,'-20':13,'15':86},st=(P,p)=>{const i=t0[p],at=(j)=>P[Math.min(P.length-1,j)][0]-P[i][0];let top=0,sum=0;for(let j=i+2;j<P.length;j++){top=Math.max(top,P[j][2]);sum+=P[j][2]}return[top,sum/(P.length-i-2),at(i+13),at(i+40),at(133)]};
+const mean=(L)=>L[0].map((_,k)=>Math.round(L.reduce((a,x)=>a+x[k],0)/L.length));
+const go=(label)=>{console.log(label);for(const s of ['concrete','dirt'])for(const p of [0,-20,15]){const E=[],O=[];runs.forEach((r,n)=>{if(r.s!==s||r.pitch!==p)return;E.push(st(out[n],p));const q=V(p),b=new Tumble(SHAPES.grenade,[0,0,62],q.v,turnOf(q.f,[0,1,0],q.u),[1200,2*r.spin,0]),P=[b.c.slice()];for(let i=0;i<133;i++){b.step(.015,{trace,surf:()=>s});P.push(b.c.slice())}O.push(st(P,p))});console.log(' ',s,p,'engine',mean(E).join(' '),'| ours',mean(O).join(' '))}};
+console.log('top, mean height, on after 0.2 s, 0.6 s, end');go('the engine of the game against tumble.js');
