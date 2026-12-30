@@ -7,6 +7,9 @@ export const CHANGELOG_EN = {
     'The scope of the sniper rifle has its red dot (blue on BLU)',
     'As in the game, there is no jumping while the minigun spins',
     'Gunfire and explosions have their own volume in the sound details',
+    'Grenades tumble, bounce and roll as in the game, and knock louder the harder they hit',
+    'Many stickybombs going off at once no longer add up to one huge noise',
+    'Syringes are seen the moment they are fired',
   ],
   '1.18.0': [
     'Team Fortress 2 guns fire: scattergun, pistol, shotgun, SMG, revolver, minigun and sniper rifle, with the rate, spread and reloading of the game, and they leave bullet marks',

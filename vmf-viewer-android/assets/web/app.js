@@ -4241,19 +4241,30 @@ function flyers() {
   if (FLY.list || !FLY.mod) return FLY.list;
   const trace = (a, b, h) => { const t = swingTrace(a, b, h); t.sky = !!(t.brush && t.brush.sky); return t; };
   const met = (t, at) => ({ body: t.body, item: t.item, dir: [0, 0, -1], at, surf: surfaceOf(t), mark: t.brush ? { at, n: t.normal, surf: surfaceOf(t), model: !!t.item || t.brush.k === 'prop' } : null });
-  return (FLY.list = new FLY.mod.Projectiles({ trace,
-    sound: (name, at) => flySound(name, at, 74),
+  return (FLY.list = new FLY.mod.Projectiles({ trace, near: flyNear, surf: surfaceOf,
+    sound: (name, at, volume) => flySound(name, at, 74, volume),
     explode: (x) => {
-      FLY.log.push([x.kind, x.at.map(Math.round), x.damage]); flySound(x.kind === 'rocket' ? 'baseexplosioneffect.sound' : 'weapon_grenade_pipebomb.explode', x.at, 95);
+      FLY.log.push([x.kind, x.at.map(Math.round), x.damage]); flySound(x.kind === 'rocket' ? 'baseexplosioneffect.sound' : 'weapon_grenade_pipebomb.explode', x.at, 95, 1, true);
       if (x.hit && !x.trace.sky) impact(met(x.trace, x.hit), 'scorch');
       S.ents.blast(x.at, x.damage, x.radius, (a, b) => { const t = trace(a, b, [0, 0, 0]); return t.fraction < 1 ? { body: t.body, at: a.map((c, k) => c + (b[k] - c) * t.fraction) } : null; });
     },
     stick: (p, t) => { const h = met(t, p.pos.slice()); impact(h, 'bullet'); if (t.body !== undefined) S.ents.hurt(t.body, p.damage, 'bullet', p.pos); },
     gone: (p) => { const o = FLY.objs.get(p.id); if (o) { o.removeFromParent(); for (const m of o.children) m.material.dispose(); FLY.objs.delete(p.id); } } }));
 }
-function flySound(name, at, level) {
-  const s = ARMS.A && ARMS.A.SOUNDS[name]; if (!s || !ARMS.more) return; const p = s.pitch || [100, 100];
-  playMaterial({ wave: s.waves[Math.floor(Math.random() * s.waves.length)], volume: s.vol, pitch: p[0] + Math.random() * (p[1] - p[0]), level, at }, ARMS.more, ARMS.moreBufs || (ARMS.moreBufs = new Map()), 'Shots', FLY.log);
+// what a point can meet in a box, for the many short looks a tumbling grenade takes (tumble.js): as swingTrace has it, gathered once
+function flyNear(mn, mx) {
+  const walls = [], out = (b) => [0, 1, 2].some((k) => mx[k] <= b.wmin[k] || mn[k] >= b.wmax[k]), none = [0, 0, 0];
+  S.world.query(mn, mx, (br) => { if (br.k !== 'clip' && !(br.flags & 2)) walls.push(br); }); // 2: ground the mapper let loose things through
+  const past = swingPast(); let moving = false; S.ents.bodies.forEach((b, i) => { if (!S.ents.blocks(b) || past.has(i) || out(b)) past.add(i); else moving = true; });
+  if ((S.phys ? S.phys.items : S.map.loose || []).some((it) => it.hit && !it.dead && !(it.wmin && out(it)))) return (a, b) => swingTrace(a, b, none);
+  if (!walls.length && !moving) return null;
+  return (a, b) => { const tr = { fraction: 1, normal: [0, 0, 1], startSolid: false, allSolid: false }; for (const br of walls) clipBoxToBrush(br, a, b, none, tr); if (moving) S.ents.traceBodies(a, b, none, tr, past); return tr; };
+}
+// one: every explosion sounds from the world on CHAN_WEAPON (TFExplosionCallback, game_sounds_weapons.txt), a single channel: the next one there
+// cuts the last, so eight stickies at once are as loud as one
+function flySound(name, at, level, volume = 1, one = false) {
+  const s = ARMS.A && ARMS.A.SOUNDS[name]; if (!s || !ARMS.more) return; const p = s.pitch || [100, 100], w = s.waves.filter((x) => ARMS.more.has(x)); if (!w.length) return;
+  playMaterial({ wave: w[Math.floor(Math.random() * w.length)], volume: s.vol * volume, pitch: p[0] + Math.random() * (p[1] - p[0]), level, at }, ARMS.more, ARMS.moreBufs || (ARMS.moreBufs = new Map()), 'Shots', FLY.log, one ? FLY.channel || (FLY.channel = { turn: 0, src: null }) : null);
 }
 function clearFlyers(kind) { if (FLY.list) FLY.list.clear(kind); if (!kind) { FLY.list = null; FLY.n = 0; } }
 // their models, out of the guns' bundle, lit as the thing in one's hands is, by the light where they are
@@ -4274,17 +4285,16 @@ function flyer(p) {
   }
   scene.add(o); return o;
 }
-const FLY_M = new THREE.Matrix4(), FLY_X = new THREE.Vector3(), FLY_Y = new THREE.Vector3(), FLY_Z = new THREE.Vector3();
+const FLY_Q = new THREE.Quaternion(), FLY_R = new THREE.Quaternion(), FLY_X = new THREE.Vector3(), FLY_Y = new THREE.Vector3(), FLY_Z = new THREE.Vector3();
 function moveFlyers(dt) {
   const L = FLY.list; if (!L || S.paused) return; FLY.t = (FLY.t || 0) + Math.min(0.1, dt); const T = FLY.mod.TICK || 0.015;
   while (FLY.n * T < FLY.t) L.tick(++FLY.n * T);
   const a = 1 - (FLY.n * T - FLY.t) / T;
   for (const p of L.list) {
     let o = FLY.objs.get(p.id); if (o === undefined) FLY.objs.set(p.id, (o = flyer(p))); if (!o) continue;
-    o.visible = FLY.t - p.born >= (p.kind === 'rocket' ? 0.2 : p.kind === 'syringe' ? 0.1 : 0); // not seen right after it left (DrawModel)
+    o.visible = FLY.t - p.born >= (p.kind === 'rocket' ? 0.2 : 0); // a rocket is not seen right after it left (CTFBaseRocket::DrawModel). A syringe is: what one sees there is the client's own (ClientsideProjectileCallback)
     FLY_X.fromArray(p.dir); FLY_Z.set(0, 0, 1); if (Math.abs(p.dir[2]) > 0.999) FLY_Z.set(1, 0, 0); FLY_Y.crossVectors(FLY_Z, FLY_X).normalize(); FLY_Z.crossVectors(FLY_X, FLY_Y);
-    if (p.face) { FLY_X.fromArray(p.face[0]); FLY_Y.fromArray(p.face[1]).negate(); FLY_Z.fromArray(p.face[2]); }
-    o.matrix.makeBasis(FLY_X, FLY_Y, FLY_Z); if (p.turned) o.matrix.multiply(FLY_M.makeRotationFromEuler(new THREE.Euler(p.turned[0] * DEG, p.turned[1] * DEG, 0)));
+    if (p.turn) o.matrix.makeRotationFromQuaternion(FLY_Q.fromArray(p.turnWas).slerp(FLY_R.fromArray(p.turn), a)); else o.matrix.makeBasis(FLY_X, FLY_Y, FLY_Z);
     o.matrix.setPosition(...p.pos.map((x, k) => p.prev[k] + (x - p.prev[k]) * a)); o.matrixWorldNeedsUpdate = true;
   }
 }
@@ -4540,19 +4550,20 @@ function knockSounds(list, now) {
   }
 }
 // a material's sound { wave, volume, pitch, level, at } where it is made
-function playMaterial(s, files, bufs, kind, log) {
+function playMaterial(s, files, bufs, kind, log, channel = null) { // channel { turn, src }: only the newest sound there goes on
   log.push(`${s.wave.split('/').pop()} ${s.volume.toFixed(2)}`); if (log.length > 80) log.shift(); // for tests
   const d = s.at.map((x, k) => x - camera.position.getComponent(k)), far = Math.hypot(...d), g = s.volume * (s.go ? s.go * Math.max(0, Math.min(1, (600 - far) / 480)) : distGain(s.level, far)); // CS:GO: CS_update_physics, from 120 to 600 units
   if (!audioCtx || g * snd('volume') < 0.004) return;
-  const u8 = files.get(s.wave);
+  const u8 = files.get(s.wave), turn = channel ? ++channel.turn : 0;
   if (!bufs.has(s.wave)) bufs.set(s.wave, u8 ? audioCtx.decodeAudioData(u8.slice().buffer).catch(() => null) : Promise.resolve(null));
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), pan = far > 1 ? (d[0] * right.x + d[1] * right.y + d[2] * right.z) / far : 0;
   bufs.get(s.wave).then((buf) => {
-    if (!buf) return;
+    if (!buf || (channel && turn !== channel.turn)) return;
+    if (channel && channel.src) try { channel.src.stop(); } catch {}
     const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), p = audioCtx.createStereoPanner ? audioCtx.createStereoPanner() : null;
     src.buffer = buf; src.playbackRate.value = Math.max(0.1, s.pitch / 100); gain.gain.value = g * fxVolume(kind);
     if (p) { p.pan.value = pan * 0.8; src.connect(gain).connect(p).connect(audioCtx.destination); } else src.connect(gain).connect(audioCtx.destination);
-    src.start();
+    src.start(); if (channel) channel.src = src;
   });
 }
 function drawKnife(dt) {

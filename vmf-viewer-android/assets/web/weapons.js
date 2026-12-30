@@ -59,7 +59,7 @@ export const SOUNDS = {
   'weapon_grenadelauncher.drumopen': s(1, 'grenade_launcher_drum_open'), 'weapon_grenadelauncher.drumload': s(1, 'grenade_launcher_drum_load'), 'weapon_grenadelauncher.drumclose': s(1, 'grenade_launcher_drum_close'),
   'weapon_stickybomblauncher.single': on(s(1, 'stickybomblauncher_shoot')), 'weapon_stickybomblauncher.chargeup': on(s(1, 'stickybomblauncher_charge_up')), 'weapon_stickybomblauncher.modeswitch': on(s(1, 'stickybomblauncher_det')),
   'weapon_stickybomblauncher.boltback': s(0.45, 'stickybomblauncher_boltback'), 'weapon_stickybomblauncher.boltforward': s(0.45, 'stickybomblauncher_boltforward'), 'player.usedeny': { vol: 0.32, waves: ['sound/common/wpn_denyselect.wav'] },
-  'weapon_grenade_pipebomb.explode': s(1, 'pipe_bomb1', 'pipe_bomb2', 'pipe_bomb3'), 'weapon_grenade_pipebomb.bounce': { ...s(0.5, 'grenade_impact'), pitch: [96, 100] },
+  'weapon_grenade_pipebomb.explode': s(1, 'pipe_bomb1', 'pipe_bomb2', 'pipe_bomb3'), 'grenade.impacthard': s(1, 'grenade_impact', 'grenade_impact2', 'grenade_impact3'),
   'weapon_syringegun.single': on(s(1, 'syringegun_shoot')), 'weapon_syringegun.clipempty': s(0.7, 'pistol/pistol_empty'), 'weapon_syringegun.reload1': on(s(0.75, 'syringegun_reload_air1')), 'weapon_syringegun.reload2': s(0.5, 'syringegun_reload_glass2'), 'weapon_syringegun.reload3': s(0.75, 'syringegun_reload_air2'),
   'regenerate.touch': { vol: 1, waves: ['sound/items/regenerate.wav'] },
   'tfplayer.recharged': { vol: 1, waves: ['sound/player/recharged.wav'] },
