@@ -1,6 +1,12 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.18.4': [
+    'Dust, debris and sparks fly where bullets hit; shots into water splash, and some ricochet',
+    'Rockets and grenades go out without exploding in the zones that forbid them, as in the game',
+    'Bullet tracers leave from the muzzle, as in the game',
+    'Maps without HDR light are no longer too bright',
+  ],
   '1.18.3': [
     'The Original for the soldier: choose it in the settings. Its rockets leave from the middle',
     'Rocket and sticky jumps go as high and as far as on a real game server. Your own blasts and hard falls kick the view',

@@ -3,6 +3,12 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.18.4', date: '2026-12-30', items: [
+    ['총알이 맞은 곳에서 먼지, 파편, 불꽃이 튑니다. 물에 쏘면 물보라가 일고, 가끔 튕기는 소리가 납니다', 'pc'],
+    ['로켓과 유탄이 터지지 않고 사라지는 구역이 원본 게임처럼 동작합니다', 'pc'],
+    ['총알 궤적이 원본 게임처럼 총구에서 나갑니다', 'pc'],
+    'HDR 조명이 없는 맵이 너무 밝게 보이던 문제를 고쳤습니다',
+  ] },
   { v: '1.18.3', date: '2026-12-30', items: [
     ['솔저의 원조를 쓸 수 있습니다. 설정에서 로켓 발사기와 바꿉니다. 로켓이 몸 가운데서 나갑니다', 'pc'],
     ['로켓 점프와 점착 점프의 높이와 거리를 실제 게임 서버와 맞췄습니다. 자기 폭발에 맞거나 떨어져 다치면 시점이 튑니다', 'pc'],

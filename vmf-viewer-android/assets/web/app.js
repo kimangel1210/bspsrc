@@ -2643,7 +2643,7 @@ function openPicker(onOpen) {
   for (const b of el.querySelectorAll('[data-team]')) b.onclick = () => { team = Number(b.dataset.team); mark(); };
   for (const b of box.querySelectorAll('[data-cls]')) b.onclick = () => { cls = b.dataset.cls; mark(); done(); };
   S.pickDone = done;
-  if (onOpen) loadArms(cls); // the last class picked is likely picked again: its weapons come meanwhile
+  if (onOpen) loadArms(goHands() ? armsWho() : cls); // the last class picked is likely picked again: its weapons come meanwhile
   S.pickNum = (n) => { const c = classes[n - 1]; if (c) { cls = c.id; mark(); done(); } };
   mark();
   if (document.pointerLockElement) document.exitPointerLock();
