@@ -838,9 +838,11 @@ function ccTable(file) {
   return t.tex;
 }
 // CS:GO: the picture is measured before its colours are corrected, a few places of it ten times a second (exposure.js)
+const NO_PLAIN = /[?&]oldlight\b/.test(location.search); // as before v1.18.4, for comparing: 1.6 times as bright, and squeezed
 var EXPO = { on: false, eye: null, rt: null, quad: null, buf: new Uint8Array(64 * 36 * 4), next: 0, busy: false };
 function setupExposure(map) {
-  EXPO.on = !!playing().exposure || !!map.hdr; EXPO.eye = null; if (EXPO.bloom) { EXPO.bloom.dispose(); EXPO.bloom = null; } uniforms.expo.value.set(1, EXPO.on ? 0 : 0.25, EXPO.on ? 1 : 1.6);
+  EXPO.on = !!playing().exposure || !!map.hdr; EXPO.eye = null; if (EXPO.bloom) { EXPO.bloom.dispose(); EXPO.bloom = null; } const plain = EXPO.on || (map.kind === 'bsp' && !NO_PLAIN);
+  uniforms.expo.value.set(1, plain ? 0 : 0.25, plain ? 1 : 1.6); // a map whose light has no high range is drawn by the game with nothing done to it, and cut off at white
   if (EXPO.on) import('./exposure.js').then((M) => { if (S.map === map) { EXPO.eye = new M.Exposure(map.entities, playing().id); EXPO.every = M.EVERY; } }).catch((err) => console.warn('exposure', err));
   if (map.hdr && !/[?&]nobloom\b/.test(location.search)) import('./bloom.js').then((M) => { if (S.map === map) EXPO.bloom = new M.Bloom(renderer, playing().id === 'css'); }).catch((err) => console.warn('bloom', err));
 }
