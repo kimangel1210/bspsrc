@@ -5264,12 +5264,12 @@ function aimedStand() {
   }
   return best;
 }
-// a tap always sets one up, whatever is under the crosshair (user, 2026-12-31); held for half a second it takes away the one aimed at, or with none there all of them.
+// a tap always sets one up, whatever is under the crosshair (user, 2026-12-31); held for a second (user) it takes away the one aimed at, or with none there all of them.
 // In full screen a held key's repeats can come as fresh presses: only the first press until it is let go counts
 function standKey(down) {
   if (!down) { const tap = STAND.key; clearTimeout(STAND.key); STAND.key = 0; STAND.held = false; if (tap && standsOn()) placeStand(); return; }
   if (STAND.held || !standsOn()) return; STAND.held = true;
-  STAND.key = setTimeout(() => { STAND.key = 0; if (!standsOn() || !STAND.list.length) return; const c = aimedStand(); if (c) dropStand(c); else { clearStands(); toast(L('분신을 모두 지웠습니다', 'All stand-ins removed')); } }, 500);
+  STAND.key = setTimeout(() => { STAND.key = 0; if (!standsOn() || !STAND.list.length) return; const c = aimedStand(); if (c) dropStand(c); else { clearStands(); toast(L('분신을 모두 지웠습니다', 'All stand-ins removed')); } }, 1000);
 }
 // the buy menu (B): anywhere and for nothing (the user's wish), otherwise laid out as the game's (resource/ui/buymenu_*.res)
 function openBuy() {
