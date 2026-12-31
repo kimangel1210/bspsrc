@@ -6,6 +6,7 @@ export const CHANGELOG_EN = {
     'How long a flashbang blinds depends on the distance and on where you look. The picture of that moment lingers, and your ears ring for a while',
     'Smoke blocks the view for 20 seconds, and the HE grenade breaks what can be broken',
     'Guns you drop fly the way you look and lie flat on the floor. Shots no longer miss their firing motion now and then',
+    'The water of fy_pool_day is no longer a grey sheet, and shallow water bends the view as in the game on every map',
   ],
   '1.19.1': [
     'The other 18 guns of Counter-Strike: Source: shotguns load shell by shell, the Dual Elites fire in turn, the FAMAS has its burst',
