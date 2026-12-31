@@ -6,8 +6,10 @@ import { localPose, blendPose, worldPose, skinPose, seqDuration } from './anim.j
 import { MORE, MORE_SOUNDS, acc, kick } from './csdata.js';
 import { bodyOf } from './csfloor.js';
 import { Burst, IMPACT_MATS } from './impacts.js';
+import { NADES, NADE_SOUNDS, NADE_PICS } from './csgrenades.js';
 import { spotOf, buildModel, readMaterial, texturePath, texturesOf } from './weapons.js';
 export const TICK = 0.015;
+export { NADES };
 export { buildModel, texturePath }; // app.js asks the module of the game for them
 const M4 = (n) => (n === 'air' ? kick(1.2, 0.5, 0.23, 0.15, 5.5, 3.5, 8) : n === 'move' ? kick(1, 0.45, 0.28, 0.045, 3.75, 3, 8) : n === 'duck' ? kick(0.6, 0.3, 0.2, 0.0125, 3.25, 2, 8) : kick(0.65, 0.35, 0.25, 0.015, 3.5, 2.25, 8));
 const AK = (n) => (n === 'air' ? kick(2, 1, 0.5, 0.35, 9, 6, 6) : n === 'move' ? kick(1.5, 0.45, 0.225, 0.05, 6.5, 2.5, 8) : n === 'duck' ? kick(0.9, 0.35, 0.15, 0.025, 5.5, 1.5, 10) : kick(1, 0.375, 0.175, 0.0375, 5.75, 1.75, 9));
@@ -43,7 +45,7 @@ export const pierce = (a, b) => (a === 'W' ? (b === 'W' ? 2 : 1) : a === 'M' || 
 const W = 'sound/weapons/', s = (w, more) => ({ vol: 1, waves: [W + w + '.wav'], ...more }), turned = { pitch: [95, 105] }, shot = { channel: true };
 export const FIRST = Object.keys(GUNS).filter((id) => !MORE[id]); // in the bundle one starts with
 export const SOUNDS = {
-  ...MORE_SOUNDS,
+  ...MORE_SOUNDS, ...NADE_SOUNDS,
   'weapon_ak47.single': s('ak47/ak47-1', shot), ...Object.fromEntries(['boltpull', 'clipin', 'clipout'].map((n) => ['weapon_ak47.' + n, s('ak47/ak47_' + n, turned)])),
   'weapon_m4a1.single': s('m4a1/m4a1_unsil-1', shot), 'weapon_m4a1.silenced': s('m4a1/m4a1-1', shot), ...Object.fromEntries(['boltpull', 'clipin', 'clipout', 'deploy'].map((n) => ['weapon_m4a1.' + n, s('m4a1/m4a1_' + n)])),
   'weapon_m4a1.silencer_on': s('m4a1/m4a1_silencer_on', turned), 'weapon_m4a1.silencer_off': s('m4a1/m4a1_silencer_off', turned),
@@ -57,10 +59,10 @@ export const SOUNDS = {
 };
 
 // ---------------------------------------------------------------- files: one bundle with all of them
-export const HANDS = { cs: true }, PARTS = ['guns'], bundleFile = () => 'guns.bin.gz';
+export const HANDS = { cs: true }, PARTS = ['guns'], bundleFile = () => 'guns.bin.gz', EXTRA = 'grenades'; // EXTRA: all three grenades, a bundle of its own, fetched when one is bought
 const V = 'models/weapons/', LENS = 'materials/overlays/scope_lens.vtf', ARC = 'materials/sprites/scope_arc.vtf';
-export const SCOPE = [LENS, ARC], FONT = 'resource/cstrike.ttf', PICS = (id) => `materials/vgui/gfx/vgui/${GUNS[id].pic}.vtf`;
-export const FLYERS = { ...Object.fromEntries(['9mm', '556', '762nato', '338mag', '57', '12gauge'].map((n) => ['cs_' + n, 'models/shells/shell_' + n])), ...Object.fromEntries(Object.entries(GUNS).flatMap(([id, g]) => [['cs_' + id, V + g.world], ...(g.silencer ? [['cs_' + id + '_quiet', V + g.world + '_silencer']] : [])])) };
+export const SCOPE = [LENS, ARC], FONT = 'resource/cstrike.ttf', PICS = (id) => `materials/vgui/gfx/vgui/${(GUNS[id] || NADES[id]).pic}.vtf`;
+export const FLYERS = { ...Object.fromEntries(['9mm', '556', '762nato', '338mag', '57', '12gauge'].map((n) => ['cs_' + n, 'models/shells/shell_' + n])), ...Object.fromEntries(Object.entries(GUNS).flatMap(([id, g]) => [['cs_' + id, V + g.world], ...(g.silencer ? [['cs_' + id + '_quiet', V + g.world + '_silencer']] : [])])), ...Object.fromEntries(Object.entries(NADES).map(([id, g]) => ['cs_' + id, V + g.thrown])) };
 const FLASHES = [1, 2, 3, 4].map((i) => `effects/muzzleflash${i}.vmt`), CROSSED = 'effects/muzzleflashx.vmt';
 export const FX_USED = [], SPLASH = [], FX_PICS = [...IMPACT_MATS, ...FLASHES, CROSSED]; // walls' dust and sparks, and the muzzle's flash
 /** the flash of a shot: one picture that fades away in a tenth of a second. Its code is not public; the pictures, how large each gun's is against the
@@ -78,6 +80,10 @@ export async function collect(cls, part, read) {
   const files = new Map(), get = async (p) => { if (!files.has(p)) { const b = await read(p); if (b) files.set(p, b); } return files.get(p); }, must = async (p) => { if (!await get(p)) throw new Error('missing ' + p); };
   const take = async (mat) => { const v = await get(`materials/${mat}`); if (v) for (const t of texturesOf(readMaterial(v))) await must(t); };
   const model = async (m) => { for (const e of ['.mdl', '.vvd', '.dx90.vtx']) await must(m + e); for (const mat of modelMaterials(files.get(m + '.mdl'))) if (await read(`materials/${mat.toLowerCase()}.vmt`)) { await take(`${mat.toLowerCase()}.vmt`); const kv = readMaterial(await get(`materials/${mat.toLowerCase()}.vmt`)), k = kv.env && kv.env.mask; if (typeof k === 'string') await get(`materials/${k}.vtf`); } };
+  if (part === EXTRA) {
+    for (const id in NADES) { await model(V + NADES[id].model); await model(V + NADES[id].thrown); await get(PICS(id)); }
+    for (const n in NADE_SOUNDS) for (const w of NADE_SOUNDS[n].waves) await must(w); for (const m of NADE_PICS) await take(m); return files;
+  }
   const first = part === 'guns', shells = (l) => [...new Set(l.map((id) => 'models/shells/shell_' + GUNS[id].shell[0]))];
   for (const id of first ? FIRST : [part]) {
     const g = GUNS[id]; await model(V + g.model); await model(V + g.world); if (g.silencer) await model(V + g.world + '_silencer'); await must(V + g.world + '.phy');
@@ -98,15 +104,24 @@ export function addGun(set, id, files) {
   m.spots = g.twin ? [{ muzzle: spotOf(mdl, '1'), brass: spotOf(mdl, '3') }, { muzzle: spotOf(mdl, '2'), brass: spotOf(mdl, '4') }] : [{ muzzle: spotOf(mdl, '1'), brass: spotOf(mdl, '2') }];
   set.models[id] = m; set.bodies[id] = bodyOf(set.files.get(V + g.world + '.phy'));
 }
+/** the three grenades' files into the set */
+export function addNades(set, files) {
+  for (const [p, b] of files) if (!set.files.has(p)) set.files.set(p, b);
+  for (const id in NADES) { const p = V + NADES[id].model, m = buildModel(p, set.files, texturePath(set), false); m.anim = parseAnimations(set.files.get(p + '.mdl'), () => true); m.bones = m.anim.bones; m.spots = [{}]; set.models[id] = m; }
+  set.nades = true;
+}
 export function build(cls, part, files) {
   const set = { cls, slots: [], textures: [], files, texAt: new Map(), models: {}, bodies: {}, scope: SCOPE }; for (const id of FIRST) addGun(set, id, files); return set;
 }
 
 // ---------------------------------------------------------------- one gun, wherever it is: in hand, on the back or on the floor
 export const newGun = (id) => ({ id, clip: GUNS[id].clip, left: GUNS[id].carry, quiet: false, burst: false });
-/** what one carries: { 1: gun, 2: gun }. It stays when one restarts */
+/** what one carries: { 1: gun, 2: gun, 4: the grenade chosen last }, nades: how many of each. It stays when one restarts */
 export class Carried {
-  constructor(first = null, endless = () => false) { this.endless = endless; this[1] = this[2] = null; if (first) this[GUNS[first].slot] = newGun(first); }
+  constructor(first = null, endless = () => false) { this.endless = endless; this[1] = this[2] = this[4] = null; this.nades = {}; if (first) this[GUNS[first].slot] = newGun(first); }
+  has(id) { return this.nades[id] || 0; }
+  /** the kinds there are, in the order the key goes through them */
+  get kinds() { return Object.keys(NADES).filter((id) => this.has(id)); }
 }
 
 // ---------------------------------------------------------------- the hands
@@ -117,7 +132,7 @@ export class Hands {
     Object.assign(this, { set, own, does, random }); this.events = []; this.fades = []; this.ticks = 0; this.t = 0; this.next = this.next2 = 0; this.key = 0; this.gun = null; this.weapon = null; this.was = {};
     this.aim = [0, 0]; this.side = 1; this.last = 0; this.draw(own[key] ? key : own[2] ? 2 : own[1] ? 1 : 3, 0);
   }
-  get spec() { return this.gun && GUNS[this.gun.id]; }
+  get spec() { return this.gun && (GUNS[this.gun.id] || NADES[this.gun.id]); }
   /** what the shot of this moment would stray by (tangent), all together */
   get stray() { return this.gun ? this.loose + this.moving + this.mode.spread : 0; }
   get mode() { const g = this.spec; return g.acc[(this.zoomed || this.gun.quiet || this.gun.burst) && g.acc[1] ? 1 : 0]; }
@@ -131,8 +146,10 @@ export class Hands {
     if (q.snap || this.seq === undefined || this.from !== this.anims) this.fades = []; else this.fades.push({ seq: this.seq, at: this.at, since: now, len: Math.min(this.anims.seqs[this.seq].fadeOut ?? FADE, q.fadeIn ?? FADE) || 0.001 });
     this.from = this.anims; this.seq = i; this.at = now; this.heard = -1; this.kind = kind; const len = seqDuration(this.anims, i); this.idleAt = now + len; return len;
   }
-  /** 1, 2 or 3 (the knife). again: also when it is in hand already */
-  draw(key, now = this.t, again = false) {
+  /** 1, 2, 3 (the knife) or 4: a grenade, the next kind when one is in hand. again: also when it is in hand already */
+  draw(key, now = this.t, again = false, kind = null) {
+    if (key === 4) { const l = this.own.kinds, was = this.own[4]; if (!l.length) return; const id = kind || (this.key === 4 && was ? l[(l.indexOf(was.id) + 1) % l.length] : l[0]); if (!was || was.id !== id) this.own[4] = { id }; }
+    this.pin = this.throwAt = this.after = 0;
     if (key !== 3 && !this.own[key]) return; if (key === this.key && !again && this.gun === (this.own[key] || null)) return;
     if (this.key && key !== this.key) this.last = this.key; this._zoom(0); this.reloading = 0; this.fitting = 0; this.shots3 = 0; this.tube = null; this.left = false; this.rezoom = 0; this.dried = false;
     this.key = key; this.gun = this.own[key] || null; this.count = 0; this.easeAt = 0; this.brass = 0; if (!this.gun) { this.weapon = null; this.loose = this.moving = 0; return; }
@@ -143,14 +160,36 @@ export class Hands {
     const k = GUNS[gun.id].slot, old = this.own[k]; this.own[k] = gun; if (this.key === k) this.draw(k, now, true); else if (!this.gun || GUNS[gun.id].weight > this.spec.weight) this.draw(k, now); return old || null;
   }
   /** away with the one in hand; null: the knife stays */
-  drop(now = this.t) { const g = this.gun; if (!g) return null; if (this.fitting) this.fitting = 0; this.own[this.key] = null; this.draw(this.own[1] ? 1 : this.own[2] ? 2 : 3, now); if (this.last && this.last !== 3 && !this.own[this.last]) this.last = 3; return g; }
-  step(d, now) { const l = [1, 2, 3].filter((k) => k === 3 || this.own[k]), i = l.indexOf(this.key); if (l.length > 1) this.draw(l[(i + d + l.length) % l.length], now); }
+  drop(now = this.t) { const g = this.gun; if (!g || g.id in NADES) return null; // grenades cannot be thrown away
+    if (this.fitting) this.fitting = 0; this.own[this.key] = null; this.draw(this.own[1] ? 1 : this.own[2] ? 2 : 3, now); if (this.last && this.last !== 3 && !this.own[this.last]) this.last = 3; return g; }
+  step(d, now) {
+    const l = [...[1, 2, 3].filter((k) => k === 3 || this.own[k]).map((k) => [k, null]), ...this.own.kinds.map((id) => [4, id])], i = l.findIndex(([k, id]) => k === this.key && (k !== 4 || id === this.gun.id)); if (l.length > 1) { const [k, id] = l[(i + d + l.length) % l.length]; this.draw(k, now, false, id); }
+  }
+  /** one more grenade, unless there are as many as one can carry; drawn at once when what is in hand weighs less */
+  gain(id, now = this.t) {
+    const g = NADES[id], n = this.own.has(id); if (n >= g.most) return false; this.own.nades[id] = n + 1; if (!this.gun || g.weight > this.spec.weight) this.draw(4, now, true, id); return true;
+  }
+  /** the heaviest thing there is, after the last grenade (the game's choice, not the one before) */
+  _best(now) {
+    const l = [1, 2].filter((k) => this.own[k]).map((k) => [GUNS[this.own[k].id].weight, k, null]).concat(this.own.kinds.map((id) => [NADES[id].weight, 4, id]), [[0, 3, null]]).sort((a, b) => b[0] - a[0])[0]; this.draw(l[1], now, true, l[2]);
+  }
+  // held: the pin is out; let go: it flies a tenth of a second later (tools/css/grenadehands.nut)
+  _nade(now, a) {
+    const id = this.gun.id;
+    if (this.throwAt) {
+      if (now >= this.throwAt) { this.throwAt = 0; this.does.toss(id); if (!this.own.endless()) this.own.nades[id]--; }
+      return;
+    }
+    if (this.after) { if (now >= this.after) { this.after = 0; if (this.own.has(id)) this.draw(4, now, true, id); else this._best(now); } return; }
+    if (this.pin) { if (!a) { this.pin = 0; this.throwAt = now + 0.1; this.after = now + this.play('throw', now); } return; }
+    if (now < this.next) return; if (a) { this.pin = 1; this.play('pull', now); return; } if (now >= this.idleAt) this.play('idle', now);
+  }
   _zoom(i, time = this.spec && this.spec.zoomTime ? this.spec.zoomTime[i ? 0 : 1] : 0.1) { if (!i === !this.zoomed && i === (this.zoomed || 0)) return; this.zoomed = i; this.does.zoom(i ? this.spec.zoom[i - 1] : 0, time, !!(i && this.spec.glass)); }
   /** one tick of the game, after the player has moved in it */
   tick(a, b, r) {
     this.ticks++; const now = this.t = this.ticks * TICK, B = this.does.body();
     { const [x, y] = this.aim, l = Math.hypot(x, y), n = Math.max(0, l - (10 + l * 0.5) * TICK); this.aim = l ? [x * n / l, y * n / l] : [0, 0]; } // the kick goes back
-    const g = this.spec, landed = B.ground && this.up; this.up = !B.ground; if (!g) { this.held = a; this.held2 = b; return; }
+    const g = this.spec, landed = B.ground && this.up; this.up = !B.ground; if (!g || g.nade) { if (g) this._nade(now, a); this.held = a; this.held2 = b; return; }
     const m = this.mode, base = !B.ground || B.duck ? m.crouch : m.stand, rest = !B.ground ? g.rest[0] * 3 : g.rest[B.duck ? 0 : 1];
     if (B.jumped) this.loose += m.jump; if (landed) this.loose += m.land * B.fall / JUMP; // as hard as one lands
     this.loose = Math.max(B.ground ? base : m.stand, base + (this.loose - base) * Math.exp(-TICK * Math.LN10 / rest));

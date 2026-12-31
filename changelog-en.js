@@ -1,6 +1,12 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.19.2': [
+    "Counter-Strike: Source's three grenades: HE, flashbang and smoke. Pick them under 6, Equipment, in the buy menu (B) and draw them with 4. Hold the button to pull the pin, let go to throw",
+    'How long a flashbang blinds depends on the distance and on where you look. The picture of that moment lingers, and your ears ring for a while',
+    'Smoke blocks the view for 20 seconds, and the HE grenade breaks what can be broken',
+    'Guns you drop fly the way you look and lie flat on the floor. Shots no longer miss their firing motion now and then',
+  ],
   '1.19.1': [
     'The other 18 guns of Counter-Strike: Source: shotguns load shell by shell, the Dual Elites fire in turn, the FAMAS has its burst',
     'Muzzle flashes as small and faint as in the game',

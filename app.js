@@ -3670,7 +3670,7 @@ async function playWater(st, ev) {
   const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
   src.buffer = buf; src.playbackRate.value = (s.pitch[0] + Math.random() * (s.pitch[1] - s.pitch[0])) / 100;
   gain.gain.value = ev.vol * fxVolume('Steps');
-  src.connect(gain).connect(audioCtx.destination); src.start();
+  src.connect(gain).connect(audioCtx.bus); src.start();
   (S.stepLog || (S.stepLog = [])).push({ type: ev.type, wave: w.split('/').pop() }); // for tests
 }
 // a health kit or ammo box taken (heard at full level) or back in its place (a quarter of it, fading with the distance)
@@ -3687,7 +3687,7 @@ function itemSound(what, p) {
     if (!buf) return;
     const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
     src.buffer = buf; gain.gain.value = level * fxVolume('Things');
-    src.connect(gain).connect(audioCtx.destination); src.start();
+    src.connect(gain).connect(audioCtx.bus); src.start();
   });
 }
 const stepWho = (type) => (type === 'land' ? 'land_' : S.team === 3 ? 'ct_' : 't_'); // whose footsteps, in CS:GO
@@ -3710,7 +3710,7 @@ function prepareSteps() {
 }
 // browsers start audio only after a user gesture: the first key or click in the map unlocks it
 function unlockAudio() {
-  if (!audioCtx) { try { audioCtx = new AudioContext(); } catch { return; } }
+  if (!audioCtx) { try { audioCtx = new AudioContext(); } catch { return; } audioCtx.bus = audioCtx.createGain(); audioCtx.bus.connect(audioCtx.destination); /* all one hears of the map, for a flashbang to hush */ }
   if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
   stepState();
   prepareSteps();
@@ -3742,7 +3742,7 @@ function playStep(ev) {
   src.buffer = buf;
   src.playbackRate.value = (e.pitch[0] + Math.random() * (e.pitch[1] - e.pitch[0])) / 100;
   gain.gain.value = (e.gain ? e.gain[0] + Math.random() * (e.gain[1] - e.gain[0]) : ev.vol) * fxVolume('Steps');
-  src.connect(gain).connect(audioCtx.destination);
+  src.connect(gain).connect(audioCtx.bus);
   src.start();
   (S.stepLog || (S.stepLog = [])).push({ surf: ev.surf, type: ev.type, wave: w.split('/').pop() }); // for tests
   if (S.stepLog.length > 50) S.stepLog.shift();
@@ -4285,7 +4285,7 @@ function flySound(name, at, level, volume = 1, one = false) {
   const s = ARMS.A && ARMS.A.SOUNDS[name]; if (!s || (!ARMS.more && !csHands())) return; const p = s.pitch || [100, 100], from = ARMS.more && s.waves.some((x) => ARMS.more.has(x)) ? ARMS.more : ARMS.set && ARMS.set.files, w = from ? s.waves.filter((x) => from.has(x)) : []; if (!w.length) return;
   playMaterial({ wave: w[Math.floor(Math.random() * w.length)], volume: s.vol * volume, pitch: p[0] + Math.random() * (p[1] - p[0]), level, at }, from, ARMS.moreBufs || (ARMS.moreBufs = new Map()), 'Shots', FLY.log, one ? FLY.channel || (FLY.channel = { turn: 0, src: null }) : null);
 }
-function clearFlyers(kind) { if (FLY.list) FLY.list.clear(kind); if (!kind) { FLY.list = null; FLY.n = 0; FX.list = []; FX.wait = []; FX.shots = []; FX.on.clear(); FX.vm = []; FX.steady = FX.stream = null; for (const s of FX.shells) dropShell(s); FX.shells = []; } }
+function clearFlyers(kind) { if (FLY.list) FLY.list.clear(kind); if (!kind) { if (ARMS.nades) ARMS.nades.clear(); ARMS.nades = null; if (CSF.blind || CSF.ring) unblind(); FLY.list = null; FLY.n = 0; FX.list = []; FX.wait = []; FX.shots = []; FX.on.clear(); FX.vm = []; FX.steady = FX.stream = null; for (const s of FX.shells) dropShell(s); FX.shells = []; } }
 // particle systems (particles.js moves them, fxdraw.js draws them): the trails of what flies, explosions. list: those alive; on: the trail of each thing
 var FX = { I: null, wait: [], shots: [], fired: false, brass: false, shells: [], count: 0, vm: [], muzzle: null, steady: null, stream: null, dt: 0, P: null, defs: null, draw: null, list: [], on: new Map(), n: 0, of: null };
 async function loadFx(A, files) {
@@ -4514,6 +4514,7 @@ function loadMarks() {
     const files = V.readBundle(await fetchKept(g, M.MARK_FILE)); MARKS.mod = M; MARKS.data[id] = { files, texs: new Map(), table: new M.MarkTable(JSON.parse(new TextDecoder().decode(files.get('marks.json')))) };
   })().catch((err) => console.warn('marks', err)).finally(() => { MARKS.job = null; });
 }
+const scorchFiles = () => [ARMS.more, ARMS.set && ARMS.set.files].find((f) => f && f.has('scorch.json')); // with TF2's guns or CS:S's grenades
 function impact(hit, type) {
   const D = MARKS.data[playing().id]; if (!D) return;
   const e = hit.body !== undefined ? S.map.entities[S.map.bodies[hit.body].ent] : null;
@@ -4557,7 +4558,7 @@ function farFrom(o, p, r) {
 }
 function addMark(m, type, see, hit, D) {
   const M = MARKS.mod, R = type === 'scorch' ? 84 : 13; // the largest picture's reach
-  if (type === 'scorch' && !D.table.t.marks.Scorch && ARMS.more && ARMS.more.has('scorch.json')) { D.table.t.marks.Scorch = JSON.parse(new TextDecoder().decode(ARMS.more.get('scorch.json'))); for (const [k, b] of ARMS.more) if (k.startsWith('scorch/')) D.files.set(k, b); }
+  if (type === 'scorch' && !D.table.t.marks.Scorch && scorchFiles()) { const F = scorchFiles(); D.table.t.marks.Scorch = JSON.parse(new TextDecoder().decode(F.get('scorch.json'))); for (const [k, b] of F) if (k.startsWith('scorch/')) D.files.set(k, b); }
   // what is drawn there: the closest surface facing the same way
   const own = hit.item ? [S.propObjs[hit.item.prop]] : S.group.children; let best = null, of = m.model ? 16 : 1.5; // a model's collision is only roughly its shape: the mark goes on what is drawn behind it
   const parts = []; // [owner (what it stays on), mesh, kind, its triangles near]
@@ -4680,7 +4681,7 @@ async function breakSound(name) {
   const buf = await bufs.get(w); if (!buf) return;
   const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
   src.buffer = buf; src.playbackRate.value = Math.random() < 1 / 3 ? 1 : 0.95 + Math.random() * 0.34; const low = /[.](mat|computer)/.test(name) ? 0.75 : 0.85; gain.gain.value = fxVolume('Things') * (low + Math.random() * (1 - low)); // hit 0.75 to 1, broken 0.85 to 1 (func_break.cpp)
-  src.connect(gain).connect(audioCtx.destination); src.start();
+  src.connect(gain).connect(audioCtx.bus); src.start();
 }
 // loose props knocking against things (hits.js): the game's own sounds, out of one bundle fetched when a map has such props
 var HITS = { data: null, game: null, job: null, bufs: new Map(), log: [] };
@@ -4713,7 +4714,7 @@ function playMaterial(s, files, bufs, kind, log, channel = null) { // channel { 
     if (channel && channel.src) try { channel.src.stop(); } catch {}
     const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), p = audioCtx.createStereoPanner ? audioCtx.createStereoPanner() : null;
     src.buffer = buf; src.playbackRate.value = Math.max(0.1, s.pitch / 100); gain.gain.value = g * fxVolume(kind);
-    if (p) { p.pan.value = pan * 0.8; src.connect(gain).connect(p).connect(audioCtx.destination); } else src.connect(gain).connect(audioCtx.destination);
+    if (p) { p.pan.value = pan * 0.8; src.connect(gain).connect(p).connect(audioCtx.bus); } else src.connect(gain).connect(audioCtx.bus);
     src.start(); if (channel) channel.src = src;
   });
 }
@@ -4761,7 +4762,7 @@ function showKeys(on, till = null) {
   KEYS.on = on; KEYS.till = on ? till : null;
   if (on) {
     const rows = [...(knifeOn() && !(csHands() && ARMS.set) ? [[L('클릭', 'Click'), L('베기 · 찌르기', 'Slash · stab')], ['3', L('칼 꺼내기', 'Draw the knife')]] : []),
-      ...(!armsOn() ? [] : [[L('클릭', 'Click'), L('쏘기, 근접 무기 휘두르기', 'Shoot, swing the melee weapon')], [`1–${Math.max(3, ...(ARMS.set ? ARMS.set.slots.map((x) => x.key) : []))} · ${L('휠', 'wheel')}`, L('무기 바꾸기', 'Switch weapons')], ...((ARMS.guns || csHands()) && !goHands() ? [['R', L('재장전', 'Reload')]] : []), ...(csHands() ? [[L('우클릭', 'Right click'), L('조준경, 소음기, 점사', 'Scope, silencer, burst')], ['B', L('총 고르기 · 탄약', 'Guns and ammo')], ['G', L('총 버리기', 'Drop the gun')], ['Q', L('바로 전 무기', 'Last weapon')]] : [])]),
+      ...(!armsOn() ? [] : [[L('클릭', 'Click'), L('쏘기, 근접 무기 휘두르기', 'Shoot, swing the melee weapon')], [`1–${Math.max(3, ...(ARMS.set ? ARMS.set.slots.map((x) => x.key) : []))} · ${L('휠', 'wheel')}`, L('무기 바꾸기', 'Switch weapons')], ...((ARMS.guns || csHands()) && !goHands() ? [['R', L('재장전', 'Reload')]] : []), ...(csHands() ? [[L('우클릭', 'Right click'), L('조준경, 소음기, 점사', 'Scope, silencer, burst')], ['B', L('총 고르기 · 탄약', 'Guns and ammo')], ['4', L('수류탄', 'Grenades')], ['G', L('총 버리기', 'Drop the gun')], ['Q', L('바로 전 무기', 'Last weapon')]] : [])]),
       ...(S.P.cls.rules && S.P.cls.rules.walk ? [['Shift', L('조용히 걷기', 'Walk quietly')]] : []),
       ...(classList().length < 2 ? [] : [[',', L('병과 변경', 'Change class')]]),
       ['F', L('노클립', 'Noclip')], ['[ / ]', L('노클립 속도 -100 / +100', 'Noclip speed -100 / +100')], ['Y', L('다시 시작', 'Restart')], ['Z', L('체크포인트 저장', 'Save a checkpoint')], ['X', L('체크포인트로 가기', 'Back to the checkpoint')],
@@ -4782,7 +4783,7 @@ function knifeSound(name) {
     const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
     src.buffer = buf; src.playbackRate.value = (s.pitch[0] + Math.random() * (s.pitch[1] - s.pitch[0])) / 100;
     gain.gain.value = fxVolume(name === 'deploy' ? 'Draw' : 'Hit') * 0.7;
-    src.connect(gain).connect(audioCtx.destination); src.start(); KNIFE.src = src;
+    src.connect(gain).connect(audioCtx.bus); src.start(); KNIFE.src = src;
   });
 }
 if (FINE_POINTER) {
@@ -4862,7 +4863,7 @@ const armFragment = `
   }`;
 function loadArms(cls = armsWho()) {
   if (armsOn() && goHands() && !ARMS.go) { import('./goweapons.js').then((A) => { ARMS.go = A; loadArms(); }).catch((err) => console.warn('weapons', err)); return; }
-  if (csHands() && !ARMS.cs) { Promise.all([import('./csguns.js'), import('./csfloor.js')]).then(([A, F]) => { ARMS.cs = A; CSF.mod = F; loadArms(); }).catch((err) => console.warn('weapons', err)); return; }
+  if (csHands() && !ARMS.cs) { Promise.all([import('./csguns.js'), import('./csfloor.js'), import('./csgrenades.js')]).then(([A, F, N]) => { ARMS.cs = A; CSF.mod = F; CSF.nade = N; loadArms(); }).catch((err) => console.warn('weapons', err)); return; }
   const original = cls === 'soldier' && FINE_POINTER && SET.launcher === 'original' && !goHands() && !csHands(); // The Original in place of the soldier's usual launcher
   if (!armsOn() || (ARMS.set && ARMS.set.cls === cls && !!ARMS.set.original === original) || (ARMS.job && ARMS.job.cls === cls && ARMS.job.original === original)) return;
   const job = ARMS.job = { cls, original }; // another class picked meanwhile: this one is dropped
@@ -4929,7 +4930,7 @@ function armObject(model) {
   armsScene.add(o); ARMS.objs.set(key, o);
   return o;
 }
-function pickWeapon(key) { if (armsReady() && csHands()) { if (key < 4) ARMS.state.draw(key, ARMS.t); return; } if (armsReady() && ARMS.set.slots.some((x) => x.key === key)) ARMS.state.draw(key, ARMS.t); }
+function pickWeapon(key) { if (armsReady() && csHands()) { if (key < 5) ARMS.state.draw(key, ARMS.t); return; } if (armsReady() && ARMS.set.slots.some((x) => x.key === key)) ARMS.state.draw(key, ARMS.t); }
 // one tick of the gun in hand and of what flies (in step, right after the player's own move)
 function gunTick() {
   const st = ARMS.state, T = TICK; if (FLY.list) FLY.list.time = (FLY.n + 1) * T;
@@ -4951,6 +4952,7 @@ const CS_DOES = {
   body() { return ARMS.body; },
   zoom(fov, time, glass) { ZOOM.on = glass; ZOOM.want = fov > 0; ZOOM.from = ZOOM.at || SET.fov; ZOOM.to = fov || SET.fov; ZOOM.time = time; ZOOM.t = 0; },
   flash() { FX.fired = true; },
+  toss(id) { const N = csNades(); if (N) N.throw(id, lookOf()); },
   shoot({ dirs, aim, damage, range, falloff, pen, power }) {
     const c = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), pitch = (-Math.asin(Math.max(-1, Math.min(1, c.z))) / DEG + aim[0]) * DEG, yaw = Math.atan2(c.y, c.x) + aim[1] * DEG, sp = Math.sin(pitch), cp = Math.cos(pitch), sy = Math.sin(yaw), cy = Math.cos(yaw);
     const f = [cp * cy, cp * sy, -sp], r = [sy, -cy, 0], u = [sp * cy, sp * sy, cp], p = [S.pos.x, S.pos.y, S.pos.z + S.P.eye];
@@ -4981,21 +4983,64 @@ function csFloor() {
   if (ARMS.floor && ARMS.floor.map === S.map) return ARMS.floor; if (!CSF.mod || !ARMS.set || !ARMS.set.bodies) return null; if (ARMS.floor) ARMS.floor.clear();
   const f = ARMS.floor = new CSF.mod.Floor(ARMS.set.bodies, { trace: (a, b, h) => swingTrace(a, b, h), near: flyNear, surf: surfaceOf }, (g) => { const o = CSF.objs.get(g.id); if (o) { o.removeFromParent(); for (const m of o.children) m.material.dispose(); } CSF.objs.delete(g.id); }); f.map = S.map; return f;
 }
-var CSF = { mod: null, objs: new Map() };
-function throwGun(gun) {
-  const f = gun && csFloor(); if (!f) return; const c = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
-  f.drop(gun, { eye: [S.pos.x, S.pos.y, S.pos.z + S.P.eye], yaw: Math.atan2(c.y, c.x) / DEG, pitch: -Math.asin(Math.max(-1, Math.min(1, c.z))) / DEG, vel: S.vel.toArray() });
+var CSF = { mod: null, nade: null, objs: new Map(), nades: new Map(), grey: null, pic(m) { const t = new TextDecoder('latin1').decode(FX.files.get('materials/' + m)).match(/\$basetexture"?\s+"?([^"\s]+)/i); return t ? t[1].toLowerCase().replace(/\\/g, '/').replace(/\.vtf$/, '') : m; } };
+const lookOf = () => { const c = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion); return { eye: [S.pos.x, S.pos.y, S.pos.z + S.P.eye], yaw: Math.atan2(c.y, c.x) / DEG, pitch: -Math.asin(Math.max(-1, Math.min(1, c.z))) / DEG, vel: S.vel.toArray() }; };
+function throwGun(gun) { const f = gun && csFloor(); if (f) f.drop(gun, lookOf()); }
+// the grenades on their way (csgrenades.js)
+function csNades() {
+  if (ARMS.nades || !CSF.nade) return ARMS.nades; const N = CSF.nade, line = (a, b) => swingTrace(a, b, [0, 0, 0]);
+  const breakable = (t) => t.body !== undefined && t.body !== null && t.body >= 0 && /^func_breakable/.test((S.map.entities[S.map.bodies[t.body].ent] || { kv: {} }).kv.classname || '');
+  const lit = (p) => { const L = S.map.kind === 'bsp' && ARMS.V.eyeLight(S.map, S.map.vis ? S.map.vis.tree : S.map.areas, p, lightTrace); return L ? [0, 1, 2].map((c) => Math.min(1, Math.max(0, [0, 1, 2, 3, 4, 5].reduce((n, f) => n + L.cube[f * 3 + c], 0) / 6) ** (1 / 2.2))) : [0.6, 0.6, 0.6]; };
+  return (ARMS.nades = new N.Grenades({ trace: swingTrace, sound: (name, at) => flySound(name, at, 75),
+    breaks: (t) => { if (!breakable(t)) return false; const b = S.ents.bodies[t.body]; S.ents.hurt(t.body, 10, 'club', t.at || t.end); return !S.ents.blocks(b); },
+    gone: (g) => { const o = CSF.nades.get(g.id); if (o) { o.removeFromParent(); for (const m of o.children) m.material.dispose(); } CSF.nades.delete(g.id); },
+    off: (g) => {
+      FLY.log.push([g.kind, g.pos.map(Math.round)]);
+      if (g.kind === 'smokegrenade') { flySound('basesmokeeffect.sound', g.pos, 85); if (FX.defs) FX.list.push(new N.Smoke(g.pos, lit)); return; }
+      if (g.kind === 'flashbang') { flySound('flashbang.explode', g.pos, 85); blind(N.flashed(g.pos, [S.pos.x, S.pos.y, S.pos.z + S.P.eye], new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).toArray(), line(g.pos, [S.pos.x, S.pos.y, S.pos.z + S.P.eye]).fraction >= 1)); return; }
+      const from = g.pos.map((x, k) => x + (k === 2 ? 8 : 0)), to = [from[0], from[1], from[2] - 40], t = line(from, to), hit = t.fraction < 1 ? from.map((x, k) => x + (to[k] - x) * t.fraction) : null, at = hit ? hit.map((x, k) => x + t.normal[k] * 0.6) : g.pos;
+      const wet = moveEnv.inWater(at); let top = at, deep = 0; if (wet) { deep = 512; for (let h = 0; h <= 512; h += 2) if (!moveEnv.inWater([at[0], at[1], at[2] + h])) { deep = h; top = [at[0], at[1], at[2] + h]; break; } }
+      flySound('basegrenade.explode', at, 100); if (deep <= 128) flySound('cs.explosiondebris', at, 85);
+      if (hit && !(t.brush && t.brush.sky)) impact({ body: t.body, item: t.item, dir: [0, 0, -1], at: hit, surf: surfaceOf(t), mark: t.brush ? { at: hit, n: t.normal, surf: surfaceOf(t), model: !!t.item || t.brush.k === 'prop' } : null }, 'scorch');
+      const env = { ...fxEnv, has: (m) => FX.files.has('materials/' + m) && FX.files.has(`materials/${CSF.pic(m)}.vtf`), eye: () => camera.position.toArray() };
+      if (FX.defs) FX.list.push(...(wet ? N.waterBlast(at, top, deep, lit([top[0], top[1], top[2] + 8]), env) : N.explosion(at, lit(at), env)));
+      S.ents.blast(at, N.DAMAGE, N.RADIUS, (a, b) => { const q = line(a, b); return q.fraction < 1 ? { body: q.body, at: a.map((c, k) => c + (b[k] - c) * q.fraction) } : null; }, N.falls);
+      for (const it of S.phys ? S.phys.items : []) { if (it.dead || !it.c) continue; const d = it.c.map((x, k) => x - at[k]), l = Math.hypot(...d) || 1, f = N.falls(l) * 75 * 4; if (!f) continue; const q = line(at, it.c); if (q.fraction < 1 && q.item !== it) continue; S.phys.hit(it, it.c, d.map((x) => x / l * f)); } // CalculateExplosiveDamageForce
+    } }));
+}
+// blinded and deaf by a flashbang (csgrenades.js flashed, goes, DEAF)
+function blind(f) {
+  const B = CSF.blind, left = B ? B.time - B.t : 0; if (f.time > 0) { CSF.blind = { t: 0, time: Math.max(f.time, left), most: Math.max(f.most, B ? B.most : 0) }; CSF.snap = true; }
+  if (f.deaf === null || !audioCtx || !audioCtx.bus || snd('volume') <= 0) return; const D = CSF.nade.DEAF, c = audioCtx, t = c.currentTime, end = t + D.long[f.deaf], g = c.bus.gain;
+  if (CSF.ring) try { CSF.ring.stop(); } catch {} const o = CSF.ring = c.createOscillator(), v = c.createGain(), loud = 0.039 * distGain(85, 400) * fxVolume('Shots'); o.frequency.value = D.tone;
+  v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(loud, t + D.down); v.gain.setValueAtTime(loud, end); v.gain.linearRampToValueAtTime(0, end + D.back); o.connect(v).connect(c.destination); o.start(t); o.stop(end + D.back);
+  g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(D.quiet, t + D.down); g.setValueAtTime(D.quiet, end); g.linearRampToValueAtTime(1, end + D.back);
+}
+function unblind() { CSF.blind = null; CSF.snap = false; for (const e of CSF.over || []) e.style.display = 'none'; if (CSF.ring) try { CSF.ring.stop(); } catch {} CSF.ring = null; if (audioCtx && audioCtx.bus) { audioCtx.bus.gain.cancelScheduledValues(0); audioCtx.bus.gain.value = 1; } }
+function drawBlind(dt) { // two layers over everything of the game: the picture of the moment, and white
+  const B = CSF.blind; if (!B) return; if (!S.paused) B.t += dt; if (B.t >= B.time || S.picking) { unblind(); return; }
+  if (!CSF.over) CSF.over = ['canvas', 'div'].map((n) => { const e = document.createElement(n); Object.assign(e.style, { position: 'fixed', inset: 0, width: '100%', height: '100%', zIndex: 6, pointerEvents: 'none', mixBlendMode: 'plus-lighter' }); if (n === 'div') e.style.background = '#fff'; document.body.appendChild(e); return e; });
+  const [w, g] = CSF.nade.goes(B.t / B.time), c = CSF.over[0], d = renderer.domElement; if (CSF.snap) { CSF.snap = false; c.width = d.width; c.height = d.height; c.getContext('2d').drawImage(d, 0, 0); }
+  c.style.opacity = (g * B.most).toFixed(3); CSF.over[1].style.opacity = (w * B.most).toFixed(3); for (const e of CSF.over) e.style.display = S.paused || S.settingsOpen || buying() ? 'none' : 'block'; // menus are over it
+}
+function drawNades() {
+  const N = ARMS.nades; if (!N) return; const a = Math.min(1, S.acc / TICK), eye = camera.position.toArray(); let grey = 0;
+  for (const g of N.list) { let o = CSF.nades.get(g.id); const { at, A } = N.place(g, a); if (o === undefined) CSF.nades.set(g.id, (o = flyer({ kind: 'cs_' + g.kind, pos: g.pos }))); if (o) { o.matrix.makeBasis(...A.map((x) => new THREE.Vector3(...x))).setPosition(...at); o.matrixWorldNeedsUpdate = true; } }
+  for (const s of FX.list) if (s.over) grey += s.over(eye); // inside the smoke (DrawSmokeFogOverlay): a grey over all of the picture
+  grey = Math.min(1, grey); let el = CSF.grey; if (!grey && !el) return; if (!el) { el = CSF.grey = document.createElement('div'); el.id = 'csSmoke'; Object.assign(el.style, { position: 'fixed', inset: 0, background: 'rgb(77,77,77)', pointerEvents: 'none' }); $('hud').prepend(el); }
+  el.style.opacity = grey.toFixed(3); el.style.display = grey > 0 ? 'block' : 'none';
 }
 function floorTick() {
-  const f = csFloor(); if (!f || S.paused) return; f.tick(TICK); const st = ARMS.state; if (!f.list.length || !st || !st.own || S.mode !== 'walk' || S.picking) return;
+  if (ARMS.nades && !S.paused) ARMS.nades.tick(); const f = csFloor(); if (!f || S.paused) return; f.tick(TICK); const st = ARMS.state; if (!f.list.length || !st || !st.own || S.mode !== 'walk' || S.picking) return;
   const h = hullOf(S.P), got = f.touch([S.pos.x - h[0], S.pos.y - h[1], S.pos.z], [S.pos.x + h[0], S.pos.y + h[1], S.pos.z + h[2] * 2], [S.pos.x, S.pos.y, S.pos.z + S.P.eye], (g) => !st.own[ARMS.A.GUNS[g.id].slot]);
   if (got) { st.take(got); armSound('player.pickupweapon'); }
 }
 function drawFloor() {
+  drawNades();
   const f = ARMS.floor; if (!f || f.map !== S.map) return; const a = Math.min(1, S.acc / TICK);
   for (const g of f.list) {
     let o = CSF.objs.get(g.id); const { at, A } = f.place(g, a); if (o === undefined) CSF.objs.set(g.id, (o = flyer({ kind: 'cs_' + g.gun.id + (g.gun.quiet ? '_quiet' : ''), pos: g.body.c }))); if (!o) continue;
-    o.matrix.makeBasis(new THREE.Vector3(...A[1]), new THREE.Vector3(...A[0]).negate(), new THREE.Vector3(...A[2])).setPosition(...at); // the pictures are made a quarter turn off their bodies (the root bone turns them) o.matrixWorldNeedsUpdate = true;
+    o.matrix.makeBasis(new THREE.Vector3(...A[1]), new THREE.Vector3(...A[0]).negate(), new THREE.Vector3(...A[2])).setPosition(...at); o.matrixWorldNeedsUpdate = true; // the pictures are made a quarter turn off their bodies (the root bone turns them)
   }
 }
 // the buy menu (B): anywhere and for nothing (the user's wish), otherwise laid out as the game's (resource/ui/buymenu_*.res)
@@ -5005,16 +5050,17 @@ function openBuy() {
 function closeBuy() { if (S.buying === undefined || S.buying === null) return; S.buying = null; $('buyMenu').classList.remove('on'); if (inMap() && !S.paused) { S.resumedAt = performance.now(); lockMouse(); } }
 const buying = () => S.buying !== undefined && S.buying !== null;
 const BUY_MENUS = { pistols: [1, L('권총', 'Pistols'), L('권총 구매(보조 무기)', 'Buy pistols (secondary weapon)')], shotguns: [2, L('산탄총', 'Shotguns'), L('산탄총 구매(주 무기)', 'Buy shotguns (primary weapon)')], smgs: [3, L('기관단총', 'SMG'), L('기관단총(주 무기)', 'Buy submachine guns (primary weapon)')],
-  rifles: [4, L('소총', 'Rifles'), L('소총 구매(주 무기)', 'Buy rifles (primary weapon)')], machineguns: [5, L('기관총', 'Machine guns'), L('기관총 구매(주 무기)', 'Buy machine guns (primary weapon)')] };
+  rifles: [4, L('소총', 'Rifles'), L('소총 구매(주 무기)', 'Buy rifles (primary weapon)')], machineguns: [5, L('기관총', 'Machine guns'), L('기관총 구매(주 무기)', 'Buy machine guns (primary weapon)')], equipment: [6, L('장비', 'Equipment'), L('장비 구매', 'Buy equipment')] };
+const csSpec = (id) => ARMS.A.GUNS[id] || ARMS.A.NADES[id];
 const buyList = () => {
-  const t = S.team === 3 ? 3 : 2; if (S.buying) return Object.entries(ARMS.A.GUNS).filter(([, g]) => g.menu === S.buying && g.key[t]).map(([id, g]) => [g.key[t], g.shown[EN ? 1 : 0], id]);
+  const t = S.team === 3 ? 3 : 2; if (S.buying === 'equipment') return Object.entries(ARMS.A.NADES).map(([id, g]) => [g.key, g.shown[EN ? 1 : 0], id]); if (S.buying) return Object.entries(ARMS.A.GUNS).filter(([, g]) => g.menu === S.buying && g.key[t]).map(([id, g]) => [g.key[t], g.shown[EN ? 1 : 0], id]);
   return [...Object.entries(BUY_MENUS).map(([k, m]) => [m[0], m[1], '>' + k]), [7, L('주 무기 탄약', 'Primary ammo'), '+1'], [8, L('보조 무기 탄약', 'Secondary ammo'), '+2']];
 };
 function drawBuy(at = null) {
-  const el = $('buyMenu'), l = buyList().sort((a, b) => a[0] - b[0]), G = ARMS.A.GUNS, g = at && G[at]; el.classList.add('on');
+  const el = $('buyMenu'), l = buyList().sort((a, b) => a[0] - b[0]), G = { ...ARMS.A.GUNS, ...ARMS.A.NADES }; el.classList.add('on');
   el.innerHTML = `<h2>${S.buying ? BUY_MENUS[S.buying][2] : L('구매 메뉴', 'BUY MENU')}</h2><div class="l">${l.map(([n, t, id]) => `<button data-buy="${esc(id)}"><b>${n}</b> ${esc(t)}${G[id] && G[id].name !== t ? `<small>${esc(G[id].name)}</small>` : ''}</button>`).join('')}<button data-buy="0" class="x"><b>0</b> ${L('취소', 'Cancel')}</button></div><div class="i"></div>`;
   const show = (id) => {
-    const q = G[id], box = el.querySelector('.i'); if (!q) { box.innerHTML = ''; return; } box.innerHTML = `<div class="p"></div><p>${[[L('탄창', 'Clip'), q.clip], [L('여분 탄약', 'Reserve'), q.carry], [L('피해량', 'Damage'), q.pellets ? `${q.damage} × ${q.pellets}` : q.damage], [L('이동 속도', 'Move speed'), q.speed]].map(([a, b]) => `<span>${a}</span><b>${b}</b>`).join('')}</p>`; const c = buyPic(id); if (c) box.firstChild.appendChild(c);
+    const q = G[id], box = el.querySelector('.i'); if (!q) { box.innerHTML = ''; return; } box.innerHTML = `<div class="p"></div><p>${(q.nade ? [[L('가진 수', 'Carried'), `${ARMS.state.own.has(id)} / ${q.most}`], [L('이동 속도', 'Move speed'), q.speed]] : [[L('탄창', 'Clip'), q.clip], [L('여분 탄약', 'Reserve'), q.carry], [L('피해량', 'Damage'), q.pellets ? `${q.damage} × ${q.pellets}` : q.damage], [L('이동 속도', 'Move speed'), q.speed]]).map(([a, b]) => `<span>${a}</span><b>${b}</b>`).join('')}</p>`; const c = buyPic(id); if (c) box.firstChild.appendChild(c);
   };
   show(at); for (const b of el.querySelectorAll('[data-buy]')) { b.onmouseenter = () => show(b.dataset.buy); b.onclick = () => buy(b.dataset.buy); }
 }
@@ -5026,6 +5072,10 @@ function buyKey(n) { if (!n) return buy('0'); const x = buyList().find((q) => q[
 function buy(id) {
   const st = ARMS.state, G = ARMS.A.GUNS; if (id === '0' || !st) return closeBuy(); if (id[0] === '>') { S.buying = id.slice(1); return drawBuy(); }
   if (id[0] === '+') { const g = st.own[id[1]]; if (g && g.left < G[g.id].carry) { g.left = G[g.id].carry; armSound('basecombatcharacter.itempickup2'); } return; }
+  if (id in ARMS.A.NADES) {
+    if (st.own.has(id) >= ARMS.A.NADES[id].most) return; closeBuy(); const give = () => { const now = ARMS.state; if (now && now.own && csHands() && now.gain(id)) armSound('player.pickupweapon'); };
+    if (ARMS.set.nades) give(); else getGun(ARMS.A.EXTRA).then((ok) => { if (ok) give(); }); return;
+  }
   const has = st.own[G[id].slot]; closeBuy(); if (has && has.id === id) return;
   const give = () => { const now = ARMS.state; if (!now || !now.own || !csHands()) return; const had = now.own[G[id].slot]; if (had && had.id === id) return; throwGun(now.take(ARMS.A.newGun(id))); armSound('player.pickupweapon'); };
   if (ARMS.set.models[id]) give(); else getGun(id).then((ok) => { if (ok) give(); });
@@ -5037,7 +5087,7 @@ function getGun(id) {
     await HOSTED.ready; const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === 'css'); let files = null;
     if (g) try { files = ARMS.V.readBundle(await fetchKept(g, A.gunFile(id))); } catch (err) { console.warn('gun', id, err); }
     if (!files && GAME.game === 'css' && gameList().length) { const fs = await openVpks(gameList()); files = await A.collect('cs', id, async (p) => { const e = fs.get(p); return e ? e.read() : null; }); }
-    if (!files) throw new Error('no files'); if (ARMS.set === set) A.addGun(set, id, files); return ARMS.set === set;
+    if (!files) throw new Error('no files'); if (ARMS.set === set) { if (id === A.EXTRA) A.addNades(set, files); else A.addGun(set, id, files); } return ARMS.set === set;
   })().catch((err) => { console.warn('gun', id, err); delete jobs[id]; toast(L('총을 받지 못했어요. 인터넷 연결을 확인해 주세요', 'Could not fetch the gun. Check the connection')); return false; }));
 }
 function csTick() {
@@ -5052,7 +5102,7 @@ function csTick() {
 function csHud() {
   const g = csGunUp() && S.mode === 'walk' && !S.picking && !S.paused ? ARMS.state.gun : null; if (!g && !ARMS.csHud) return;
   if (!ARMS.csHud || !ARMS.set || ARMS.csHud.files !== ARMS.set.files) { if (!ARMS.set || ARMS.set.cls !== 'cs') return; if (ARMS.csHud) ARMS.csHud.remove(); ARMS.csHud = new CsHud(ARMS.set.files, ARMS.cs); $('hud').prepend(ARMS.csHud.glass, ARMS.csHud.count); }
-  ARMS.csHud.draw(g, !!g && ZOOM.on, innerWidth, innerHeight, window.devicePixelRatio || 1);
+  ARMS.csHud.draw(g && g.id in ARMS.cs.NADES ? { id: g.id, left: ARMS.state.own.has(g.id) } : g, !!g && ZOOM.on, innerWidth, innerHeight, window.devicePixelRatio || 1);
 }
 function csZoom(dt) {
   if (ZOOM.t === undefined || (ZOOM.t >= ZOOM.time && (ZOOM.want || !ZOOM.at))) return; ZOOM.t = Math.min(ZOOM.time, ZOOM.t + dt);
@@ -5125,7 +5175,7 @@ function armSound(name, loop = false) {
     const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), p = s.pitch || [100, 100], vol = (Array.isArray(s.vol) ? s.vol[0] + Math.random() * (s.vol[1] - s.vol[0]) : s.vol) * (goHands() ? 1 / 0.72 : 1); // CS:GO: weapons at 1 in its table (ambient.js goMix)
     src.buffer = buf; src.playbackRate.value = (p[0] + Math.random() * (p[1] - p[0])) / 100; gain.gain.value = fxVolume(/[.](miss|hitworld)$|^(slash|wall)$/.test(name) ? 'Hit' : /[.](single|fire|spin|wind(up|down)|chargeup|modeswitch|explode)$|^weapon_minigun.clipempty$/.test(name) ? 'Shots' : 'Draw') * vol;
     if (AMB.mixer && vol >= 0.15) AMB.mixer.duck(50, buf.duration / src.playbackRate.value);
-    src.connect(gain).connect(audioCtx.destination); src.start(); if (s.channel) ARMS.src = src;
+    src.connect(gain).connect(audioCtx.bus); src.start(); if (s.channel) ARMS.src = src;
     if (loop) { src.loop = !/wind(up|down)$/.test(name); ARMS.loopSrc = src; }
   });
 }
@@ -5236,7 +5286,7 @@ function frame(now) {
   } finally { scene.matrixWorldAutoUpdate = true; S.group.children = all; }
   if (S.collView) showTriggers();
   drawFx();
-  if (GPUT) GPUT.part('hands'); drawKnife(dt); drawArms(dt); if (GPUT) GPUT.part('finish'); ccEnd(colors); if (GPUT) GPUT.end(); attackUi();
+  if (GPUT) GPUT.part('hands'); drawKnife(dt); drawArms(dt); if (GPUT) GPUT.part('finish'); ccEnd(colors); if (GPUT) GPUT.end(); drawBlind(dt); attackUi();
   if (S.note && S.note.length && !S.picking) showMapNote();
   if (KEYS.due && !S.picking) { KEYS.due = false; showKeys(true, now + 10000); }
   if (KEYS.till && now > KEYS.till) showKeys(false);
@@ -5740,4 +5790,4 @@ if (IN_ANDROID_APP) {
   look([6, 3, 4, 6, 10, 15, 30, 60, 120]);
 }
 
-window.__viewer = { S, CSF: { getGun, buy, buyKey, openBuy, throwGun, csFloor, bulletHit, farSide }, get FX() { return FX; }, get HITS() { return HITS; }, get MARKS() { return MARKS; }, get EXPO() { return EXPO; }, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, FLY, BREAKS, KEYS, RES, updatePvs, AMB, SET, get actx() { return audioCtx; } };
+window.__viewer = { S, CSF: { get all() { return CSF; }, blind, csNades, getGun, buy, buyKey, openBuy, throwGun, csFloor, bulletHit, farSide }, get FX() { return FX; }, get HITS() { return HITS; }, get MARKS() { return MARKS; }, get EXPO() { return EXPO; }, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, FLY, BREAKS, KEYS, RES, updatePvs, AMB, SET, get actx() { return audioCtx; } };
