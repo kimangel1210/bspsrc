@@ -16,26 +16,29 @@ export class FxDraw {
     const ix = new Uint16Array(MOST * 6); for (let i = 0; i < MOST; i++) ix.set([0, 1, 2, 0, 2, 3].map((k) => i * 4 + k), i * 6); g.setIndex(new THREE.BufferAttribute(ix, 1));
     this.mesh = new THREE.Mesh(g, []); this.mesh.frustumCulled = false; this.scene.add(this.mesh);
     this.shared = { depth: { value: null }, size: { value: new THREE.Vector2() }, near: { value: 1 }, far: { value: 1 }, expo };
-    this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { layer: { value: null }, pic: { value: null } },
+    this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { layer: { value: null }, pic: { value: null }, warp: { value: null }, warps: { value: false } },
       vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
-      fragmentShader: `uniform sampler2D layer; uniform sampler2D pic; void main() { ivec2 q = ivec2(gl_FragCoord.xy); vec4 l = texelFetch(layer, q, 0); if (l.a <= 0.0 && max(l.r, max(l.g, l.b)) <= 0.0) discard;
+      fragmentShader: `uniform sampler2D layer; uniform sampler2D pic; uniform sampler2D warp; uniform bool warps; void main() { ivec2 q = ivec2(gl_FragCoord.xy), s = textureSize(pic, 0); vec2 b = warps ? texelFetch(warp, q, 0).xy : vec2(0.0); vec4 l = texelFetch(layer, q, 0); if (l.a <= 0.0 && max(l.r, max(l.g, l.b)) <= 0.0 && b == vec2(0.0)) discard;
+        q = clamp(q + ivec2(b * vec2(s)), ivec2(0), s - 1);
         gl_FragColor = vec4(pow(pow(texelFetch(pic, q, 0).rgb, vec3(2.2)) * (1.0 - min(l.a, 1.0)) + l.rgb, vec3(1.0 / 2.2)), 1.0); }` })); this.quad.frustumCulled = false;
     this.over = new THREE.Scene(); this.over.add(this.quad); this.cam = new THREE.Camera();
   }
   _material(name) {
     if (this.mats.has(name)) return this.mats.get(name); let m = null; const v = this.files.get('materials/' + name);
     if (v) {
-      const kv = readMaterial(v), b = this.files.get(`materials/${slash(kv.$basetexture)}.vtf`), t = b && decodeVtf(b, 1024), card = /spritecard/i.test(new TextDecoder('latin1').decode(v).slice(0, 40)), num = (k, d) => (kv[k] === undefined ? d : Number(kv[k]));
+      const kv = readMaterial(v), bends = !!kv.$refractamount, b = this.files.get(`materials/${slash(bends ? kv.$normalmap : kv.$basetexture)}.vtf`), t = b && decodeVtf(b, 1024), card = /spritecard/i.test(new TextDecoder('latin1').decode(v).slice(0, 40)), num = (k, d) => (kv[k] === undefined ? d : Number(kv[k]));
       if (t) {
-        const tex = new THREE.DataTexture(t.data, t.w, t.h, THREE.RGBAFormat); tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true; tex.needsUpdate = true;
-        m = { card, wide: t.w, sheet: card ? parseSheet(b) : null, add: num('$additive', 0) ? 1 : 0, soft: card && num('$depthblend', 1) ? num('$depthblendscale', 50) : 0, max: num('$maxsize', 20), fade: num('$startfadesize', 10), gone: num('$endfadesize', 20), min: num('$minsize', 0), blend: num('$blendframes', 1),
-          mat: new THREE.ShaderMaterial({ transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, uniforms: { map: { value: tex }, ...this.shared },
+        const tex = new THREE.DataTexture(t.data, t.w, t.h, THREE.RGBAFormat); tex.colorSpace = bends ? THREE.NoColorSpace : THREE.SRGBColorSpace; tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true; tex.needsUpdate = true;
+        m = { card, wide: t.w, sheet: card ? parseSheet(b) : null, add: num('$additive', 0) ? 1 : 0, soft: card && num('$depthblend', 1) ? num('$depthblendscale', 50) : 0, max: num('$maxsize', 20), fade: num('$startfadesize', 10), gone: num('$endfadesize', 20), min: num('$minsize', 0), blend: num('$blendframes', 1), bends,
+          mat: new THREE.ShaderMaterial({ transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, uniforms: { map: { value: tex }, over: { value: new THREE.Vector2(num('srgb?$overbrightfactor', num('$overbrightfactor', 1)), num('$addself', 0)) }, bend: { value: bends ? num('$refractamount', 0) : 0 }, ...this.shared },
             vertexShader: 'attribute vec2 uv2; attribute vec4 tint; attribute vec3 how; varying vec2 vA; varying vec2 vB; varying vec4 vT; varying vec3 vH; varying float vZ; void main() { vA = uv; vB = uv2; vT = vec4(pow(tint.rgb, vec3(2.2)), tint.a); vH = how; vec4 e = viewMatrix * vec4(position, 1.0); vZ = -e.z; gl_Position = projectionMatrix * e; }',
             // feathered where it nears what is behind, but not beyond the 192 units the game keeps depth for
-            fragmentShader: `uniform sampler2D map; uniform sampler2D depth; uniform vec2 size; uniform float near; uniform float far; uniform vec3 expo; varying vec2 vA; varying vec2 vB; varying vec4 vT; varying vec3 vH; varying float vZ;
+            fragmentShader: `uniform sampler2D map; uniform vec2 over; uniform float bend; uniform sampler2D depth; uniform vec2 size; uniform float near; uniform float far; uniform vec3 expo; varying vec2 vA; varying vec2 vB; varying vec4 vT; varying vec3 vH; varying float vZ;
               void main() { float d = texelFetch(depth, ivec2(gl_FragCoord.xy), 0).r, z = near * far / (far - d * (far - near)); if (vZ > z) discard;
-                vec4 c = mix(texture2D(map, vA), texture2D(map, vB), vH.x) * vT; if (vH.z > 0.0) c.a *= clamp(max(smoothstep(0.75, 1.0, z / 192.0), (z - vZ) / vH.z), 0.0, 1.0);
-                if (c.a <= 0.01) discard; gl_FragColor = vec4(c.rgb * c.a * expo.x, vH.y > 0.5 ? 0.0 : c.a); }` }) };
+                vec4 t = mix(texture2D(map, vA), texture2D(map, vB), vH.x), c = t * vT; float a = vT.a; if (vH.z > 0.0) a *= clamp(max(smoothstep(0.75, 1.0, z / 192.0), (z - vZ) / vH.z), 0.0, 1.0); c.a = t.a * a;
+                if (bend != 0.0) { gl_FragColor = vec4((t.xy * 2.0 - 1.0) * vec2(bend, -bend) * c.a, 0.0, 0.0); return; } // Refract: how far off the picture behind is taken
+                if (c.a <= 0.01 && over.y == 0.0) discard; vec3 l = c.rgb * over.x; // $addself: part of it is light on top, however thin it is
+                gl_FragColor = vec4((l * c.a + over.x * over.y * a * l * c.a) * expo.x, vH.y > 0.5 ? 0.0 : c.a); }` }) };
       }
     }
     if (!m) console.warn('particle material', name); this.mats.set(name, m); return m;
@@ -81,7 +84,7 @@ export class FxDraw {
           const near = Math.max(0.1, (l - 24) / l), k = m.wide / 2 * l * near / 200; a *= Math.min(1, 1440000 / (l * l)); put([[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([i, j]) => [0, 1, 2].map((z) => C[z] + D[z] * near + (R[z] * i + U[z] * j) * k)), A, B, next, p.color, a, { ...m, add: 1, soft: 0 }); continue;
         }
         if (r.fn !== 'render_animated_sprites') continue;
-        if (m.card) { rad = Math.max(rad, m.min * l); if (rad > m.fade * l) { if (rad > m.gone * l) continue; a *= 1 - (rad - m.fade * l) / ((m.gone - m.fade) * l); } rad = Math.min(rad, m.max * l); }
+        if (m.bends) { /* no sprite card */ } else if (m.card) { rad = Math.max(rad, m.min * l); if (rad > m.fade * l) { if (rad > m.gone * l) continue; a *= 1 - (rad - m.fade * l) / ((m.gone - m.fade) * l); } rad = Math.min(rad, m.max * l); }
         const o = p.rot * Math.PI / 180, c = Math.cos(o) * rad, y = Math.sin(o) * rad, X = r.orientation_type === 2 ? [1, 0, 0] : p.flip ? R.map((x) => -x) : R, Y = r.orientation_type === 2 ? [0, 1, 0] : U;
         put([[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([i, j]) => [0, 1, 2].map((z) => p.pos[z] + X[z] * (i * c - j * y) + Y[z] * (i * y + j * c))), A, B, next, p.color, a, m);
       }
@@ -95,9 +98,11 @@ export class FxDraw {
     const w = target.width, h = target.height; if (!this.rt || this.rt.width !== w || this.rt.height !== h) { if (this.rt) this.rt.dispose(); this.rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false }); }
     const u = this.shared; u.depth.value = target.depthTexture; u.near.value = camera.near; u.far.value = camera.far;
     const auto = renderer.autoClear, back = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha(); renderer.autoClear = false;
-    renderer.setRenderTarget(this.rt); renderer.setClearColor(0, 0); renderer.clear(true, false, false); renderer.render(this.scene, camera);
+    const q = this.quad.material.uniforms, mats = this.mesh.material, bends = new Set([...this.mats.values()].filter((m) => m && m.bends).map((m) => m.mat)), warps = q.warps.value = mats.some((m) => bends.has(m));
+    const pass = (rt, which) => { for (const m of mats) m.visible = bends.has(m) === which; renderer.setRenderTarget(rt); renderer.setClearColor(0, 0); renderer.clear(true, false, false); renderer.render(this.scene, camera); for (const m of mats) m.visible = true; };
+    pass(this.rt, false); if (warps) { if (!this.wrt || this.wrt.width !== w || this.wrt.height !== h) { if (this.wrt) this.wrt.dispose(); this.wrt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false }); } pass(this.wrt, true); q.warp.value = this.wrt.texture; }
     // the antialiased side of it, as app.js ccBegin takes it
-    target.samples = 4; renderer.setRenderTarget(target); target.samples = 0; renderer.setClearColor(back, alpha); const q = this.quad.material.uniforms; q.layer.value = this.rt.texture; q.pic.value = target.texture; renderer.render(this.over, this.cam); renderer.autoClear = auto;
+    target.samples = 4; renderer.setRenderTarget(target); target.samples = 0; renderer.setClearColor(back, alpha); q.layer.value = this.rt.texture; q.pic.value = target.texture; renderer.render(this.over, this.cam); renderer.autoClear = auto;
   }
-  dispose() { for (const m of this.mats.values()) if (m) { m.mat.uniforms.map.value.dispose(); m.mat.dispose(); } this.geo.dispose(); this.quad.geometry.dispose(); this.quad.material.dispose(); if (this.rt) this.rt.dispose(); }
+  dispose() { for (const m of this.mats.values()) if (m) { m.mat.uniforms.map.value.dispose(); m.mat.dispose(); } this.geo.dispose(); this.quad.geometry.dispose(); this.quad.material.dispose(); if (this.rt) this.rt.dispose(); if (this.wrt) this.wrt.dispose(); }
 }
