@@ -5020,7 +5020,7 @@ function unblind() { CSF.blind = null; CSF.snap = false; for (const e of CSF.ove
 function drawBlind(dt) { // two layers over everything of the game: the picture of the moment, and white
   const B = CSF.blind; if (!B) return; if (!S.paused) B.t += dt; if (B.t >= B.time || S.picking) { unblind(); return; }
   if (!CSF.over) CSF.over = ['canvas', 'div'].map((n) => { const e = document.createElement(n); Object.assign(e.style, { position: 'fixed', inset: 0, width: '100%', height: '100%', zIndex: 6, pointerEvents: 'none', mixBlendMode: 'plus-lighter' }); if (n === 'div') e.style.background = '#fff'; document.body.appendChild(e); return e; });
-  const [w, g] = CSF.nade.goes(B.t / B.time), c = CSF.over[0], d = renderer.domElement; if (CSF.snap) { CSF.snap = false; c.width = d.width; c.height = d.height; c.getContext('2d').drawImage(d, 0, 0); }
+  const [w, g] = CSF.nade.goes(B.t, B.time), c = CSF.over[0], d = renderer.domElement; if (CSF.snap) { CSF.snap = false; c.width = d.width; c.height = d.height; c.getContext('2d').drawImage(d, 0, 0); }
   c.style.opacity = (g * B.most).toFixed(3); CSF.over[1].style.opacity = (w * B.most).toFixed(3); for (const e of CSF.over) e.style.display = S.paused || S.settingsOpen || buying() ? 'none' : 'block'; // menus are over it
 }
 function drawNades() {
