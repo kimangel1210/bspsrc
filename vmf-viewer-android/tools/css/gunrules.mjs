@@ -29,3 +29,10 @@ process.exitCode=bad?1:0;
  const Q=mk('famas',{});pre(Q);Q.tick(0,1);Q.tick();Q.tick(1);for(let i=0;i<30;i++)Q.tick(1);ok('famas burst',Q.shotsLog.length===3&&Q.own[1].clip===22);
  let still=0;for(const id in C.GUNS){const A=mk(id,{},Math.random);pre(A);for(let k=0;k<30;k++){A.own[C.GUNS[id].slot].clip=5;A.next=0;const at=A.at;A.tick();A.tick(1);if(A.at===at)still++;A.shots3=0}}ok('every shot moves the gun',!still,still);
  console.log('more done');}
+{ // grenades (grenadehands.nut): off 7 ticks after the button is let go, the next thing in hand 52 after
+ C.addNades(set,readBundle(new Uint8Array(zlib.gunzipSync(fs.readFileSync(process.argv[2]+'/'+C.gunFile(C.EXTRA))))));
+ const go=(own,id)=>{const t=[];const H=new C.Hands(set,2,own,{toss:(k)=>t.push([k,H.ticks]),zoom(){},flash(){},shoot(){},body:()=>({ground:true,duck:false,speed:0,fall:0})});H.draw(4,0,true,id);for(let i=0;i<60;i++)H.tick();for(let i=0;i<28;i++)H.tick(1);const n=H.ticks+1;let k=0;while(H.key===4&&H.gun.id===id&&H.kind!=='draw'&&k++<90)H.tick();return{H,t,off:t[0]&&t[0][1]-n,next:H.ticks-n}};
+ const a=new C.Carried('glock');a[1]=C.newGun('ak47');a.nades.hegrenade=1;const x=go(a,'hegrenade');ok('thrown after 7',x.off===7,x.off);ok('the heaviest after 52',Math.abs(x.next-52)<=1&&x.H.key===1&&!a.has('hegrenade'),x.next+' '+x.H.key);
+ const b=new C.Carried('glock');b.nades.flashbang=2;const y=go(b,'flashbang');ok('the second flashbang',y.H.key===4&&b.has('flashbang')===1&&y.t.length===1);
+ const c=new C.Carried('glock');c.nades={hegrenade:1,smokegrenade:1};const H=new C.Hands(set,2,c,{zoom(){},body:()=>({ground:true})});H.draw(4);const k=[H.gun.id];H.draw(4);k.push(H.gun.id);H.draw(4);k.push(H.gun.id);ok('the key goes round',k.join()==='hegrenade,smokegrenade,hegrenade',k);ok('no throwing away',H.drop()===null);ok('at most one',!H.gain('hegrenade')&&H.gain('flashbang')&&H.gain('flashbang')&&!H.gain('flashbang'));
+ console.log('grenades done');process.exitCode=bad?1:0;}

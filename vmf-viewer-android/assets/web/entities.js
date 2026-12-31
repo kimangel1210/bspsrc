@@ -895,11 +895,11 @@ export class EntitySystem {
     return true;
   }
   /** an explosion (CTFGameRules::RadiusDamage): whatever breaks within reach and in its sight takes less the further it is, half at the edge. sees(from, to) -> the body met, null: nothing between */
-  blast(at, damage, radius, sees) {
+  blast(at, damage, radius, sees, falls = (d) => damage * (1 - 0.5 * Math.min(1, d / radius))) {
     for (const e of this.ents.filter((x) => x.alive && x.body >= 0 && /^func_(breakable|breakable_surf|physbox|button)$/.test(x.cls))) {
       const b = this.bodies[e.body]; if (!b || !b.active || !b.wmin) continue; const near = at.map((x, k) => Math.max(b.wmin[k], Math.min(b.wmax[k], x))); if (Math.hypot(...near.map((x, k) => x - at[k])) > radius) continue;
       const mid = at.map((x, k) => (b.wmin[k] + b.wmax[k]) / 2), met = sees(at, mid); if (met && met.body !== e.body) continue;
-      const end = met ? met.at : mid, d = Math.hypot(...end.map((x, k) => x - at[k])); this.hurt(e.body, damage * (1 - 0.5 * Math.min(1, d / radius)), 'blast', near);
+      const end = met ? met.at : mid, d = Math.hypot(...end.map((x, k) => x - at[k])); this.hurt(e.body, falls(d), 'blast', near);
     }
   }
   _sound(name) { if (name && this.hooks.sound) this.hooks.sound(name); }
