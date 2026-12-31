@@ -2424,7 +2424,7 @@ function enterMap(map, name) {
   applyAir();
   S.autoHop = hopAuto(); S.checkpoints = [];
   applyRules();
-  KNIFE.state = null; ARMS.state = null; ARMS.key = 0; clearFlyers(); loadKnife(); loadMarks(); loadPhysics(map); S.marks = []; S.markBatches = null; S.boxed = 0;
+  KNIFE.state = null; ARMS.state = null; ARMS.key = 0; clearStands(); clearFlyers(); loadKnife(); loadMarks(); loadPhysics(map); S.marks = []; S.markBatches = null; S.boxed = 0;
   setTimeout(prepareSteps, 0); // the floor materials of this map: decode their footsteps ahead
   S.world = new CollisionWorld(map.brushes, map.terrain);
   S.waterWorld = map.water && map.water.length ? new CollisionWorld(map.water) : null;
@@ -2891,9 +2891,10 @@ addEventListener('keydown', (e) => {
   if (FINE_POINTER && !e.repeat && !e.ctrlKey && !e.metaKey) {
     if (e.code === 'KeyZ') saveCheckpoint();
     if (e.code === 'KeyX') gotoCheckpoint();
+    if (e.code === 'KeyT') standKey(true);
   }
 });
-addEventListener('keyup', (e) => { S.keys.delete(e.code); if (e.code === 'Tab') showScore(false); });
+addEventListener('keyup', (e) => { S.keys.delete(e.code); if (e.code === 'Tab') showScore(false); if (e.code === 'KeyT') standKey(false); });
 addEventListener('blur', () => { S.keys.clear(); S.tapped.clear(); KNIFE.btn = KNIFE.hit = 0; showScore(false); });
 // a clicked HUD button gives focus back, so keys keep driving the player
 document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('#hud button'); if (b) b.blur(); });
@@ -4458,9 +4459,10 @@ function drawFx() {
   if ((FX.n = FX.draw.fill(l.flatMap((s) => [...s.all()]), camera))) { settle(true); FX.draw.draw(renderer, camera, CC.rt); }
 }
 // their models, out of the guns' bundle, lit as the thing in one's hands is, by the light where they are
+function flyFiles(files) { if (FLY.of === files) return; FLY.of = files; FLY.models = {}; FLY.set = { files, textures: [], texAt: new Map() }; for (const t of FLY.texs || []) t && t.dispose(); FLY.texs = []; for (const g of FLY.geos.values()) g.dispose(); FLY.geos = new Map(); }
 function flyer(p) {
   const A = ARMS.A, V = ARMS.V, files = csHands() ? ARMS.set && ARMS.set.files : ARMS.more; if (!A || !files || !A.FLYERS) return null;
-  if (FLY.of !== files) { FLY.of = files; FLY.models = {}; FLY.set = { files, textures: [], texAt: new Map() }; for (const t of FLY.texs || []) t && t.dispose(); FLY.texs = []; for (const g of FLY.geos.values()) g.dispose(); FLY.geos = new Map(); }
+  flyFiles(files);
   if (!(p.kind in FLY.models)) { const set = FLY.set; try { FLY.models[p.kind] = files.has(A.FLYERS[p.kind] + '.mdl') ? A.buildModel(A.FLYERS[p.kind], files, A.texturePath(set), false) : null; } catch (err) { console.warn('flyer', p.kind, err); FLY.models[p.kind] = null; } }
   const M = FLY.models[p.kind]; if (!M) return null;
   const T = FLY.texs = FLY.texs || [], tex = (i, clamp) => { if (!(i >= 0)) return null; if (!T[i]) { const t = FLY.set.textures[i], x = T[i] = new THREE.DataTexture(t.data, t.w, t.h, THREE.RGBAFormat); x.wrapS = x.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping; x.magFilter = THREE.LinearFilter; x.minFilter = clamp ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter; x.generateMipmaps = !clamp; x.needsUpdate = true; } return T[i]; };
@@ -4811,7 +4813,7 @@ function showKeys(on, till = null) {
   KEYS.on = on; KEYS.till = on ? till : null;
   if (on) {
     const rows = [...(knifeOn() && !(csHands() && ARMS.set) ? [[L('클릭', 'Click'), L('베기 · 찌르기', 'Slash · stab')], ['3', L('칼 꺼내기', 'Draw the knife')]] : []),
-      ...(!armsOn() ? [] : [[L('클릭', 'Click'), L('쏘기, 근접 무기 휘두르기', 'Shoot, swing the melee weapon')], [`1–${Math.max(3, ...(ARMS.set ? ARMS.set.slots.map((x) => x.key) : []))} · ${L('휠', 'wheel')}`, L('무기 바꾸기', 'Switch weapons')], ...((ARMS.guns || csHands()) && !goHands() ? [['R', L('재장전', 'Reload')]] : []), ...(csHands() ? [[L('우클릭', 'Right click'), L('조준경, 소음기, 점사', 'Scope, silencer, burst')], ['B', L('총 고르기 · 탄약', 'Guns and ammo')], ['4', L('수류탄', 'Grenades')], ['G', L('총 버리기', 'Drop the gun')], ['Q', L('바로 전 무기', 'Last weapon')]] : [])]),
+      ...(!armsOn() ? [] : [[L('클릭', 'Click'), L('쏘기, 근접 무기 휘두르기', 'Shoot, swing the melee weapon')], [`1–${Math.max(3, ...(ARMS.set ? ARMS.set.slots.map((x) => x.key) : []))} · ${L('휠', 'wheel')}`, L('무기 바꾸기', 'Switch weapons')], ...((ARMS.guns || csHands()) && !goHands() ? [['R', L('재장전', 'Reload')]] : []), ...(csHands() ? [[L('우클릭', 'Right click'), L('조준경, 소음기, 점사', 'Scope, silencer, burst')], ['B', L('총 고르기 · 탄약', 'Guns and ammo')], ['4', L('수류탄', 'Grenades')], ['G', L('총 버리기', 'Drop the gun')], ['Q', L('바로 전 무기', 'Last weapon')], ...(goMap() ? [] : [['T', L('분신 세우기 · 길게: 모두 지우기', 'Stand-in · hold: remove all')]])] : [])]),
       ...(S.P.cls.rules && S.P.cls.rules.walk ? [['Shift', L('조용히 걷기', 'Walk quietly')]] : []),
       ...(classList().length < 2 ? [] : [[',', L('병과 변경', 'Change class')]]),
       ['F', L('노클립', 'Noclip')], ['[ / ]', L('노클립 속도 -100 / +100', 'Noclip speed -100 / +100')], ['Y', L('다시 시작', 'Restart')], ['Z', L('체크포인트 저장', 'Save a checkpoint')], ['X', L('체크포인트로 가기', 'Back to the checkpoint')],
@@ -5098,12 +5100,62 @@ function floorTick() {
   if (got) { st.take(got); armSound('player.pickupweapon'); }
 }
 function drawFloor() {
-  drawNades();
+  drawNades(); drawStands();
   const f = ARMS.floor; if (!f || f.map !== S.map) return; const a = Math.min(1, S.acc / TICK);
   for (const g of f.list) {
     let o = CSF.objs.get(g.id); const { at, A } = f.place(g, a); if (o === undefined) CSF.objs.set(g.id, (o = flyer({ kind: 'cs_' + g.gun.id + (g.gun.quiet ? '_quiet' : ''), pos: g.body.c }))); if (!o) continue;
     if (goMap()) o.matrix.makeBasis(...A.map((x) => new THREE.Vector3(...x))); else o.matrix.makeBasis(new THREE.Vector3(...A[1]), new THREE.Vector3(...A[0]).negate(), new THREE.Vector3(...A[2])); o.matrix.setPosition(...at); o.matrixWorldNeedsUpdate = true; // CS:S's pictures are made a quarter turn off their bodies (the root bone turns them), CS:GO's are not
   }
+}
+// ---- stand-ins (분신): the player as they stand, set up to be shot at (standin.js). T: one here; T at one: that one goes; T held: all go
+const STANDS_MOST = 10;
+var STAND = { list: [], mod: null, files: null, rigs: {}, job: null, n: 0, key: 0 };
+const standsOn = () => csHands() && !goMap() && !!csSet() && S.mode === 'walk' && !S.picking; // CS:S only for now
+async function loadStands() {
+  if (STAND.files) return true; return (STAND.job = STAND.job || (async () => {
+    const [M, A, V] = await Promise.all([import('./standin.js'), import('./anim.js'), import('./viewmodel.js')]); await HOSTED.ready; const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === playing().id); if (!g) throw new Error('no host');
+    STAND.files = V.readBundle(await fetchKept(g, M.CS.file)); STAND.mod = M; STAND.A = A; return true;
+  })().catch((err) => { console.warn('stand-in', err); STAND.job = null; toast(L('분신을 받지 못했어요. 인터넷 연결을 확인해 주세요', 'Could not fetch the stand-in. Check the connection')); return false; }));
+}
+function standRig(team) { const C = STAND.mod.CS, f = STAND.files; return (STAND.rigs[team] = STAND.rigs[team] || new STAND.mod.Rig(f.get(C.models[team] + '.mdl'), [f.get(C.shared), f.get(C.extra[team])])); }
+async function placeStand() {
+  const st = ARMS.state, look = lookOf(), gun = st.gun, c = { map: S.map, team: S.team === 3 ? 3 : 2, pos: [S.pos.x, S.pos.y, S.pos.z], yaw: look.yaw, pitch: look.pitch, duck: S.P.ducking, air: S.P.onGround ? null : Math.max(0, (302 - S.vel.z) / 800), gun: gun ? gun.id : 'knife', quiet: !!(gun && gun.quiet), id: ++STAND.n, objs: null };
+  if (!await loadStands() || S.map !== c.map) return; c.bones = STAND.mod.csPose(standRig(c.team), c.gun, c); STAND.list.push(c); while (STAND.list.length > STANDS_MOST) dropStand(STAND.list[0]);
+}
+function dropStand(c) { STAND.list.splice(STAND.list.indexOf(c), 1); undrawStand(c); }
+function undrawStand(c) {
+  for (const o of c.objs || []) if (o) { o.removeFromParent(); for (const m of o.children) m.material.dispose(); }
+  for (const k of [`stand${c.id}`, `stand${c.id}g`]) { const M = FLY.models[k]; if (M) for (const me of M.meshes) { const g = FLY.geos.get(me); if (g) { g.dispose(); FLY.geos.delete(me); } } delete FLY.models[k]; } c.objs = null;
+}
+const clearStands = () => { for (const c of STAND.list.slice()) dropStand(c); };
+/** its body and what it holds, bent once into its pose, as things flyer() can draw */
+function drawnStand(c) {
+  const A = ARMS.A, C = STAND.mod.CS, files = ARMS.set.files, rig = standRig(c.team); for (const [p, b] of STAND.files) if (!files.has(p)) files.set(p, b); flyFiles(files);
+  const bend = (path, bones) => { const M = A.buildModel(path, files, A.texturePath(FLY.set)), pose = STAND.A.skinPose(M.bones, bones(M.bones)); return { ...M, meshes: M.meshes.map((me) => { const o = { ...me, positions: new Float32Array(me.positions.length), normals: new Float32Array(me.normals.length) }; STAND.A.skinMesh(me, pose, o.positions, o.normals); return o; }) }; };
+  const rest = (l) => { const r = new Float32Array(l.length * 7); l.forEach((b, i) => { r.set(b.pos, i * 7); r.set(b.quat, i * 7 + 3); }); return r; }, given = (b) => { const i = rig.at.get(b.name); return i === undefined ? null : [c.bones, i * 12]; };
+  FLY.models[`stand${c.id}`] = bend(C.models[c.team], (l) => STAND.A.worldPose(l, rest(l), given)); const own = C.held[c.gun] || C.held[`${c.gun}:${c.team}`], w = own ? 'models/weapons/' + own : A.FLYERS['cs_' + c.gun + (c.quiet ? '_quiet' : '')];
+  if (w && files.has(w + '.mdl')) FLY.models[`stand${c.id}g`] = bend(w, (l) => STAND.A.worldPose(l, rest(l), given)); // it hangs on the hand's bone of the same name
+  const at = [c.pos[0], c.pos[1], c.pos[2] + 40]; return [`stand${c.id}`, `stand${c.id}g`].map((kind) => (FLY.models[kind] ? flyer({ kind, pos: at }) : null));
+}
+function drawStands() {
+  if (!STAND.list.length || !csSet()) return; const files = ARMS.set.files; if (FLY.of && FLY.of !== files) for (const c of STAND.list) undrawStand(c);
+  for (const c of STAND.list) {
+    if (!c.objs) { c.objs = drawnStand(c); for (const o of c.objs) if (o) { o.matrix.makeRotationZ(c.yaw * DEG).setPosition(...c.pos); o.matrixWorldNeedsUpdate = true; } }
+    const e = camera.position, inside = Math.hypot(e.x - c.pos[0], e.y - c.pos[1]) < 26 && e.z > c.pos[2] - 8 && e.z < c.pos[2] + 80; for (const o of c.objs) if (o) o.visible = !inside; // still standing in it
+  }
+}
+/** the one looked at, or null */
+function aimedStand() {
+  const e = [S.pos.x, S.pos.y, S.pos.z + S.P.eye], f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).toArray(), wall = bulletHit(e, f, 8192), far = wall ? Math.hypot(...wall.at.map((x, k) => x - e[k])) : 8192; let best = null, near = far;
+  for (const c of STAND.list) {
+    if (Math.hypot(e[0] - c.pos[0], e[1] - c.pos[1]) < 26) continue; const mn = [c.pos[0] - 16, c.pos[1] - 16, c.pos[2]], mx = [c.pos[0] + 16, c.pos[1] + 16, c.pos[2] + (c.duck ? 54 : 72)]; let a = 0, b = near;
+    for (let k = 0; k < 3; k++) { const d = Math.abs(f[k]) < 1e-9 ? 1e-9 : f[k], t = (mn[k] - e[k]) / d, u = (mx[k] - e[k]) / d; a = Math.max(a, Math.min(t, u)); b = Math.min(b, Math.max(t, u)); } if (a <= b) { near = a; best = c; }
+  }
+  return best;
+}
+function standKey(down) {
+  if (down) { if (!standsOn()) return; STAND.key = setTimeout(() => { STAND.key = 0; if (STAND.list.length) { clearStands(); toast(L('분신을 모두 지웠습니다', 'All stand-ins removed')); } }, 500); return; }
+  if (!STAND.key) return; clearTimeout(STAND.key); STAND.key = 0; if (!standsOn()) return; const c = aimedStand(); if (c) dropStand(c); else placeStand();
 }
 // the buy menu (B): anywhere and for nothing (the user's wish), otherwise laid out as the game's (resource/ui/buymenu_*.res)
 function openBuy() {
@@ -5429,9 +5481,9 @@ function selectPause(i) {
   items.forEach((el, k) => el.classList.toggle('sel', k === Math.max(0, Math.min(items.length - 1, i))));
 }
 const CONTROLS_PC = EN ? [['W A S D', 'Move'], ['Space', 'Jump'], ['C or Ctrl', 'Crouch'], ['Shift', 'Faster in noclip · walk quietly (Counter-Strike)'], ['E', 'Use (the button or door you aim at)'], ['Mouse', 'Look around (click the screen to lock the mouse)'], ['Left / right click', 'Shoot, swing the melee weapon · Counter-Strike: slash / stab'], ['1–5, wheel', 'Switch weapons'],
-  ['F', 'Noclip on/off'], ['[ / ]', 'Noclip speed down / up by 100'], ['R', 'Reload'], ['Y', 'Restart from your team\'s first spawn'], ['Z', 'Save a checkpoint (on the ground)'], ['X', 'Back to the checkpoint'], [',', 'Change class'], ['V', 'Collision view'], ['M', 'Markers (spawn points, boxes for props with missing models)'], ['Tab', 'Map info (while held)'], ['P', 'Speedometer'], ['H', 'Show or hide the key list'], ['Esc', 'Menu'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Hold Esc', 'Leave full screen']] : [])]
+  ['F', 'Noclip on/off'], ['[ / ]', 'Noclip speed down / up by 100'], ['R', 'Reload'], ['Y', 'Restart from your team\'s first spawn'], ['Z', 'Save a checkpoint (on the ground)'], ['X', 'Back to the checkpoint'], ['T', 'Set up a stand-in to shoot at, or remove the one you aim at; hold to remove all (Counter-Strike: Source)'], [',', 'Change class'], ['V', 'Collision view'], ['M', 'Markers (spawn points, boxes for props with missing models)'], ['Tab', 'Map info (while held)'], ['P', 'Speedometer'], ['H', 'Show or hide the key list'], ['Esc', 'Menu'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Hold Esc', 'Leave full screen']] : [])]
   : [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게 · 조용히 걷기 (카운터 스트라이크)'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'], ['왼쪽 · 오른쪽 클릭', '쏘기, 근접 무기 휘두르기 · 카운터 스트라이크는 베기 · 찌르기'], ['1~5 · 휠', '무기 바꾸기'],
-  ['F', '노클립 켜기·끄기'], ['[ / ]', '노클립 속도 100씩 줄이기 / 늘리기'], ['R', '재장전'], ['Y', '다시 시작 (팀의 첫 스폰으로)'], ['Z', '체크포인트 저장 (땅에서만)'], ['X', '체크포인트로 가기'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['H', '키 안내 켜기·끄기'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
+  ['F', '노클립 켜기·끄기'], ['[ / ]', '노클립 속도 100씩 줄이기 / 늘리기'], ['R', '재장전'], ['Y', '다시 시작 (팀의 첫 스폰으로)'], ['Z', '체크포인트 저장 (땅에서만)'], ['X', '체크포인트로 가기'], ['T', '분신 세우기, 조준한 분신 지우기 · 길게 누르면 모두 지우기 (카운터 스트라이크: 소스)'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['H', '키 안내 켜기·끄기'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
 const CONTROLS_TOUCH = EN ? [['Left half', 'Where you press is the joystick center: drag to move'], ['Right half', 'Drag to look around'], ['Jump / Crouch', 'Up / down in noclip'], ['Noclip · Spawn · Settings', 'Top left, next to the menu button'],
   ['Use', 'Use the button or door you aim at'], ['Attack', 'Swing the melee weapon in hand'], ['☰', 'Menu'], ['Gyro', 'Turn it on in the menu to look around by tilting the phone']]
   : [['왼쪽 절반', '누른 자리가 조이스틱 중심: 끌어서 이동'], ['오른쪽 절반', '끌어서 둘러보기'], ['점프 / 앉기', '노클립 중에는 위로 / 아래로'], ['노클립 · 스폰 · 설정', '왼쪽 위, 메뉴 버튼 옆'],
@@ -5864,4 +5916,4 @@ if (IN_ANDROID_APP) {
   look([6, 3, 4, 6, 10, 15, 30, 60, 120]);
 }
 
-window.__viewer = { S, CSF: { get all() { return CSF; }, blind, csNades, getGun, buy, buyKey, openBuy, throwGun, csFloor, bulletHit, farSide }, get FX() { return FX; }, get HITS() { return HITS; }, get MARKS() { return MARKS; }, get EXPO() { return EXPO; }, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, FLY, BREAKS, KEYS, RES, updatePvs, AMB, SET, get actx() { return audioCtx; } };
+window.__viewer = { S, get STAND() { return STAND; }, CSF: { get all() { return CSF; }, blind, csNades, getGun, buy, buyKey, openBuy, throwGun, csFloor, bulletHit, farSide }, get FX() { return FX; }, get HITS() { return HITS; }, get MARKS() { return MARKS; }, get EXPO() { return EXPO; }, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, FLY, BREAKS, KEYS, RES, updatePvs, AMB, SET, get actx() { return audioCtx; } };

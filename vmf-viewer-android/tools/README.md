@@ -19,6 +19,7 @@
 | `hostedsteptest.cjs` | 공식 맵 발소리(index.steps): 가짜 버킷(테스트 맵 + 묶음 속 dirt1~4.wav)으로 TF2 연결 없이 맵을 열고 걸음. `APP=1`이면 앱 흉내(https 8443, `TLS=` 인증서 폴더)로 한 번 걸은 뒤 버킷을 끊고 다시 걸음 | `[APP=1 TLS=dir] node hostedsteptest.cjs $W gmod_tooltextures.bsp` | 웹 steps 3 안팎(고치기 전 0), 앱 keptSteps 4, offline steps 3 안팎, 오류 0 |
 | `keeptest.cjs` | 앱 저장(hosted.js): 가짜 묶음(파일 N개)을 Range로 받아 IndexedDB에 저장한 뒤 네트워크를 끊고 다시 읽음. 실제 R2 불필요 | `[N=3000] node keeptest.cjs $W` | first fail 0, offline have = N, fail 0, 요청 0, recBuf = recLen(파일마다 제 크기만 저장) |
 | `storetest.js` | 저장(v1.6.6, v1.11.13부터 묻지 않고 기본 켬): 옛 `tf2-content` 자동 삭제, 폴더 연결 시 질문 없음·바로 저장, 새로고침 후 폴더 없이 텍스처, 설정에서 끄면 저장 안 함, 저장된 데이터 지우기 | `node storetest.js $W 가짜TF2폴더` (`tf/maps/*.bsp`에 테스트 BSP, `tf/tf2_misc_dir.vpk`에 그 맵의 vmt·vtf, `tf/tf2_sound_misc_dir.vpk`에 dirt1~4.wav. bspsrc-decompiler 테스트 리소스의 `gmod_tooltextures.bsp`로 만들 수 있다) | noQuestion true, 저장된 콘텐츠 있음, 폴더 연결 때와 같은 텍스처 수, 끄면 gammaKeptWhenOff false, 지운 뒤 0 MB, 오류 0 |
+| `css/standpack.mjs` | 분신 묶음 만들기 | 파일 머리 | |
 | `animtest.mjs` | 모델 애니메이션: 뼈대 계산(rest 자세 = 항등), 셔터 문 시퀀스 | `node animtest.mjs VPK폴더` (`tf2_misc_dir.vpk` + `tf2_misc_007.vpk`) | 뼈대 13, idle 1f/open 10f/close 10f, 오차 0, idle 크기 192x58x128 |
 | `settingstest.js` | Esc 설정 창, 시야각, 설정 저장, 속도계(P) | `node settingstest.js $W 출력폴더` | tools/sample.vmfz(jump_sketchy2)로 돌아서 게임 데이터 불필요. FOV 75 → 세로 59.84, 오류 0 |
 | `tfmove.js` | 병과 선택 창 스크린샷, 팀 벽, 수영 | `node tfmove.js $W ctf_2fort.bsp 출력폴더` | 팀 벽 8개 상대 팀만 막음, 물에서 가라앉고 점프로 떠오름 |

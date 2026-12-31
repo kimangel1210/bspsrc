@@ -69,7 +69,7 @@ export class EntitySystem {
       if (!a) continue;
       const si = p.anim ? findSeq(a, p.anim) : -1;
       p.seq = { index: si >= 0 ? si : 0, t0: 0, rate: p.isStatic ? 0 : 1, done: true }; // a static prop stands in its first frame
-      p.defaultSeq = si;
+      p.defaultSeq = si; p.seq.done = !this._replays(p, a);
     }
     this.items = this.ents.filter((e) => e.prop >= 0 && this.props[e.prop].item);
     for (const e of this.items) e.st.enabled = e.kv.startdisabled !== '1';
@@ -1015,6 +1015,8 @@ export class EntitySystem {
     this.hooks.propChanged(e.prop, this);
   }
   /** where a prop's animation is: sequence index and seconds into it (the renderer poses the model from this) */
+  // a default motion that is not made to go round starts over when it ends (CDynamicProp::AnimThink): crow flocks
+  _replays(p, a) { const s = p.defaultSeq >= 0 && a.seqs[p.defaultSeq]; return !!s && !p.isStatic && !p.hold && !s.loop && seqDuration(a, p.defaultSeq) > 0; }
   animTime(p) { return p.seq ? (this.time - p.seq.t0) * p.seq.rate : 0; }
   _kill(e) {
     if (!e.alive) return;
@@ -1187,7 +1189,7 @@ export class EntitySystem {
       if (s.loop || this.animTime(p) < seqDuration(a, p.seq.index)) continue;
       p.seq.done = true;
       this.fire(e, 'onanimationdone', null);
-      if (p.defaultSeq >= 0 && !p.hold && p.defaultSeq !== p.seq.index) { p.seq = { index: p.defaultSeq, t0: this.time, rate: 1, done: true }; this.hooks.propChanged(e.prop, this); }
+      if (p.defaultSeq >= 0 && !p.hold && (p.defaultSeq !== p.seq.index || this._replays(p, a))) { p.seq = { index: p.defaultSeq, t0: this.time, rate: 1, done: !this._replays(p, a) }; this.hooks.propChanged(e.prop, this); }
     }
     // timers
     if (this.arena && this.arena.st.startAt !== undefined && this.time >= this.arena.st.startAt) {
