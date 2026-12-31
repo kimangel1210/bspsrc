@@ -416,6 +416,10 @@
   .vg-row > label:first-child { grid-column: 1 / -1; color: var(--txt); margin-bottom: 2px; }
   .vg-row:hover > label, .vg-row:focus-within > label { color: var(--yel); }
   .vg-seg { grid-column: 1 / -1; display: flex; gap: 4px; }
+  #crossShow { display: flex; gap: 6px; margin: 4px 0 10px; } #crossShow > div { flex: 1; height: 130px; display: flex; align-items: center; justify-content: center; overflow: hidden; border: 1px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); }
+  #crossShow > div:first-child { background: linear-gradient(#23262a, #3a3f36); } #crossShow > div:last-child { background: linear-gradient(#b9cbd8, #d8c79f); } #crossShow canvas, .cross-pics canvas { position: static; flex: none; } #crossCode { font: inherit; color: var(--txt); background: var(--field); border: 1px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); padding: 2px 4px; user-select: text; } #crossRows details { grid-column: 1 / -1; } #crossRows summary { cursor: pointer; }
+  .cross-pics { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; } .cross-pics button { width: 46px; height: 46px; padding: 0; display: flex; align-items: center; justify-content: center; font-size: 11px; line-height: 1.1; } .cross-pics button.on { background: var(--field); color: var(--yel); border-color: var(--lo) var(--hi) var(--hi) var(--lo); }
+  #crossRows .vg-seg { flex-wrap: wrap; } #crossRows .vg-seg button { flex: 1 0 auto; } .cross-code { grid-column: 1 / -1; display: flex; gap: 4px; } .cross-code input { flex: 1; min-width: 0; }
   .vg-seg button { flex: 1; }
   .vg-seg button.on, .vg-seg button.on:active { color: var(--yel); background: var(--field); border-color: var(--lo) var(--hi) var(--hi) var(--lo); }
   .vg-check { display: flex !important; align-items: center; gap: 8px; cursor: pointer; }
@@ -462,7 +466,7 @@
   </nav>
   <div id="tLoad"><div id="status"></div><div id="bar"><i></i></div><button id="dlCancel" style="display:none" data-en="Cancel">취소</button></div>
   <div id="tRecent"></div>
-  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel">v1.19.6</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div><div id="appUpd" role="status"></div></div>
+  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel">v1.19.7</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div><div id="appUpd" role="status"></div></div>
   <div id="tFoot"><div id="tCredit"></div><div id="tLegal" class="legalText"></div></div>
 
   <div class="tpop" id="mapsPop"><div class="tbox">
@@ -598,7 +602,7 @@
   <div id="settings"><div class="vg" role="dialog" aria-label="설정" data-en-aria="Settings">
     <div class="vg-title"><span class="vg-icon"></span><span data-en="Settings">설정</span><button class="vg-x" id="setX" aria-label="닫기" data-en-aria="Close"></button></div>
     <div class="vg-tabs">
-      <button data-tab="mouse" id="tabMouse" data-en="Mouse">마우스</button><button data-tab="video" data-en="Video">화면</button><button data-tab="audio" data-en="Audio">소리</button><button data-tab="touch" id="tabTouch" data-en="Touch">터치</button><button data-tab="store" id="tabStore" data-en="Storage">저장</button><button data-tab="others" data-en="Others">기타</button>
+      <button data-tab="mouse" id="tabMouse" data-en="Mouse">마우스</button><button data-tab="video" data-en="Video">화면</button><button data-tab="cross" data-en="Crosshair">조준선</button><button data-tab="audio" data-en="Audio">소리</button><button data-tab="touch" id="tabTouch" data-en="Touch">터치</button><button data-tab="store" id="tabStore" data-en="Storage">저장</button><button data-tab="others" data-en="Others">기타</button>
     </div>
     <div class="vg-page" data-page="mouse">
       <div class="vg-row"><label for="set_sensN" data-en="Mouse sensitivity">마우스 감도</label>
@@ -621,8 +625,6 @@
       <div class="vg-row"><label for="set_fovN" data-en="Field of view (FOV)">시야각 (FOV)</label>
         <div class="vg-slide"><input type="range" id="set_fovR"><i class="ticks"></i></div><input type="number" id="set_fovN"></div>
       <p class="vg-note" data-en="Same scale as TF2's fov_desired (20–90): the horizontal angle on a 4:3 screen; wider screens see more to the sides.">TF2의 fov_desired와 같은 기준입니다 (20~90). 4:3 화면 기준 가로 각도이고, 넓은 화면은 옆이 더 보입니다.</p>
-      <div class="vg-row"><label data-en="Crosshair">조준선</label>
-        <div id="setCross" class="vg-seg"><button data-x="game" data-en="As in the game">게임대로</button><button data-x="off" data-en="Off">끄기</button></div></div>
       <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setCc"><b></b><span data-en="Color correction">색 보정</span></label></div>
       <p class="vg-note" data-en="Colors the whole picture the way a map asks for, as TF2 does. Always off at Low quality.">맵이 정해 둔 색감을 TF2처럼 화면 전체에 입힙니다. 화질 "낮음"에서는 항상 꺼집니다.</p>
       <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setTitleMotion"><b></b><span data-en="Title background motion">타이틀 배경 움직임</span></label></div>
@@ -643,6 +645,14 @@
       <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setFps"><b></b><span data-en="Show fps">fps 표시</span></label></div>
       <div class="vg-row"><label class="vg-check"><input type="checkbox" id="setPos"><b></b><span data-en="Show position (cl_showpos)">위치 표시 (cl_showpos)</span></label></div>
       <p class="vg-note" data-en="Shows pos, ang and vel at the top right, in the same format as TF2's cl_showpos.">오른쪽 위에 pos·ang·vel을 TF2의 cl_showpos와 같은 형식으로 보여 줍니다.</p>
+    </div>
+    <div class="vg-page" data-page="cross">
+      <div class="vg-row"><label data-en="Crosshair (all games)">조준선 (모든 게임)</label>
+        <div id="setCross" class="vg-seg"><button data-x="game" data-en="On">켜기</button><button data-x="off" data-en="Off">끄기</button></div></div>
+      <div class="vg-row"><label data-en="Game">게임</label><div id="setCrossGame" class="vg-seg"></div></div>
+      <div id="crossShow"><div><canvas></canvas></div><div><canvas></canvas></div></div>
+      <div id="crossRows"></div>
+      <div class="mix-line"><p class="vg-note" id="crossNote"></p><button id="crossReset" data-en="Game's defaults">원작 기본값으로</button></div>
     </div>
     <div class="vg-page" data-page="audio">
       <div class="vg-row"><label data-en="Game">게임</label><div id="setSndGame" class="vg-seg"></div></div>

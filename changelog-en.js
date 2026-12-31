@@ -1,6 +1,12 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.19.7': [
+    "The settings have a crosshair tab. TF2's, Source's and Global Offensive's crosshairs are set apart from each other, with the sizes and colors of the games' own menus",
+    "TF2 offers the game's own presets, Global Offensive takes crosshair share codes that start with CSGO-",
+    "Global Offensive's crosshair opens up when moving and shooting, as in the game",
+    'Stand-ins on Counter-Strike: Source maps fall when they die and drop the gun they held',
+  ],
   '1.19.6': [
     'Counter-Strike: Source maps: press T to set up a stand-in in your very pose with your gun. Shot, it is hurt as in the game, by where it is hit and through its vest, and stands again 3 seconds after it dies. Up to 10',
     'T while aiming at a stand-in removes it, holding T removes all. The hit text and the armor can be turned off in the settings',
