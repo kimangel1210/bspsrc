@@ -213,6 +213,16 @@
   body:not(.fine) #toast { top: calc(max(12px, env(safe-area-inset-top)) + 46px); }
   #pause.quick { background: rgba(8,9,11,.35); }
   #pause.quick .plogo, #pause.quick #pMenu { visibility: hidden; }
+  #buyMenu { display: none; position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.77); color: rgb(255,176,0); pointer-events: auto; font-size: calc(100vh / 480 * 9); }
+  #buyMenu.on { display: block; }
+  #buyMenu h2 { position: absolute; left: calc(50vw - 100vh / 480 * 268); top: 9vh; margin: 0; font-size: 2em; }
+  #buyMenu .l { position: absolute; left: calc(50vw - 100vh / 480 * 268); top: 24vh; width: calc(100vh / 480 * 170); display: grid; gap: calc(100vh / 480 * 10); }
+  #buyMenu button { text-align: left; font: inherit; color: inherit; background: rgba(0,0,0,.2); border: 1px solid rgba(188,112,0,.5); border-radius: 0; padding: .45em .7em; cursor: pointer; }
+  #buyMenu button:hover { background: rgba(255,176,0,.25); }
+  #buyMenu button b { margin-right: .6em; } #buyMenu button small { float: right; opacity: .6; } #buyMenu .x { margin-top: 1.6em; }
+  #buyMenu .i { position: absolute; left: calc(50vw - 100vh / 480 * 76); top: 24vh; width: calc(100vh / 480 * 300); }
+  #buyMenu .p canvas { position: static; display: block; width: 100%; height: auto; max-height: 34vh; object-fit: contain; object-position: left; }
+  #buyMenu .i p { display: grid; grid-template-columns: auto 1fr; gap: .4em 1.4em; margin: 1em 0; }
   #cross { position: absolute; left: 50%; top: 50%; pointer-events: none; }
   #cross canvas { display: block; position: static; transform: translate(-50%, -50%); }
   #cross.plain canvas { display: none; }
@@ -452,7 +462,7 @@
   </nav>
   <div id="tLoad"><div id="status"></div><div id="bar"><i></i></div><button id="dlCancel" style="display:none" data-en="Cancel">취소</button></div>
   <div id="tRecent"></div>
-  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel">v1.18.4</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div><div id="appUpd" role="status"></div></div>
+  <div id="tTop"><div class="tbtns"><button id="langBtn" lang="en" data-en="한국어" data-en-title="언어: 한국어로 바꾸기" title="Language: switch to English">English</button><button id="tFullBtn" aria-label="전체 화면" data-en-aria="Full screen">⛶</button><button id="musicBtn" aria-label="타이틀 음악" data-en-aria="Title music">♪</button></div><div class="tlinks"><span id="verLabel">v1.19.0</span><a id="notesBtn" href="#" data-en="Patch notes">패치 내역</a><a id="aboutBtn" class="web-only" href="./about.html" data-en-href="./about-en.html" data-en="About">소개</a></div><div id="appUpd" role="status"></div></div>
   <div id="tFoot"><div id="tCredit"></div><div id="tLegal" class="legalText"></div></div>
 
   <div class="tpop" id="mapsPop"><div class="tbox">
@@ -519,6 +529,7 @@
   <div id="stick"><div class="ring"><div class="knob"></div></div></div>
   <div id="look"></div>
   <div id="cross" class="plain"><canvas></canvas></div>
+  <div id="buyMenu"></div>
   <button id="pauseBtn" aria-label="메뉴" data-en-aria="Menu"><i></i><i></i><i></i></button>
   <div id="quick"><button id="qNoclip" data-en="Noclip">노클립</button><button id="qSpawn" data-en="Spawn">스폰</button><button id="qSettings" data-en="Settings">설정</button></div>
   <span id="info"></span>

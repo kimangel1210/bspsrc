@@ -1,6 +1,15 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.19.0': [
+    'Guns in Counter-Strike: Source maps: AK-47, M4A1, AWP, Desert Eagle, Glock and USP. Recoil, spread, rate of fire, reload times and movement speed were matched against the real game server',
+    'B opens the buy menu: pick guns and refill ammo anywhere, for free',
+    'Right click: the AWP scope, the silencers of the M4A1 and USP, the Glock burst',
+    'Bullets go through thin walls, depending on the material, the thickness and the gun',
+    'G drops the gun; walk over guns on the floor to pick them up. Q switches to the last weapon',
+    'Simpler checkpoints: Z saves, X takes you back',
+    'Added fy_pool_day, the first Global Offensive community map',
+  ],
   '1.18.4': [
     'Dust, debris and sparks fly where bullets hit; shots into water splash, and some ricochet',
     'Rockets and grenades go out without exploding in the zones that forbid them, as in the game',

@@ -3,6 +3,15 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.19.0', date: '2026-12-31', items: [
+    ['카운터 스트라이크: 소스 맵에서 총을 쏠 수 있습니다. AK-47, M4A1, AWP, 데저트 이글, 글록, USP 6종입니다. 반동, 탄퍼짐, 연사 속도, 장전 시간, 이동 속도를 실제 게임 서버에서 재서 맞췄습니다', 'pc'],
+    ['B를 누르면 구매 메뉴가 열립니다. 어디서나 공짜로 총을 고르고 탄약을 채웁니다', 'pc'],
+    ['우클릭으로 AWP 조준경, M4A1과 USP의 소음기, 글록의 점사를 씁니다', 'pc'],
+    ['총알이 얇은 벽을 뚫습니다. 재질과 두께, 총에 따라 다릅니다', 'pc'],
+    ['G로 총을 버리고, 바닥의 총은 밟으면 줍습니다. Q는 바로 전 무기입니다', 'pc'],
+    ['체크포인트가 간단해졌습니다. Z로 저장하고 X로 돌아갑니다', 'pc'],
+    '첫 글로벌 오펜시브 커뮤니티 맵 fy_pool_day를 추가했습니다',
+  ] },
   { v: '1.18.4', date: '2026-12-30', items: [
     ['총알이 맞은 곳에서 먼지, 파편, 불꽃이 튑니다. 물에 쏘면 물보라가 일고, 가끔 튕기는 소리가 납니다', 'pc'],
     ['로켓과 유탄이 터지지 않고 사라지는 구역이 원본 게임처럼 동작합니다', 'pc'],

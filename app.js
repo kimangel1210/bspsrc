@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CsHud } from './cshud.js';
 import { GunHud, SCOPE_GLSL } from './gunhud.js';
 import { FastDraw, FAST_LAYER, FAST_SKY } from './fastdraw.js';
 import { SunShadow, shadowReach, sunUniforms, SUN_VERTEX, SUN_VERTEX_MAIN, SUN_FRAGMENT } from './sunshadow.js';
@@ -171,12 +172,12 @@ scene.background = SKY;
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 2, 80000);
 camera.up.set(0, 0, 1);
 
-var ZOOM = { on: false, k: 0 }; // a sniper's scope: on, and how far the view has gone in (0..1, a tenth of a second)
-const zoomSens = () => 1 + (20 / SET.fov - 1) * ZOOM.k; // the mouse is as much slower as the view is narrower (zoom_sensitivity_ratio 1)
+var ZOOM = { on: false, k: 0, at: 0 }; // at: Counter-Strike's own field of view of the moment, 0 when none // a sniper's scope: on, and how far the view has gone in (0..1, a tenth of a second)
+const zoomSens = () => (ZOOM.at ? ZOOM.at / SET.fov : 1 + (20 / SET.fov - 1) * ZOOM.k); // the mouse is as much slower as the view is narrower (zoom_sensitivity_ratio 1)
 var welcomeFov = 0; // while the welcome camera shows the map (showWelcome): its own field of view, if it has one
 function setFov() {
   // TF2 fov_desired: horizontal degrees on a 4:3 reference, kept on any aspect ratio (wider screens see more)
-  const hfov43 = (welcomeFov > 0 ? welcomeFov : SET.fov + (20 - SET.fov) * ZOOM.k) * DEG; // a sniper's scope: 20
+  const hfov43 = (welcomeFov > 0 ? welcomeFov : ZOOM.at || SET.fov + (20 - SET.fov) * ZOOM.k) * DEG; // a sniper's scope: 20
   const vfov = 2 * Math.atan(Math.tan(hfov43 / 2) * 3 / 4);
   camera.fov = vfov / DEG;
   camera.aspect = innerWidth / innerHeight;
@@ -909,7 +910,7 @@ function ccEnd(c) {
   const u = CC.quad.m.uniforms; u.pic.value = CC.rt.texture; u.own.value = c.own; u.w.value.set(...[0, 1, 2, 3].map((i) => (c.use[i] ? c.use[i][1] : 0))); for (let i = 0; i < 4; i++) u['t' + i].value = (c.use[i] || c.use[0] || [null])[0];
   measureExposure(CC.rt.texture);
   u.glows.value = EXPO.bloom && EXPO.eye ? EXPO.eye.bloom : 0; u.glow.value = u.glows.value > 0 ? EXPO.bloom.of(renderer, CC.rt.texture, CC.rt.width, CC.rt.height) : null;
-  const G = ARMS.hud, gun = ZOOM.on && ARMS.state && ARMS.state.gun; u.scope.value = !!(gun && G);
+  const G = ARMS.hud, gun = ZOOM.on && !csHands() && ARMS.state && ARMS.state.gun; u.scope.value = !!(gun && G);
   if (u.scope.value) { // a sniper looks through the scope
     if (!G.scope) G.scope = Object.fromEntries([['scopeTint', 'scope_sniper_ul'], ['scopeBend', 'scope_normal_ul'], ['scopeBar', 'sniperscope_numbers'], ['scopeBars', 'sniperscope_numbers2']].map(([k, n]) => { const q = G.pics[n], t = new THREE.DataTexture(q.data, q.w, q.h, THREE.RGBAFormat); t.minFilter = t.magFilter = THREE.LinearFilter; if (k === 'scopeBar') t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true; return [k, t]; }));
     for (const k in G.scope) u[k].value = G.scope[k]; u.scopeWide.value = innerWidth / innerHeight; u.scopeCharge.value = gun.charge / 150;
@@ -2708,17 +2709,16 @@ function restart() {
 // checkpoints (PC): saved standing on the ground, so a hard jump cannot be skipped in mid-air; gone with the map
 function saveCheckpoint() {
   if (S.mode !== 'walk' || !S.P.onGround) { toast(L('땅에 서 있을 때만 저장할 수 있어요', 'Checkpoints can only be saved on the ground')); return; }
-  S.checkpoints.push({ pos: S.pos.clone(), yaw: S.yaw, pitch: S.pitch, duck: S.P.ducking });
-  toast(L(`체크포인트 ${S.checkpoints.length} 저장`, `Checkpoint ${S.checkpoints.length} saved`));
+  S.checkpoints = [{ pos: S.pos.clone(), yaw: S.yaw, pitch: S.pitch, duck: S.P.ducking }]; // the latest alone
+  toast(L('체크포인트 저장', 'Checkpoint saved'));
 }
-function gotoCheckpoint(back) {
-  if (back && S.checkpoints.length > 1) S.checkpoints.pop();
-  const c = S.checkpoints[S.checkpoints.length - 1];
-  if (!c) { toast(L('저장한 체크포인트가 없어요 (Q로 저장)', 'No checkpoint saved yet (Q saves one)')); return; }
+function gotoCheckpoint() {
+  const c = S.checkpoints[0];
+  if (!c) { toast(L('저장한 체크포인트가 없어요 (Z로 저장)', 'No checkpoint saved yet (Z saves one)')); return; }
   S.pos.copy(c.pos); S.prevPos.copy(c.pos); S.vel.set(0, 0, 0); S.eyeZ = null; S.acc = 0;
   S.yaw = c.yaw; S.pitch = c.pitch;
   S.P = { ...newPlayer(), cls: S.P.cls, gravity: S.P.gravity, ducking: c.duck, duckFrac: c.duck ? 1 : 0, oldDuck: c.duck, oldJump: S.P.oldJump };
-  toast(L(`체크포인트 ${S.checkpoints.length}`, `Checkpoint ${S.checkpoints.length}`));
+  toast(L('체크포인트', 'Checkpoint'));
 }
 // go to a spawn group (picking the other team's spawn switches the team too, so its doors and walls let you out)
 function useSpawnGroup(g) {
@@ -2836,7 +2836,7 @@ document.addEventListener('pointerlockchange', () => {
   KNIFE.btn = 0;
   // the browser takes the first Esc to release the mouse: treat that as "open the menu", like TF2's Esc
   // (not right after resuming: a lock the browser drops at once must not reopen the menu)
-  if (inMap() && !S.picking && !S.settingsOpen && !S.paused && !S.scorePinned && document.hasFocus() &&
+  if (inMap() && !S.picking && !buying() && !S.settingsOpen && !S.paused && !S.scorePinned && document.hasFocus() &&
     !(performance.now() - (S.resumedAt || -1e9) < 800)) openPause();
 });
 addEventListener('keyup', (e) => {
@@ -2859,6 +2859,7 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (S.paused) { pauseKey(e); return; }
+  if (buying()) { if (/^(Digit|Numpad)\d$/.test(e.code)) buyKey(Number(e.code.slice(-1))); else if (e.code === 'Escape' || e.code === 'KeyB') closeBuy(); if (e.code !== 'F12' && e.code !== 'F5') e.preventDefault(); return; }
   if (e.code === 'Escape' && S.scorePinned) { showScore(false, false, true); return; }
   if (e.code === 'Escape' && inMap()) { openPause(); return; }
   if (e.code === 'Comma' && inMap()) { openPicker(false); return; }
@@ -2875,13 +2876,15 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyF') toggleMode(); if (e.code === 'KeyY' && !e.repeat && !e.ctrlKey && !e.metaKey) restart(); if (e.code === 'KeyE') useAction();
   if (e.code === 'KeyV' && !e.repeat) toggleColl();
   if (e.code === 'Digit3' && !e.repeat) drawKnifeAgain();
+  if (e.code === 'KeyB' && !e.repeat && !e.ctrlKey && !e.metaKey) openBuy();
+  if (e.code === 'KeyG' && !e.repeat && !e.ctrlKey && !e.metaKey && csHands() && armsReady()) throwGun(ARMS.state.drop(ARMS.t));
+  if (e.code === 'KeyQ' && !e.repeat && csHands() && armsReady()) ARMS.state.draw(ARMS.state.last, ARMS.t); // the one before
   if (/^Digit[1-5]$/.test(e.code) && !e.repeat) pickWeapon(Number(e.code.slice(-1)));
   if (e.code === 'KeyH' && !e.repeat && FINE_POINTER) { KEYS.due = false; showKeys(!KEYS.on); }
   if (e.code === 'KeyM' && !e.repeat) setMarkers(!SET.markers);
   if (FINE_POINTER && !e.repeat && !e.ctrlKey && !e.metaKey) {
-    if (e.code === 'KeyQ') saveCheckpoint();
-    if (e.code === 'KeyT') gotoCheckpoint(false);
-    if (e.code === 'KeyG') gotoCheckpoint(true);
+    if (e.code === 'KeyZ') saveCheckpoint();
+    if (e.code === 'KeyX') gotoCheckpoint();
   }
 });
 addEventListener('keyup', (e) => { S.keys.delete(e.code); if (e.code === 'Tab') showScore(false); });
@@ -3144,6 +3147,7 @@ function step(dt) {
 
   // landing jolt: Source view punch (roll), positive rolls the right side down
   if (S.P.punchUp) camera.rotateX(-S.P.punchUp * DEG); // a shotgun's kick
+  if (csGunUp()) { camera.rotateX(-ARMS.state.aim[0] * DEG); camera.rotateY(ARMS.state.aim[1] * DEG); } // the rifles' kick
   if (S.P.punch) camera.rotateZ(-S.P.punch * DEG);
   // footsteps and landing sounds
   for (const ev of S.P.events) playStep(ev);
@@ -4091,8 +4095,9 @@ const knifeOn = () => !!S.map && playing().hands === 'knife';
 // Without the picture (offline, not there): the plain cross
 var CROSS = { mod: null, pic: undefined, now: '' };
 function updateCross() {
-  const el = $('cross'), off = SET.cross === 'off' || (ZOOM.on && !!ARMS.hud), /* the scope has its own lines */ cs = playing().cross !== 'weapon', key = ARMS.state ? ARMS.state.key : ARMS.key || (FINE_POINTER ? 1 : 3), dpr = window.devicePixelRatio || 1;
-  const want = off ? 'off' : cs ? `${playing().cross} ${innerWidth} ${innerHeight} ${dpr}` : `tf ${S.P.cls.id} ${key} ${dpr} ${CROSS.pic ? 1 : 0}`;
+  const el = $('cross'), gun = csGunUp(), off = SET.cross === 'off' || (ZOOM.on && (!!ARMS.hud || csHands())) || (!!gun && !ARMS.state.spec.cross), /* the scope has its own lines */ cs = playing().cross !== 'weapon', key = ARMS.state ? ARMS.state.key : ARMS.key || (FINE_POINTER ? 1 : 3), dpr = window.devicePixelRatio || 1;
+  const gap = gun && !off ? Math.max(1, Math.round(Math.max(ARMS.state.spec.cross * innerHeight / 1200, ARMS.state.stray * innerHeight / 2 / Math.tan(camera.fov * DEG / 2)))) : 0; // as far as the shots stray
+  const want = off ? 'off' : cs ? `${gap} ${playing().cross} ${innerWidth} ${innerHeight} ${dpr}` : `tf ${S.P.cls.id} ${key} ${dpr} ${CROSS.pic ? 1 : 0}`;
   if (want === CROSS.now) return;
   if (!CROSS.mod) { if (!CROSS.job) CROSS.job = import('./crosshair.js').then((m) => { CROSS.mod = m; }).catch((err) => console.warn('crosshair', err)); return; }
   CROSS.now = want; el.style.display = off ? 'none' : '';
@@ -4100,7 +4105,7 @@ function updateCross() {
   if (!cs && CROSS.pic === undefined) { CROSS.pic = null; loadCross().catch((err) => console.warn('crosshair', err)); }
   el.classList.toggle('plain', !cs && !CROSS.pic);
   const c = el.firstElementChild;
-  if (cs) CROSS.mod.drawCs(c, innerWidth, innerHeight, dpr, playing().cross === 'go'); else if (CROSS.pic) CROSS.mod.drawTf(c, CROSS.pic, CROSS.mod.crossOf(S.P.cls.id, key), dpr);
+  if (cs) CROSS.mod.drawCs(c, innerWidth, innerHeight, dpr, playing().cross === 'go', gap); else if (CROSS.pic) CROSS.mod.drawTf(c, CROSS.pic, CROSS.mod.crossOf(S.P.cls.id, key), dpr);
 }
 async function loadCross() {
   const file = CROSS.mod.CROSS_FILE; let u = null;
@@ -4277,20 +4282,20 @@ function flyNear(mn, mx) {
 // one: every explosion sounds from the world on CHAN_WEAPON (TFExplosionCallback, game_sounds_weapons.txt), a single channel: the next one there
 // cuts the last, so eight stickies at once are as loud as one
 function flySound(name, at, level, volume = 1, one = false) {
-  const s = ARMS.A && ARMS.A.SOUNDS[name]; if (!s || !ARMS.more) return; const p = s.pitch || [100, 100], from = s.waves.some((x) => ARMS.more.has(x)) ? ARMS.more : ARMS.set && ARMS.set.files, w = from ? s.waves.filter((x) => from.has(x)) : []; if (!w.length) return;
+  const s = ARMS.A && ARMS.A.SOUNDS[name]; if (!s || (!ARMS.more && !csHands())) return; const p = s.pitch || [100, 100], from = ARMS.more && s.waves.some((x) => ARMS.more.has(x)) ? ARMS.more : ARMS.set && ARMS.set.files, w = from ? s.waves.filter((x) => from.has(x)) : []; if (!w.length) return;
   playMaterial({ wave: w[Math.floor(Math.random() * w.length)], volume: s.vol * volume, pitch: p[0] + Math.random() * (p[1] - p[0]), level, at }, from, ARMS.moreBufs || (ARMS.moreBufs = new Map()), 'Shots', FLY.log, one ? FLY.channel || (FLY.channel = { turn: 0, src: null }) : null);
 }
 function clearFlyers(kind) { if (FLY.list) FLY.list.clear(kind); if (!kind) { FLY.list = null; FLY.n = 0; FX.list = []; FX.wait = []; FX.shots = []; FX.on.clear(); FX.vm = []; FX.steady = FX.stream = null; for (const s of FX.shells) dropShell(s); FX.shells = []; } }
 // particle systems (particles.js moves them, fxdraw.js draws them): the trails of what flies, explosions. list: those alive; on: the trail of each thing
 var FX = { I: null, wait: [], shots: [], fired: false, brass: false, shells: [], count: 0, vm: [], muzzle: null, steady: null, stream: null, dt: 0, P: null, defs: null, draw: null, list: [], on: new Map(), n: 0, of: null };
 async function loadFx(A, files) {
-  if (FX.defs || !files || !A.FX_FILES.every((f) => files.has(f))) return;
+  if (!files || (FX.defs && FX.files === files) || !(A.FX_FILES || []).every((f) => files.has(f))) return;
   try {
     const [M, P, D] = await Promise.all([import('./pcf.js'), import('./particles.js'), import('./fxdraw.js')]), defs = new Map();
-    for (const f of A.FX_FILES) for (const [k, v] of M.parsePcf(files.get(f))) defs.set(k, v);
-    if (files.has(A.FX_MORE)) for (const [k, v] of M.parsePcf(files.get(A.FX_MORE))) if (/^water_(bullet)?splash01/.test(k)) defs.set(k, v);
+    for (const f of A.FX_FILES || []) for (const [k, v] of M.parsePcf(files.get(f))) defs.set(k, v);
+    if (A.FX_MORE && files.has(A.FX_MORE)) for (const [k, v] of M.parsePcf(files.get(A.FX_MORE))) if (/^water_(bullet)?splash01/.test(k)) defs.set(k, v);
     if (files.has('materials/effects/blood.vmt')) FX.I = await import('./impacts.js'); // dust and sparks
-    Object.assign(FX, { P, D, defs, files });
+    if (FX.draw) { FX.draw.dispose(); FX.draw = null; } FX.of = null; Object.assign(FX, { P, D, defs, files });
   } catch (err) { console.warn('particles', err); }
 }
 // debris against the map's walls
@@ -4333,7 +4338,7 @@ function splash(from, to) {
   let a = 0, b = 1; for (let i = 0; i < 18; i++) { const m = (a + b) / 2; if (moveEnv.inWater(from.map((x, k) => x + (to[k] - x) * m))) b = m; else a = m; }
   FX.list.push(new FX.P.System(FX.defs, n, { pos: from.map((x, k) => x + (to[k] - x) * b), f: [1, 0, 0], l: [0, 1, 0], u: [0, 0, 1] }, fxEnv));
 }
-const gunFlash = () => (FX.defs && ARMS.state && ARMS.state.gun && ARMS.A.FLASH[ARMS.set.cls] ? ARMS.A.FLASH[ARMS.set.cls][ARMS.state.key] : null);
+const gunFlash = () => (FX.defs && ARMS.state && ARMS.state.gun && ARMS.A.FLASH && ARMS.A.FLASH[ARMS.set.cls] ? ARMS.A.FLASH[ARMS.set.cls][ARMS.state.key] : null);
 // what a bullet leaves in the air. The bullet itself goes from the eye; what is seen starts at the muzzle, four to the right and half a unit down
 // (CTFPlayer::FireBullet puts the muzzle in vecStart, ParticleTracerCallback the rest). It waits for the hands of this frame
 function tracer(to) { const g = gunFlash(); if (g && g.tracer && FX.count++ % g.every === 0) FX.shots.push(to); }
@@ -4346,31 +4351,38 @@ function sendTracers(muzzle) {
 // hangs on them is kept as the eye sees it, so that it stays there as one turns. The hands are drawn with another field of view than the map: moved so
 // that it is at the same place of the picture (FormatViewModelAttachment)
 function gunFx(spots) {
-  const g = spots && gunFlash(), fired = FX.fired, brass = FX.brass; FX.fired = FX.brass = false;
+  const cs = csGunUp() ? ARMS.state.spec : null, g = spots && (cs ? {} : gunFlash()), fired = FX.fired, brass = FX.brass; FX.fired = FX.brass = false;
   if (!g) { FX.spots = null; for (const k of ['steady', 'stream']) if (FX[k]) { FX[k].stop(); FX[k] = null; } return; }
   const k = Math.tan(camera.fov * DEG / 2) / Math.tan(knifeCam.fov * DEG / 2), back = new THREE.Matrix4().compose(camera.position, camera.quaternion, FX_ONE).invert(), on = g.constant && ARMS.state.gun.state === 'fire';
   FX.spots = Object.fromEntries(Object.entries(spots).map(([n, m]) => { if (!m) return [n, null]; const e = m.clone().premultiply(back); e.elements[12] *= k; e.elements[13] *= k; return [n, e]; }));
   const play = (n, spot) => { const cp = spotAt(spot); if (!cp) return null; const s = new FX.P.System(FX.defs, n, cp, fxEnv); s.spot = spot; FX.vm.push(s); return s; };
   for (const [key, name, spot] of [['steady', g.constant && g.muzzle, 'muzzle'], ['stream', g.stream, 'brass']]) if (on && name && !FX[key]) FX[key] = play(name, spot); else if (!on && FX[key]) { FX[key].stop(); FX[key] = null; }
+  if (cs) {
+    if (fired && FX.defs && spotAt('muzzle')) for (const b of ARMS.A.flash(cs, fxEnv, () => new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).toArray())) { b.move(spotAt('muzzle')); b.spot = 'muzzle'; FX.vm.push(b); }
+    if (brass) { const at = spotAt('brass'); if (at) throwShell('cs_' + cs.shell[0], at, cs.shell[1]); } return;
+  }
   if (!g.constant && fired) play(g.muzzle, 'muzzle');
   if (brass && g.brass) { const at = spotAt('brass'); if (at) throwShell(g.brass, at); }
 }
 const FX_ONE = new THREE.Vector3(1, 1, 1);
 function spotAt(n) { const m = FX.spots && FX.spots[n]; if (!m) return null; const e = new THREE.Matrix4().compose(camera.position, camera.quaternion, FX_ONE).multiply(m).elements; return { pos: [e[12], e[13], e[14]], f: [e[0], e[1], e[2]], l: [e[4], e[5], e[6]], u: [e[8], e[9], e[10]] }; }
 // a spent shell (TF_EjectBrassCallback, C_LocalTempEntity::Frame): thrown out, falls, loses half its speed at every knock, lies for ten seconds, fades in two
-function throwShell(kind, at) {
+function throwShell(kind, at, cs = 0) { // cs: how fast Counter-Strike's is thrown (CTempEnts::CSEjectBrass)
   const r = (a, b) => a + Math.random() * (b - a), v = [r(130, 180), r(-30, 30), r(-30, 30)], d = at.u.map((x) => -x);
   const s = { kind, pos: at.pos, vel: [0, 1, 2].map((k) => at.f[k] * v[0] + at.l[k] * v[1] + at.u[k] * v[2]), ang: [-Math.asin(Math.max(-1, Math.min(1, d[2]))) / DEG, Math.atan2(d[1], d[0]) / DEG, 0], turn: [r(-512, 511), r(-255, 255), r(-255, 255)], age: 0, still: false, obj: null };
+  if (cs) { const q = cs * r(1.2, 2.8), up = r(-10, 10), side = r(-20, 20), f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion); s.vel = [0, 1, 2].map((k) => at.f[k] * q + at.u[k] * up + at.l[k] * side + S.vel.getComponent(k)); s.ang = [-Math.asin(Math.max(-1, Math.min(1, f.z))) / DEG, Math.atan2(f.y, f.x) / DEG, 0]; s.turn = [r(-256, 256), r(-256, 256), 0]; s.light = 0.4; s.sound = 'bounce.shell'; }
   s.obj = flyer(s); if (s.obj) FX.shells.push(s);
 }
 function dropShell(s) { s.obj.removeFromParent(); for (const m of s.obj.children) m.material.dispose(); }
 function moveShells(dt) {
-  if (!FX.shells.length) return; const g = -dt * 800;
+  if (!FX.shells.length) return;
   for (const s of FX.shells) {
+    const g = -dt * 800 * (s.light || 1);
     s.age += dt; const o = s.obj;
     if (!s.still) {
       const to = s.pos.map((x, k) => x + s.vel[k] * dt), t = fxEnv.ray(s.pos, to); s.ang = s.ang.map((x, k) => x + s.turn[k] * dt);
       if (t.fraction < 1) {
+        if (s.sound && (Math.abs(s.vel[2]) >= 200 || Math.random() < 0.25)) flySound(s.sound, s.pos, 75, Math.min(1, Math.abs(s.vel[2]) / 350)); // the first knock, then one in four (CTempEnts::PlaySound)
         const n = t.normal, c = s.vel[0] * n[0] + s.vel[1] * n[1] + s.vel[2] * n[2]; s.pos = s.pos.map((x, k) => x + (to[k] - x) * t.fraction + n[k] * 0.03);
         if (n[2] > 0.9 && s.vel[2] <= 0 && s.vel[2] >= g * 3) { s.still = true; s.ang = [0, s.ang[1] * 0.9, 0]; } else { s.vel = s.vel.map((x, k) => (x - 2 * c * n[k]) * 0.5); s.ang = [s.ang[0] * 0.9, -s.ang[1] * 0.9, s.ang[2] * 0.9]; }
       } else { s.pos = to; s.vel[2] += g; }
@@ -4402,8 +4414,9 @@ function drawFx() {
 }
 // their models, out of the guns' bundle, lit as the thing in one's hands is, by the light where they are
 function flyer(p) {
-  const A = ARMS.A, V = ARMS.V; if (!A || !ARMS.more || !A.FLYERS) return null;
-  if (!(p.kind in FLY.models)) { const set = FLY.set = FLY.set || { files: ARMS.more, textures: [], texAt: new Map() }; try { FLY.models[p.kind] = ARMS.more.has(A.FLYERS[p.kind] + '.mdl') ? A.buildModel(A.FLYERS[p.kind], ARMS.more, A.texturePath(set), false) : null; } catch (err) { console.warn('flyer', p.kind, err); FLY.models[p.kind] = null; } }
+  const A = ARMS.A, V = ARMS.V, files = csHands() ? ARMS.set && ARMS.set.files : ARMS.more; if (!A || !files || !A.FLYERS) return null;
+  if (FLY.of !== files) { FLY.of = files; FLY.models = {}; FLY.set = { files, textures: [], texAt: new Map() }; for (const t of FLY.texs || []) t && t.dispose(); FLY.texs = []; for (const g of FLY.geos.values()) g.dispose(); FLY.geos = new Map(); }
+  if (!(p.kind in FLY.models)) { const set = FLY.set; try { FLY.models[p.kind] = files.has(A.FLYERS[p.kind] + '.mdl') ? A.buildModel(A.FLYERS[p.kind], files, A.texturePath(set), false) : null; } catch (err) { console.warn('flyer', p.kind, err); FLY.models[p.kind] = null; } }
   const M = FLY.models[p.kind]; if (!M) return null;
   const T = FLY.texs = FLY.texs || [], tex = (i, clamp) => { if (!(i >= 0)) return null; if (!T[i]) { const t = FLY.set.textures[i], x = T[i] = new THREE.DataTexture(t.data, t.w, t.h, THREE.RGBAFormat); x.wrapS = x.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping; x.magFilter = THREE.LinearFilter; x.minFilter = clamp ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter; x.generateMipmaps = !clamp; x.needsUpdate = true; } return T[i]; };
   const o = new THREE.Group(), vis = S.map.vis ? S.map.vis.tree : S.map.areas, L = (S.map.kind === 'bsp' && V.eyeLight(S.map, vis, p.pos, lightTrace)) || { cube: DEFAULT_CUBE.flat(), dl: [] }, row = S.team === 3 && M.skins.length > 1 ? 1 : 0; o.matrixAutoUpdate = false;
@@ -4436,7 +4449,7 @@ function moveFlyers(dt) {
 }
 // the sniper's dot where the scope points (CSniperDot): 4 off what is hit but never seen further than 384, 2 across; a bright middle that grows with the charge
 function sniperDot() {
-  const gun = ZOOM.on && ARMS.state && ARMS.state.gun, file = ARMS.A && ARMS.A.DOT_FILES && ARMS.A.DOT_FILES[S.team === 3 ? 1 : 0]; let D = FLY.dot;
+  const gun = ZOOM.on && !csHands() && ARMS.state && ARMS.state.gun, file = ARMS.A && ARMS.A.DOT_FILES && ARMS.A.DOT_FILES[S.team === 3 ? 1 : 0]; let D = FLY.dot;
   if (!gun || gun.spec.kind !== 'rifle' || !ARMS.more || !ARMS.more.has(file)) { if (D) D.visible = false; return; }
   if (!D) {
     const one = new THREE.PlaneGeometry(1, 1);
@@ -4455,7 +4468,7 @@ function sniperDot() {
 }
 /** what is carried (guns.js Ammo), for the class played; null: no guns here */
 function ownAmmo() {
-  if (!ARMS.guns || !armsOn() || goHands()) return null;
+  if (!ARMS.guns || !armsOn() || goHands() || csHands()) return null;
   if (!ARMS.own || ARMS.own.cls !== S.P.cls.id) ARMS.own = new ARMS.guns.Ammo(S.P.cls.id, () => !!SET.endless);
   return ARMS.own;
 }
@@ -4510,7 +4523,7 @@ function impact(hit, type) {
     if (s && !far) playMaterial({ ...s, volume: s.volume * (type === 'bullet' ? 0.67 / 0.72 : 1), at: hit.at }, D.files, MARKS.bufs, 'Hit', MARKS.log);
     if (type === 'bullet' && !far && hit.mark && D.table.surf(hit.surf)[0] !== '-' && Math.random() < 0.3) flySound('bounce.shrapnel', hit.at, 75); // a ricochet now and then (ImpactCallback)
   }
-  if (type !== 'scorch' && hit.mark && FX.I && playing().hands === 'weapons') fly(hit, D.table.surf(hit.surf)[0]);
+  if (type !== 'scorch' && type !== 'slash' && hit.mark && FX.I && (playing().hands === 'weapons' || csHands())) fly(hit, D.table.surf(hit.surf)[0]);
   MARKS.last = { surf: hit.surf, mark: hit.mark && hit.mark.surf, body: hit.body, item: hit.item && hit.item.prop }; // for tests
   const t = performance.now(); if (hit.mark) addMark(hit.mark, type, e ? Number(e.kv.rendermode) || 0 : 0, hit, D); MARKS.ms = +(performance.now() - t).toFixed(1);
 }
@@ -4705,6 +4718,7 @@ function playMaterial(s, files, bufs, kind, log, channel = null) { // channel { 
   });
 }
 function drawKnife(dt) {
+  if (csGunUp()) { KNIFE.state = null; return; }
   if (!KNIFE.data || !knifeOn() || S.mode !== 'walk' || S.picking) { if (KNIFE.state && S.mode !== 'walk') KNIFE.state = null; return; }
   const V = KNIFE.data.V, anim = KNIFE.data.model.anim;
   if (!KNIFE.obj) KNIFE.obj = knifeObject();
@@ -4746,11 +4760,11 @@ var KEYS = { on: false, till: null, due: false };
 function showKeys(on, till = null) {
   KEYS.on = on; KEYS.till = on ? till : null;
   if (on) {
-    const rows = [...(knifeOn() ? [[L('클릭', 'Click'), L('베기 · 찌르기', 'Slash · stab')], ['3', L('칼 꺼내기', 'Draw the knife')]] : []),
-      ...(!armsOn() ? [] : [[L('클릭', 'Click'), L('쏘기, 근접 무기 휘두르기', 'Shoot, swing the melee weapon')], [`1–${Math.max(3, ...(ARMS.set ? ARMS.set.slots.map((x) => x.key) : []))} · ${L('휠', 'wheel')}`, L('무기 바꾸기', 'Switch weapons')], ...(ARMS.guns && !goHands() ? [['R', L('재장전', 'Reload')]] : [])]),
+    const rows = [...(knifeOn() && !(csHands() && ARMS.set) ? [[L('클릭', 'Click'), L('베기 · 찌르기', 'Slash · stab')], ['3', L('칼 꺼내기', 'Draw the knife')]] : []),
+      ...(!armsOn() ? [] : [[L('클릭', 'Click'), L('쏘기, 근접 무기 휘두르기', 'Shoot, swing the melee weapon')], [`1–${Math.max(3, ...(ARMS.set ? ARMS.set.slots.map((x) => x.key) : []))} · ${L('휠', 'wheel')}`, L('무기 바꾸기', 'Switch weapons')], ...((ARMS.guns || csHands()) && !goHands() ? [['R', L('재장전', 'Reload')]] : []), ...(csHands() ? [[L('우클릭', 'Right click'), L('조준경, 소음기, 점사', 'Scope, silencer, burst')], ['B', L('총 고르기 · 탄약', 'Guns and ammo')], ['G', L('총 버리기', 'Drop the gun')], ['Q', L('바로 전 무기', 'Last weapon')]] : [])]),
       ...(S.P.cls.rules && S.P.cls.rules.walk ? [['Shift', L('조용히 걷기', 'Walk quietly')]] : []),
       ...(classList().length < 2 ? [] : [[',', L('병과 변경', 'Change class')]]),
-      ['F', L('노클립', 'Noclip')], ['[ / ]', L('노클립 속도 -100 / +100', 'Noclip speed -100 / +100')], ['Y', L('다시 시작', 'Restart')], ['Q', L('체크포인트 저장', 'Save a checkpoint')], ['T / G', L('최근 / 그 전 체크포인트', 'Last / earlier checkpoint')],
+      ['F', L('노클립', 'Noclip')], ['[ / ]', L('노클립 속도 -100 / +100', 'Noclip speed -100 / +100')], ['Y', L('다시 시작', 'Restart')], ['Z', L('체크포인트 저장', 'Save a checkpoint')], ['X', L('체크포인트로 가기', 'Back to the checkpoint')],
       ['E', L('사용', 'Use')], ['Tab', L('맵 정보', 'Map info')], ['Esc', L('메뉴', 'Menu')], ['H', L('이 안내 켜기 · 끄기', 'Show / hide this')]];
     $('keyHelp').innerHTML = rows.map(([k, v]) => `<b>${esc(k)}</b><span>${esc(v)}</span>`).join('');
   }
@@ -4781,7 +4795,10 @@ if (FINE_POINTER) {
 // Lit like the game's phong materials (public SDK, skin_ps20b): half-Lambert through the material's light warp, highlights
 // and rim light. No cube-map reflections.
 var ARMS = { set: null, job: null, state: null, sway: null, t: 0, key: 0, objs: new Map(), bufs: new Map(), log: [], u: null };
-const armsOn = () => !!S.map && ['weapons', 'go'].includes(playing().hands) && !!S.P.cls.id;
+const armsOn = () => !!S.map && (['weapons', 'go'].includes(playing().hands) || csHands()) && !!S.P.cls.id;
+// Counter-Strike: Source's guns (csguns.js), on a PC; its knife is KNIFE's
+const csHands = () => FINE_POINTER && !!S.map && playing().hands === 'knife';
+const csGunUp = () => csHands() && !!ARMS.state && !!ARMS.state.gun && !!ARMS.set && ARMS.set.cls === 'cs';
 const goHands = () => playing().hands === 'go';
 const armsWho = () => (goHands() ? ARMS.go ? ARMS.go.whoOf(mapBase(S.mapName || ''), S.team) : '' : S.P.cls.id); // a class, or a side's soldier
 const armsReady = () => !!ARMS.state && armsOn() && S.mode === 'walk' && !S.picking && !S.paused && !S.settingsOpen;
@@ -4845,11 +4862,12 @@ const armFragment = `
   }`;
 function loadArms(cls = armsWho()) {
   if (armsOn() && goHands() && !ARMS.go) { import('./goweapons.js').then((A) => { ARMS.go = A; loadArms(); }).catch((err) => console.warn('weapons', err)); return; }
-  const original = cls === 'soldier' && FINE_POINTER && SET.launcher === 'original' && !goHands(); // The Original in place of the soldier's usual launcher
+  if (csHands() && !ARMS.cs) { Promise.all([import('./csguns.js'), import('./csfloor.js')]).then(([A, F]) => { ARMS.cs = A; CSF.mod = F; loadArms(); }).catch((err) => console.warn('weapons', err)); return; }
+  const original = cls === 'soldier' && FINE_POINTER && SET.launcher === 'original' && !goHands() && !csHands(); // The Original in place of the soldier's usual launcher
   if (!armsOn() || (ARMS.set && ARMS.set.cls === cls && !!ARMS.set.original === original) || (ARMS.job && ARMS.job.cls === cls && ARMS.job.original === original)) return;
   const job = ARMS.job = { cls, original }; // another class picked meanwhile: this one is dropped
   (async () => {
-    const [A, V] = await Promise.all([goHands() ? ARMS.go : import('./weapons.js'), import('./viewmodel.js')]), game = playing().id;
+    const [A, V] = await Promise.all([goHands() ? ARMS.go : csHands() ? ARMS.cs : import('./weapons.js'), import('./viewmodel.js')]), game = playing().id;
     if (!A.HANDS[cls]) return;
     await HOSTED.ready;
     const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === game);
@@ -4863,13 +4881,14 @@ function loadArms(cls = armsWho()) {
     if (ARMS.job !== job || files.some((x) => !x)) return;
     let set = null;
     for (const [part, f] of files) set = A.build(cls, part, f, set);
-    if (!goHands() && FINE_POINTER) {
+    if (!goHands() && !csHands() && FINE_POINTER) {
       ARMS.guns = await import('./guns.js'); FLY.mod = await import('./projectiles.js');
       if (g && !ARMS.more) ARMS.more = await fetchKept(g, A.SHOTS_FILE).then((u8) => V.readBundle(u8)).catch((err) => { console.warn('gun sounds', err); return null; });
       if (ARMS.more && !ARMS.hud) { ARMS.hud = new GunHud(ARMS.more); $('hud').appendChild(ARMS.hud.canvas); }
       await loadFx(A, ARMS.more);
       if (ARMS.job !== job) return;
     }
+    if (csHands()) { await loadFx(A, set.files); if (ARMS.job !== job) return; }
     clearArms(); Object.assign(ARMS, { set, A, V });
     if (KEYS.on) showKeys(true, KEYS.till);
   })().catch((err) => console.warn('weapons', err)).finally(() => { if (ARMS.job === job) ARMS.job = null; });
@@ -4910,34 +4929,142 @@ function armObject(model) {
   armsScene.add(o); ARMS.objs.set(key, o);
   return o;
 }
-function pickWeapon(key) { if (armsReady() && ARMS.set.slots.some((x) => x.key === key)) ARMS.state.draw(key, ARMS.t); }
+function pickWeapon(key) { if (armsReady() && csHands()) { if (key < 4) ARMS.state.draw(key, ARMS.t); return; } if (armsReady() && ARMS.set.slots.some((x) => x.key === key)) ARMS.state.draw(key, ARMS.t); }
 // one tick of the gun in hand and of what flies (in step, right after the player's own move)
 function gunTick() {
   const st = ARMS.state, T = TICK; if (FLY.list) FLY.list.time = (FLY.n + 1) * T;
-  if (st && st.tick && !goHands() && ARMS.set && armsOn() && !S.picking && ARMS.set.cls === armsWho()) {
+  if (csHands()) csTick();
+  else if (st && st.tick && !goHands() && ARMS.set && armsOn() && !S.picking && ARMS.set.cls === armsWho()) {
     const play = !S.paused && !S.settingsOpen, b = KNIFE.btn | (KNIFE.hit || 0), q = camera.quaternion.clone(); if (S.P.punchUp) camera.rotateX(-S.P.punchUp * DEG); // shots go where the kick turned the view
     st.tick(play && !!(b & 1 || KNIFE.tap), play && !!(b & 2), play && S.keys.has('KeyR')); camera.quaternion.copy(q);
   }
   if (FLY.list && !S.paused) FLY.list.tick(++FLY.n * T);
 }
+// ---- Counter-Strike: Source
+const CS_MIRROR = new THREE.Vector3(1, -1, 1);
+/** what is carried on this map: the side's own pistol to start with */
+function csOwn() {
+  if (!ARMS.csOwn || ARMS.csOwn.map !== S.map || ARMS.csOwn.team !== S.team) { ARMS.csOwn = new ARMS.cs.Carried(ARMS.cs.firstPistol(S.team), () => !!SET.endless); ARMS.csOwn.map = S.map; ARMS.csOwn.team = S.team; }
+  return ARMS.csOwn;
+}
+const CS_DOES = {
+  body() { return ARMS.body; },
+  zoom(fov, time) { ZOOM.on = fov > 0; ZOOM.from = ZOOM.at || SET.fov; ZOOM.to = fov || SET.fov; ZOOM.time = time; ZOOM.t = 0; },
+  flash() { FX.fired = true; },
+  shoot({ dirs, aim, damage, range, falloff, pen, power }) {
+    const c = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), pitch = (-Math.asin(Math.max(-1, Math.min(1, c.z))) / DEG + aim[0]) * DEG, yaw = Math.atan2(c.y, c.x) + aim[1] * DEG, sp = Math.sin(pitch), cp = Math.cos(pitch), sy = Math.sin(yaw), cy = Math.cos(yaw);
+    const f = [cp * cy, cp * sy, -sp], r = [sy, -cy, 0], u = [sp * cy, sp * sy, cp], p = [S.pos.x, S.pos.y, S.pos.z + S.P.eye];
+    for (const [x, y] of dirs) {
+      const v = f.map((c, k) => c + r[k] * x + u[k] * y), l = Math.hypot(...v), d = v.map((c) => c / l); let from = p, far = 0, left = power, walls = pen, force = damage;
+      for (;;) { // through walls (measured: tools/css/pierce.nut)
+        const hit = bulletHit(from, d, range - far); if (!hit) break; const way = Math.hypot(...hit.at.map((c, k) => c - from[k])); far += way; force *= falloff ** (way / 500); // weaker the further it goes
+        impact(hit, 'bullet'); if (hit.body !== undefined) S.ents.hurt(hit.body, force, 'bullet', hit.at); if (hit.item && S.phys) S.phys.hit(hit.item, hit.at, d.map((c) => c * force * 75 * 4));
+        const D = MARKS.data[playing().id]; if (walls-- <= 0 || !D) break; const out = farSide(hit.at, d); if (!out) break;
+        const k = ARMS.A.pierce(D.table.surf(hit.surf)[0], D.table.surf(out.surf)[0]), thick = Math.hypot(...out.at.map((c, i) => c - hit.at[i])); if (thick > left * k) break;
+        left -= thick / k; far += thick; force /= 2; if (range - far < 1) break; impact(out, 'bullet'); from = out.at.map((c, i) => c + d[i] * 0.1); ARMS.through = (ARMS.through || 0) + 1;
+      }
+    }
+    ARMS.shots = (ARMS.shots || 0) + 1;
+  },
+};
+// the other side of a wall a bullet went into: the first free spot 24, 48 ... 120 units on, and back from there
+function farSide(at, d) {
+  const none = [0, 0, 0], on = (n) => at.map((c, k) => c + d[k] * n);
+  for (let n = 24; n <= 120; n += 24) {
+    const q = on(n), t = swingTrace(q, on(n + 0.1), none); if (t.startSolid || t.fraction < 1) continue; const b = swingTrace(q, at, none); if (b.startSolid || b.fraction >= 1 || (b.brush && b.brush.sky)) return null;
+    const o = q.map((c, k) => c + (at[k] - c) * b.fraction); return { body: b.body, item: b.item, dir: d.map((c) => -c), at: o, surf: surfaceOf(b), mark: b.brush ? { at: o, n: b.normal, surf: surfaceOf(b), model: !!b.item || b.brush.k === 'prop' } : null };
+  }
+  return null;
+}
+// the guns on the floor (csfloor.js)
+function csFloor() {
+  if (ARMS.floor && ARMS.floor.map === S.map) return ARMS.floor; if (!CSF.mod || !ARMS.set || !ARMS.set.bodies) return null; if (ARMS.floor) ARMS.floor.clear();
+  const f = ARMS.floor = new CSF.mod.Floor(ARMS.set.bodies, { trace: (a, b, h) => swingTrace(a, b, h), near: flyNear, surf: surfaceOf }, (g) => { const o = CSF.objs.get(g.id); if (o) { o.removeFromParent(); for (const m of o.children) m.material.dispose(); } CSF.objs.delete(g.id); }); f.map = S.map; return f;
+}
+var CSF = { mod: null, objs: new Map() };
+function throwGun(gun) {
+  const f = gun && csFloor(); if (!f) return; const c = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  f.drop(gun, { eye: [S.pos.x, S.pos.y, S.pos.z + S.P.eye], yaw: Math.atan2(c.y, c.x) / DEG, pitch: -Math.asin(Math.max(-1, Math.min(1, c.z))) / DEG, vel: S.vel.toArray() });
+}
+function floorTick() {
+  const f = csFloor(); if (!f || S.paused) return; f.tick(TICK); const st = ARMS.state; if (!f.list.length || !st || !st.own || S.mode !== 'walk' || S.picking) return;
+  const h = hullOf(S.P), got = f.touch([S.pos.x - h[0], S.pos.y - h[1], S.pos.z], [S.pos.x + h[0], S.pos.y + h[1], S.pos.z + h[2] * 2], [S.pos.x, S.pos.y, S.pos.z + S.P.eye], (g) => !st.own[ARMS.A.GUNS[g.id].slot]);
+  if (got) { st.take(got); armSound('player.pickupweapon'); }
+}
+function drawFloor() {
+  const f = ARMS.floor; if (!f || f.map !== S.map) return; const a = Math.min(1, S.acc / TICK);
+  for (const g of f.list) {
+    let o = CSF.objs.get(g.id); const { at, A } = f.place(g, a); if (o === undefined) CSF.objs.set(g.id, (o = flyer({ kind: 'cs_' + g.gun.id + (g.gun.quiet ? '_quiet' : ''), pos: g.body.c }))); if (!o) continue;
+    o.matrix.makeBasis(new THREE.Vector3(...A[0]), new THREE.Vector3(...A[1]), new THREE.Vector3(...A[2])).setPosition(...at); o.matrixWorldNeedsUpdate = true;
+  }
+}
+// the buy menu (B): anywhere and for nothing (the user's wish), otherwise laid out as the game's (resource/ui/buymenu_*.res)
+function openBuy() {
+  if (!csHands() || !armsReady() || !ARMS.A.GUNS) return; S.buying = ''; S.keys.clear(); KNIFE.btn = 0; if (document.pointerLockElement) document.exitPointerLock(); drawBuy();
+}
+function closeBuy() { if (S.buying === undefined || S.buying === null) return; S.buying = null; $('buyMenu').classList.remove('on'); if (inMap() && !S.paused) { S.resumedAt = performance.now(); lockMouse(); } }
+const buying = () => S.buying !== undefined && S.buying !== null;
+const buyList = () => {
+  const G = ARMS.A.GUNS, of = (slot) => Object.entries(G).filter(([, g]) => g.slot === slot && g.key[S.team === 3 ? 3 : 2] && (!g.team || g.team === (S.team === 3 ? 3 : 2))).map(([id, g]) => [g.key[S.team === 3 ? 3 : 2], g.shown[EN ? 1 : 0], id]);
+  return S.buying === 'pistols' ? of(2) : S.buying === 'rifles' ? of(1) : [[1, L('권총', 'Pistols'), '>pistols'], [4, L('소총', 'Rifles'), '>rifles'], [7, L('주 무기 탄약', 'Primary ammo'), '+1'], [8, L('보조 무기 탄약', 'Secondary ammo'), '+2']];
+};
+function drawBuy(at = null) {
+  const el = $('buyMenu'), l = buyList().sort((a, b) => a[0] - b[0]), G = ARMS.A.GUNS, g = at && G[at]; el.classList.add('on');
+  el.innerHTML = `<h2>${S.buying === 'pistols' ? L('권총 구매(보조 무기)', 'Buy pistols (secondary weapon)') : S.buying === 'rifles' ? L('소총 구매(주 무기)', 'Buy rifles (primary weapon)') : L('구매 메뉴', 'BUY MENU')}</h2><div class="l">${l.map(([n, t, id]) => `<button data-buy="${esc(id)}"><b>${n}</b> ${esc(t)}${G[id] && G[id].name !== t ? `<small>${esc(G[id].name)}</small>` : ''}</button>`).join('')}<button data-buy="0" class="x"><b>0</b> ${L('취소', 'Cancel')}</button></div><div class="i"></div>`;
+  const show = (id) => {
+    const q = G[id], box = el.querySelector('.i'); if (!q) { box.innerHTML = ''; return; } box.innerHTML = `<div class="p"></div><p>${[[L('탄창', 'Clip'), q.clip], [L('여분 탄약', 'Reserve'), q.carry], [L('피해량', 'Damage'), q.damage], [L('이동 속도', 'Move speed'), q.speed]].map(([a, b]) => `<span>${a}</span><b>${b}</b>`).join('')}</p>`; const c = buyPic(id); if (c) box.firstChild.appendChild(c);
+  };
+  show(at); for (const b of el.querySelectorAll('[data-buy]')) { b.onmouseenter = () => show(b.dataset.buy); b.onclick = () => buy(b.dataset.buy); }
+}
+function buyPic(id) {
+  const P = ARMS.set.pics = ARMS.set.pics || {}; if (P[id] === undefined) { const u = ARMS.set.files.get(ARMS.A.PICS(id)), t = u && BUY.vtf && BUY.vtf(u, 512); if (!t) return null; const c = P[id] = document.createElement('canvas'); c.width = t.w; c.height = t.h; c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(t.data), t.w, t.h), 0, 0); } return P[id];
+}
+var BUY = { vtf: null }; import('./bsp.js').then((B) => { BUY.vtf = B.decodeVtf; });
+function buyKey(n) { if (!n) return buy('0'); const x = buyList().find((q) => q[0] === n); if (x) buy(x[2]); }
+function buy(id) {
+  const st = ARMS.state, G = ARMS.A.GUNS; if (id === '0' || !st) return closeBuy(); if (id[0] === '>') { S.buying = id.slice(1); return drawBuy(); }
+  if (id[0] === '+') { const g = st.own[id[1]]; if (g && g.left < G[g.id].carry) { g.left = G[g.id].carry; armSound('basecombatcharacter.itempickup2'); } return; }
+  const has = st.own[G[id].slot]; if (has && has.id === id) { closeBuy(); return; } throwGun(st.take(ARMS.A.newGun(id))); armSound('player.pickupweapon'); closeBuy();
+}
+function csTick() {
+  const P = S.P, was = ARMS.vz || 0, vz = S.vel.z, st = ARMS.state; ARMS.vz = P.onGround ? 0 : vz;
+  ARMS.body = { ground: P.onGround, duck: P.ducking, speed: Math.hypot(S.vel.x, S.vel.y), fall: Math.max(0, -was), jumped: !P.onGround && P.oldJump && vz > 200 && was < 100 };
+  if (!st || !st.own || !ARMS.set || S.picking || ARMS.set.cls !== 'cs') return;
+  if (st.own !== csOwn()) { ARMS.state = null; ARMS.key = 0; ZOOM.on = false; ZOOM.at = 0; setFov(); return; } // the other side now: its own pistol
+  const play = !S.paused && !S.settingsOpen && !buying(), b = KNIFE.btn | (KNIFE.hit || 0); floorTick(); st.tick(play && !!(b & 1 || KNIFE.tap), play && !!(b & 2), play && S.keys.has('KeyR'));
+  if (st.said) { toast(st.said.burst ? L('점사 모드로 변경했습니다.', 'Switched to burst-fire mode') : L('단발 모드로 변경했습니다.', 'Switched to semi-automatic')); st.said = null; }
+}
+// the count of rounds and the scope's glass
+function csHud() {
+  const g = csGunUp() && S.mode === 'walk' && !S.picking && !S.paused ? ARMS.state.gun : null; if (!g && !ARMS.csHud) return;
+  if (!ARMS.csHud || !ARMS.set || ARMS.csHud.files !== ARMS.set.files) { if (!ARMS.set || ARMS.set.cls !== 'cs') return; if (ARMS.csHud) ARMS.csHud.remove(); ARMS.csHud = new CsHud(ARMS.set.files, ARMS.cs); $('hud').prepend(ARMS.csHud.glass, ARMS.csHud.count); }
+  ARMS.csHud.draw(g, !!g && ZOOM.on, innerWidth, innerHeight, window.devicePixelRatio || 1);
+}
+function csZoom(dt) {
+  if (ZOOM.t === undefined || (ZOOM.t >= ZOOM.time && (ZOOM.on || !ZOOM.at))) return; ZOOM.t = Math.min(ZOOM.time, ZOOM.t + dt);
+  ZOOM.at = ZOOM.from + (ZOOM.to - ZOOM.from) * (ZOOM.t / ZOOM.time); if (!ZOOM.on && ZOOM.t >= ZOOM.time) ZOOM.at = 0; setFov();
+}
 function drawArms(dt) {
-  const zk = Math.max(0, Math.min(1, ZOOM.k + (ZOOM.on && S.mode === 'walk' ? dt : -dt) / 0.1)); if (zk !== ZOOM.k) { ZOOM.k = zk; setFov(); }
+  if (csHands()) { csZoom(dt); csHud(); drawFloor(); } else { if (ZOOM.at) { ZOOM.at = 0; setFov(); } if (ARMS.csHud) { ARMS.csHud.remove(); ARMS.csHud = null; } }
+  const zk = Math.max(0, Math.min(1, ZOOM.k + (ZOOM.on && !csHands() && S.mode === 'walk' ? dt : -dt) / 0.1)); if (zk !== ZOOM.k) { ZOOM.k = zk; setFov(); }
   ammoHud(); moveFlyers(dt);
   if (MARKS.mod && S.pvsMeshes && (S.boxed || 0) < S.pvsMeshes.length) { const m = S.pvsMeshes[S.boxed = (S.boxed || 0) + 1, S.boxed - 1]; MARKS.mod.boxes(m.geometry.attributes.position.array, m.userData.pvs.all); } // ahead of the first shot, a mesh a frame
-  S.P.aimMax = ARMS.state && ARMS.state.gun && S.mode === 'walk' ? ARMS.state.gun.slow : 0;
+  S.P.aimMax = ARMS.state && ARMS.state.gun && S.mode === 'walk' ? csHands() ? ARMS.state.speed : ARMS.state.gun.slow : 0;
   if (!ARMS.set || !armsOn() || S.mode !== 'walk' || S.picking || ARMS.set.cls !== armsWho()) { ZOOM.on = false; sniperDot(); armLoop(null); gunFx(null); if (ARMS.state && S.mode !== 'walk') { ARMS.key = ARMS.state.key; ARMS.state = null; } return; }
   const { A, V } = ARMS;
   if (ARMS.state && ARMS.state.tick && !goHands()) ARMS.t = Math.max(ARMS.t, ARMS.state.ticks * TICK + S.acc); else ARMS.t += dt;
-  if (!ARMS.state) { ARMS.t = 0; ZOOM.on = false; ARMS.state = new A.Hands(ARMS.set, ARMS.key || (FINE_POINTER ? 1 : 3), ownAmmo(), GUN_DOES); ARMS.sway = new V.Sway(); ARMS.lightAt = null; }
+  if (!ARMS.state) { ARMS.t = 0; ZOOM.on = false; ARMS.state = new A.Hands(ARMS.set, ARMS.key || (csHands() ? modeOf() ? 3 : 2 : FINE_POINTER ? 1 : 3), csHands() ? csOwn() : ownAmmo(), csHands() ? CS_DOES : GUN_DOES); ARMS.sway = new V.Sway(); ARMS.lightAt = null; }
   const st = ARMS.state, f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), play = !S.paused && !S.settingsOpen;
   st.update(ARMS.t, play && !!(KNIFE.btn & 1 || KNIFE.tap), play && !!(KNIFE.btn & 2), swingHits(f)); strike(st);
   for (const e of st.events.splice(0)) if (e.loop !== undefined) armLoop(e.loop); else if (e === '#brass') FX.brass = true; else armSound(e);
+  if (csHands() && !st.gun) { sniperDot(); gunFx(null); return; } // the knife: drawKnife
   const hidden = ZOOM.on || !handsShown(); sniperDot(); if (hidden && !FX.shots.length) { gunFx(null); return; } // the scope alone; nor a flash or a shell from hidden hands (CreateMuzzleFlashEffects)
   // the bob of the game's hands; TF2's do not trail behind a turning view
   const b = ARMS.sway.update(dt, Math.hypot(S.vel.x, S.vel.y), [f.x, f.y, f.z]);
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), upv = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
   const m = new THREE.Matrix4().makeBasis(f, right.clone().negate(), upv).multiply(angleMatrix4([-b.v * 0.4, -b.l * 0.3, b.v * 0.5]));
   const at = camera.position.clone().addScaledVector(f, b.v * 0.4).addScaledVector(right, b.l * 0.2); at.z += b.v * 0.1;
+  if (csHands()) { at.copy(camera.position).addScaledVector(f, b.v * 0.1).addScaledVector(right, b.l * 0.8).add(new THREE.Vector3(...b.drag)); at.z += b.v * 0.1; m.scale(CS_MIRROR); } // these are made for the left hand and turned round (cl_righthand 1, BuiltRightHanded 0)
   m.setPosition(at);
   const row = (a, o = 0) => new THREE.Matrix4().set(a[o], a[o + 1], a[o + 2], a[o + 3], a[o + 4], a[o + 5], a[o + 6], a[o + 7], a[o + 8], a[o + 9], a[o + 10], a[o + 11], 0, 0, 0, 1);
   const spot = (a, pose, w) => { const b = a && w.bones[a.bone]; return b ? m.clone().multiply(row(pose.weapon, a.bone * 12)).multiply(row(b.poseToBone).invert()).multiply(row(a.m)) : null; };
@@ -4957,13 +5084,13 @@ function drawArms(dt) {
     o.visible = true; o.matrix.copy(m); o.matrixWorldNeedsUpdate = true;
   }
   handLight(ARMS, V, ARMS.u, dt); handMirror(ARMS, armsScene);
-  renderHands(armsScene, goHands() ? 54 : SET.vmFov); // viewmodel_fov
+  renderHands(armsScene, goHands() ? 54 : csHands() ? V.KNIFE_FOV : SET.vmFov); // viewmodel_fov
   const w = st.gun && !goHands() && pose.weapon && st.weapon.model;
   gunFx(w ? { muzzle: spot(w.muzzle, pose, w), brass: spot(w.brass, pose, w) } : null);
 }
 // how many shots are left, as the game shows it, while a gun is in hand
 function ammoHud() {
-  const G = ARMS.hud; if (!G) return; const st = ARMS.state, g = st && st.gun, own = ARMS.own;
+  const G = ARMS.hud; if (!G) return; if (csHands()) { G.hide(); return; } const st = ARMS.state, g = st && st.gun, own = ARMS.own;
   if (!g || !own || S.mode !== 'walk' || S.picking || S.paused || !armsOn()) { G.hide(); return; }
   G.draw({ clip: g.clip, left: g.left, most: own.max[g.spec.pool] + Math.max(0, g.spec.clip), red: S.team !== 3, t: ARMS.t, high: innerHeight, dpr: window.devicePixelRatio || 1 });
 }
@@ -5163,9 +5290,9 @@ function selectPause(i) {
   items.forEach((el, k) => el.classList.toggle('sel', k === Math.max(0, Math.min(items.length - 1, i))));
 }
 const CONTROLS_PC = EN ? [['W A S D', 'Move'], ['Space', 'Jump'], ['C or Ctrl', 'Crouch'], ['Shift', 'Faster in noclip · walk quietly (Counter-Strike)'], ['E', 'Use (the button or door you aim at)'], ['Mouse', 'Look around (click the screen to lock the mouse)'], ['Left / right click', 'Shoot, swing the melee weapon · Counter-Strike: slash / stab'], ['1–5, wheel', 'Switch weapons (TF2) · 3 draws the knife again (Counter-Strike)'],
-  ['F', 'Noclip on/off'], ['[ / ]', 'Noclip speed down / up by 100'], ['R', 'Reload (TF2)'], ['Y', 'Restart from your team\'s first spawn'], ['Q', 'Save a checkpoint (on the ground)'], ['T', 'Back to the last checkpoint'], ['G', 'Back to the checkpoint before it'], [',', 'Change class'], ['V', 'Collision view'], ['M', 'Markers (spawn points, boxes for props with missing models)'], ['Tab', 'Map info (while held)'], ['P', 'Speedometer'], ['H', 'Show or hide the key list'], ['Esc', 'Menu'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Hold Esc', 'Leave full screen']] : [])]
+  ['F', 'Noclip on/off'], ['[ / ]', 'Noclip speed down / up by 100'], ['R', 'Reload (TF2)'], ['Y', 'Restart from your team\'s first spawn'], ['Z', 'Save a checkpoint (on the ground)'], ['X', 'Back to the checkpoint'], [',', 'Change class'], ['V', 'Collision view'], ['M', 'Markers (spawn points, boxes for props with missing models)'], ['Tab', 'Map info (while held)'], ['P', 'Speedometer'], ['H', 'Show or hide the key list'], ['Esc', 'Menu'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Hold Esc', 'Leave full screen']] : [])]
   : [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게 · 조용히 걷기 (카운터 스트라이크)'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'], ['왼쪽 · 오른쪽 클릭', '쏘기, 근접 무기 휘두르기 · 카운터 스트라이크는 베기 · 찌르기'], ['1~5 · 휠', '무기 바꾸기 (팀포 2) · 3은 칼 다시 꺼내기 (카운터 스트라이크)'],
-  ['F', '노클립 켜기·끄기'], ['[ / ]', '노클립 속도 100씩 줄이기 / 늘리기'], ['R', '재장전 (팀포 2)'], ['Y', '다시 시작 (팀의 첫 스폰으로)'], ['Q', '체크포인트 저장 (땅에서만)'], ['T', '최근 체크포인트로'], ['G', '한 단계 이전 체크포인트로'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['H', '키 안내 켜기·끄기'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
+  ['F', '노클립 켜기·끄기'], ['[ / ]', '노클립 속도 100씩 줄이기 / 늘리기'], ['R', '재장전 (팀포 2)'], ['Y', '다시 시작 (팀의 첫 스폰으로)'], ['Z', '체크포인트 저장 (땅에서만)'], ['X', '체크포인트로 가기'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['H', '키 안내 켜기·끄기'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
 const CONTROLS_TOUCH = EN ? [['Left half', 'Where you press is the joystick center: drag to move'], ['Right half', 'Drag to look around'], ['Jump / Crouch', 'Up / down in noclip'], ['Noclip · Spawn · Settings', 'Top left, next to the menu button'],
   ['Use', 'Use the button or door you aim at'], ['Attack', 'Swing the melee weapon in hand'], ['☰', 'Menu'], ['Gyro', 'Turn it on in the menu to look around by tilting the phone']]
   : [['왼쪽 절반', '누른 자리가 조이스틱 중심: 끌어서 이동'], ['오른쪽 절반', '끌어서 둘러보기'], ['점프 / 앉기', '노클립 중에는 위로 / 아래로'], ['노클립 · 스폰 · 설정', '왼쪽 위, 메뉴 버튼 옆'],
@@ -5599,4 +5726,4 @@ if (IN_ANDROID_APP) {
   look([6, 3, 4, 6, 10, 15, 30, 60, 120]);
 }
 
-window.__viewer = { S, get FX() { return FX; }, get HITS() { return HITS; }, get MARKS() { return MARKS; }, get EXPO() { return EXPO; }, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, FLY, BREAKS, KEYS, RES, updatePvs, AMB, SET, get actx() { return audioCtx; } };
+window.__viewer = { S, CSF: { buy, buyKey, openBuy, throwGun, csFloor, bulletHit, farSide }, get FX() { return FX; }, get HITS() { return HITS; }, get MARKS() { return MARKS; }, get EXPO() { return EXPO; }, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, FLY, BREAKS, KEYS, RES, updatePvs, AMB, SET, get actx() { return audioCtx; } };
