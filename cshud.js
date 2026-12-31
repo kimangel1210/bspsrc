@@ -6,18 +6,19 @@ export class CsHud {
   constructor(files, cs) {
     this.files = files; this.cs = cs; this.now = ''; this.seen = '';
     [this.count, this.glass] = ['ammoHud', 'csScope'].map((id) => { const c = document.createElement('canvas'); c.id = id; Object.assign(c.style, { position: 'fixed', pointerEvents: 'none', display: 'none' }); return c; });
+    if (!cs.FONT) { this.ready = true; return; } // CS:GO's own is not among its files as a font
     const f = new FontFace('Counter-Strike', files.get(cs.FONT)); f.load().then(() => { document.fonts.add(f); this.ready = true; this.now = ''; }).catch((err) => console.warn('font', err));
   }
   remove() { this.count.remove(); this.glass.remove(); }
   draw(g, scoped, w, h, dpr) {
-    const now = g ? `${g.id} ${g.clip} ${g.left} ${h} ${dpr}` : 'off'; // a grenade: only how many (left) if (now !== this.now && (this.ready || !g)) { this.now = now; this._count(g, h, dpr); }
+    const now = g ? `${g.id} ${g.clip} ${g.left} ${h} ${dpr}` : 'off'; if (now !== this.now && (this.ready || !g)) { this.now = now; this._count(g, h, dpr); }
     const seen = scoped ? `${w} ${h} ${dpr}` : 'off'; if (seen !== this.seen) { this.seen = seen; if (scoped) this._scope(w, h, dpr); this.glass.style.display = scoped ? 'block' : 'none'; }
   }
   _count(g, h, dpr) {
     const c = this.count, u = h / 480; c.style.display = g ? 'block' : 'none'; if (!g) return;
     c.width = Math.round(142 * u * dpr); c.height = Math.round(25 * u * dpr); Object.assign(c.style, { width: 142 * u + 'px', height: 25 * u + 'px', left: 'auto', bottom: 'auto', right: 15 * u + 'px', top: 446 * u + 'px' });
     const x = c.getContext('2d'); x.scale(u * dpr, u * dpr); x.fillStyle = 'rgba(0,0,0,0.376)'; x.beginPath(); x.roundRect(0, 0, 142, 25, 4); x.fill();
-    x.fillStyle = INK; x.textBaseline = 'alphabetic'; x.font = '100px "Counter-Strike"'; const m = x.measureText('0'), size = 28 * 100 / (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent), up = m.fontBoundingBoxAscent * size / 100; x.font = `${size}px "Counter-Strike"`;
+    x.fillStyle = INK; x.textBaseline = 'alphabetic'; x.font = '100px "Counter-Strike", sans-serif'; const m = x.measureText('0'), size = 28 * 100 / (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent), up = m.fontBoundingBoxAscent * size / 100; x.font = `${size}px "Counter-Strike", sans-serif`;
     if (g.clip === undefined) { x.fillText(String(g.left), 8, -4 + up); return; } x.fillText(String(g.clip), 8, -4 + up); x.fillText(String(g.left), 63, -4 + up); x.fillRect(53, 3, 2, 20);
   }
   _scope(w, h, dpr) {

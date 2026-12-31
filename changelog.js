@@ -3,6 +3,12 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.19.3', date: '2026-12-31', items: [
+    ['글로벌 오펜시브 맵에서 총을 쏠 수 있습니다. AK-47, M4A4, M4A1-S, AWP, 데저트 이글, 글록, USP-S 7종입니다. 반동 무늬와 퍼짐을 실제 게임 서버에서 재서 맞췄습니다', 'pc'],
+    ['조작은 카운터 스트라이크: 소스와 같습니다. B 구매 메뉴, R 재장전, G 버리기, 우클릭은 조준경, 소음기, 점사입니다. recoil_master에서 반동을 연습할 수 있습니다', 'pc'],
+    '글로벌 오펜시브 맵에서 재질마다 다른 총알 자국과 맞는 소리가 납니다',
+    ['카운터 스트라이크: 소스 총의 탄약 개수가 안 보이던 문제를 고쳤습니다', 'pc'],
+  ] },
   { v: '1.19.2', date: '2026-12-31', items: [
     ['카운터 스트라이크: 소스의 수류탄 세 종류를 추가했습니다. 고폭탄, 섬광탄, 연막탄입니다. 구매 메뉴(B)의 6번 장비에서 고르고 4번 키로 꺼냅니다. 누르고 있으면 핀을 뽑고, 놓으면 던집니다', 'pc'],
     ['섬광탄은 거리와 보는 방향에 따라 눈이 머는 시간이 다릅니다. 터진 순간의 화면이 잔상으로 남고, 귀가 잠시 먹먹해집니다', 'pc'],

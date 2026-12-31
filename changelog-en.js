@@ -1,6 +1,12 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.19.3': [
+    'Guns on Global Offensive maps: AK-47, M4A4, M4A1-S, AWP, Desert Eagle, Glock-18 and USP-S. Their recoil patterns and spread were matched against the real game server',
+    'The keys are those of Counter-Strike: Source: B buy menu, R reload, G drop, right click for the scope, the silencer and the burst. Practise recoil on recoil_master',
+    'Global Offensive maps have their own bullet marks and impact sounds for each material',
+    'The ammo count of the Counter-Strike: Source guns is back',
+  ],
   '1.19.2': [
     "Counter-Strike: Source's three grenades: HE, flashbang and smoke. Pick them under 6, Equipment, in the buy menu (B) and draw them with 4. Hold the button to pull the pin, let go to throw",
     'How long a flashbang blinds depends on the distance and on where you look. The picture of that moment lingers, and your ears ring for a while',

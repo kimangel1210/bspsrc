@@ -4,18 +4,19 @@
 export const UNKNOWN = new Set();
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x)), mix = (a, b, t) => a + (b - a) * t, spline = (t) => t * t * (3 - 2 * t), bias = (t, b) => (b === 0.5 ? t : b >= 1 ? 1 : t / ((1 / b - 2) * (1 - t) + 1));
 const span = (t, a, b) => (b <= a ? (t >= b ? 1 : 0) : clamp((t - a) / (b - a)));
-const PLACES = new Set(['Position Within Sphere Random', 'Position Within Box Random', 'Position Modify Offset Random', 'move particles between 2 control points']);
+const PLACES = new Set(['Position Along Path Sequential', 'Position Within Sphere Random', 'Position Within Box Random', 'Position Modify Offset Random', 'move particles between 2 control points']);
 /** cp: { pos, f, l, u }: where it is and its axes ahead, left, up; end: control point 1, for what flies from one to the other */
 export class System {
   /** defs: Map of pcf.js; env: { ray(a, b) -> { fraction, normal } or null } for those that meet walls */
   constructor(defs, name, cp, env = {}, random = Math.random, delay = 0) {
     const d = this.def = defs.get(name.toLowerCase()); if (!d) throw new Error('no particle system ' + name);
     Object.assign(this, { env, rnd: random, cp, was: cp.pos.slice(), delay, time: 0, dt: 0, list: [], stopped: false, out: d.emitters.map(() => 0), kids: d.children.map((c) => new System(defs, c.name, cp, env, random, delay + c.delay)) });
-    for (const k of ['operators', 'initializers', 'emitters', 'forces', 'constraints']) for (const o of d[k]) if (!KNOWN.has(o.fn)) UNKNOWN.add(o.fn);
+    for (const k of ['operators', 'initializers', 'emitters', 'forces', 'constraints']) for (const o of d[k]) if (!KNOWN.has(o.fn)) { const as = NAMES.get(o.fn.toLowerCase()); if (as) o.fn = as; else UNKNOWN.add(o.fn); } // some are written another way
+    this.ahead = d.operators.find((o) => o.fn === 'Set Control Point Positions'); if (this.ahead) this.move(cp);
     this.started = false;
   }
   stop() { this.stopped = true; for (const k of this.kids) k.stop(); }
-  move(cp) { this.cp = cp; for (const k of this.kids) k.move(cp); }
+  move(cp) { if (this.ahead) { const v = this.ahead['First Control Point Location']; cp = { ...cp, end: cp.pos.map((x, k) => x + cp.f[k] * v[0] + cp.l[k] * v[1] + cp.u[k] * v[2]) }; } this.cp = cp; for (const k of this.kids) k.move(cp); }
   get done() { return !this.list.length && (this.stopped || (this.started && this.def.emitters.every((e, i) => this._over(e, i)))) && this.kids.every((k) => k.done); }
   _over(e, i) { return e.fn === 'emit_instantaneously' ? this.out[i] >= this._count(e) : e.emission_duration > 0 && this.time > e.emission_start_time + e.emission_duration; }
   _count(e) { return e.num_to_emit; }
@@ -70,11 +71,16 @@ export class System {
       case 'Sequence Random': p.seq = Math.floor(mix(i.sequence_min, i.sequence_max + 1, this.rnd() * 0.9999)); break;
       case 'move particles between 2 control points': { const way = (c.end || o).map((x, k) => x - p.pos[k]), far = Math.hypot(...way) || 1, s = this._between(i['minimum speed'], i['maximum speed']); p.vel = way.map((x) => x / far * s); p.life = far / s; break; }
       case 'remap initial scalar': case 'remap scalar to vector': { // here only of when it was born, field 8
-        const a = i['emitter lifetime start time (seconds)'], b = i['emitter lifetime end time (seconds)']; if (i['input field'] !== 8 || (a >= 0 && b >= 0 && a !== b && (born < a || born > b))) break;
+        const a = i['emitter lifetime start time (seconds)'], b = i['emitter lifetime end time (seconds)'], of = i['output is scalar of initial random range']; if (i['input field'] === 3) { const v = mix(i['output minimum'], i['output maximum'], span(p.r0, i['input minimum'], i['input maximum'])); if (i['output field'] === 7) p.a0 = of ? p.a0 * v : v; break; } if (i['input field'] !== 8 || (a >= 0 && b >= 0 && a !== b && (born < a || born > b))) break;
         const t = span(born, i['input minimum'], i['input maximum']), lo = i['output minimum'], hi = i['output maximum'], f = i['output field'];
         if (i.fn === 'remap scalar to vector') { if (f === 0) { const v = lo.map((x, k) => mix(x, hi[k], t)), w = i['use local system'] ? turn(v) : v; p.pos = o.map((x, k) => x + w[k]); } break; }
-        const v = mix(lo, hi, t); if (f === 1) p.life = v; else if (f === 3) p.r0 = v; else if (f === 7) p.a0 = v; else if (f === 10) p.trail = v; break; }
+        const v = mix(lo, hi, t); if (f === 1) p.life = v; else if (f === 3) p.r0 = of ? p.r0 * v : v; else if (f === 7) p.a0 = of ? p.a0 * v : v; else if (f === 10) p.trail = v; break; }
       case 'lifetime from sequence': p.fromSeq = i['Frames Per Second']; break;
+      case 'Position Along Path Sequential': { const n = i['particles to map from start to end'], t = ((this.path = (this.path || 0) + 1) - 1) % n / Math.max(1, n - 1), e = c.end || o; p.pos = o.map((x, k) => mix(x, e[k], t)); break; }
+      case 'Remap Initial Distance to Control Point to Scalar': { const v = mix(i['output minimum'], i['output maximum'], span(Math.hypot(...p.pos.map((x, k) => x - o[k])), i['distance minimum'], i['distance maximum'])); if (i['output field'] === 3) p.r0 = v; else if (i['output field'] === 7) p.a0 = v; break; }
+      case 'Remap Noise to Scalar': { const v = this._between(i['output minimum'], i['output maximum']); if (i['output field'] === 3) p.r0 = v; else if (i['output field'] === 4) p.rot = v * 180 / Math.PI; else if (i['output field'] === 7) p.a0 = v; break; } // the noise itself is not told: any value between
+      case 'Position Modify Warp Random': { const w = any(i['warp min'], i['warp max']), v = p.pos.map((x, k) => x - o[k]), a = [c.f, c.l, c.u].map((x, k) => (x[0] * v[0] + x[1] * v[1] + x[2] * v[2]) * w[k]); p.pos = turn(a).map((x, k) => x + o[k]); break; }
+      case 'Velocity Noise': { const v = any(i['output minimum'], i['output maximum']); p.vel = (i['Apply Velocity in Local Space (0/1)'] ? turn(v) : v).map((x, k) => x + p.vel[k]); break; }
       case 'Rotation Yaw Flip Random': p.flip = this.rnd() < i['Flip Percentage']; break;
       case 'Trail Length Random': p.trail = this._between(i.length_min, i.length_max, i.length_random_exponent); break;
     }
@@ -114,6 +120,7 @@ const LOOKS = {
     if (o['oscillation field'] !== 4) return; if (p.osc === undefined) p.osc = [s._between(o['oscillation rate min'], o['oscillation rate max']), s._between(o['oscillation frequency min'], o['oscillation frequency max'])];
     p.rot += Math.sin(Math.PI * (o['oscillation multiplier'] * p.osc[1] * (o['proportional 0/1'] ? t : p.age) + o['oscillation start phase'])) * p.osc[0] * dt * 180 / Math.PI; },
 };
-const KNOWN = new Set([...Object.keys(LOOKS), ...PLACES, 'lifetime from sequence', 'Rotation Yaw Flip Random', 'remap initial scalar', 'remap scalar to vector', 'Lifespan Decay', 'Movement Basic', 'Movement Lock to Control Point', 'Rotation Basic', 'Rotation Random', 'Rotation Speed Random', 'Lifetime Random', 'Radius Random', 'Alpha Random', 'Color Random', 'Sequence Random', 'Trail Length Random', 'emit_instantaneously', 'emit_continuously', 'random force', 'Collision via traces']);
+const KNOWN = new Set([...Object.keys(LOOKS), ...PLACES, 'Set Control Point Positions', 'Remap Initial Distance to Control Point to Scalar', 'Remap Noise to Scalar', 'Position Modify Warp Random', 'Velocity Noise', 'Sequence Two Random', "Set Control Point To Particles' Center", 'lifetime from sequence', 'Rotation Yaw Flip Random', 'remap initial scalar', 'remap scalar to vector', 'Lifespan Decay', 'Movement Basic', 'Movement Lock to Control Point', 'Rotation Basic', 'Rotation Random', 'Rotation Speed Random', 'Lifetime Random', 'Radius Random', 'Alpha Random', 'Color Random', 'Sequence Random', 'Trail Length Random', 'emit_instantaneously', 'emit_continuously', 'random force', 'Collision via traces']);
+const NAMES = new Map([...KNOWN].map((n) => [n.toLowerCase(), n]));
 /** a control point that looks along f (VectorAngles, AngleVectors) */
 export function lookingAt(pos, f) { const h = Math.hypot(f[0], f[1]), l = h < 1e-4 ? [0, 1, 0] : [-f[1] / h, f[0] / h, 0]; return { pos, f, l, u: [f[1] * l[2] - f[2] * l[1], f[2] * l[0] - f[0] * l[2], f[0] * l[1] - f[1] * l[0]] }; }
