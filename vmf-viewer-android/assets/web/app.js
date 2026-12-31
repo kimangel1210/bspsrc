@@ -2882,13 +2882,13 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyF') toggleMode(); if (e.code === 'KeyY' && !e.repeat && !e.ctrlKey && !e.metaKey) restart(); if (e.code === 'KeyE') useAction();
   if (e.code === 'KeyV' && !e.repeat) toggleColl();
   if (e.code === 'Digit3' && !e.repeat) drawKnifeAgain();
-  if (e.code === 'KeyB' && !e.repeat && !e.ctrlKey && !e.metaKey) openBuy();
-  if (e.code === 'KeyG' && !e.repeat && !e.ctrlKey && !e.metaKey && csHands() && armsReady()) throwGun(ARMS.state.drop(ARMS.t));
+  if (e.code === 'KeyB' && !e.repeat && !e.metaKey) openBuy(); // with Ctrl too, here and below: it is crouch
+  if (e.code === 'KeyG' && !e.repeat && !e.metaKey && csHands() && armsReady()) throwGun(ARMS.state.drop(ARMS.t));
   if (e.code === 'KeyQ' && !e.repeat && csHands() && armsReady()) ARMS.state.draw(ARMS.state.last, ARMS.t); // the one before
   if (/^Digit[1-5]$/.test(e.code) && !e.repeat) pickWeapon(Number(e.code.slice(-1)));
   if (e.code === 'KeyH' && !e.repeat && FINE_POINTER) { KEYS.due = false; showKeys(!KEYS.on); }
   if (e.code === 'KeyM' && !e.repeat) setMarkers(!SET.markers);
-  if (FINE_POINTER && !e.repeat && !e.ctrlKey && !e.metaKey) {
+  if (FINE_POINTER && !e.repeat && !e.metaKey) {
     if (e.code === 'KeyZ') saveCheckpoint();
     if (e.code === 'KeyX') gotoCheckpoint();
     if (e.code === 'KeyT') standKey(true);
