@@ -1,0 +1,15 @@
+// Walking, crouching and jumping as the real servers of both Counter-Strikes do it, against movement.js, tick by tick on a flat floor.
+// usage: node duckcompare.mjs <go|css> <record of server/probe.c "mv" or ../css/movehook.c> [case to print in full] [from] [to]
+import fs from 'fs'; const M = await import(new URL('../../assets/web/movement.js', import.meta.url)), [game, file, only, from = 0, to = 999] = process.argv.slice(2), go = game === 'go';
+const moves = [...fs.readFileSync(new URL('server/moves.h', import.meta.url), 'utf8').matchAll(/^ {2}\{ ([-\d, ]+) \}/gm)].map((m) => m[1].split(',').map(Number)), T = go ? 1 / 64 : 0.015;
+const rec = {}; for (const l of fs.readFileSync(file, 'utf8').split('\n')) { const m = /^M (\d+) (?:\S+ \d+ )?k (-?\d+) on (\d+) pos (\S+) (\S+) (\S+) vel (\S+) (\S+) (\S+) (.*)$/.exec(l); if (!m) continue; const e = /eye (\S+)/.exec(m[10]), d = /duck (\S+)/.exec(m[10]), f = /fl (\d+)/.exec(m[10]); (rec[m[1]] = rec[m[1]] || []).push({ k: +m[2], on: +m[3], x: +m[4], y: +m[5], z: +m[6], v: Math.hypot(+m[7], +m[8]), vz: +m[9], eye: +e[1], d: d && +d[1], fl: +f[1], rest: m[10] }); }
+const floor = { min: [-1e6, -1e6, -64], max: [1e6, 1e6, 0], planes: [] }, env = { baseVel: [0, 0, 0], inWater: () => false, trace(a, b, h) { const tr = { fraction: 1, normal: [0, 0, 1], startSolid: false, allSolid: false }; M.clipBoxToBrush(floor, [a[0], a[1], a[2] + h[2]], [b[0], b[1], b[2] + h[2]], h, tr); return tr; } };
+let bad = 0; for (const [n, R] of Object.entries(rec)) {
+  const C = (go ? M.CSGO_CLASSES : M.CS_CLASSES)[0], P = { ...M.newPlayer(), cls: { ...C, speed: +(process.env.TOP || (go ? 215 : 221)) }, onGround: true, eye: C.eye }, pos = { x: 0, y: 0, z: 0.03125 }, vel = { x: 0, y: 0, z: 0 }, z0 = R[0].z, w = { v: 0, z: 0, eye: 0, dist: 0 }, a = { x: R[0].x, y: R[0].y }; let at = {};
+  for (let i = 0; i < 200; i++) M.playerTick(P, pos, vel, { fwd: 0, side: 0, jump: false, duck: false, walk: false, yaw: 0, pitch: 0 }, env, T); const x0 = pos.x, p0 = pos.z;
+  for (const r of R) { const on = r.k < 0 ? 0 : r.on; M.playerTick(P, pos, vel, { fwd: on & 1 ? 1 : on & 2 ? -1 : 0, side: 0, jump: !!(on & 8), duck: !!(on & 4), walk: !!(on & 16), yaw: 0, pitch: 0 }, env, T);
+    const v = Math.hypot(vel.x, vel.y), q = { v: Math.abs(v - r.v), z: Math.abs((pos.z - p0) - (r.z - z0)), eye: Math.abs(P.eye - r.eye), dist: Math.abs(Math.abs(pos.x - x0) - Math.hypot(r.x - a.x, r.y - a.y)) }; for (const k in w) if (q[k] > w[k]) { w[k] = q[k]; at[k] = r.k; }
+    if (only === n && r.k >= +from && r.k <= +to) console.log(`${r.k} keys ${r.on} | speed ${r.v.toFixed(3)} ${v.toFixed(3)} | up ${(r.z - z0).toFixed(3)} ${(pos.z - p0).toFixed(3)} vz ${r.vz.toFixed(2)} ${vel.z.toFixed(2)} | eye ${r.eye.toFixed(3)} ${P.eye.toFixed(3)} | ${r.rest.replace(/eye \S+ /, '')} ours ${P.ducking ? 'D' : '-'}${P.inTrans ? 't' : '-'}${P.onGround ? 'g' : '-'}`); }
+  const ok = w.v < 0.6 && w.z < 0.1 && w.eye < 0.15 && w.dist < 0.6; if (!ok) bad++; console.log(ok ? 'ok  ' : 'FAIL', `case ${n} (${moves[n]}) worst: ` + Object.entries(w).map(([k, x]) => `${k} ${x.toFixed(3)}@${at[k] ?? '-'}`).join('  '));
+}
+process.exit(bad ? 1 : 0);

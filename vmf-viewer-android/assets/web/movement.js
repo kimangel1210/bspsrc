@@ -13,13 +13,15 @@ export const DUCK_EYE = 45;
 export const RULES = {
   tf: { tf: true, hull: HULL, duckEye: DUCK_EYE, accel: 10, stopSpeed: 100, jump: 289, airJump: 268.3281573, bunnyCap: 1.2, backClamp: true, airDucks: 2,
     duckSpeed: 1 / 3, nonJump: 250, duckTime: 0.2, unduckTime: 0.2, waterJumpUp: 300, waterJumpReach: 30, floors: { gravel: 0.4 } },
-  cs: { walk: 0.52, steps: { quiet: 0.52 }, ladders: true, hull: { stand: [16, 16, 36], duck: [16, 16, 27] }, duckEye: 46, accel: 5, stopSpeed: 75, jump: Math.sqrt(2 * 800 * 57),
+  // CS:S crouching, measured in its own server (tools/css/movehook.c): slower from the moment the key goes down until one stands again, in the air the feet come up by half
+  // of what the body gets shorter (17), let go half way the time spent going down counts for coming up, and one may jump while standing up
+  cs: { walk: 0.52, steps: { quiet: 0.52 }, ladders: true, hull: { stand: [16, 16, 36], duck: [16, 16, 27.5] }, duckEye: 47, lift: 8.5, slowAtOnce: true, riseWhole: true, accel: 5, stopSpeed: 75, jump: Math.sqrt(2 * 800 * 57),
     bunnyCap: 1.1, stamina: { max: 100, jump: 25, recover: 19 }, backClamp: false, airDucks: Infinity, duckSpeed: 0.34, nonJump: 140, duckTime: 0.4, unduckTime: 0.2,
     waterJumpUp: 256, waterJumpReach: 24, floors: {} },
-  // CS:GO: its cvars, printed by the game itself (2026-12). What is not a cvar is not public: the box, the eye, the 1.1 x speed cut and the time a
-  // duck takes are taken to be CS:S's; how tiredness is counted (below) is what its cvars suggest, and gives the 185 the game showed after a running jump
+  // CS:GO: its cvars, printed by the game itself (2026-12). What is not a cvar is not public: the box, the eye and the 1.1 x speed cut
+  // are taken to be CS:S's; crouching is as its own server does it (duckGo; tools/csgo/server/probe.c, duckcompare.mjs); how tiredness is counted (below) is what its cvars suggest, and gives the 185 the game showed after a running jump
   csgo: { ladders: true, hull: { stand: [16, 16, 36], duck: [16, 16, 27] }, duckEye: 46, accel: 5.5, friction: 5.2, stopSpeed: 80, airAccel: 12, jump: 301.993377,
-    bunnyCap: 1.1, tired: { max: 80, jump: 0.08, land: 0.05, recover: 60 }, backClamp: false, airDucks: Infinity, duckSpeed: 0.34, nonJump: 140, duckTime: 0.4, unduckTime: 0.2, duckWait: 0.4,
+    bunnyCap: 1.1, tired: { max: 80, jump: 0.08, land: 0.05, recover: 60 }, backClamp: false, airDucks: Infinity, duckSpeed: 0.34, nonJump: 140, duckTime: 0.4, unduckTime: 0.2, duckWait: 0.4, lift: 9, duckGo: true,
     ladder: 0.78, waterJumpUp: 256, waterJumpReach: 24, floors: {},
     walk: 0.52, // held Shift, on the ground and standing: Counter-Strike: Source's (its update of August 2010: 0.52 of the running speed), presumed here
     steps: { every: 0.3, quiet: 0.52 } }, // counted in the game: 16 in 5 s with the knife (the SDK's 0.3 s), none when walking (0.52 of the speed) or crouched; that all below the walk is silent is presumed
@@ -227,6 +229,7 @@ export function newPlayer() {
   return {
     onGround: false, ducking: false, oldJump: false, airDashed: false, water: 0, waterJump: 0, eye: 68, cls: CLASSES[1],
     // ducking: hull ducked (FL_DUCKING), in a transition (m_bDucking), seconds since the transition began, eye fraction
+    duckAmt: 0, duckRate: 8, // CS:GO: how far down one is, and how fast one gets there (every press and release of the key takes 2 off)
     inTrans: false, duckT: 1, duckFrac: 0, oldDuck: false, duckTimer: 0, airDucks: 0,
     stamina: 0, fallVel: 0, punch: 0, punchVel: 0, stepTime: 0, swimTime: 0, stepSide: 0, events: [], surf: null,
     ladder: null, // normal of the ladder being climbed (MOVETYPE_LADDER)
@@ -279,7 +282,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   const maxSpeed = P.aimMax ? Math.min(P.cls.speed, P.aimMax) : P.cls.speed; // aiming (guns.js slow)
   const R = rulesOf(P), HULL = R.hull, STOP_SPEED = R.stopSpeed, ACCEL = R.accel, FRICTION = R.friction ?? 4, JUMP_SPEED = R.jump;
   const DUCK_TIME = R.duckTime, UNDUCK_TIME = R.unduckTime, AIR_DUCKS = R.airDucks, NON_JUMP_VELOCITY = R.nonJump;
-  const DUCK_LIFT = HULL.stand[2] * 2 - HULL.duck[2] * 2; // TF2 20, CS:S 18: ducking in the air pulls the feet up
+  const DUCK_LIFT = R.lift ?? HULL.stand[2] * 2 - HULL.duck[2] * 2; // TF2 20: ducking in the air pulls the feet up
   const jumpPressed = inp.jump && (!P.oldJump || (env.autoHop && P.onGround)); // on the ground only: a scout's air jump stays a press
   const tired = R.stamina && !env.free ? R.stamina : null, weary = R.tired && !env.free ? R.tired : null; // CS:S, CS:GO
   P.oldJump = inp.jump;
@@ -306,7 +309,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   if (P.ladder) categorizePosition(); // PlayerMove does this first for anyone not walking
   if (!P.onGround) P.fallVel = -v[2]; else P.jumping = false;
   // ---- ducking (TF2: the eye glides 0.2 s on the ground and the hull changes when it ends; in the air at once)
-  duck();
+  if (R.duckGo) duckGo(); else duck();
   // ---- water
   categorizeWater();
 
@@ -398,8 +401,8 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
   // CheckJumpButton and AirDash
   function checkJump() {
     // TF2: not while crouched, but for a scout in the air (a duck still in its 0.2 s transition is not crouched yet:
-    // a crouch jump, duck + jump together). CS:S jumps crouched too, only not while standing up
-    if (P.ducking && (P.inTrans || (TF && (P.onGround || !P.cls.doubleJump)))) return;
+    // a crouch jump, duck + jump together). The Counter-Strikes jump at any time
+    if (TF && P.ducking && (P.inTrans || ( (P.onGround || !P.cls.doubleJump)))) return;
     if (!P.onGround) {
       // scout's air jump: a fresh jump in the direction held, a little weaker, with no gravity taken off it
       if (!P.cls.doubleJump || P.airDashed) return;
@@ -584,7 +587,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     } else w = [fwd[0] * f + right[0] * s, fwd[1] * f + right[1] * s, 0];
     let speed = Math.hypot(w[0], w[1], w[2]);
     let cap = P.onGround ? maxNow() : maxSpeed;
-    if (inp.walk && R.walk && P.onGround && !P.ducking) cap *= R.walk;
+    if (inp.walk && R.walk && P.onGround && (R.slowAtOnce || (!P.ducking && !(P.duckAmt > 0)))) cap *= R.walk; // CS:S: both at once, 44 a second with the knife
     w = w.map((x) => x * crop); speed *= crop; cap *= crop;
     const f1 = f * crop * (speed > cap ? cap / speed : 1); // forward part, as CheckParameters leaves it
     const dir = speed > 0 ? [w[0] / speed, w[1] / speed, w[2] / speed] : [0, 0, 0];
@@ -595,7 +598,8 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     const cur = v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2];
     const add = wishSpeed - cur;
     if (add <= 0) return;
-    const a = Math.min(add, accel * dt * wishSpeed * P.fric);
+    // CS:GO crouched or walking: as with the knife in hand, whatever is carried; else at 73 a second friction would win
+    const full = R.duckGo && P.onGround ? P.duckAmt > 0 ? 250 * R.duckSpeed : inp.walk && R.walk ? 250 * R.walk : maxSpeed * Math.min(1, wishSpeed / (maxNow() || 1)) : wishSpeed, a = Math.min(add, accel * dt * full * P.fric);
     for (let k = 0; k < 3; k++) v[k] += a * dir[k];
   }
   function airAccelerate(dir, wishSpeed, accel) {
@@ -637,7 +641,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     accelerate(dir, speed, accel);
     v[2] = 0;
     if (TF) capSpeed(); // CS:S only lets friction slow a player who lands fast
-    if (weary) { const sp = Math.hypot(v[0], v[1]), top = maxNow() * crop; if (sp > top) { v[0] *= top / sp; v[1] *= top / sp; } } // CS:GO cuts at once: measured, a running jump lands at 185
+    if (weary) { const sp = Math.hypot(v[0], v[1]), top = maxNow() * crop * (inp.walk && R.walk && !(P.duckAmt > 0) && Math.hypot(vel.x, vel.y) < maxSpeed * R.walk + 25 ? R.walk : 1); if (sp > top) { v[0] *= top / sp; v[1] *= top / sp; } } // CS:GO cuts at once: measured, a running jump lands at 185
     // TF2: moving backwards is limited to 90% of max speed (not below 100, so slow classes keep theirs)
     if (R.backClamp && Math.hypot(v[0], v[1]) > BACK_SPEED_MIN) {
       const back = v[0] * fwd[0] + v[1] * fwd[1];
@@ -649,7 +653,7 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
       }
     }
     v[0] += bv[0]; v[1] += bv[1];
-    if (Math.hypot(v[0], v[1]) < 1) { v = TF ? [0, 0, 0] : [-bv[0], -bv[1], 0]; return; }
+    if (Math.hypot(v[0], v[1]) < 1) { v = TF ? [0, 0, 0] : [-bv[0], -bv[1], 0]; if (R.duckGo) stayOnGround(); return; }
     const dest = [o[0] + v[0] * dt, o[1] + v[1] * dt, o[2]];
     const t = trace(o, dest);
     if (t.fraction === 1) o = t.end; else stepMove();
@@ -672,10 +676,9 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
     if (TF && P.duckTimer > 0 && ground) want = false;                    // a short wait after standing up
     if (TF && P.ducking && P.inTrans) want = false;                        // no re-duck while standing up
     if (!ground && P.airDucks >= AIR_DUCKS) want = false;            // two air ducks per jump
-    if (R.duckWait && want && !P.oldDuck && !P.ducking && P.clock - (P.duckAt ?? -9) < R.duckWait) want = false; // sv_timebetweenducks
     const pressed = want && !P.oldDuck, released = !want && P.oldDuck;
-    P.oldDuck = want; if (pressed) P.duckAt = P.clock;
-    if (P.ducking && ground) crop = R.duckSpeed;
+    P.oldDuck = want;
+    if (R.slowAtOnce ? inp.duck || P.inTrans || P.ducking : P.ducking && ground) crop = R.duckSpeed;
     if (!want && !P.inTrans && !P.ducking) return;
     if (want) {
       if (pressed && !P.ducking) { P.duckT = 0; P.inTrans = true; }
@@ -689,15 +692,30 @@ export function playerTick(P, pos, vel, inp, env, dt = TICK) {
       P.duckTimer = DUCK_RETRY;
       if (!ground) P.airDucks++;
       if (P.ducking) P.duckT = 0;
-      else if (P.inTrans) P.duckT = UNDUCK_TIME - (P.duckT / DUCK_TIME) * UNDUCK_TIME; // let go half way: go back up from there
+      else if (P.inTrans && !R.riseWhole) P.duckT = UNDUCK_TIME - (P.duckT / DUCK_TIME) * UNDUCK_TIME; // let go half way: go back up from there
     }
     if (canUnduck()) {
       if (P.duckT > UNDUCK_TIME || !ground) finishUnduck();
       else { P.duckFrac = spline(1 - P.duckT / UNDUCK_TIME); P.inTrans = true; }
-    } else {
+    } else if (!R.riseWhole || ground) {
       // under something: stay ducked and stand up once there is room
       P.ducking = true; P.inTrans = false; P.duckT = 0; P.duckFrac = 1;
     }
+  }
+  // CS:GO: one goes down and up by degrees, at a rate that hammering the key wears out
+  function duckGo() {
+    const ground = P.onGround; if (P.ducking && P.duckAmt < 0.5) P.duckAmt = 1; // put here crouched (a checkpoint)
+    if (inp.duck !== P.oldDuck) P.duckRate = Math.max(0, P.duckRate - 2); P.oldDuck = inp.duck; 
+    const want = inp.duck && P.duckRate >= 1.5 && (P.ducking || P.clock - (P.duckAt ?? -9) > R.duckWait - 0.001); // and not again so soon after the last time all the way down (sv_timebetweenducks)
+    if (P.duckRate >= 8) P.duckFrom = o; // three times as fast again once one has gone 64 units from where the key was not yet worn, but not while on the way down or up
+    P.duckRate = Math.min(8, P.duckRate + (P.duckFrom && !(P.duckAmt > 0 && P.duckAmt < 1) && Math.hypot(o[0] - P.duckFrom[0], o[1] - P.duckFrom[1]) > 64 ? 9 : 3) * dt); if (want && !P.ducking && (!ground || P.duckAmt + 0.8 * P.duckRate * dt >= 1)) P.duckAt = P.clock;
+    if (want) { P.duckAmt = ground ? Math.min(1, P.duckAmt + 0.8 * P.duckRate * dt) : 1; if (P.duckAmt >= 1) finishDuck(); }
+    else if (P.duckAmt > 0) {
+      if (!canUnduck()) { P.duckAmt = 1; P.ducking = true; } // no room: crouched where one is
+      else if (!ground) { P.duckAmt = 0; finishUnduck(); }
+      else { P.duckAmt = Math.max(0, P.duckAmt - Math.max(1.5, P.duckRate) * dt); if (P.duckAmt <= 0.75) P.ducking = false; }
+    }
+    P.inTrans = P.duckAmt > 0 && P.duckAmt < 1; P.duckFrac = spline(P.duckAmt); crop = 1 - (1 - R.duckSpeed) * P.duckAmt;
   }
   function finishDuck() {
     P.inTrans = false; P.duckFrac = 1;

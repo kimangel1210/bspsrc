@@ -17,6 +17,6 @@ for (const [name, c] of [['CS:GO', CSGO_CLASSES[0]], ['CS:S', CS_CLASSES[0]]]) {
   const go = CSGO_CLASSES[0], w = run(go, () => ({ fwd: 1, walk: true }), 2), late = run(go, (t) => ({ fwd: 1, walk: t > 1 }), 3), dw = run(go, () => ({ fwd: 1, walk: true, duck: true }), 2);
   near('walking speed (presumed)', w.at(-1).v, 130, 0.5); near('running, then Shift', late.at(-1).v, 130, 0.5); near('crouched with Shift', dw.at(-1).v, 85, 0.5);
   near('CS:S steps in 5 s, running (as before)', steps(1, false, false, CS_CLASSES[0]), 14, 1); near('CS:S steps, Shift', steps(1, false, true, CS_CLASSES[0]), 0, 0); near('CS:S steps, crouched', steps(1, true, false, CS_CLASSES[0]), 0, 0);
-  near('CS:S with Shift', run(CS_CLASSES[0], () => ({ fwd: 1, walk: true }), 2).at(-1).v, 130, 0.5); near('CS:S crouched with Shift', run(CS_CLASSES[0], () => ({ fwd: 1, walk: true, duck: true }), 2).at(-1).v, run(CS_CLASSES[0], () => ({ fwd: 1, duck: true }), 2).at(-1).v, 0.01);
+  near('CS:S with Shift', run(CS_CLASSES[0], () => ({ fwd: 1, walk: true }), 2).at(-1).v, 130, 0.5); near('CS:S crouched with Shift: hardly at all (its own server: 3.2)', run(CS_CLASSES[0], () => ({ fwd: 1, walk: true, duck: true }), 2).at(-1).v, 3.3, 0.2);
 }
 process.exit(bad ? 1 : 0);
