@@ -3,6 +3,12 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.19.2', date: '2026-12-31', items: [
+    ['카운터 스트라이크: 소스의 수류탄 세 종류를 추가했습니다. 고폭탄, 섬광탄, 연막탄입니다. 구매 메뉴(B)의 6번 장비에서 고르고 4번 키로 꺼냅니다. 누르고 있으면 핀을 뽑고, 놓으면 던집니다', 'pc'],
+    ['섬광탄은 거리와 보는 방향에 따라 눈이 머는 시간이 다릅니다. 터진 순간의 화면이 잔상으로 남고, 귀가 잠시 먹먹해집니다', 'pc'],
+    ['연막탄은 20초 동안 시야를 가리고, 고폭탄은 부서지는 물건을 부숩니다', 'pc'],
+    ['버린 총이 보는 쪽으로 날아가 바닥에 납작하게 눕습니다. 총을 쏠 때 가끔 발사 동작이 빠지던 문제도 고쳤습니다', 'pc'],
+  ] },
   { v: '1.19.1', date: '2026-12-31', items: [
     ['카운터 스트라이크: 소스의 나머지 총 18종을 모두 추가했습니다. 산탄총은 한 발씩 장전하고, 듀얼 엘리트는 양손을 번갈아 쏘고, 파마스는 점사가 됩니다', 'pc'],
     ['총구 화염을 실제 게임 화면에 맞춰 작고 옅게 고쳤습니다', 'pc'],
