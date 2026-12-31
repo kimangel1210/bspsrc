@@ -17,7 +17,7 @@ export class System {
     Object.assign(this, { env, rnd: random, cp, was: cp.pos.slice(), delay, time: 0, dt: 0, list: [], stopped: false, out: d.emitters.map(() => 0), kids: d.children.filter((c) => seen(defs.get(c.name.toLowerCase()), cp, env)).map((c) => new System(defs, c.name, cp, env, random, delay + c.delay)) });
     for (const k of ['operators', 'initializers', 'emitters', 'forces', 'constraints']) for (const o of d[k]) if (!KNOWN.has(o.fn)) { const as = NAMES.get(o.fn.toLowerCase()); if (as) o.fn = as; else UNKNOWN.add(o.fn); } // some are written another way
     this.ahead = d.operators.find((o) => o.fn === 'Set Control Point Positions'); if (this.ahead) this.move(cp);
-    this.started = false;
+    this.started = false; this.flat = [this]; for (const k of this.kids) this.flat.push(...k.flat);
   }
   stop() { this.stopped = true; for (const k of this.kids) k.stop(); }
   move(cp) { if (this.ahead) { const v = this.ahead['First Control Point Location']; cp = { ...cp, end: cp.pos.map((x, k) => x + cp.f[k] * v[0] + cp.l[k] * v[1] + cp.u[k] * v[2]) }; } this.cp = cp; for (const k of this.kids) k.move(cp); }
@@ -25,7 +25,7 @@ export class System {
   _over(e, i) { return e.fn === 'emit_instantaneously' ? this.out[i] >= this._count(e) : e.emission_duration > 0 && this.time > e.emission_start_time + e.emission_duration; }
   _count(e) { return e.num_to_emit; }
   /** every system in it, in the order they are drawn */
-  *all() { yield this; for (const k of this.kids) yield* k.all(); }
+  all() { return this.flat; }
   _between(a, b, e = 1) { return mix(a, b, e === 1 ? this.rnd() : this.rnd() ** e); }
   // how far a part is in force now: it may come and go, over and over
   _force(e) {
@@ -35,12 +35,13 @@ export class System {
   step(dt) {
     dt = Math.min(dt, this.def['maximum time step'] || 0.1); for (const k of this.kids) k.step(dt);
     if (this.delay > 0) { this.delay -= dt; return; }
+    if (this.ended || (this.ended = this.started && !this.list.length && (this.stopped || this.def.emitters.every((e, i) => this._over(e, i))))) return; // nothing left of it, nor to come
     const at = this.cp.pos.slice(), was = this.started ? this.was : at, d = this.def; this.now = [was, at];
     if (!this.started) { this.started = true; for (let i = 0; i < (d.initial_particles || 0); i++) this._born(0, 1); }
     this.time += dt; if (dt > 0) { this._fly(dt, at.map((x, k) => x - was[k])); if (!this.stopped) this._emit(dt); }
     this.was = at; this.held = this.cp;
     // then what they look like now
-    for (const p of this.list) { p.radius = p.r0; p.alpha = p.a0; p.color = p.c0; for (const o of d.operators) { const f = LOOKS[o.fn]; if (f) f(o, p, clamp(p.age / p.life), dt, this); } }
+    for (const p of this.list) { p.radius = p.r0; p.alpha = p.a0; p.color = p.c0; const t = clamp(p.age / p.life); for (const [f, o] of planOf(d).looks) f(o, p, t, dt, this); }
   }
   _emit(dt) {
     this.def.emitters.forEach((e, i) => {
@@ -99,7 +100,7 @@ export class System {
     this.list.push(p);
   }
   _fly(dt, moved) {
-    const d = this.def, move = d.operators.find((o) => o.fn === 'Movement Basic'), stuck = d.operators.find((o) => o.fn === 'Movement Lock to Control Point'), c = this.cp, old = this.held || c, swung = stuck && stuck['lock rotation'] && old !== c, wall = this.env.ray && d.constraints.find((o) => o.fn === 'Collision via traces'), basic = d.operators.some((o) => o.fn === 'Rotation Basic'), follow = d.operators.find((o) => o.fn === 'Movement Follow CP');
+    const d = this.def, { move, stuck, basic, follow, near, slow, wall: solid } = planOf(d), c = this.cp, old = this.held || c, swung = stuck && stuck['lock rotation'] && old !== c, wall = this.env.ray && solid, keep = move ? (1 - move.drag) ** (dt * 30) : 1; // drag: how much is lost in a thirtieth of a second
     this.list = this.list.filter((p) => (p.age += dt) < p.life);
     for (const p of this.list) {
       if (basic) p.rot += p.spin * dt;
@@ -112,12 +113,13 @@ export class System {
         const q = p.lead.at, w = q.map((x, k) => x - p.led[k]); p.led = q.slice(); for (let k = 0; k < 3; k++) p.pos[k] += w[k];
         const v = q.map((x, k) => x - p.pos[k]), l = Math.hypot(...v), n = Math.min(l, (follow['catch up speed'] || 0) * dt); if (l > 1e-3 && n > 0) p.pos = p.pos.map((x, k) => x + v[k] / l * n);
       }
-      const near = d.constraints.find((o) => o.fn === 'Constrain distance to control point'), slow = d.operators.find((o) => o.fn === 'Lifespan Minimum Velocity Decay'); if (slow && Math.hypot(...p.vel) < (slow['minimum velocity'] ?? 1)) p.age = p.life;
+      if (slow && Math.hypot(...p.vel) < (slow['minimum velocity'] ?? 1)) p.age = p.life;
       if (near) { const m = c.pos, v = p.pos.map((x, k) => x - m[k]), l = Math.hypot(...v), to = Math.max(near['minimum distance'] || 0, Math.min(near['maximum distance'] ?? 100, l)); if (l > 1e-3 && to !== l) p.pos = v.map((x, k) => m[k] + x / l * to); }
       if (!move) continue;
-      const v = p.vel, keep = (1 - move.drag) ** (dt * 30); // drag: how much is lost in a thirtieth of a second
+      const v = p.vel;
       for (let k = 0; k < 3; k++) { let a = move.gravity[k]; for (const f of d.forces) if (f.fn === 'random force') a += this._between(f['min force'][k], f['max force'][k]); else if (f.fn === 'time varying force') a += mix((f['starting force'] || NONE)[k], (f['ending force'] || NONE)[k], span(this.time, f['time to start transition'] || 0, f['time to end transition'] || 10)); v[k] = v[k] * keep + a * dt; }
-      const to = p.pos.map((x, k) => x + v[k] * dt), t = wall && Math.hypot(...v) > 1 ? this.env.ray(p.pos, to) : null;
+      if (!wall) { p.pos[0] += v[0] * dt; p.pos[1] += v[1] * dt; p.pos[2] += v[2] * dt; continue; }
+      const to = p.pos.map((x, k) => x + v[k] * dt), t = Math.hypot(v[0], v[1], v[2]) > 1 ? this.env.ray(p.pos, to) : null;
       if (t && t.fraction < 1 && !t.startSolid) { const n = t.normal, c = v[0] * n[0] + v[1] * n[1] + v[2] * n[2]; for (let k = 0; k < 3; k++) { p.pos[k] += (to[k] - p.pos[k]) * t.fraction + n[k] * 0.05; v[k] = (v[k] - n[k] * c) * (wall['amount of slide'] ?? 0) - n[k] * c * (wall['amount of bounce'] ?? 0); } }
       else p.pos = to;
     }
@@ -126,8 +128,8 @@ export class System {
 // what changes with age (t: 0 when born, 1 at the end)
 const LOOKS = {
   'Radius Scale': (o, p, t) => { let k = span(t, o.start_time, o.end_time); if (o.end_time > 1) k = clamp((t - o.start_time) / (o.end_time - o.start_time)); if (o.ease_in_and_out) k = spline(k); p.radius *= mix(o.radius_start_scale, o.radius_end_scale, bias(k, o.scale_bias)); },
-  'Alpha Fade and Decay': (f, p, t) => { const o = { start_alpha: 1, end_alpha: 0, start_fade_in_time: 0, end_fade_in_time: 0.5, start_fade_out_time: 0.5, end_fade_out_time: 1, ...f }; if (t < o.end_fade_in_time) p.alpha *= mix(o.start_alpha, 1, spline(span(t, o.start_fade_in_time, o.end_fade_in_time))); else if (t > o.start_fade_out_time) p.alpha *= mix(1, o.end_alpha, spline(span(t, o.start_fade_out_time, o.end_fade_out_time))); },
-  'Alpha Fade and Decay for Tracers': (o, p, t, dt, s) => LOOKS['Alpha Fade and Decay']({ end_alpha: 0, end_fade_out_time: 1, ...o }, p, t, dt, s),
+  'Alpha Fade and Decay': (o, p, t) => { if (t < o.end_fade_in_time) p.alpha *= mix(o.start_alpha, 1, spline(span(t, o.start_fade_in_time, o.end_fade_in_time))); else if (t > o.start_fade_out_time) p.alpha *= mix(1, o.end_alpha, spline(span(t, o.start_fade_out_time, o.end_fade_out_time))); },
+  'Alpha Fade and Decay for Tracers': (o, p, t) => LOOKS['Alpha Fade and Decay'](o, p, t),
   'Alpha Fade Out Simple': (o, p, t) => { const k = o['proportional fade out time'] ?? 0.25; if (1 - t < k) p.alpha *= spline((1 - t) / k); },
   'Oscillate Vector': (o, p, t, dt, s) => { // of the place
     p.sway ??= [0, 1, 2].map((k) => [s._between((o['oscillation rate min'] || NONE)[k], (o['oscillation rate max'] || NONE)[k]), s._between((o['oscillation frequency min'] || ONES)[k], (o['oscillation frequency max'] || ONES)[k])]);
@@ -142,10 +144,21 @@ const LOOKS = {
   'Remap Distance to Control Point to Vector': (o, p, t, dt, s) => { // here only of the colour (field 6)
     if (o['output field'] !== 6) return; const v = span(Math.hypot(...p.pos.map((x, k) => x - s.cp.pos[k])), o['distance minimum'], o['distance maximum']); p.color = o['output minimum'].map((x, k) => mix(x, o['output maximum'][k], v)); },
   'Rotation Spin Roll': (o, p, t, dt) => { p.rot += o.spin_rate_degrees * dt; },
-  'Oscillate Scalar': (f, p, t, dt, s) => { const o = { 'oscillation field': 7, 'oscillation rate min': 0, 'oscillation rate max': 0, 'oscillation frequency min': 1, 'oscillation frequency max': 1, 'oscillation multiplier': 2, 'oscillation start phase': 0.5, 'proportional 0/1': true, ...f }; // here only of the rotation (field 4), in radians
+  'Oscillate Scalar': (o, p, t, dt, s) => { // here only of the rotation (field 4), in radians
     if (o['oscillation field'] !== 4) return; if (p.osc === undefined) p.osc = [s._between(o['oscillation rate min'], o['oscillation rate max']), s._between(o['oscillation frequency min'], o['oscillation frequency max'])];
     p.rot += Math.sin(Math.PI * (o['oscillation multiplier'] * p.osc[1] * (o['proportional 0/1'] ? t : p.age) + o['oscillation start phase'])) * p.osc[0] * dt * 180 / Math.PI; },
 };
+// what the file leaves out of these
+const FADE = { start_alpha: 1, end_alpha: 0, start_fade_in_time: 0, end_fade_in_time: 0.5, start_fade_out_time: 0.5, end_fade_out_time: 1 }, USUAL = { 'Alpha Fade and Decay': FADE, 'Alpha Fade and Decay for Tracers': FADE,
+  'Oscillate Scalar': { 'oscillation field': 7, 'oscillation rate min': 0, 'oscillation rate max': 0, 'oscillation frequency min': 1, 'oscillation frequency max': 1, 'oscillation multiplier': 2, 'oscillation start phase': 0.5, 'proportional 0/1': true } };
+// a definition's parts, looked up once: a gun held down has hundreds of systems about, each moved every frame
+const PLANS = new WeakMap();
+function planOf(d) {
+  let q = PLANS.get(d); if (q) return q; const op = (n) => d.operators.find((o) => o.fn === n), con = (n) => d.constraints.find((o) => o.fn === n);
+  q = { move: op('Movement Basic'), stuck: op('Movement Lock to Control Point'), basic: !!op('Rotation Basic'), follow: op('Movement Follow CP'), slow: op('Lifespan Minimum Velocity Decay'), wall: con('Collision via traces'), near: con('Constrain distance to control point'),
+    looks: d.operators.filter((o) => LOOKS[o.fn]).map((o) => [LOOKS[o.fn], USUAL[o.fn] ? { ...USUAL[o.fn], ...o } : o]) };
+  PLANS.set(d, q); return q;
+}
 const KNOWN = new Set([...Object.keys(LOOKS), ...PLACES, 'Assign target CP', 'Lifetime From Control Point Life Time', 'Movement Follow CP', 'Set Control Point Positions', 'Remap Initial Distance to Control Point to Scalar', 'Remap Noise to Scalar', 'Position Modify Warp Random', 'Velocity Noise', 'Velocity Random', 'Lifetime Pre-Age Noise', 'Lifespan Minimum Velocity Decay', 'Constrain distance to control point', 'time varying force', 'Rotation Yaw Random', 'Sequence Two Random', "Set Control Point To Particles' Center", 'lifetime from sequence', 'Rotation Yaw Flip Random', 'remap initial scalar', 'remap scalar to vector', 'Lifespan Decay', 'Movement Basic', 'Movement Lock to Control Point', 'Rotation Basic', 'Rotation Random', 'Rotation Speed Random', 'Lifetime Random', 'Radius Random', 'Alpha Random', 'Color Random', 'Sequence Random', 'Trail Length Random', 'emit_instantaneously', 'emit_continuously', 'random force', 'Collision via traces']);
 const NAMES = new Map([...KNOWN].map((n) => [n.toLowerCase(), n]));
 /** a control point that looks along f (VectorAngles, AngleVectors) */

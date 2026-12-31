@@ -29,11 +29,16 @@ export const SUN_FRAGMENT = `
     if (t > 0.0) { vec3 q = (sunMat2 * vec4(vSunP + n * 1.0 + off * 3.0, 1.0)).xyz; float w = 0.0; for (int y = 0; y <= 1; y++) for (int x = 0; x <= 1; x++) w += textureLod(sunMap2, vec3(q.xy + (vec2(float(x), float(y)) - 0.5) * sunDot.y, q.z), 0.0); s = mix(s, w * 0.25, t); }
     return max(light + sunCol * d * (s - baked) * near, min(light, sunDark)); // no darker than the map's own shade is
   }`;
+// a model bent by the graphics card: its bones' matrices, three numbers' rows to a bone, in a picture
+export const BENT_MAIN = `mat3x4 B = mat3x4(0.0); float all = bw.x + bw.y + bw.z; for (int j = 0; j < 3; j++) { float w = all > 0.0 ? bw[j] / all : 0.0; if (w > 0.0) { int b = int(bi[j] + 0.5); B += w * mat3x4(texelFetch(bones, ivec2(0, b), 0), texelFetch(bones, ivec2(1, b), 0), texelFetch(bones, ivec2(2, b), 0)); } }
+    vec3 sP = all > 0.0 ? vec4(position, 1.0) * B : position, sN = all > 0.0 ? vec4(normal, 0.0) * B : normal;
+    #define position sP
+    #define normal sN`;
 const depthMats = new Map();
 function depthMat(src) { // cut-outs let the sun through where they are see-through
-  const u = src.uniforms || {}, cut = !!(u.alphaTest && u.alphaTest.value && u.map && u.map.value), key = cut ? u.map.value : null;
+  const u = src.uniforms || {}, cut = !!(u.alphaTest && u.alphaTest.value && u.map && u.map.value), bones = u.bones, key = bones ? src : (cut ? u.map.value : null);
   let m = depthMats.get(key);
-  if (!m) depthMats.set(key, m = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { map: { value: key } }, vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  if (!m) depthMats.set(key, m = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { map: { value: cut ? u.map.value : null }, ...(bones && { bones }) }, vertexShader: `varying vec2 vUv; ${bones ? 'attribute vec3 bw; attribute vec3 bi; uniform highp sampler2D bones;' : ''} void main() { ${bones ? BENT_MAIN + '\n' : ''} vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: cut ? 'uniform sampler2D map; varying vec2 vUv; void main() { if (texture2D(map, vUv).a < 0.5) discard; gl_FragColor = vec4(1.0); }' : 'void main() { gl_FragColor = vec4(1.0); }', colorWrite: false }));
   return m;
 }

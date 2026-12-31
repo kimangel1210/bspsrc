@@ -92,6 +92,21 @@ export function skinMesh(mesh, pose, outPos, outNrm) {
   }
 }
 
+/** the ball round what hangs on each bone, in its place of rest: [[bone, x, y, z, radius], ...] */
+export function boneBalls({ positions: P, weights: W, bones: B }) {
+  const box = new Map(), each = (f) => { for (let i = 0; i < P.length; i += 3) { const none = !(W[i] + W[i + 1] + W[i + 2]); for (let k = 0; k < 3; k++) if (none ? !k : W[i + k]) f(none ? -1 : B[i + k], i); } }; // -1: on no bone, stays where it is
+  each((b, i) => { let q = box.get(b); if (!q) box.set(b, q = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity, 0]); for (let k = 0; k < 3; k++) { q[k] = Math.min(q[k], P[i + k]); q[k + 3] = Math.max(q[k + 3], P[i + k]); } });
+  const mid = (q, k) => (q[k] + q[k + 3]) / 2; each((b, i) => { const q = box.get(b); q[6] = Math.max(q[6], Math.hypot(P[i] - mid(q, 0), P[i + 1] - mid(q, 1), P[i + 2] - mid(q, 2))); });
+  return [...box].map(([b, q]) => [b, mid(q, 0), mid(q, 1), mid(q, 2), q[6]]);
+}
+/** a box round all of it in a pose -> [x0, y0, z0, x1, y1, z1] */
+export function ballsBox(balls, M) {
+  const o = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (const [b, x, y, z, r] of balls) for (let k = 0, a = b * 12; k < 3; k++, a += 4) {
+    const c = b < 0 ? [x, y, z][k] : M[a] * x + M[a + 1] * y + M[a + 2] * z + M[a + 3], h = b < 0 ? r : r * Math.hypot(M[a], M[a + 1], M[a + 2]); if (c - h < o[k]) o[k] = c - h; if (c + h > o[k + 3]) o[k + 3] = c + h;
+  }
+  return o;
+}
 function quatMatrix(x, y, z, w, tx, ty, tz) {
   return [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y), tx,
     2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x), ty,

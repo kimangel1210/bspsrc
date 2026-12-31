@@ -16,6 +16,7 @@ const fragment = (many) => `${many ? `uniform sampler2D maps[${many}];` : 'unifo
                 if (bend != 0.0) { gl_FragColor = vec4((t.xy * 2.0 - 1.0) * vec2(bend, -bend) * c.a, 0.0, 0.0); return; } // Refract: how far off the picture behind is taken
                 if (c.a <= 0.01 && over.y == 0.0) discard; vec3 l = c.rgb * over.x; // $addself: part of it is light on top, however thin it is
                 gl_FragColor = vec4((l * c.a + over.x * over.y * a * l * c.a) * expo.x, vH.y > 0.5 ? 0.0 : c.a); }`;
+const CORNERS = [0, 1, 2, 3].map(() => [0, 0, 0]);
 export class FxDraw {
   /** files: the bundle's Map; expo: the uniform of app.js (x: how bright all is drawn) */
   constructor(files, expo) {
@@ -61,16 +62,16 @@ export class FxDraw {
   fill(systems, camera) {
     const e = camera.matrixWorld.elements, R = [e[0], e[1], e[2]], U = [e[4], e[5], e[6]], F = [-e[8], -e[9], -e[10]], C = [e[12], e[13], e[14]], g = this.geo, mats = this.mesh.material = []; let n = 0, some = -1, now = null; g.clearGroups();
     const put = (corners, uv, uv2, next, color, alpha, m) => {
-      for (let c = 0; c < 4; c++) { const i = n * 4 + c, x = c === 1 || c === 2 ? 2 : 0, y = c > 1 ? 3 : 1; this.p.set(corners[c], i * 3); this.uv[i * 2] = uv[x]; this.uv[i * 2 + 1] = uv[y]; this.uv2[i * 2] = uv2[x]; this.uv2[i * 2 + 1] = uv2[y]; this.tint[i * 4] = color[0]; this.tint[i * 4 + 1] = color[1]; this.tint[i * 4 + 2] = color[2]; this.tint[i * 4 + 3] = alpha; this.how[i * 3] = next; this.how[i * 3 + 1] = m.add; this.how[i * 3 + 2] = m.soft; this.pick[i * 3] = m.slot; this.pick[i * 3 + 1] = m.over[0]; this.pick[i * 3 + 2] = m.over[1]; }
+      for (let c = 0; c < 4; c++) { const i = n * 4 + c, x = c === 1 || c === 2 ? 2 : 0, y = c > 1 ? 3 : 1; const v = corners[c]; this.p[i * 3] = v[0]; this.p[i * 3 + 1] = v[1]; this.p[i * 3 + 2] = v[2]; this.uv[i * 2] = uv[x]; this.uv[i * 2 + 1] = uv[y]; this.uv2[i * 2] = uv2[x]; this.uv2[i * 2 + 1] = uv2[y]; this.tint[i * 4] = color[0]; this.tint[i * 4 + 1] = color[1]; this.tint[i * 4 + 2] = color[2]; this.tint[i * 4 + 3] = alpha; this.how[i * 3] = next; this.how[i * 3 + 1] = m.add; this.how[i * 3 + 2] = m.soft; this.pick[i * 3] = m.slot; this.pick[i * 3 + 1] = m.over[0]; this.pick[i * 3 + 2] = m.over[1]; }
       n++;
     };
     for (const s of systems) {
       if (!s.list.length) continue; const m = this._material(s.def.material); if (!m) continue; const from = n;
       if (!m.bends) { if (!now || (!now.on.has(m.tex) && now.on.size >= SLOTS)) { now = this._many(++some, m.tex); now.on.clear(); } let k = now.on.get(m.tex); if (k === undefined) { now.on.set(m.tex, k = now.on.size); now.mat.uniforms.maps.value[k] = m.tex; } m.slot = k; }
-      const far = (p) => (p.pos[0] - C[0]) * F[0] + (p.pos[1] - C[1]) * F[1] + (p.pos[2] - C[2]) * F[2], list = m.add ? s.list : s.list.map((p) => [far(p), p]).sort((a, b) => b[0] - a[0]).map((x) => x[1]);
+      const far = (p) => (p.pos[0] - C[0]) * F[0] + (p.pos[1] - C[1]) * F[1] + (p.pos[2] - C[2]) * F[2], list = m.add || s.list.length < 2 ? s.list : s.list.map((p) => [far(p), p]).sort((a, b) => b[0] - a[0]).map((x) => x[1]);
       for (const r of s.def.renderers) for (const p of list) {
         if (n >= MOST) break; let a = p.alpha, rad = p.radius; if (a <= (m.over[1] ? 0.004 : 0.01) || rad <= 0) continue; // the shader leaves out what is this thin
-        const D = [p.pos[0] - C[0], p.pos[1] - C[1], p.pos[2] - C[2]], l = Math.hypot(...D), q = (m.sheet && (m.sheet[p.seq] || m.sheet[0])) || SEQ;
+        const D = [p.pos[0] - C[0], p.pos[1] - C[1], p.pos[2] - C[2]], l = Math.hypot(D[0], D[1], D[2]), q = (m.sheet && (m.sheet[p.seq] || m.sheet[0])) || SEQ;
         const secs = r.fn === 'render_animated_sprites' && r.animation_fit_lifetime ? p.age / p.life * q.total : r['use animation rate as FPS'] ? p.age * r['animation rate'] : p.age * r['animation rate'] * q.total, [A, B, k] = sheetAt(q, Math.max(0, secs)), next = m.blend ? k : 0;
         if (r.fn === 'render_sprite_trail') {
           // from where it is back along the way it came, as long as it flies in so many seconds
@@ -94,7 +95,8 @@ export class FxDraw {
         if (r.fn !== 'render_animated_sprites') continue;
         if (m.bends) { /* no sprite card */ } else if (m.card) { rad = Math.max(rad, m.min * l); if (rad > m.fade * l) { if (rad > m.gone * l) continue; a *= 1 - (rad - m.fade * l) / ((m.gone - m.fade) * l); } rad = Math.min(rad, m.max * l); }
         const o = p.rot * Math.PI / 180, c = Math.cos(o) * rad, y = Math.sin(o) * rad, X = r.orientation_type === 2 ? [1, 0, 0] : p.flip ? R.map((x) => -x) : R, Y = r.orientation_type === 2 ? [0, 1, 0] : U;
-        put([[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([i, j]) => [0, 1, 2].map((z) => p.pos[z] + X[z] * (i * c - j * y) + Y[z] * (i * y + j * c))), A, B, next, p.color, a, m);
+        for (let v = 0; v < 4; v++) { const i = v === 1 || v === 2 ? 1 : -1, j = v < 2 ? 1 : -1, x = i * c - j * y, h = i * y + j * c, k = CORNERS[v]; k[0] = p.pos[0] + X[0] * x + Y[0] * h; k[1] = p.pos[1] + X[1] * x + Y[1] * h; k[2] = p.pos[2] + X[2] * x + Y[2] * h; }
+        put(CORNERS, A, B, next, p.color, a, m);
       }
       if (n > from) { const mat = m.bends ? m.mat : now.mat; if (mats.length && mats[mats.length - 1] === mat) g.groups[g.groups.length - 1].count += (n - from) * 6; else { g.addGroup(from * 6, (n - from) * 6, mats.length); mats.push(mat); if (m.bends) now = null; } }
     }

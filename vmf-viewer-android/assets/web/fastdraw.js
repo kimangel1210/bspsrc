@@ -21,7 +21,7 @@ export class FastDraw {
   }
   /** may a mesh be drawn here? then as soon as three has drawn it once */
   add(mesh) {
-    const m = mesh.material; if (!this.ext || !(mesh.isBatchedMesh || mesh.userData.sky3d) || !m.isShaderMaterial || m.blending !== THREE.NormalBlending || (m.transparent ? !(mesh.renderOrder >= 2 && mesh.renderOrder < 2.5) : mesh.renderOrder !== 0) || !mesh.matrixWorld.equals(this.mv.identity())) return;
+    const m = mesh.material; if (!this.ext || mesh.userData.bent || !(mesh.isBatchedMesh || mesh.userData.sky3d) || !m.isShaderMaterial || m.blending !== THREE.NormalBlending || (m.transparent ? !(mesh.renderOrder >= 2 && mesh.renderOrder < 2.5) : mesh.renderOrder !== 0) || !mesh.matrixWorld.equals(this.mv.identity())) return;
     mesh.onAfterRender = () => { mesh.onAfterRender = THREE.Object3D.prototype.onAfterRender; this.take(mesh, m); };
   }
   take(mesh, material) {
