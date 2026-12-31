@@ -358,7 +358,7 @@ export class AmbientMixer {
     // many at once must not clip: a limiter (its built-in make-up gain is taken back off after it)
     const lim = ctx.createDynamicsCompressor(), after = ctx.createGain();
     lim.threshold.value = -3; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.003; lim.release.value = 0.25; after.gain.value = 0.82;
-    this.out.connect(lim).connect(after).connect(ctx.destination); this.after = after;
+    this.out.connect(lim).connect(after).connect(ctx.bus || ctx.destination); this.after = after;
   }
   /** a sound outside this mixer that sinks the ones under its rank for so many seconds (a weapon: 50) */
   duck(rank, sec) { this.other = { rank, until: this.ctx.currentTime + sec }; }

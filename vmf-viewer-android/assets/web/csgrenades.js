@@ -120,6 +120,19 @@ export function waterBlast(at, top, depth, light, env, rnd = Math.random) {
   lot(Spray, SPLASH[1], { fn: 'sprite', floor: top[2] }, spray); return out;
 }
 
+// ---------------------------------------------------------------- the flashbang
+/** how it blinds one looking along f from eye (RadiusFlash, CCSPlayer::Blind and Deafen, read off the server): { time: seconds, most: how white, deaf: the row of dsp_presets.txt 134-136 or null } */
+export function flashed(at, eye, f, seen) {
+  const d = at.map((x, k) => x - eye[k]), l = Math.hypot(...d) || 1, k = 4 * (1 - l / 1500), facing = dot(d, f) / l, out = { time: 0, most: 0, deaf: l < 600 ? 0 : l < 800 ? 1 : l < 1000 ? 2 : null };
+  if (k <= 0 || !seen) return { ...out, deaf: seen ? out.deaf : null }; return { ...out, time: k * (facing >= 0.5 ? 2.5 : facing >= -0.5 ? 1.75 : 1) / 1.4, most: facing >= -0.5 ? 1 : 200 / 255 };
+}
+// how it goes away is the client's own, and not public: measured on a recording of the game (the user's, 2026-12-31: 5.25 s long), frame by frame. White laid over the
+// picture, and with it the picture of the moment it went off, both added on. Shares of the whole time: [when, white, the old picture]
+const GOES = [[0, 1, 0.3], [0.571, 1, 0.28], [0.61, 0.787, 0.265], [0.648, 0.583, 0.25], [0.686, 0.452, 0.236], [0.724, 0.361, 0.218], [0.762, 0.271, 0.199], [0.8, 0.197, 0.174], [0.838, 0.15, 0.125], [0.876, 0.106, 0.101], [0.914, 0.051, 0.08], [0.952, 0, 0.07], [0.99, 0, 0.055], [1, 0, 0]];
+export function goes(t) { if (t >= 1) return [0, 0]; const i = GOES.findIndex((x) => x[0] > t), a = GOES[i - 1], b = GOES[i], k = (t - a[0]) / (b[0] - a[0]); return [a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]; }
+/** the ears: everything else down to a ninth within 0.08 s, a tone of 3000 Hz for so long, then both back within 0.85 s (dsp_presets.txt; heard on the same recording) */
+export const DEAF = { tone: 3000, quiet: 0.11, down: 0.08, long: [1.6, 0.2, 0.1], back: 0.85 };
+
 // ---------------------------------------------------------------- the smoke (C_ParticleSmokeGrenade)
 const SIDE = 4, REACH = (80 - 20) * SIDE / 2, FADE = [15, 20];
 export class Smoke {
