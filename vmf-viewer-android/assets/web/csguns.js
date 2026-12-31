@@ -111,7 +111,7 @@ export function addNades(set, files) {
   set.nades = true;
 }
 export function build(cls, part, files) {
-  const set = { cls, slots: [], textures: [], files, texAt: new Map(), models: {}, bodies: {}, scope: SCOPE }; for (const id of FIRST) addGun(set, id, files); return set;
+  const set = { cls, cs: true, slots: [], textures: [], files, texAt: new Map(), models: {}, bodies: {}, scope: SCOPE }; for (const id of FIRST) addGun(set, id, files); return set;
 }
 
 // ---------------------------------------------------------------- one gun, wherever it is: in hand, on the back or on the floor

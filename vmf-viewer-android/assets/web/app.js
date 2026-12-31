@@ -2648,7 +2648,7 @@ function openPicker(onOpen) {
   for (const b of el.querySelectorAll('[data-team]')) b.onclick = () => { team = Number(b.dataset.team); mark(); };
   for (const b of box.querySelectorAll('[data-cls]')) b.onclick = () => { cls = b.dataset.cls; mark(); done(); };
   S.pickDone = done;
-  if (onOpen) loadArms(goHands() ? armsWho() : cls); // the last class picked is likely picked again: its weapons come meanwhile
+  if (onOpen) loadArms(goMap() ? armsWho() : cls); // the last class picked is likely picked again: its weapons come meanwhile
   S.pickNum = (n) => { const c = classes[n - 1]; if (c) { cls = c.id; mark(); done(); } };
   mark();
   if (document.pointerLockElement) document.exitPointerLock();
@@ -4362,6 +4362,7 @@ function gunFx(spots) {
   const play = (n, spot) => { const cp = spotAt(spot); if (!cp) return null; const s = new FX.P.System(FX.defs, n, cp, fxEnv); s.spot = spot; FX.vm.push(s); return s; };
   for (const [key, name, spot] of [['steady', g.constant && g.muzzle, 'muzzle'], ['stream', g.stream, 'brass']]) if (on && name && !FX[key]) FX[key] = play(name, spot); else if (!on && FX[key]) { FX[key].stop(); FX[key] = null; }
   if (cs) {
+    if (goMap()) { const st = ARMS.state; if (fired && FX.defs) play(cs.flash[st.gun.quiet && cs.flash[1] ? 1 : 0], 'muzzle'); if (brass) { const at = spotAt('brass'); if (at) throwShell('cs_' + ARMS.A.casingOf(cs).replace('shell_', ''), at, 100); } return; }
     if (fired && FX.defs && spotAt('muzzle')) for (const b of ARMS.A.flash(cs, fxEnv, () => new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).toArray())) { b.move(spotAt('muzzle')); b.spot = 'muzzle'; FX.vm.push(b); }
     if (brass) { const at = spotAt('brass'); if (at) throwShell('cs_' + cs.shell[0], at, cs.shell[1]); } return;
   }
@@ -4802,10 +4803,12 @@ if (FINE_POINTER) {
 var ARMS = { set: null, job: null, state: null, sway: null, t: 0, key: 0, objs: new Map(), bufs: new Map(), log: [], u: null };
 const armsOn = () => !!S.map && (['weapons', 'go'].includes(playing().hands) || csHands()) && !!S.P.cls.id;
 // Counter-Strike: Source's guns (csguns.js), on a PC; its knife is KNIFE's
-const csHands = () => FINE_POINTER && !!S.map && playing().hands === 'knife';
-const csGunUp = () => csHands() && !!ARMS.state && !!ARMS.state.gun && !!ARMS.set && ARMS.set.cls === 'cs';
-const goHands = () => playing().hands === 'go';
-const armsWho = () => (goHands() ? ARMS.go ? ARMS.go.whoOf(mapBase(S.mapName || ''), S.team) : '' : S.P.cls.id); // a class, or a side's soldier
+const csHands = () => FINE_POINTER && !!S.map && ['knife', 'go'].includes(playing().hands); // either Counter-Strike's guns
+const goMap = () => playing().hands === 'go', csSet = () => !!ARMS.set && !!ARMS.set.cs;
+const csGunUp = () => csHands() && !!ARMS.state && !!ARMS.state.gun && csSet();
+const goHands = () => goMap() && !FINE_POINTER; // a phone: CS:GO's knife alone
+const goMod = () => (goHands() ? ARMS.go : ARMS.cs && ARMS.cs.whoOf ? ARMS.cs : null);
+const armsWho = () => (goMap() ? goMod() ? goMod().whoOf(mapBase(S.mapName || ''), S.team) : '' : S.P.cls.id); // a class, or a side's soldier
 const armsReady = () => !!ARMS.state && armsOn() && S.mode === 'walk' && !S.picking && !S.paused && !S.settingsOpen;
 const armsScene = new THREE.Scene();
 const armVertex = `
@@ -4867,7 +4870,7 @@ const armFragment = `
   }`;
 function loadArms(cls = armsWho()) {
   if (armsOn() && goHands() && !ARMS.go) { import('./goweapons.js').then((A) => { ARMS.go = A; loadArms(); }).catch((err) => console.warn('weapons', err)); return; }
-  if (csHands() && !ARMS.cs) { Promise.all([import('./csguns.js'), import('./csfloor.js'), import('./csgrenades.js')]).then(([A, F, N]) => { ARMS.cs = A; CSF.mod = F; CSF.nade = N; loadArms(); }).catch((err) => console.warn('weapons', err)); return; }
+  if (csHands() && (!ARMS.cs || !!ARMS.cs.whoOf !== goMap())) { const go = goMap(); Promise.all([import(go ? './goguns.js' : './csguns.js'), import('./csfloor.js'), import('./csgrenades.js')]).then(([A, F, N]) => { if (go !== goMap()) return; ARMS.cs = A; ARMS.csOwn = null; CSF.mod = F; CSF.nade = N; loadArms(); }).catch((err) => console.warn('weapons', err)); return; }
   const original = cls === 'soldier' && FINE_POINTER && SET.launcher === 'original' && !goHands() && !csHands(); // The Original in place of the soldier's usual launcher
   if (!armsOn() || (ARMS.set && ARMS.set.cls === cls && !!ARMS.set.original === original) || (ARMS.job && ARMS.job.cls === cls && ARMS.job.original === original)) return;
   const job = ARMS.job = { cls, original }; // another class picked meanwhile: this one is dropped
@@ -5044,7 +5047,7 @@ function drawFloor() {
   const f = ARMS.floor; if (!f || f.map !== S.map) return; const a = Math.min(1, S.acc / TICK);
   for (const g of f.list) {
     let o = CSF.objs.get(g.id); const { at, A } = f.place(g, a); if (o === undefined) CSF.objs.set(g.id, (o = flyer({ kind: 'cs_' + g.gun.id + (g.gun.quiet ? '_quiet' : ''), pos: g.body.c }))); if (!o) continue;
-    o.matrix.makeBasis(new THREE.Vector3(...A[1]), new THREE.Vector3(...A[0]).negate(), new THREE.Vector3(...A[2])).setPosition(...at); o.matrixWorldNeedsUpdate = true; // the pictures are made a quarter turn off their bodies (the root bone turns them)
+    if (goMap()) o.matrix.makeBasis(...A.map((x) => new THREE.Vector3(...x))); else o.matrix.makeBasis(new THREE.Vector3(...A[1]), new THREE.Vector3(...A[0]).negate(), new THREE.Vector3(...A[2])); o.matrix.setPosition(...at); o.matrixWorldNeedsUpdate = true; // CS:S's pictures are made a quarter turn off their bodies (the root bone turns them), CS:GO's are not
   }
 }
 // the buy menu (B): anywhere and for nothing (the user's wish), otherwise laid out as the game's (resource/ui/buymenu_*.res)
@@ -5058,7 +5061,8 @@ const BUY_MENUS = { pistols: [1, L('권총', 'Pistols'), L('권총 구매(보조
 const csSpec = (id) => ARMS.A.GUNS[id] || ARMS.A.NADES[id];
 const buyList = () => {
   const t = S.team === 3 ? 3 : 2; if (S.buying === 'equipment') return Object.entries(ARMS.A.NADES).map(([id, g]) => [g.key, g.shown[EN ? 1 : 0], id]); if (S.buying) return Object.entries(ARMS.A.GUNS).filter(([, g]) => g.menu === S.buying && g.key[t]).map(([id, g]) => [g.key[t], g.shown[EN ? 1 : 0], id]);
-  return [...Object.entries(BUY_MENUS).map(([k, m]) => [m[0], m[1], '>' + k]), [7, L('주 무기 탄약', 'Primary ammo'), '+1'], [8, L('보조 무기 탄약', 'Secondary ammo'), '+2']];
+  const some = (k) => (k === 'equipment' ? Object.keys(ARMS.A.NADES).length : Object.values(ARMS.A.GUNS).some((g) => g.menu === k));
+  return [...Object.entries(BUY_MENUS).filter(([k]) => some(k)).map(([k, m]) => [m[0], m[1], '>' + k]), [7, L('주 무기 탄약', 'Primary ammo'), '+1'], [8, L('보조 무기 탄약', 'Secondary ammo'), '+2']];
 };
 function drawBuy(at = null) {
   const el = $('buyMenu'), l = buyList().sort((a, b) => a[0] - b[0]), G = { ...ARMS.A.GUNS, ...ARMS.A.NADES }; el.classList.add('on');
@@ -5088,7 +5092,7 @@ function buy(id) {
 function getGun(id) {
   const set = ARMS.set, A = ARMS.A, jobs = set.jobs = set.jobs || {};
   return (jobs[id] = jobs[id] || (async () => {
-    await HOSTED.ready; const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === 'css'); let files = null;
+    await HOSTED.ready; const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === playing().id); let files = null;
     if (g) try { files = ARMS.V.readBundle(await fetchKept(g, A.gunFile(id))); } catch (err) { console.warn('gun', id, err); }
     if (!files && GAME.game === 'css' && gameList().length) { const fs = await openVpks(gameList()); files = await A.collect('cs', id, async (p) => { const e = fs.get(p); return e ? e.read() : null; }); }
     if (!files) throw new Error('no files'); if (ARMS.set === set) { if (id === A.EXTRA) A.addNades(set, files); else A.addGun(set, id, files); } return ARMS.set === set;
@@ -5096,8 +5100,8 @@ function getGun(id) {
 }
 function csTick() {
   const P = S.P, was = ARMS.vz || 0, vz = S.vel.z, st = ARMS.state; ARMS.vz = P.onGround ? 0 : vz;
-  ARMS.body = { ground: P.onGround, duck: P.ducking, speed: Math.hypot(S.vel.x, S.vel.y), fall: Math.max(0, -was), jumped: !P.onGround && P.oldJump && vz > 200 && was < 100 };
-  if (!st || !st.own || !ARMS.set || S.picking || ARMS.set.cls !== 'cs') return;
+  ARMS.body = { rise: vz, walk: S.keys.has('ShiftLeft') && !!(P.cls.rules && P.cls.rules.walk), ground: P.onGround, duck: P.ducking, speed: Math.hypot(S.vel.x, S.vel.y), fall: Math.max(0, -was), jumped: !P.onGround && P.oldJump && vz > 200 && was < 100 };
+  if (!st || !st.own || !csSet() || S.picking || (goMap() && ARMS.set.cls !== armsWho())) return;
   if (st.own !== csOwn()) { ARMS.state = null; ARMS.key = 0; ZOOM.on = false; ZOOM.at = 0; setFov(); return; } // the other side now: its own pistol
   const play = !S.paused && !S.settingsOpen && !buying(), b = KNIFE.btn | (KNIFE.hit || 0); floorTick(); st.tick(play && !!(b & 1 || KNIFE.tap), play && !!(b & 2), play && S.keys.has('KeyR'));
   if (st.said) { toast(st.said.burst ? L('점사 모드로 변경했습니다.', 'Switched to burst-fire mode') : L('단발 모드로 변경했습니다.', 'Switched to semi-automatic')); st.said = null; }
@@ -5105,7 +5109,7 @@ function csTick() {
 // the count of rounds and the scope's glass
 function csHud() {
   const g = csGunUp() && S.mode === 'walk' && !S.picking && !S.paused ? ARMS.state.gun : null; if (!g && !ARMS.csHud) return;
-  if (!ARMS.csHud || !ARMS.set || ARMS.csHud.files !== ARMS.set.files) { if (!ARMS.set || ARMS.set.cls !== 'cs') return; if (ARMS.csHud) ARMS.csHud.remove(); ARMS.csHud = new CsHud(ARMS.set.files, ARMS.cs); $('hud').prepend(ARMS.csHud.glass, ARMS.csHud.count); }
+  if (!ARMS.csHud || !ARMS.set || ARMS.csHud.files !== ARMS.set.files) { if (!csSet()) return; if (ARMS.csHud) ARMS.csHud.remove(); ARMS.csHud = new CsHud(ARMS.set.files, ARMS.cs); $('hud').prepend(ARMS.csHud.glass, ARMS.csHud.count); }
   ARMS.csHud.draw(g && g.id in ARMS.cs.NADES ? { id: g.id, left: ARMS.state.own.has(g.id) } : g, !!g && ZOOM.on, innerWidth, innerHeight, window.devicePixelRatio || 1);
 }
 function csZoom(dt) {
@@ -5125,14 +5129,14 @@ function drawArms(dt) {
   const st = ARMS.state, f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), play = !S.paused && !S.settingsOpen;
   st.update(ARMS.t, play && !!(KNIFE.btn & 1 || KNIFE.tap), play && !!(KNIFE.btn & 2), swingHits(f)); strike(st);
   for (const e of st.events.splice(0)) if (e.loop !== undefined) armLoop(e.loop); else if (e === '#brass') FX.brass = true; else armSound(e);
-  if (csHands() && !st.gun) { sniperDot(); gunFx(null); return; } // the knife: drawKnife
+  if (csHands() && !st.gun && !goMap()) { sniperDot(); gunFx(null); return; } // the knife: drawKnife
   const hidden = ZOOM.on || !handsShown(); sniperDot(); if (hidden && !FX.shots.length) { gunFx(null); return; } // the scope alone; nor a flash or a shell from hidden hands (CreateMuzzleFlashEffects)
   // the bob of the game's hands; TF2's do not trail behind a turning view
   const b = ARMS.sway.update(dt, Math.hypot(S.vel.x, S.vel.y), [f.x, f.y, f.z]);
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), upv = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
   const m = new THREE.Matrix4().makeBasis(f, right.clone().negate(), upv).multiply(angleMatrix4([-b.v * 0.4, -b.l * 0.3, b.v * 0.5]));
   const at = camera.position.clone().addScaledVector(f, b.v * 0.4).addScaledVector(right, b.l * 0.2); at.z += b.v * 0.1;
-  if (csHands()) { at.copy(camera.position).addScaledVector(f, b.v * 0.1).addScaledVector(right, b.l * 0.8).add(new THREE.Vector3(...b.drag)); at.z += b.v * 0.1; if (!st.spec.right) m.scale(CS_MIRROR); } // these are made for the left hand and turned round (cl_righthand 1, BuiltRightHanded 0)
+  if (csHands() && !goMap()) { at.copy(camera.position).addScaledVector(f, b.v * 0.1).addScaledVector(right, b.l * 0.8).add(new THREE.Vector3(...b.drag)); at.z += b.v * 0.1; if (!st.spec.right) m.scale(CS_MIRROR); } // these are made for the left hand and turned round (cl_righthand 1, BuiltRightHanded 0)
   m.setPosition(at);
   const row = (a, o = 0) => new THREE.Matrix4().set(a[o], a[o + 1], a[o + 2], a[o + 3], a[o + 4], a[o + 5], a[o + 6], a[o + 7], a[o + 8], a[o + 9], a[o + 10], a[o + 11], 0, 0, 0, 1);
   const spot = (a, pose, w) => { const b = a && w.bones[a.bone]; return b ? m.clone().multiply(row(pose.weapon, a.bone * 12)).multiply(row(b.poseToBone).invert()).multiply(row(a.m)) : null; };
@@ -5152,7 +5156,7 @@ function drawArms(dt) {
     o.visible = true; o.matrix.copy(m); o.matrixWorldNeedsUpdate = true;
   }
   handLight(ARMS, V, ARMS.u, dt); handMirror(ARMS, armsScene);
-  renderHands(armsScene, goHands() ? 54 : csHands() ? V.KNIFE_FOV : SET.vmFov); // viewmodel_fov
+  renderHands(armsScene, goMap() ? 54 : csHands() ? V.KNIFE_FOV : SET.vmFov); // viewmodel_fov
   const w = st.gun && !goHands() && pose.weapon && st.weapon.model;
   const from = w && (st.spots || w); gunFx(w ? { muzzle: spot(from.muzzle, pose, w), brass: spot(from.brass, pose, w) } : null);
 }
@@ -5176,7 +5180,7 @@ function armSound(name, loop = false) {
   bufs.get(w).then((buf) => {
     if (!buf || (s.channel && turn !== ARMS.turn) || (loop && ARMS.loop !== name)) return;
     if (s.channel && ARMS.src) try { ARMS.src.stop(); } catch {}
-    const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), p = s.pitch || [100, 100], vol = (Array.isArray(s.vol) ? s.vol[0] + Math.random() * (s.vol[1] - s.vol[0]) : s.vol) * (goHands() ? 1 / 0.72 : 1); // CS:GO: weapons at 1 in its table (ambient.js goMix)
+    const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), p = s.pitch || [100, 100], vol = (Array.isArray(s.vol) ? s.vol[0] + Math.random() * (s.vol[1] - s.vol[0]) : s.vol) * (goMap() ? 1 / 0.72 : 1); // CS:GO: weapons at 1 in its table (ambient.js goMix)
     src.buffer = buf; src.playbackRate.value = (p[0] + Math.random() * (p[1] - p[0])) / 100; gain.gain.value = fxVolume(/[.](miss|hitworld)$|^(slash|wall)$/.test(name) ? 'Hit' : /[.](single|fire|spin|wind(up|down)|chargeup|modeswitch|explode)$|^weapon_minigun.clipempty$/.test(name) ? 'Shots' : 'Draw') * vol;
     if (AMB.mixer && vol >= 0.15) AMB.mixer.duck(50, buf.duration / src.playbackRate.value);
     src.connect(gain).connect(audioCtx.bus); src.start(); if (s.channel) ARMS.src = src;

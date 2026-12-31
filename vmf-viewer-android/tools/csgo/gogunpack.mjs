@@ -1,0 +1,8 @@
+// CS:GO's guns (assets/web/goguns.js) out of the game's files into the bundle the page downloads. usage: node gogunpack.mjs <files as in the game> <out>
+// Then: node ../r2upload.mjs <out> <account> <bucket> --prefix csgo/
+import fs from 'fs'; import path from 'path'; import { gzipSync } from 'zlib';
+const at = (n) => import(new URL('../../assets/web/' + n, import.meta.url)), G = await at('goguns.js'), { packBundle, readBundle } = await at('viewmodel.js'), { shrinkVtf } = await at('bsp.js'), { parsePcf } = await at('pcf.js');
+const [src, out] = process.argv.slice(2), lost = new Set(), read = (p) => { p = p.toLowerCase(); const f = path.join(src, p); if (!fs.existsSync(f)) { lost.add(p); return null; } const b = new Uint8Array(fs.readFileSync(f)); return p.endsWith('.vtf') ? shrinkVtf(b, 1024) || b : b; };
+export const materials = async (u8, used) => { const D = parsePcf(u8), seen = new Set(), l = new Set(), go = (n) => { const d = D.get(n.toLowerCase()); if (!d || seen.has(n)) return; seen.add(n); if (d.renderers.length) l.add(d.material.replace(/(\.vmt)?$/, '.vmt')); d.children.forEach((c) => go(c.name)); }; used.forEach(go); return [...l]; };
+const files = await G.collect('ct:gign', 'guns', read, materials), z = gzipSync(packBundle([...files]), { level: 9 }), f = path.join(out, G.bundleFile('', 'guns')); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, z);
+console.log(files.size, 'files', (z.length / 1e6).toFixed(2), 'MB'); const by = {}; for (const [p, b] of files) { const k = p.split('/')[0] + ' ' + p.split('.').pop(); by[k] = (by[k] || 0) + b.length; } console.log(by); console.log('lost', [...lost].slice(0, 30).join(' '));

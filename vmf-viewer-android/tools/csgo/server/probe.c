@@ -1,6 +1,6 @@
 // Makes a bot of CS:GO's own dedicated server fire a gun and writes down, tick by tick, what the server does to it: recoil, spread, clip, times.
 // build: gcc -m32 -shared -fPIC -O1 -o probe.so probe.c -ldl -lpthread    run: LD_PRELOAD=./probe.so PROBE="weapon_ak47:stand,weapon_ak47:duck" ./srcds_linux ...
-// A case is weapon:how[:alt]; how: stand duck move air. Guns that are not automatic are pressed every second tick. The places in the tables are the public ones of SourceMod's gamedata (PlayerRunCmd 479, GiveNamedItem 459).
+// A case is weapon:how[:alt]; how: stand duck move air tap (three or so shots, then a rest) reload. Guns that are not automatic are pressed every second tick. The places in the tables are the public ones of SourceMod's gamedata (PlayerRunCmd 479, GiveNamedItem 459).
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <link.h>
@@ -50,7 +50,7 @@ static void *hook(void *self, void *cmd, void *help) {
   if (t == 20) { given = (u32)((void *(*)(void *, const char *, int, void *, int, void *))(*(u32 **)self)[459])(self, gun, 0, 0, 0, 0); }
   if (t > 21 && t < 200 && given && ents && entity(I(p, O.weapon)) != given) for (int i = 1; i < 2048; i++) if (*(u32 *)(ents + i * 24 + 8) == given) { I(c, 0x38) = i; break; }
   if (duck) b |= 4; if (move) { F(c, 0x28) = (t / 64) & 1 ? 450 : -450; b |= (t / 64) & 1 ? 1024 : 512; } if (air && t > 300 && t % 100 == 0) b |= 2;
-  if (alt && t == 200) b |= 2048; int semi = !strstr(" ak47 m4a1 m4a1_silencer galilar famas aug sg556 mac10 mp9 mp7 mp5sd ump45 p90 bizon xm1014 m249 negev cz75a revolver ", name()); int fire = t > 420 && t < 420 + (semi ? 1400 : 700); if (fire && (!semi || t & 1)) b |= 1;
+  if (alt && t == 200) b |= 2048; int semi = !strstr(" ak47 m4a1 m4a1_silencer galilar famas aug sg556 mac10 mp9 mp7 mp5sd ump45 p90 bizon xm1014 m249 negev cz75a revolver ", name()); int fire = t > 420 && t < 420 + (semi ? 1400 : 700); if (fire && (!semi || t & 1) && (strcmp(how, "tap") || (t - 420) % 52 < 22)) b |= 1; if (!strcmp(how, "reload") && t > 420) b = t < 440 ? b & 1 : t < 445 ? 8192 : 0;
   I(c, 0x30) = b; w = entity(I(p, O.weapon)); int clip0 = w ? I(w, O.clip) : -1; void *r = run(self, cmd, help); w = entity(I(p, O.weapon));
   if (w && t > 400 && (t < 425 || I(w, O.clip) != clip0 || t % 4 == 0)) fprintf(out, "T %d %s %s%d t %d clip %d shot %d punch %.5f %.5f pv %.4f %.4f view %.5f %.5f pen %.6f idx %.4f sf %d vel %.1f %.1f %.1f fl %d next %.4f tick %d\n", n, gun, how, alt, t, I(w, O.clip), I(w, O.clip) < clip0, F(p, O.punch), F(p, O.punch + 4), F(p, O.punchvel), F(p, O.punchvel + 4), F(p, O.view), F(p, O.view + 4), F(w, O.penalty), F(w, O.index), I(p, O.shots), F(p, O.vel), F(p, O.vel + 4), F(p, O.vel + 8), I(p, O.flags), F(w, O.next), I(p, O.tick));
   if (t > (semi ? 1840 : 1150)) { fprintf(out, "END %d\n", n); fflush(out); if (!nextcase()) { fprintf(out, "DONE\n"); fflush(out); _exit(0); } }
