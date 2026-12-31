@@ -1,6 +1,7 @@
-// csguns.js against what the real server did (recoil.json). usage: node gunrules.mjs <guns.bin.gz of gunpack.mjs>
+// csguns.js against what the real server did (recoil.json). usage: node gunrules.mjs <out of gunpack.mjs>
 import fs from 'fs';const W=new URL('../../assets/web/',import.meta.url).href;const C=await import(W+'csguns.js'),{packBundle,readBundle}=await import(W+'viewmodel.js');const zlib=await import('zlib');
-const set=C.build('cs','guns',readBundle(new Uint8Array(zlib.gunzipSync(fs.readFileSync(process.argv[2])))));
+const set=C.build('cs','guns',readBundle(new Uint8Array(zlib.gunzipSync(fs.readFileSync(process.argv[2]+'/guns.bin.gz')))));
+for(const id in C.GUNS)if(!C.FIRST.includes(id))C.addGun(set,id,readBundle(new Uint8Array(zlib.gunzipSync(fs.readFileSync(process.argv[2]+'/'+C.gunFile(id))))));
 const R=JSON.parse(fs.readFileSync(new URL('recoil.json',import.meta.url)));let bad=0;const ok=(n,c,x='')=>{if(!c){bad++;console.log('FAIL',n,x)}};
 const mk=(id,body,rnd=Math.random)=>{const own=new C.Carried();own[C.GUNS[id].slot]=C.newGun(id);const shots=[];let H;const st={ground:true,duck:false,speed:0,fall:0,jumped:false,...body};H=new C.Hands(set,C.GUNS[id].slot,own,{shoot:(s)=>shots.push([H.ticks,s]),flash(){},zoom:(f,t)=>{H.z=[H.ticks,f,t]},body:()=>st},rnd);H.st=st;H.shotsLog=shots;return H};
 const pre=(H)=>{for(let i=0;i<110;i++)H.tick(false,false,false)};
@@ -16,3 +17,14 @@ process.exitCode=bad?1:0;
  const M=mk('m4a1',{});pre(M);M.tick(0,1);for(let i=0;i<140;i++)M.tick();ok('silencer',M.own[1].quiet);M.draw(1,M.t,true);
  const K=mk('ak47',{});pre(K);K.own[1].clip=2;for(let i=0;i<60;i++)K.tick(1);ok('dry',K.shotsLog.length===2&&!K.reloading&&K.events.filter(e=>/empty/.test(e)).length===1);K.tick();K.tick();ok('reloads when let go',K.reloading);for(let i=0;i<165;i++)K.tick();ok('full',K.own[1].clip===30&&K.own[1].left===60,K.own[1]);
  K.draw(3);ok('knife',!K.gun);K.draw(K.last);ok('back',K.key===1);console.log('rules done');}
+{ // the others against recoil_more.json: [tick, up, side, punch up, punch side, spread left] a shot
+ const M=JSON.parse(fs.readFileSync(new URL('recoil_more.json',import.meta.url)));
+ for(const k in M){const [id,s0]=k.split(' '),st=s0.replace('2','');if(st==='times'||!M[k].length)continue;const g=C.GUNS[id],H=mk(id,{ground:st!=='air',duck:st==='duck',speed:st==='move'?120:0},()=>0.5);pre(H);const want=M[k],semi=!g.auto,got=[];
+  for(let i=0;i<want[want.length-1][0]-want[0][0]+20&&got.length<want.length;i++){const n=H.shotsLog.length;if(g.kick)H.side=Math.sign(want[got.length][2])||1;H.tick(semi?i%2===0:true,false,false);if(H.shotsLog.length>n)got.push([H.ticks,...H.aim,H.loose])}
+  let mu=0,ms=0,mp=0,mt=0;got.forEach((q,i)=>{const w=want[i];if(!g.jolt){mu=Math.max(mu,Math.abs(q[1]-w[3]));ms=Math.max(ms,Math.abs(q[2]-w[4]))}mp=Math.max(mp,Math.abs(q[3]-w[5])/w[5]);mt=Math.max(mt,Math.abs(q[0]-got[0][0]-(w[0]-want[0][0])))});
+  const bad2=got.length!==want.length||mu>.3||ms>.3||mp>.12||mt>2;if(bad2)console.log('LOOK',k,got.length+'/'+want.length,'up',mu.toFixed(2),'side',ms.toFixed(2),'spread',(mp*100).toFixed(1)+'%','ticks',mt)}
+ const X=mk('m3',{});pre(X);X.own[1].clip=5;const t0=X.ticks,ev=[];for(let i=0,c=5;i<200;i++){X.tick(false,false,i===0);if(X.own[1].clip!==c){c=X.own[1].clip;ev.push(X.ticks-t0)}}ok('shells 68 103 138',ev.length===3&&Math.abs(ev[0]-68)<3&&Math.abs(ev[2]-138)<4,ev);X.own[1].clip=2;X.tick(0,0,1);for(let i=0;i<40;i++)X.tick();const n=X.shotsLog.length;X.tick(1);ok('fires while loading',X.shotsLog.length===n+1&&!X.tube);ok('nine pellets',X.shotsLog[n][1].dirs.length===9);
+ const E=mk('elite',{});pre(E);const h=[];for(let i=0;i<40;i++){const n=E.shotsLog.length;E.tick(i%10===0);if(E.shotsLog.length>n)h.push(E.left)}ok('left, right',String(h)==='true,false,true,false',h);
+ const Z=mk('sg552',{});pre(Z);Z.tick(0,1);ok('zoom 55 in 0.2',Z.z[1]===55&&Z.z[2]===.2,Z.z);const c0=Z.shotsLog.length;for(let i=0;i<91;i++)Z.tick(1);ok('slower zoomed: 11',Math.abs(Z.shotsLog.length-c0-11)<=1&&Z.zoomed===1,Z.shotsLog.length-c0);
+ const Q=mk('famas',{});pre(Q);Q.tick(0,1);Q.tick();Q.tick(1);for(let i=0;i<30;i++)Q.tick(1);ok('famas burst',Q.shotsLog.length===3&&Q.own[1].clip===22);
+ console.log('more done');}

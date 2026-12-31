@@ -4949,7 +4949,7 @@ function csOwn() {
 }
 const CS_DOES = {
   body() { return ARMS.body; },
-  zoom(fov, time) { ZOOM.on = fov > 0; ZOOM.from = ZOOM.at || SET.fov; ZOOM.to = fov || SET.fov; ZOOM.time = time; ZOOM.t = 0; },
+  zoom(fov, time, glass) { ZOOM.on = glass; ZOOM.want = fov > 0; ZOOM.from = ZOOM.at || SET.fov; ZOOM.to = fov || SET.fov; ZOOM.time = time; ZOOM.t = 0; },
   flash() { FX.fired = true; },
   shoot({ dirs, aim, damage, range, falloff, pen, power }) {
     const c = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), pitch = (-Math.asin(Math.max(-1, Math.min(1, c.z))) / DEG + aim[0]) * DEG, yaw = Math.atan2(c.y, c.x) + aim[1] * DEG, sp = Math.sin(pitch), cp = Math.cos(pitch), sy = Math.sin(yaw), cy = Math.cos(yaw);
@@ -5004,15 +5004,17 @@ function openBuy() {
 }
 function closeBuy() { if (S.buying === undefined || S.buying === null) return; S.buying = null; $('buyMenu').classList.remove('on'); if (inMap() && !S.paused) { S.resumedAt = performance.now(); lockMouse(); } }
 const buying = () => S.buying !== undefined && S.buying !== null;
+const BUY_MENUS = { pistols: [1, L('권총', 'Pistols'), L('권총 구매(보조 무기)', 'Buy pistols (secondary weapon)')], shotguns: [2, L('산탄총', 'Shotguns'), L('산탄총 구매(주 무기)', 'Buy shotguns (primary weapon)')], smgs: [3, L('기관단총', 'SMG'), L('기관단총(주 무기)', 'Buy submachine guns (primary weapon)')],
+  rifles: [4, L('소총', 'Rifles'), L('소총 구매(주 무기)', 'Buy rifles (primary weapon)')], machineguns: [5, L('기관총', 'Machine guns'), L('기관총 구매(주 무기)', 'Buy machine guns (primary weapon)')] };
 const buyList = () => {
-  const G = ARMS.A.GUNS, of = (slot) => Object.entries(G).filter(([, g]) => g.slot === slot && g.key[S.team === 3 ? 3 : 2] && (!g.team || g.team === (S.team === 3 ? 3 : 2))).map(([id, g]) => [g.key[S.team === 3 ? 3 : 2], g.shown[EN ? 1 : 0], id]);
-  return S.buying === 'pistols' ? of(2) : S.buying === 'rifles' ? of(1) : [[1, L('권총', 'Pistols'), '>pistols'], [4, L('소총', 'Rifles'), '>rifles'], [7, L('주 무기 탄약', 'Primary ammo'), '+1'], [8, L('보조 무기 탄약', 'Secondary ammo'), '+2']];
+  const t = S.team === 3 ? 3 : 2; if (S.buying) return Object.entries(ARMS.A.GUNS).filter(([, g]) => g.menu === S.buying && g.key[t]).map(([id, g]) => [g.key[t], g.shown[EN ? 1 : 0], id]);
+  return [...Object.entries(BUY_MENUS).map(([k, m]) => [m[0], m[1], '>' + k]), [7, L('주 무기 탄약', 'Primary ammo'), '+1'], [8, L('보조 무기 탄약', 'Secondary ammo'), '+2']];
 };
 function drawBuy(at = null) {
   const el = $('buyMenu'), l = buyList().sort((a, b) => a[0] - b[0]), G = ARMS.A.GUNS, g = at && G[at]; el.classList.add('on');
-  el.innerHTML = `<h2>${S.buying === 'pistols' ? L('권총 구매(보조 무기)', 'Buy pistols (secondary weapon)') : S.buying === 'rifles' ? L('소총 구매(주 무기)', 'Buy rifles (primary weapon)') : L('구매 메뉴', 'BUY MENU')}</h2><div class="l">${l.map(([n, t, id]) => `<button data-buy="${esc(id)}"><b>${n}</b> ${esc(t)}${G[id] && G[id].name !== t ? `<small>${esc(G[id].name)}</small>` : ''}</button>`).join('')}<button data-buy="0" class="x"><b>0</b> ${L('취소', 'Cancel')}</button></div><div class="i"></div>`;
+  el.innerHTML = `<h2>${S.buying ? BUY_MENUS[S.buying][2] : L('구매 메뉴', 'BUY MENU')}</h2><div class="l">${l.map(([n, t, id]) => `<button data-buy="${esc(id)}"><b>${n}</b> ${esc(t)}${G[id] && G[id].name !== t ? `<small>${esc(G[id].name)}</small>` : ''}</button>`).join('')}<button data-buy="0" class="x"><b>0</b> ${L('취소', 'Cancel')}</button></div><div class="i"></div>`;
   const show = (id) => {
-    const q = G[id], box = el.querySelector('.i'); if (!q) { box.innerHTML = ''; return; } box.innerHTML = `<div class="p"></div><p>${[[L('탄창', 'Clip'), q.clip], [L('여분 탄약', 'Reserve'), q.carry], [L('피해량', 'Damage'), q.damage], [L('이동 속도', 'Move speed'), q.speed]].map(([a, b]) => `<span>${a}</span><b>${b}</b>`).join('')}</p>`; const c = buyPic(id); if (c) box.firstChild.appendChild(c);
+    const q = G[id], box = el.querySelector('.i'); if (!q) { box.innerHTML = ''; return; } box.innerHTML = `<div class="p"></div><p>${[[L('탄창', 'Clip'), q.clip], [L('여분 탄약', 'Reserve'), q.carry], [L('피해량', 'Damage'), q.pellets ? `${q.damage} × ${q.pellets}` : q.damage], [L('이동 속도', 'Move speed'), q.speed]].map(([a, b]) => `<span>${a}</span><b>${b}</b>`).join('')}</p>`; const c = buyPic(id); if (c) box.firstChild.appendChild(c);
   };
   show(at); for (const b of el.querySelectorAll('[data-buy]')) { b.onmouseenter = () => show(b.dataset.buy); b.onclick = () => buy(b.dataset.buy); }
 }
@@ -5024,7 +5026,19 @@ function buyKey(n) { if (!n) return buy('0'); const x = buyList().find((q) => q[
 function buy(id) {
   const st = ARMS.state, G = ARMS.A.GUNS; if (id === '0' || !st) return closeBuy(); if (id[0] === '>') { S.buying = id.slice(1); return drawBuy(); }
   if (id[0] === '+') { const g = st.own[id[1]]; if (g && g.left < G[g.id].carry) { g.left = G[g.id].carry; armSound('basecombatcharacter.itempickup2'); } return; }
-  const has = st.own[G[id].slot]; if (has && has.id === id) { closeBuy(); return; } throwGun(st.take(ARMS.A.newGun(id))); armSound('player.pickupweapon'); closeBuy();
+  const has = st.own[G[id].slot]; closeBuy(); if (has && has.id === id) return;
+  const give = () => { const now = ARMS.state; if (!now || !now.own || !csHands()) return; const had = now.own[G[id].slot]; if (had && had.id === id) return; throwGun(now.take(ARMS.A.newGun(id))); armSound('player.pickupweapon'); };
+  if (ARMS.set.models[id]) give(); else getGun(id).then((ok) => { if (ok) give(); });
+}
+// a gun that did not come with the first ones: fetched when it is bought the first time
+function getGun(id) {
+  const set = ARMS.set, A = ARMS.A, jobs = set.jobs = set.jobs || {};
+  return (jobs[id] = jobs[id] || (async () => {
+    await HOSTED.ready; const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === 'css'); let files = null;
+    if (g) try { files = ARMS.V.readBundle(await fetchKept(g, A.gunFile(id))); } catch (err) { console.warn('gun', id, err); }
+    if (!files && GAME.game === 'css' && gameList().length) { const fs = await openVpks(gameList()); files = await A.collect('cs', id, async (p) => { const e = fs.get(p); return e ? e.read() : null; }); }
+    if (!files) throw new Error('no files'); if (ARMS.set === set) A.addGun(set, id, files); return ARMS.set === set;
+  })().catch((err) => { console.warn('gun', id, err); delete jobs[id]; toast(L('총을 받지 못했어요. 인터넷 연결을 확인해 주세요', 'Could not fetch the gun. Check the connection')); return false; }));
 }
 function csTick() {
   const P = S.P, was = ARMS.vz || 0, vz = S.vel.z, st = ARMS.state; ARMS.vz = P.onGround ? 0 : vz;
@@ -5041,8 +5055,8 @@ function csHud() {
   ARMS.csHud.draw(g, !!g && ZOOM.on, innerWidth, innerHeight, window.devicePixelRatio || 1);
 }
 function csZoom(dt) {
-  if (ZOOM.t === undefined || (ZOOM.t >= ZOOM.time && (ZOOM.on || !ZOOM.at))) return; ZOOM.t = Math.min(ZOOM.time, ZOOM.t + dt);
-  ZOOM.at = ZOOM.from + (ZOOM.to - ZOOM.from) * (ZOOM.t / ZOOM.time); if (!ZOOM.on && ZOOM.t >= ZOOM.time) ZOOM.at = 0; setFov();
+  if (ZOOM.t === undefined || (ZOOM.t >= ZOOM.time && (ZOOM.want || !ZOOM.at))) return; ZOOM.t = Math.min(ZOOM.time, ZOOM.t + dt);
+  ZOOM.at = ZOOM.from + (ZOOM.to - ZOOM.from) * (ZOOM.t / ZOOM.time); if (!ZOOM.want && ZOOM.t >= ZOOM.time) ZOOM.at = 0; setFov();
 }
 function drawArms(dt) {
   if (csHands()) { csZoom(dt); csHud(); drawFloor(); } else { if (ZOOM.at) { ZOOM.at = 0; setFov(); } if (ARMS.csHud) { ARMS.csHud.remove(); ARMS.csHud = null; } }
@@ -5064,7 +5078,7 @@ function drawArms(dt) {
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), upv = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
   const m = new THREE.Matrix4().makeBasis(f, right.clone().negate(), upv).multiply(angleMatrix4([-b.v * 0.4, -b.l * 0.3, b.v * 0.5]));
   const at = camera.position.clone().addScaledVector(f, b.v * 0.4).addScaledVector(right, b.l * 0.2); at.z += b.v * 0.1;
-  if (csHands()) { at.copy(camera.position).addScaledVector(f, b.v * 0.1).addScaledVector(right, b.l * 0.8).add(new THREE.Vector3(...b.drag)); at.z += b.v * 0.1; m.scale(CS_MIRROR); } // these are made for the left hand and turned round (cl_righthand 1, BuiltRightHanded 0)
+  if (csHands()) { at.copy(camera.position).addScaledVector(f, b.v * 0.1).addScaledVector(right, b.l * 0.8).add(new THREE.Vector3(...b.drag)); at.z += b.v * 0.1; if (!st.spec.right) m.scale(CS_MIRROR); } // these are made for the left hand and turned round (cl_righthand 1, BuiltRightHanded 0)
   m.setPosition(at);
   const row = (a, o = 0) => new THREE.Matrix4().set(a[o], a[o + 1], a[o + 2], a[o + 3], a[o + 4], a[o + 5], a[o + 6], a[o + 7], a[o + 8], a[o + 9], a[o + 10], a[o + 11], 0, 0, 0, 1);
   const spot = (a, pose, w) => { const b = a && w.bones[a.bone]; return b ? m.clone().multiply(row(pose.weapon, a.bone * 12)).multiply(row(b.poseToBone).invert()).multiply(row(a.m)) : null; };
@@ -5086,7 +5100,7 @@ function drawArms(dt) {
   handLight(ARMS, V, ARMS.u, dt); handMirror(ARMS, armsScene);
   renderHands(armsScene, goHands() ? 54 : csHands() ? V.KNIFE_FOV : SET.vmFov); // viewmodel_fov
   const w = st.gun && !goHands() && pose.weapon && st.weapon.model;
-  gunFx(w ? { muzzle: spot(w.muzzle, pose, w), brass: spot(w.brass, pose, w) } : null);
+  const from = w && (st.spots || w); gunFx(w ? { muzzle: spot(from.muzzle, pose, w), brass: spot(from.brass, pose, w) } : null);
 }
 // how many shots are left, as the game shows it, while a gun is in hand
 function ammoHud() {
@@ -5726,4 +5740,4 @@ if (IN_ANDROID_APP) {
   look([6, 3, 4, 6, 10, 15, 30, 60, 120]);
 }
 
-window.__viewer = { S, CSF: { buy, buyKey, openBuy, throwGun, csFloor, bulletHit, farSide }, get FX() { return FX; }, get HITS() { return HITS; }, get MARKS() { return MARKS; }, get EXPO() { return EXPO; }, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, FLY, BREAKS, KEYS, RES, updatePvs, AMB, SET, get actx() { return audioCtx; } };
+window.__viewer = { S, CSF: { getGun, buy, buyKey, openBuy, throwGun, csFloor, bulletHit, farSide }, get FX() { return FX; }, get HITS() { return HITS; }, get MARKS() { return MARKS; }, get EXPO() { return EXPO; }, get title() { return TITLE; }, loadText, loadBuffer, goSpawn, camera, get renderer() { return renderer; }, scene, useAction, step, moveEnv, KNIFE, ARMS, FLY, BREAKS, KEYS, RES, updatePvs, AMB, SET, get actx() { return audioCtx; } };
