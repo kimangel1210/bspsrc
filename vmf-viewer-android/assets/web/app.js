@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CsHud } from './cshud.js';
+import { GoHud, drawWheel } from './goui.js';
 import { GunHud, SCOPE_GLSL } from './gunhud.js';
 import { FastDraw, FAST_LAYER, FAST_SKY } from './fastdraw.js';
 import { SunShadow, shadowReach, sunUniforms, SUN_VERTEX, SUN_VERTEX_MAIN, SUN_FRAGMENT } from './sunshadow.js';
@@ -71,7 +72,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, ambient: 0.5, mixSteps: 1, mixShots: 1, mixDraw: 1, mixHit: 1, mixThings: 1, mixZone: 1, mixMap: 1, mixMusic: 1, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 70, cross: 'game', keys: true, autoFull: true, cc: true, flySpeed: 900, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, zoomTf: 1, zoomCs: 1, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, ambient: 0.5, mixSteps: 1, mixShots: 1, mixDraw: 1, mixHit: 1, mixThings: 1, mixZone: 1, mixMap: 1, mixMusic: 1, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 70, cross: 'game', keys: true, autoFull: true, cc: true, flySpeed: 900, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
 // The sound settings are kept for each game: TF2's under their plain names, the others' with the game in front ("css.volume").
 // A new one (games.js) starts with what is set for TF2.
 const MIX_KEYS = ['mixSteps', 'mixShots', 'mixDraw', 'mixHit', 'mixThings', 'mixZone', 'mixMap', 'mixMusic'], SOUND_KEYS = ['volume', 'ambient', ...MIX_KEYS];
@@ -173,7 +174,7 @@ const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 2, 8000
 camera.up.set(0, 0, 1);
 
 var ZOOM = { on: false, k: 0, at: 0 }; // at: Counter-Strike's own field of view of the moment, 0 when none // a sniper's scope: on, and how far the view has gone in (0..1, a tenth of a second)
-const zoomSens = () => (ZOOM.at ? ZOOM.at / SET.fov : 1 + (20 / SET.fov - 1) * ZOOM.k); // the mouse is as much slower as the view is narrower (zoom_sensitivity_ratio 1)
+const zoomSens = () => (ZOOM.at ? (ZOOM.at < SET.fov ? ZOOM.at / SET.fov * SET.zoomCs : 1) : ZOOM.k > 0 ? (1 + (20 / SET.fov - 1) * ZOOM.k) * (1 + (SET.zoomTf - 1) * ZOOM.k) : 1); // the mouse is as much slower as the view is narrower, times what one sets (zoom_sensitivity_ratio, CS:GO's zoom_sensitivity_ratio_mouse)
 var welcomeFov = 0; // while the welcome camera shows the map (showWelcome): its own field of view, if it has one
 function setFov() {
   // TF2 fov_desired: horizontal degrees on a 4:3 reference, kept on any aspect ratio (wider screens see more)
@@ -3924,6 +3925,8 @@ function changeFlySpeed(dir) {
 }
 const settingShows = [
   settingRow('sens', 0.1, 10, 0.01),
+  settingRow('zoomTf', 0.1, 3, 0.01),
+  settingRow('zoomCs', 0.1, 3, 0.01),
   settingRow('touch', 0.2, 3, 0.05),
   settingRow('fov', 20, 90, 1, setFov),
   settingRow('vmFov', 54, 90, 1),
@@ -5072,7 +5075,19 @@ const buyList = () => {
   const some = (k) => (k === 'equipment' ? Object.keys(ARMS.A.NADES).length : Object.values(ARMS.A.GUNS).some((g) => g.menu === k));
   return [...Object.entries(BUY_MENUS).filter(([k]) => some(k)).map(([k, m]) => [m[0], m[1], '>' + k]), [7, L('주 무기 탄약', 'Primary ammo'), '+1'], [8, L('보조 무기 탄약', 'Secondary ammo'), '+2']];
 };
+// CS:GO's: six wedges, first of kinds and then of guns
+const GO_MENUS = [['pistols', L('권총', 'Pistols')], ['heavy', L('중화기', 'Heavy')], ['smgs', L('기관단총', 'SMGs')], ['rifles', L('소총', 'Rifles')], ['gear', L('장비', 'Gear')], ['grenades', L('수류탄', 'Grenades')]];
+function goWedges() {
+  const t = S.team === 3 ? 3 : 2, G = Object.entries(ARMS.A.GUNS).filter(([, g]) => g.key[t]); if (!S.buying) return GO_MENUS.map(([k, name]) => ({ name, id: G.some(([, g]) => g.menu === k) ? '>' + k : null })).map((w) => (w.id ? w : { ...w, off: true }));
+  const l = Array(6).fill(null); for (const [id, g] of G) if (g.menu === S.buying) l[g.key[t] - 1] = { name: g.shown[EN ? 1 : 0], id, gun: id }; return l;
+}
+function drawGoBuy() {
+  const el = $('buyMenu'), G = ARMS.A.GUNS; el.classList.add('on');
+  drawWheel(el, ARMS.set.files, { wedges: goWedges(), team: S.team, pick: buy, back: () => { if (!S.buying) return closeBuy(); S.buying = ''; drawBuy(); }, backText: S.buying ? L('뒤로', 'Back') : L('닫기', 'Close'),
+    stats: (id) => { const g = G[id]; return [g.shown[EN ? 1 : 0], [[L('탄약:', 'Ammo:'), `${g.clip}/${g.carry}`], [L('피해량', 'Damage'), g.pellets > 1 ? `${g.damage} × ${g.pellets}` : g.damage], [L('연사력(분당)', 'Rounds a minute'), Math.round(60 / g.every)], [L('이동 속도', 'Move speed'), g.speed]]]; } });
+}
 function drawBuy(at = null) {
+  if (goMap()) return drawGoBuy(); $('buyMenu').classList.remove('go');
   const el = $('buyMenu'), l = buyList().sort((a, b) => a[0] - b[0]), G = { ...ARMS.A.GUNS, ...ARMS.A.NADES }; el.classList.add('on');
   el.innerHTML = `<h2>${S.buying ? BUY_MENUS[S.buying][2] : L('구매 메뉴', 'BUY MENU')}</h2><div class="l">${l.map(([n, t, id]) => `<button data-buy="${esc(id)}"><b>${n}</b> ${esc(t)}${G[id] && G[id].name !== t ? `<small>${esc(G[id].name)}</small>` : ''}</button>`).join('')}<button data-buy="0" class="x"><b>0</b> ${L('취소', 'Cancel')}</button></div><div class="i"></div>`;
   const show = (id) => {
@@ -5084,7 +5099,7 @@ function buyPic(id) {
   const P = ARMS.set.pics = ARMS.set.pics || {}; if (P[id] === undefined) { const u = ARMS.set.files.get(ARMS.A.PICS(id)), t = u && BUY.vtf && BUY.vtf(u, 512); if (!t) return null; const c = P[id] = document.createElement('canvas'); c.width = t.w; c.height = t.h; c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(t.data), t.w, t.h), 0, 0); } return P[id];
 }
 var BUY = { vtf: null }; import('./bsp.js').then((B) => { BUY.vtf = B.decodeVtf; });
-function buyKey(n) { if (!n) return buy('0'); const x = buyList().find((q) => q[0] === n); if (x) buy(x[2]); }
+function buyKey(n) { if (goMap()) { const w = n ? goWedges()[n - 1] : null; if (w && w.id) buy(w.id); else if (!n) { if (S.buying) { S.buying = ''; drawBuy(); } else closeBuy(); } return; } if (!n) return buy('0'); const x = buyList().find((q) => q[0] === n); if (x) buy(x[2]); }
 function buy(id) {
   const st = ARMS.state, G = ARMS.A.GUNS; if (id === '0' || !st) return closeBuy(); if (id[0] === '>') { S.buying = id.slice(1); return drawBuy(); }
   if (id[0] === '+') { const g = st.own[id[1]]; if (g && g.left < G[g.id].carry) { g.left = G[g.id].carry; armSound('basecombatcharacter.itempickup2'); } return; }
@@ -5117,7 +5132,7 @@ function csTick() {
 // the count of rounds and the scope's glass
 function csHud() {
   const g = csGunUp() && S.mode === 'walk' && !S.picking && !S.paused ? ARMS.state.gun : null; if (!g && !ARMS.csHud) return;
-  if (!ARMS.csHud || !ARMS.set || ARMS.csHud.files !== ARMS.set.files) { if (!csSet()) return; if (ARMS.csHud) ARMS.csHud.remove(); ARMS.csHud = new CsHud(ARMS.set.files, ARMS.cs); $('hud').prepend(ARMS.csHud.glass, ARMS.csHud.count); }
+  if (!ARMS.csHud || !ARMS.set || ARMS.csHud.files !== ARMS.set.files) { if (!csSet()) return; if (ARMS.csHud) ARMS.csHud.remove(); ARMS.csHud = new (goMap() ? GoHud : CsHud)(ARMS.set.files, ARMS.cs); $('hud').prepend(ARMS.csHud.glass, ARMS.csHud.count); }
   ARMS.csHud.draw(g && g.id in ARMS.cs.NADES ? { id: g.id, left: ARMS.state.own.has(g.id) } : g, !!g && ZOOM.on, innerWidth, innerHeight, window.devicePixelRatio || 1);
 }
 function csZoom(dt) {

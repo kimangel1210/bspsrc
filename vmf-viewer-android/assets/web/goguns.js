@@ -1,6 +1,7 @@
 // Counter-Strike: Global Offensive's guns in hand: when they fire, how the shots stray and kick, clips, silencers, the Glock's burst, the scopes, and
 // the knife beside them (goweapons.js). The numbers are the game's files (godata.js); how recoil and spread come and go was measured on the game's own
 // server, tick by tick (tools/csgo/server/README.md). Same shape as csguns.js for app.js. Pure JavaScript.
+import { UI_FILES, iconOf } from './goui.js';
 import { parseAnimations, modelMaterials } from './mdl.js';
 import { localPose, blendPose, worldPose, skinPose, seqDuration } from './anim.js';
 import { DATA, GO_SOUNDS } from './godata.js';
@@ -9,7 +10,9 @@ import { Carried } from './csguns.js';
 import { spotOf, buildModel, readMaterial, texturePath, texturesOf } from './weapons.js';
 import * as Knife from './goweapons.js';
 export const TICK = 0.015, GUNS = DATA, NADES = {};
-{ const n = {}; for (const g of Object.values(GUNS)) { g.key = {}; for (const t of [2, 3]) if (!g.team || g.team === t) g.key[t] = n[g.menu + t] = (n[g.menu + t] || 0) + 1; } } // their numbers in the buy menu, in the order of the list
+// the wedge of the round buy menu each is on. The game has one of the M4s, as one chose it before; here both are there (the M4A1-S where the SSG 08 will be)
+const WEDGE = { ak47: { 2: 2 }, m4a1: { 3: 2 }, m4a1_silencer: { 3: 3 }, awp: { 2: 5, 3: 5 }, deagle: { 2: 5, 3: 5 }, glock: { 2: 1 }, usp_silencer: { 3: 1 } };
+for (const [id, g] of Object.entries(GUNS)) g.key = WEDGE[id] || {};
 export { buildModel, texturePath, Carried };
 /** a bullet through a wall, as the server does it (CCSPlayer::HandleBulletPenetration with sv_penetration_type 1). a, b: the letters of what it goes in and out of,
  *  ka, kb: how easily each is gone through (penetrationmodifier), thick: units, force: the damage it has there, pen: the gun's. What the damage is after it, or 0 */
@@ -44,7 +47,7 @@ export async function collect(who, part, read, more = null) {
   }
   if (part !== 'guns') return files;
   for (const n of ['default.clipempty_rifle', 'default.clipempty_pistol', 'weapon_awp.zoom']) for (const w of SOUNDS[n].waves) await must(w);
-  for (const n of new Set(Object.values(CASINGS))) await model('models/shells/' + n); for (const p of SCOPE) await must(p); await must(PCF); await must(IMPACTS); if (more) for (const m of await more([files.get(PCF), files.get(IMPACTS)], FX_USED)) { const v = await get('materials/' + m); if (v) for (const t of texturesOf(readMaterial(v))) await must(t); else console.warn('no material', m); }
+  for (const n of new Set(Object.values(CASINGS))) await model('models/shells/' + n); for (const p of [...SCOPE, ...UI_FILES, ...FIRST.map(iconOf)]) await must(p); await must(PCF); await must(IMPACTS); if (more) for (const m of await more([files.get(PCF), files.get(IMPACTS)], FX_USED)) { const v = await get('materials/' + m); if (v) for (const t of texturesOf(readMaterial(v))) await must(t); else console.warn('no material', m); }
   return files;
 }
 export function addGun(set, id, files) {
