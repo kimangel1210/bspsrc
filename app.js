@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CsHud } from './cshud.js';
+import { GoHud, drawWheel } from './goui.js';
 import { GunHud, SCOPE_GLSL } from './gunhud.js';
 import { FastDraw, FAST_LAYER, FAST_SKY } from './fastdraw.js';
 import { SunShadow, shadowReach, sunUniforms, SUN_VERTEX, SUN_VERTEX_MAIN, SUN_FRAGMENT } from './sunshadow.js';
@@ -71,7 +72,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, ambient: 0.5, mixSteps: 1, mixShots: 1, mixDraw: 1, mixHit: 1, mixThings: 1, mixZone: 1, mixMap: 1, mixMusic: 1, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 70, cross: 'game', keys: true, autoFull: true, cc: true, flySpeed: 900, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, zoomTf: 1, zoomCs: 1, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, ambient: 0.5, mixSteps: 1, mixShots: 1, mixDraw: 1, mixHit: 1, mixThings: 1, mixZone: 1, mixMap: 1, mixMusic: 1, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 70, cross: 'game', keys: true, autoFull: true, cc: true, flySpeed: 900, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
 // The sound settings are kept for each game: TF2's under their plain names, the others' with the game in front ("css.volume").
 // A new one (games.js) starts with what is set for TF2.
 const MIX_KEYS = ['mixSteps', 'mixShots', 'mixDraw', 'mixHit', 'mixThings', 'mixZone', 'mixMap', 'mixMusic'], SOUND_KEYS = ['volume', 'ambient', ...MIX_KEYS];
@@ -173,7 +174,7 @@ const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 2, 8000
 camera.up.set(0, 0, 1);
 
 var ZOOM = { on: false, k: 0, at: 0 }; // at: Counter-Strike's own field of view of the moment, 0 when none // a sniper's scope: on, and how far the view has gone in (0..1, a tenth of a second)
-const zoomSens = () => (ZOOM.at ? ZOOM.at / SET.fov : 1 + (20 / SET.fov - 1) * ZOOM.k); // the mouse is as much slower as the view is narrower (zoom_sensitivity_ratio 1)
+const zoomSens = () => (ZOOM.at ? (ZOOM.at < SET.fov ? ZOOM.at / SET.fov * SET.zoomCs : 1) : ZOOM.k > 0 ? (1 + (20 / SET.fov - 1) * ZOOM.k) * (1 + (SET.zoomTf - 1) * ZOOM.k) : 1); // the mouse is as much slower as the view is narrower, times what one sets (zoom_sensitivity_ratio, CS:GO's zoom_sensitivity_ratio_mouse)
 var welcomeFov = 0; // while the welcome camera shows the map (showWelcome): its own field of view, if it has one
 function setFov() {
   // TF2 fov_desired: horizontal degrees on a 4:3 reference, kept on any aspect ratio (wider screens see more)
@@ -3924,6 +3925,8 @@ function changeFlySpeed(dir) {
 }
 const settingShows = [
   settingRow('sens', 0.1, 10, 0.01),
+  settingRow('zoomTf', 0.1, 3, 0.01),
+  settingRow('zoomCs', 0.1, 3, 0.01),
   settingRow('touch', 0.2, 3, 0.05),
   settingRow('fov', 20, 90, 1, setFov),
   settingRow('vmFov', 54, 90, 1),
@@ -4291,7 +4294,7 @@ function flySound(name, at, level, volume = 1, one = false) {
 }
 function clearFlyers(kind) { if (FLY.list) FLY.list.clear(kind); if (!kind) { if (ARMS.nades) ARMS.nades.clear(); ARMS.nades = null; if (CSF.blind || CSF.ring) unblind(); FLY.list = null; FLY.n = 0; FX.list = []; FX.wait = []; FX.shots = []; FX.on.clear(); FX.vm = []; FX.steady = FX.stream = null; for (const s of FX.shells) dropShell(s); FX.shells = []; } }
 // particle systems (particles.js moves them, fxdraw.js draws them): the trails of what flies, explosions. list: those alive; on: the trail of each thing
-var FX = { I: null, wait: [], shots: [], fired: false, brass: false, shells: [], count: 0, vm: [], muzzle: null, steady: null, stream: null, dt: 0, P: null, defs: null, draw: null, list: [], on: new Map(), n: 0, of: null };
+var FX = { I: null, wait: [], shots: [], streaks: [], fired: false, brass: false, shells: [], count: 0, vm: [], muzzle: null, steady: null, stream: null, dt: 0, P: null, defs: null, draw: null, list: [], on: new Map(), n: 0, of: null };
 async function loadFx(A, files) {
   if (!files || (FX.defs && FX.files === files) || !(A.FX_FILES || []).every((f) => files.has(f))) return;
   try {
@@ -4362,7 +4365,7 @@ function gunFx(spots) {
   const play = (n, spot) => { const cp = spotAt(spot); if (!cp) return null; const s = new FX.P.System(FX.defs, n, cp, fxEnv); s.spot = spot; FX.vm.push(s); return s; };
   for (const [key, name, spot] of [['steady', g.constant && g.muzzle, 'muzzle'], ['stream', g.stream, 'brass']]) if (on && name && !FX[key]) FX[key] = play(name, spot); else if (!on && FX[key]) { FX[key].stop(); FX[key] = null; }
   if (cs) {
-    if (goMap()) { const st = ARMS.state; if (fired && FX.defs) play(cs.flash[st.gun.quiet && cs.flash[1] ? 1 : 0], 'muzzle'); if (brass) { const at = spotAt('brass'); if (at) throwShell('cs_' + ARMS.A.casingOf(cs).replace('shell_', ''), at, 100); } return; }
+    if (goMap()) { const st = ARMS.state, from = FX.defs && (spotAt('muzzle') || { pos: [S.pos.x, S.pos.y, S.pos.z + S.P.eye] }); for (const [n, to] of FX.streaks.splice(0)) if (from) { const d = to.map((x, i) => x - from.pos[i]), l = Math.hypot(...d) || 1; FX.list.push(new FX.P.System(FX.defs, n, { ...FX.P.lookingAt(from.pos, d.map((x) => x / l)), end: to }, fxEnv)); } if (fired && FX.defs) play(cs.flash[st.gun.quiet && cs.flash[1] ? 1 : 0], 'muzzle'); if (brass) { const at = spotAt('brass'); if (at) throwShell('cs_' + ARMS.A.casingOf(cs).replace('shell_', ''), at, 100); } return; }
     if (fired && FX.defs && spotAt('muzzle')) for (const b of ARMS.A.flash(cs, fxEnv, () => new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).toArray())) { b.move(spotAt('muzzle')); b.spot = 'muzzle'; FX.vm.push(b); }
     if (brass) { const at = spotAt('brass'); if (at) throwShell('cs_' + cs.shell[0], at, cs.shell[1]); } return;
   }
@@ -4446,7 +4449,10 @@ function moveFlyers(dt) {
     o.visible = seen - p.born >= (p.kind === 'rocket' ? 0.2 : p.kind === 'syringe' ? 0 : 0.1); // not seen right after they left (CTFBaseRocket::DrawModel, CTFGrenadePipebombProjectile::DrawModel): a rocket's smoke is. A syringe is: what one sees there is the client's own (ClientsideProjectileCallback)
     FLY_X.fromArray(p.dir); FLY_Z.set(0, 0, 1); if (Math.abs(p.dir[2]) > 0.999) FLY_Z.set(1, 0, 0); FLY_Y.crossVectors(FLY_Z, FLY_X).normalize(); FLY_Z.crossVectors(FLY_X, FLY_Y);
     if (p.turn) o.matrix.makeRotationFromQuaternion(FLY_Q.fromArray(p.turnWas).slerp(FLY_R.fromArray(p.turn), a)); else o.matrix.makeBasis(FLY_X, FLY_Y, FLY_Z);
-    const at = p.pos.map((x, k) => p.prev[k] + (x - p.prev[k]) * a); o.matrix.setPosition(...at); o.matrixWorldNeedsUpdate = true;
+    // a rocket is drawn on its way from the moment it leaves: the tick it is held in (projectiles.js) is the server's and is not seen. So it is a tick ahead of the rules, up to what it will hit
+    let at; if (p.kind === 'rocket') { if (p.aheadOf !== p.pos) { p.aheadOf = p.pos; const to = p.pos.map((x, k) => x + p.vel[k] * T); p.free = L.env.trace(p.pos, to, [0, 0, 0]).fraction; } at = p.pos.map((x, k) => x + p.vel[k] * T * Math.min(a, p.free)); }
+    else at = p.pos.map((x, k) => p.prev[k] + (x - p.prev[k]) * a);
+    o.matrix.setPosition(...at); o.matrixWorldNeedsUpdate = true;
     // its trail: a rocket's from the model's "trail", 9.64 behind its middle and looking back; the others' from the middle
     if (!FX.defs) continue; const back = p.kind === 'rocket', cp = FX.P.lookingAt(back ? at.map((x, k) => x - p.dir[k] * 9.64) : at, back ? p.dir.map((x) => -x) : p.dir); let fx = FX.on.get(p.id);
     if (!fx) FX.on.set(p.id, (fx = fxPlay(back && moveEnv.inWater(p.pos) ? ARMS.A.TRAIL_WET : ARMS.A.TRAILS[p.kind][S.team === 3 ? 1 : 0], cp.pos, cp.f))); else fx.move(cp);
@@ -4529,7 +4535,8 @@ function impact(hit, type) {
     if (s && !far) playMaterial({ ...s, volume: s.volume * (type === 'bullet' ? 0.67 / 0.72 : 1), at: hit.at }, D.files, MARKS.bufs, 'Hit', MARKS.log);
     if (type === 'bullet' && !far && hit.mark && D.table.surf(hit.surf)[0] !== '-' && Math.random() < 0.3) flySound('bounce.shrapnel', hit.at, 75); // a ricochet now and then (ImpactCallback)
   }
-  if (type !== 'scorch' && type !== 'slash' && hit.mark && FX.I && (playing().hands === 'weapons' || csHands())) fly(hit, D.table.surf(hit.surf)[0]);
+  if (type !== 'scorch' && type !== 'slash' && hit.mark && FX.I && (playing().hands === 'weapons' || (csHands() && !goMap()))) fly(hit, D.table.surf(hit.surf)[0]);
+  if (type === 'bullet' && goMap() && FX.defs && hit.mark && ARMS.A.impactOf) { const n = ARMS.A.impactOf(D.table.surf(hit.surf)[0]); if (n && FX.defs.has(n)) { const q = FX.P.lookingAt(hit.at, hit.mark.n); FX.list.push(new FX.P.System(FX.defs, n, { pos: q.pos, f: q.u.map((x) => -x), l: q.l, u: q.f }, fxEnv)); } } // these are made with their up away from the wall
   MARKS.last = { surf: hit.surf, mark: hit.mark && hit.mark.surf, body: hit.body, item: hit.item && hit.item.prop }; // for tests
   const t = performance.now(); if (hit.mark) addMark(hit.mark, type, e ? Number(e.kv.rendermode) || 0 : 0, hit, D); MARKS.ms = +(performance.now() - t).toFixed(1);
 }
@@ -4932,7 +4939,7 @@ function armObject(model) {
     const clear = !!(m.translucent || m.additive), E = m.env && T.map ? envUniforms({ env: { ...m.env, near: true, cube: -1, bump: T.bumpMap ? 1 : 0, normal: m.bump, normal2: -1, picture: -1 } }, { texs: ARMS.texs, cubes: [new THREE.CubeTexture()] }, 0) : null;
     const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ defines: E ? { ENVMAP: '' } : {}, vertexShader: armVertex, fragmentShader: armFragment, side: m.nocull ? THREE.DoubleSide : THREE.FrontSide,
       transparent: clear, depthWrite: !clear, blending: m.additive ? THREE.AdditiveBlending : THREE.NormalBlending, uniforms: { ...Object.fromEntries(Object.entries(v).map(([k, x]) => [k, { value: x }])), ...E, ...u, expo: uniforms.expo } }));
-    mesh.frustumCulled = false; o.add(mesh); o.userData.skin.push({ me, geo });
+    mesh.frustumCulled = false; mesh.userData.part = me.part; o.add(mesh); o.userData.skin.push({ me, geo });
   }
   armsScene.add(o); ARMS.objs.set(key, o);
   return o;
@@ -4960,15 +4967,19 @@ const CS_DOES = {
   zoom(fov, time, glass) { ZOOM.on = glass; ZOOM.want = fov > 0; ZOOM.from = ZOOM.at || SET.fov; ZOOM.to = fov || SET.fov; ZOOM.time = time; ZOOM.t = 0; },
   flash() { FX.fired = true; },
   toss(id) { const N = csNades(); if (N) N.throw(id, lookOf()); },
-  shoot({ dirs, aim, damage, range, falloff, pen, power }) {
+  shoot({ dirs, aim, damage, range, falloff, pen, power, tracer: streak }) {
     const c = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), pitch = (-Math.asin(Math.max(-1, Math.min(1, c.z))) / DEG + aim[0]) * DEG, yaw = Math.atan2(c.y, c.x) + aim[1] * DEG, sp = Math.sin(pitch), cp = Math.cos(pitch), sy = Math.sin(yaw), cy = Math.cos(yaw);
     const f = [cp * cy, cp * sy, -sp], r = [sy, -cy, 0], u = [sp * cy, sp * sy, cp], p = [S.pos.x, S.pos.y, S.pos.z + S.P.eye];
     for (const [x, y] of dirs) {
       const v = f.map((c, k) => c + r[k] * x + u[k] * y), l = Math.hypot(...v), d = v.map((c) => c / l); let from = p, far = 0, left = power, walls = pen, force = damage;
       for (;;) { // through walls (measured: tools/css/pierce.nut)
-        const hit = bulletHit(from, d, range - far); if (!hit) break; const way = Math.hypot(...hit.at.map((c, k) => c - from[k])); far += way; force *= falloff ** (way / 500); // weaker the further it goes
+        const hit = bulletHit(from, d, range - far); if (streak && from === p) FX.streaks.push([streak, hit ? hit.at : p.map((c, k) => c + d[k] * range)]); if (!hit) break; const way = Math.hypot(...hit.at.map((c, k) => c - from[k])); far += way; force *= falloff ** (way / 500); // weaker the further it goes
         impact(hit, 'bullet'); if (hit.body !== undefined) S.ents.hurt(hit.body, force, 'bullet', hit.at); if (hit.item && S.phys) S.phys.hit(hit.item, hit.at, d.map((c) => c * force * 75 * 4));
-        const D = MARKS.data[playing().id]; if (walls-- <= 0 || !D) break; const out = farSide(hit.at, d); if (!out) break;
+        const D = MARKS.data[playing().id]; if (walls-- <= 0 || !D || (ARMS.A.through && far > 3000)) break; const out = ARMS.A.through ? farSide(hit.at, d, 4, 92) : farSide(hit.at, d); if (!out) break;
+        if (ARMS.A.through) {
+          const a = D.table.surf(hit.surf), b = D.table.surf(out.surf), wide = Math.hypot(...out.at.map((c, i) => c - hit.at[i])); force = ARMS.A.through(a[0], b[0], a[2] ?? 1, b[2] ?? 1, wide, force, power); if (!force) break;
+          far += wide; if (range - far < 1) break; impact(out, 'bullet'); from = out.at.map((c, i) => c + d[i] * 0.1); ARMS.through = (ARMS.through || 0) + 1; continue;
+        }
         const k = ARMS.A.pierce(D.table.surf(hit.surf)[0], D.table.surf(out.surf)[0]), thick = Math.hypot(...out.at.map((c, i) => c - hit.at[i])); if (thick > left * k) break;
         left -= thick / k; far += thick; force /= 2; if (range - far < 1) break; impact(out, 'bullet'); from = out.at.map((c, i) => c + d[i] * 0.1); ARMS.through = (ARMS.through || 0) + 1;
       }
@@ -4976,10 +4987,10 @@ const CS_DOES = {
     ARMS.shots = (ARMS.shots || 0) + 1;
   },
 };
-// the other side of a wall a bullet went into: the first free spot 24, 48 ... 120 units on, and back from there
-function farSide(at, d) {
+// the other side of a wall a bullet went into: the first free spot 24, 48 ... 120 units on (CS:GO: every 4, up to 92), and back from there
+function farSide(at, d, by = 24, most = 120) {
   const none = [0, 0, 0], on = (n) => at.map((c, k) => c + d[k] * n);
-  for (let n = 24; n <= 120; n += 24) {
+  for (let n = by; n <= most; n += by) {
     const q = on(n), t = swingTrace(q, on(n + 0.1), none); if (t.startSolid || t.fraction < 1) continue; const b = swingTrace(q, at, none); if (b.startSolid || b.fraction >= 1 || (b.brush && b.brush.sky)) return null;
     const o = q.map((c, k) => c + (at[k] - c) * b.fraction); return { body: b.body, item: b.item, dir: d.map((c) => -c), at: o, surf: surfaceOf(b), mark: b.brush ? { at: o, n: b.normal, surf: surfaceOf(b), model: !!b.item || b.brush.k === 'prop' } : null };
   }
@@ -4992,7 +5003,7 @@ function csFloor() {
 }
 var CSF = { mod: null, nade: null, objs: new Map(), nades: new Map(), grey: null, pic(m) { const t = new TextDecoder('latin1').decode(FX.files.get('materials/' + m)).match(/\$basetexture"?\s+"?([^"\s]+)/i); return t ? t[1].toLowerCase().replace(/\\/g, '/').replace(/\.vtf$/, '') : m; } };
 const lookOf = () => { const c = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion); return { eye: [S.pos.x, S.pos.y, S.pos.z + S.P.eye], yaw: Math.atan2(c.y, c.x) / DEG, pitch: -Math.asin(Math.max(-1, Math.min(1, c.z))) / DEG, vel: S.vel.toArray() }; };
-function throwGun(gun) { const f = gun && csFloor(); if (f) f.drop(gun, lookOf()); }
+function throwGun(gun) { const f = gun && csFloor(); if (f) f.drop(gun, goMap() ? { ...lookOf(), toss: ARMS.A.tossOf(gun.id) } : lookOf()); }
 // the grenades on their way (csgrenades.js)
 function csNades() {
   if (ARMS.nades || !CSF.nade) return ARMS.nades; const N = CSF.nade, line = (a, b) => swingTrace(a, b, [0, 0, 0]);
@@ -5064,7 +5075,19 @@ const buyList = () => {
   const some = (k) => (k === 'equipment' ? Object.keys(ARMS.A.NADES).length : Object.values(ARMS.A.GUNS).some((g) => g.menu === k));
   return [...Object.entries(BUY_MENUS).filter(([k]) => some(k)).map(([k, m]) => [m[0], m[1], '>' + k]), [7, L('주 무기 탄약', 'Primary ammo'), '+1'], [8, L('보조 무기 탄약', 'Secondary ammo'), '+2']];
 };
+// CS:GO's: six wedges, first of kinds and then of guns
+const GO_MENUS = [['pistols', L('권총', 'Pistols')], ['heavy', L('중화기', 'Heavy')], ['smgs', L('기관단총', 'SMGs')], ['rifles', L('소총', 'Rifles')], ['gear', L('장비', 'Gear')], ['grenades', L('수류탄', 'Grenades')]];
+function goWedges() {
+  const t = S.team === 3 ? 3 : 2, G = Object.entries(ARMS.A.GUNS).filter(([, g]) => g.key[t]); if (!S.buying) return GO_MENUS.map(([k, name]) => ({ name, id: G.some(([, g]) => g.menu === k) ? '>' + k : null })).map((w) => (w.id ? w : { ...w, off: true }));
+  const l = Array(6).fill(null); for (const [id, g] of G) if (g.menu === S.buying) l[g.key[t] - 1] = { name: g.shown[EN ? 1 : 0], id, gun: id }; return l;
+}
+function drawGoBuy() {
+  const el = $('buyMenu'), G = ARMS.A.GUNS; el.classList.add('on');
+  drawWheel(el, ARMS.set.files, { wedges: goWedges(), team: S.team, pick: buy, back: () => { if (!S.buying) return closeBuy(); S.buying = ''; drawBuy(); }, backText: S.buying ? L('뒤로', 'Back') : L('닫기', 'Close'),
+    stats: (id) => { const g = G[id]; return [g.shown[EN ? 1 : 0], [[L('탄약:', 'Ammo:'), `${g.clip}/${g.carry}`], [L('피해량', 'Damage'), g.pellets > 1 ? `${g.damage} × ${g.pellets}` : g.damage], [L('연사력(분당)', 'Rounds a minute'), Math.round(60 / g.every)], [L('이동 속도', 'Move speed'), g.speed]]]; } });
+}
 function drawBuy(at = null) {
+  if (goMap()) return drawGoBuy(); $('buyMenu').classList.remove('go');
   const el = $('buyMenu'), l = buyList().sort((a, b) => a[0] - b[0]), G = { ...ARMS.A.GUNS, ...ARMS.A.NADES }; el.classList.add('on');
   el.innerHTML = `<h2>${S.buying ? BUY_MENUS[S.buying][2] : L('구매 메뉴', 'BUY MENU')}</h2><div class="l">${l.map(([n, t, id]) => `<button data-buy="${esc(id)}"><b>${n}</b> ${esc(t)}${G[id] && G[id].name !== t ? `<small>${esc(G[id].name)}</small>` : ''}</button>`).join('')}<button data-buy="0" class="x"><b>0</b> ${L('취소', 'Cancel')}</button></div><div class="i"></div>`;
   const show = (id) => {
@@ -5076,7 +5099,7 @@ function buyPic(id) {
   const P = ARMS.set.pics = ARMS.set.pics || {}; if (P[id] === undefined) { const u = ARMS.set.files.get(ARMS.A.PICS(id)), t = u && BUY.vtf && BUY.vtf(u, 512); if (!t) return null; const c = P[id] = document.createElement('canvas'); c.width = t.w; c.height = t.h; c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(t.data), t.w, t.h), 0, 0); } return P[id];
 }
 var BUY = { vtf: null }; import('./bsp.js').then((B) => { BUY.vtf = B.decodeVtf; });
-function buyKey(n) { if (!n) return buy('0'); const x = buyList().find((q) => q[0] === n); if (x) buy(x[2]); }
+function buyKey(n) { if (goMap()) { const w = n ? goWedges()[n - 1] : null; if (w && w.id) buy(w.id); else if (!n) { if (S.buying) { S.buying = ''; drawBuy(); } else closeBuy(); } return; } if (!n) return buy('0'); const x = buyList().find((q) => q[0] === n); if (x) buy(x[2]); }
 function buy(id) {
   const st = ARMS.state, G = ARMS.A.GUNS; if (id === '0' || !st) return closeBuy(); if (id[0] === '>') { S.buying = id.slice(1); return drawBuy(); }
   if (id[0] === '+') { const g = st.own[id[1]]; if (g && g.left < G[g.id].carry) { g.left = G[g.id].carry; armSound('basecombatcharacter.itempickup2'); } return; }
@@ -5109,7 +5132,7 @@ function csTick() {
 // the count of rounds and the scope's glass
 function csHud() {
   const g = csGunUp() && S.mode === 'walk' && !S.picking && !S.paused ? ARMS.state.gun : null; if (!g && !ARMS.csHud) return;
-  if (!ARMS.csHud || !ARMS.set || ARMS.csHud.files !== ARMS.set.files) { if (!csSet()) return; if (ARMS.csHud) ARMS.csHud.remove(); ARMS.csHud = new CsHud(ARMS.set.files, ARMS.cs); $('hud').prepend(ARMS.csHud.glass, ARMS.csHud.count); }
+  if (!ARMS.csHud || !ARMS.set || ARMS.csHud.files !== ARMS.set.files) { if (!csSet()) return; if (ARMS.csHud) ARMS.csHud.remove(); ARMS.csHud = new (goMap() ? GoHud : CsHud)(ARMS.set.files, ARMS.cs); $('hud').prepend(ARMS.csHud.glass, ARMS.csHud.count); }
   ARMS.csHud.draw(g && g.id in ARMS.cs.NADES ? { id: g.id, left: ARMS.state.own.has(g.id) } : g, !!g && ZOOM.on, innerWidth, innerHeight, window.devicePixelRatio || 1);
 }
 function csZoom(dt) {
@@ -5147,6 +5170,7 @@ function drawArms(dt) {
   }
   if (hidden) { gunFx(null); return; }
   const pose = st.pose(), show = (pose.parts || [[ARMS.set.arms, pose.arms], [st.weapon.model, pose.weapon]]).filter(([x, p]) => x && p).map(([x, p]) => [armObject(x), p]);
+  if (goMap()) for (const [o] of show) for (const m of o.children) if (m.userData.part === 'silencer') m.visible = st.without !== 'silencer';
   for (const o of armsScene.children) o.visible = false;
   for (const [o, p] of show) {
     for (const { me, geo } of o.userData.skin) {

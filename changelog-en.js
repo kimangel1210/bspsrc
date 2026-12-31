@@ -1,6 +1,13 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.19.4': [
+    'TF2 rockets fly from the moment they are fired. They used to hang in front of the eyes for an instant, so the flame filled the screen and the rocket seemed to come out too high',
+    'Global Offensive guns: bullets go through walls, each material throws its own sparks and dust, and tracers are drawn. A detached silencer leaves the gun, and thrown guns fly as in the game',
+    "The ammo count and the buy menu on Global Offensive maps now look like that game's",
+    'Settings, Mouse: separate zoom sensitivities for the TF2 sniper rifle and for Counter-Strike',
+    'Things a map sets at an angle, such as the ceiling screen and the wall buttons of recoil_master, stand where they should',
+  ],
   '1.19.3': [
     'Guns on Global Offensive maps: AK-47, M4A4, M4A1-S, AWP, Desert Eagle, Glock-18 and USP-S. Their recoil patterns and spread were matched against the real game server',
     'The keys are those of Counter-Strike: Source: B buy menu, R reload, G drop, right click for the scope, the silencer and the burst. Practise recoil on recoil_master',

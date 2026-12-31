@@ -113,7 +113,7 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0, only = null) {
         studioMesh: chosenBase + mi };
       if (uv2) me.uv2s = uv2;
       if (skinned) { me.weights = bw; me.bones = bi; }
-      meshes.push(me);
+      me.part = cstr(mdl, bpo + i32(bpo)).toLowerCase(); meshes.push(me);
     }
   }
   const valid = (a) => a.every(Number.isFinite) && (a[0] || a[1] || a[2]);

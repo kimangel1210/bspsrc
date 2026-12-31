@@ -3,6 +3,13 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.19.4', date: '2026-12-31', items: [
+    ['팀포 로켓이 쏘는 순간부터 날아갑니다. 전에는 잠깐 눈앞에 멈춰 있다가 출발해, 불꽃이 화면을 덮고 로켓이 위쪽에서 나오는 것처럼 보였습니다', 'pc'],
+    ['글로벌 오펜시브 총: 벽 관통, 재질마다 다른 불꽃과 먼지, 총알 줄기를 넣었습니다. 소음기를 떼면 총에서도 사라지고, 버린 총이 실제 게임처럼 날아갑니다', 'pc'],
+    ['글로벌 오펜시브 맵의 탄약 표시와 구매 메뉴가 그 게임의 모습으로 바뀌었습니다', 'pc'],
+    ['설정의 마우스 탭에서 팀포 저격 줌 감도와 카스 줌 감도를 따로 정할 수 있습니다', 'pc'],
+    'recoil_master의 천장 화면과 벽 버튼처럼 기울여 놓은 물체가 제자리에 섭니다',
+  ] },
   { v: '1.19.3', date: '2026-12-31', items: [
     ['글로벌 오펜시브 맵에서 총을 쏠 수 있습니다. AK-47, M4A4, M4A1-S, AWP, 데저트 이글, 글록, USP-S 7종입니다. 반동 무늬와 퍼짐을 실제 게임 서버에서 재서 맞췄습니다', 'pc'],
     ['조작은 카운터 스트라이크: 소스와 같습니다. B 구매 메뉴, R 재장전, G 버리기, 우클릭은 조준경, 소음기, 점사입니다. recoil_master에서 반동을 연습할 수 있습니다', 'pc'],
