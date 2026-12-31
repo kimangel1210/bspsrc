@@ -134,6 +134,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         out.bodies.push({ ent: e.id, kind, solid: isSolidEntity(e.cls, kv) && kind !== 'trigger', groups: [], brushes: [] });
       }
       modelEnt.set(Number(kv.model.slice(1)), e);
+      if (/^func_(brush|button|illusionary|wall|wall_toggle|breakable|breakable_surf|lod)$/.test(e.cls) && kv.angles && String(kv.angles).split(/\s+/).some((x) => Math.abs(Number(x)) > 1e-3)) e.turn = angleMatrix(String(kv.angles).trim().split(/\s+/).map(Number)); // its shape is stored as it was before it was turned
     }
   }
   out.stats.entities = out.entities.length;
@@ -644,6 +645,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
         const vi = se >= 0 ? edgeV(se, 0) : edgeV(-se, 1);
         poly.push([verts[vi * 3], verts[vi * 3 + 1], verts[vi * 3 + 2]]);
       }
+      let own = ti; if (mi && ent.turn) { const T = (q) => turned(ent.turn, q); poly.forEach((q, k) => { poly[k] = T(q); }); own = { ...ti }; for (const k of ['tv', 'lv']) own[k] = ti[k].map((v) => [...T(v), v[3]]); }
       if (!nodraw) itemOfFace.set(fi, items.length);
       let area = 0;
       if (out.areas) {
@@ -658,7 +660,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       }
       // world faces: the clusters of their leaves (displacements: worked out from their box once built)
       const sig = mi === 0 && out.vis && f.disp < 0 ? sigFor(faceClusters.get(fi) || []) : -1;
-      items.push({ f, ti, td, poly, origin: ent.origin, body: ent.body, nodraw, area, sig, world: mi === 0 });
+      items.push({ f, ti: own, td, poly, origin: ent.origin, body: ent.body, nodraw, area, sig, world: mi === 0 });
     }
   }
   if (skyTris.length) out.skyFaces = new Float32Array(skyTris);
@@ -875,7 +877,8 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     }
     return set;
   };
-  const brushPlanes = (bi, origin) => {
+  const brushPlanes = (bi, origin, turn = null) => {
+    if (turn) { const b = brushPlanes(bi, [0, 0, 0]); if (!b) return null; b.planes = b.planes.map(({ n, d }) => { const w = turned(turn, n); return { n: w, d: d + dot3(w, origin) }; }); const c = []; for (let i = 0; i < 8; i++) c.push(turned(turn, [0, 1, 2].map((k) => (i >> k & 1 ? b.max[k] : b.min[k]))).map((x, k) => x + origin[k])); b.min = [0, 1, 2].map((k) => Math.min(...c.map((q) => q[k]))); b.max = [0, 1, 2].map((k) => Math.max(...c.map((q) => q[k]))); return b; }
     const o = brL.ofs + bi * 12;
     const first = dv.getInt32(o, true), num = dv.getInt32(o + 4, true);
     const planes = [], sideMats = [];
@@ -904,7 +907,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       for (const bi of brushesOfModel(model(mi).head)) {
         if (mi === 0 && (contents(bi) & 0x30)) { const wb = brushPlanes(bi, ent.origin); if (wb) out.water.push(wb); } // water / slime
         if (!trigger && !(contents(bi) & MASK_PLAYERSOLID)) continue;
-        const b = brushPlanes(bi, ent.origin);
+        const b = brushPlanes(bi, ent.origin, ent.turn);
         if (!b) continue;
         // terrain needs no exception: vbsp leaves the brush a displacement was made on out of the file, so every brush
         // here collides in the game too (up to v1.15.4 those touching terrain were dropped, floors among them)
@@ -2095,6 +2098,7 @@ function vertexLighting(bytes, model, sun = null, sunBytes = null) {
   return out;
 }
 
+const turned = (R, q) => [0, 1, 2].map((k) => R[k * 3] * q[0] + R[k * 3 + 1] * q[1] + R[k * 3 + 2] * q[2]);
 export function angleMatrix(a) {
   const D = Math.PI / 180;
   const sp = Math.sin(a[0] * D), cp = Math.cos(a[0] * D), sy = Math.sin(a[1] * D), cy = Math.cos(a[1] * D);
