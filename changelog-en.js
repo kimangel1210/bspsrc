@@ -1,6 +1,11 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.19.6': [
+    'Counter-Strike: Source maps: press T to set up a stand-in in your very pose with your gun. Shot, it is hurt as in the game, by where it is hit and through its vest, and stands again 3 seconds after it dies. Up to 10',
+    'T while aiming at a stand-in removes it, holding T removes all. The hit text and the armor can be turned off in the settings',
+    'Moving things such as the crows of fy_pool_day no longer freeze after a while',
+  ],
   '1.19.5': [
     "The pyro's flamethrower breathes fire, and right-click blasts air. How far the flames reach, how they slide along walls and how fast ammo goes are as in the game",
     'The small blue pilot light burns by its muzzle, and is heard while not firing',

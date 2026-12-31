@@ -3,6 +3,11 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.19.6', date: '2026-12-31', items: [
+    ['카운터 스트라이크: 소스 맵에서 T를 누르면 지금 자세와 총 그대로 분신이 섭니다. 쏘면 원작처럼 부위와 방탄복에 따라 피해를 입고, 죽으면 3초 뒤 다시 섭니다. 최대 10개', 'pc'],
+    ['분신을 조준하고 T를 누르면 그 분신만, T를 길게 누르면 모두 지웁니다. 맞은 부위 표시와 방탄복은 설정에서 끌 수 있습니다', 'pc'],
+    'fy_pool_day의 까마귀처럼 움직이던 물체가 잠시 뒤 멈추던 문제를 고쳤습니다',
+  ] },
   { v: '1.19.5', date: '2026-12-31', items: [
     ['파이로의 화염방사기가 불을 뿜습니다. 우클릭은 압축 공기입니다. 불꽃이 뻗는 거리와 벽을 타고 흐르는 모습, 탄약을 쓰는 속도를 원작에 맞췄습니다', 'pc'],
     ['화염방사기 총구 옆에 파란 점화 불이 보이고, 안 쏠 때도 작은 불 소리가 납니다', 'pc'],

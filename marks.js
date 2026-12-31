@@ -12,6 +12,7 @@ export class MarkTable {
   /** type: 'club' or 'slash'; see: the entity's rendermode -> one of the pictures { file, w, h, lit }, or null */
   pick(type, surf, see, model, rnd = Math.random) {
     if (type === 'scorch') { const l = this.t.marks.Scorch; return l && see !== 4 ? l[Math.floor(rnd() * l.length) % l.length][model ? 'model' : 'world'] || null : null; } // an explosion's, whatever it is on
+    if (type === 'blood') { const l = this.t.marks.Blood; return l && !model && see !== 4 ? l[Math.floor(rnd() * l.length) % l.length].world : null; }
     const letter = this.surf(surf)[0]; let name = 'Impact.Concrete';
     if (see === 4) return null;
     if (see && letter === 'G') name = 'BulletProof'; else if (type === 'slash') name = 'ManhackCut';

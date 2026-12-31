@@ -257,12 +257,14 @@ function quat48s(m, o, out, q) {
   const d = Math.sqrt(Math.max(0, 1 - v[0] * v[0] - v[1] * v[1] - v[2] * v[2])); out[q + (i + 3) % 4] = c & 0x8000 ? -d : d;
 }
 // the bone's rest pose, overwritten by whatever the animation stores for frame `frame`
-function decodeFrame(m, u8, at, frame, bones, out, ofs) {
+/** still: what a bone without values gets is no change at all, as in motions that are laid over others */
+export function decodeFrame(m, u8, at, frame, bones, out, ofs, still = false) {
   const nb = bones.length;
   for (let b = 0; b < nb; b++) {
     const bo = bones[b], q = ofs + b * 7;
     out[q] = bo.pos[0]; out[q + 1] = bo.pos[1]; out[q + 2] = bo.pos[2];
     out[q + 3] = bo.quat[0]; out[q + 4] = bo.quat[1]; out[q + 5] = bo.quat[2]; out[q + 6] = bo.quat[3];
+    if (still) { out.fill(0, q, q + 6); out[q + 6] = 1; }
   }
   for (let p = at, guard = 0; guard < 4096 && p > 0 && p + 4 <= u8.length; guard++) {
     const bone = u8[p], flags = u8[p + 1], next = m.getInt16(p + 2, true);
@@ -286,10 +288,9 @@ function decodeFrame(m, u8, at, frame, bones, out, ofs) {
   }
 }
 // run-length encoded track: blocks of (valid, total) then `valid` values; frames past `valid` repeat the last one
-function animValue(m, ptr, k, frame) {
-  const off = m.getInt16(ptr + k * 2, true);
-  if (!off) return 0;
-  let p = ptr + off, f = frame;
+function animValue(m, ptr, k, frame) { const off = m.getInt16(ptr + k * 2, true); return off ? trackValue(m, ptr + off, frame) : 0; }
+export function trackValue(m, p, frame) {
+  let f = frame;
   for (let guard = 0; guard < 65536; guard++) {
     const valid = m.getUint8(p), total = m.getUint8(p + 1);
     if (!total) return 0;
@@ -312,7 +313,7 @@ function quat64(m, o, out, q) {
   out[q] = x; out[q + 1] = y; out[q + 2] = z; out[q + 3] = hi & 0x80000000 ? -w : w;
 }
 // radian euler (x, y, z applied in that order) to quaternion
-function eulerQuat(a, out, q) {
+export function eulerQuat(a, out, q) {
   const sr = Math.sin(a[0] / 2), cr = Math.cos(a[0] / 2), sp = Math.sin(a[1] / 2), cp = Math.cos(a[1] / 2), sy = Math.sin(a[2] / 2), cy = Math.cos(a[2] / 2);
   out[q] = sr * cp * cy - cr * sp * sy;
   out[q + 1] = cr * sp * cy + sr * cp * sy;

@@ -57,9 +57,9 @@ export class Knife {
     if (now >= this.next && (slash || stab)) {
       const s = slash ? SLASH : STAB, met = hit(s.reach, null) || hit(s.reach, SWING_BOX);
       if (slash) { this.play(this.side ? 'midslash2' : 'midslash1', now); this.side ^= 1; } else this.play(met ? 'stab' : 'stab_miss', now);
-      this.next = now + (met ? s.hit : s.miss);
-      this.events.push(met ? 'wall' : 'slash');
-      if (met) this.struck = { hit: met, damage: s.damage, type: 'bullet' }; // what app.js hurts
+      const quick = now < this.next + 0.4; this.next = now + (met ? s.hit : s.miss);
+      if (!met || !met.stand) this.events.push(met ? 'wall' : 'slash');
+      if (met) this.struck = { hit: met, damage: s.damage, type: 'bullet', stab: !slash, quick }; // what app.js hurts
     }
     // back to idle once the motion is over, and idle again after idle
     if (now - this.at >= seqDuration(this.anim, this.seq)) this.play('idle', now);
