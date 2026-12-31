@@ -1,6 +1,11 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.19.1': [
+    'The other 18 guns of Counter-Strike: Source: shotguns load shell by shell, the Dual Elites fire in turn, the FAMAS has its burst',
+    'Muzzle flashes as small and faint as in the game',
+    'Added the Global Offensive community map recoil_master. Only to look around for now: there are no Global Offensive guns yet',
+  ],
   '1.19.0': [
     'Guns in Counter-Strike: Source maps: AK-47, M4A1, AWP, Desert Eagle, Glock and USP. Recoil, spread, rate of fire, reload times and movement speed were matched against the real game server',
     'B opens the buy menu: pick guns and refill ammo anywhere, for free',

@@ -3,6 +3,11 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.19.1', date: '2026-12-31', items: [
+    ['카운터 스트라이크: 소스의 나머지 총 18종을 모두 추가했습니다. 산탄총은 한 발씩 장전하고, 듀얼 엘리트는 양손을 번갈아 쏘고, 파마스는 점사가 됩니다', 'pc'],
+    ['총구 화염을 실제 게임 화면에 맞춰 작고 옅게 고쳤습니다', 'pc'],
+    '글로벌 오펜시브 커뮤니티 맵 recoil_master를 추가했습니다. 아직 글로벌 오펜시브 총이 없어 둘러보기만 됩니다',
+  ] },
   { v: '1.19.0', date: '2026-12-31', items: [
     ['카운터 스트라이크: 소스 맵에서 총을 쏠 수 있습니다. AK-47, M4A1, AWP, 데저트 이글, 글록, USP 6종입니다. 반동, 탄퍼짐, 연사 속도, 장전 시간, 이동 속도를 실제 게임 서버에서 재서 맞췄습니다', 'pc'],
     ['B를 누르면 구매 메뉴가 열립니다. 어디서나 공짜로 총을 고르고 탄약을 채웁니다', 'pc'],
