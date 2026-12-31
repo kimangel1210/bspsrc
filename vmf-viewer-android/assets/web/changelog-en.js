@@ -1,10 +1,14 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.19.8': [
+    "T sets up stand-ins on Global Offensive maps too: the map's own characters, in your pose and with your gun, with that game's damage, blood and falls",
+    'A tap of T always sets up one more stand-in. Held for a second, it removes the one you aim at, or all of them if you aim at none',
+    "Source's crosshair has an alpha slider and a black outline (not in the game, off at first); length and thickness moved up front",
+  ],
   '1.19.7': [
     "The settings have a crosshair tab. TF2's, Source's and Global Offensive's crosshairs are set apart from each other, with the sizes and colors of the games' own menus",
     "TF2 offers the game's own presets, Global Offensive takes crosshair share codes that start with CSGO-",
-    "Source's crosshair has an alpha slider and a black outline (not in the game, off at first); length and thickness moved up front",
     "Global Offensive's crosshair opens up when moving and shooting, as in the game",
     'Stand-ins on Counter-Strike: Source maps fall when they die and drop the gun they held',
   ],

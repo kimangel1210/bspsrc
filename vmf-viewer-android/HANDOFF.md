@@ -6,8 +6,8 @@
 
 > **방향: 원작 위주로 따라간다.** 요청이 원작에서 벗어나면 만들기 전에 사용자에게 방향을 물어본다. 자세한 규칙은 저장소 맨 위의 `CLAUDE.md`.
 
-## 다음 세션 시작점 (2026-12-31, v1.19.7 배포 뒤) — 이것부터 읽을 것
-**지금 상태:** 사이트는 v1.19.7. 배포 안 한 코드는 없다. **`master`는 비어 있으니 `claude/web`에서 시작한다.**
+## 다음 세션 시작점 (2026-12-31, v1.19.8 배포 뒤) — 이것부터 읽을 것
+**지금 상태:** 사이트는 v1.19.8. 배포 안 한 코드는 없다. **`master`는 비어 있으니 `claude/web`에서 시작한다.**
 
 **사용자가 정한 것(2026-12-31):** 큰 작업은 여기까지 하고 당분간 **자잘한 것**을 한다(사용량을 많이 써서). 아래 큰 작업은 사용자가 말할 때 시작한다. 시험은 적게, 짧게.
 
@@ -21,7 +21,7 @@
 - **1단계 한 것:** `standin.js`(`Rig`: 공개 bone_setup.cpp대로 동작 겹치기, 조준 9방향 섞기, 발 고정, 손을 총에 붙이기. `boxes`: 맞는 상자, 2단계에서 씀. `csPose`), app.js `STAND`·`placeStand`·`drawnStand`(한 번 구부려 flyer()로 그림)·`standKey`. 묶음 `css/standins.bin.gz` 6.70MB(`tools/css/standpack.mjs`, R2에 올림). 재질의 반사(env_cubemap)와 바닥 그림자는 아직 없음. 소스 캐릭터는 피닉스와 ct_urban 고정(사용자).
 - **2단계 한 것:** `standin.js` `hitStand`(맞는 상자), `csHurt`(부위 배수 4/1/1.25/1/0.75, 방탄 = 피해×0.5×WeaponArmorRatio, 다리는 맨몸), 소리 이름, app.js `nearStand`·`hurtStand`·`bleed`·`tellHit`. 몸을 뚫은 총알은 피해 절반(다른 무른 재질과 같음). 칼: 베기 20(이어서 15), 찌르기 65, 등 195. 수류탄은 눈까지 보일 때. 시험 `tools/css/standtest.mjs <묶음>`. **소스 코드는 비공개라 널리 알려진 규칙이고**, 확인 못 한 추정: 수류탄에 1.475 비율이 걸리는지, 피 효과가 `blood_impact_red_01`인지(공개 코드의 피). 피 그림은 소스 서버 파일에 없어 글옵 디포 731의 같은 이름 그림을 씀.
 - **3단계 래그돌(소스, v1.19.7):** `ragdoll.js`(`.phy`의 부위 무게, 관절 각도 한계. 물리 엔진은 비공개라 자리를 직접 맞추는 방식으로 새로 만듦: 한 틱 0.6~1ms, 최대 12초), app.js `fall`·`drawCorpse`·`dropCorpse`. 죽으면 총을 떨어뜨림(주울 수 있음). 시체와 떨어뜨린 총은 분신마다 하나: 다시 죽으면 앞의 것이 사라짐(**원작과 다름**: 원작은 라운드 끝까지 남음, 다시 서는 분신이라 쌓이지 않게 임의로 정함, 사용자에게 알림). 맞은 힘은 피해 × 75 × 4(추정). 시체끼리, 시체와 몸은 안 부딪힘. 시험 `tools/css/ragtest.mjs <묶음>`.
-- **4단계 글옵(2026-12-31, 만듦. 배포 전, R2에 묶음도 아직 안 올림):** `standin.js` `GO`, app.js `STAND.kit`(소스 `CS`와 글옵 `GO`가 같은 모양의 표). 묶음: `node tools/csgo/standpack.mjs <디포 731 파일> <출력>` → `r2upload.mjs <출력> … --prefix csgo/` = `csgo/stand/shared.bin.gz` 7.1MB + 유닛 14개 2~4MB(맵의 팀 캐릭터 `whoOf`, 같은 유닛의 여러 얼굴 중 첫째 것만). 시험 `tools/csgo/standtest.mjs <출력>`, 화면은 `tools/pagetest/go.cjs`에 `STANDS=<출력>`.
+- **4단계 글옵(v1.19.8, R2에 묶음 올림):** `standin.js` `GO`, app.js `STAND.kit`(소스 `CS`와 글옵 `GO`가 같은 모양의 표). 묶음: `node tools/csgo/standpack.mjs <디포 731 파일> <출력>` → `r2upload.mjs <출력> … --prefix csgo/` = `csgo/stand/shared.bin.gz` 7.1MB + 유닛 14개 2~4MB(맵의 팀 캐릭터 `whoOf`, 같은 유닛의 여러 얼굴 중 첫째 것만). 시험 `tools/csgo/standtest.mjs <출력>`, 화면은 `tools/pagetest/go.cjs`에 `STANDS=<출력>`.
   - 알아낸 것: 동작은 `custom_player/animset_t/ct.mdl`, 선 자세는 `rifle/pistol/sniper/knife_aim(_crouch)_idle` 3×3 하나가 온몸을 정함. 총 모델(`w_rif_ak47` 등, `_dropped` 아님)이 사람 뼈대를 품고 `left_hand_attach` 뼈가 왼손 **자리**만 정함(방향은 아님). 뛰는 동작은 월드 기준 회전(0x20000). 맞는 상자는 대부분 캡슐(`flCapsuleRadius`)이고 목(8)이 따로 있음.
   - 피해: `items_game.txt` 방어율, 머리 배수는 디글 3.9, M4A1-S 3.475, 나머지 4. 몸을 뚫는 총알은 글옵 벽 관통식(살 0.9). 소리는 `game_sounds.txt`.
   - **확인 못 한 추정:** 칼 피해(베기 40, 이어서 25, 등 90, 찌르기 65, 등 180)와 등 판정 0.475, 목 배수 1, 피해에 따라 고르는 피 효과(light 20 미만, medium 50 미만, heavy), 뛰다가 떨어지는 자세로 바뀌는 시간, 죽는 순간의 `death_pose` 동작은 안 씀(소스와 같은 래그돌).
