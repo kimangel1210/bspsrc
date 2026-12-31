@@ -63,14 +63,12 @@ export const SCOPE = [LENS, ARC], FONT = 'resource/cstrike.ttf', PICS = (id) => 
 export const FLYERS = { ...Object.fromEntries(['9mm', '556', '762nato', '338mag'].map((n) => ['cs_' + n, 'models/shells/shell_' + n])), ...Object.fromEntries(Object.entries(GUNS).flatMap(([id, g]) => [['cs_' + id, V + g.world], ...(g.silencer ? [['cs_' + id + '_quiet', V + g.world + '_silencer']] : [])])) };
 const FLASHES = [1, 2, 3, 4].map((i) => `effects/muzzleflash${i}.vmt`), CROSSED = 'effects/muzzleflashx.vmt';
 export const FX_USED = [], SPLASH = [], FX_PICS = [...IMPACT_MATS, ...FLASHES, CROSSED]; // walls' dust and sparks, and the muzzle's flash
-const SMALL = 0.46; // against the public code's, and gone at its end instead of half there: read off a picture of the game (the user's, 2026-12-31: an AK's arms reach a seventh of the screen's height)
-/** the flash of a shot (fx.cpp FX_MuzzleEffect; the AK's crossed one is not public: one picture at the muzzle in its place) */
-export function flash(g, env, way, rnd = Math.random) { // way(): the way one looks, as the muzzles' own axes point aside
-  const F = (a, b) => a + rnd() * (b - a), k = Math.max(0.5, F(g.flash.scale - 0.25, g.flash.scale + 0.25)), out = [], one = (m, ahead, size) => {
-    const b = new Burst(m, { fn: 'sprite' }, [{ pos: [0, 0, 0], from: size, to: size, a0: 1, a1: 0, roll: Math.floor(F(0, 361)) * Math.PI / 180, life: 0.1, color: [1, 1, 1] }], env, rnd);
-    b.move = (cp) => { const f = way(); for (const p of b.list) p.pos = cp.pos.map((x, j) => x + f[j] * ahead); b.cp = { pos: cp.pos }; }; out.push(b); };
-  if (g.flash.x) one(CROSSED, 0, 11 * SMALL * k);
-  else for (let i = 1; i < 9; i++) one(FLASHES[Math.floor(rnd() * 4)], i * 2 * SMALL * g.flash.scale, F(6, 9) * (12 - i) / 9 * SMALL * k);
+/** the flash of a shot: one picture that fades away in a tenth of a second. Its code is not public; the pictures, how large each gun's is against the
+ *  others' and that the AK's is the crossed one are the game's own files, the rest was measured on pictures of the game (the user's, 2026-12-31: an AK, and an AWP twice) */
+export function flash(g, env, way, rnd = Math.random) { // way(): where one looks, as the muzzles' own axes point aside
+  const k = Math.max(0.5, g.flash.scale - 0.25 + rnd() * 0.5), size = (g.flash.x ? 5.06 : 5.7) * k, ahead = g.flash.x ? 0 : 5.5 * g.flash.scale, out = [];
+  const b = new Burst(g.flash.x ? CROSSED : FLASHES[Math.floor(rnd() * 4)], { fn: 'sprite' }, [{ pos: [0, 0, 0], from: size, to: size, a0: 1, a1: 0, roll: rnd() * Math.PI * 2, life: 0.09, color: [1, 1, 1] }], env, rnd);
+  b.move = (cp) => { const f = way(); for (const p of b.list) p.pos = cp.pos.map((x, j) => x + f[j] * ahead); b.cp = { pos: cp.pos }; }; out.push(b);
   return out;
 }
 export async function collect(cls, part, read) {
