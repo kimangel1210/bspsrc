@@ -4446,7 +4446,10 @@ function moveFlyers(dt) {
     o.visible = seen - p.born >= (p.kind === 'rocket' ? 0.2 : p.kind === 'syringe' ? 0 : 0.1); // not seen right after they left (CTFBaseRocket::DrawModel, CTFGrenadePipebombProjectile::DrawModel): a rocket's smoke is. A syringe is: what one sees there is the client's own (ClientsideProjectileCallback)
     FLY_X.fromArray(p.dir); FLY_Z.set(0, 0, 1); if (Math.abs(p.dir[2]) > 0.999) FLY_Z.set(1, 0, 0); FLY_Y.crossVectors(FLY_Z, FLY_X).normalize(); FLY_Z.crossVectors(FLY_X, FLY_Y);
     if (p.turn) o.matrix.makeRotationFromQuaternion(FLY_Q.fromArray(p.turnWas).slerp(FLY_R.fromArray(p.turn), a)); else o.matrix.makeBasis(FLY_X, FLY_Y, FLY_Z);
-    const at = p.pos.map((x, k) => p.prev[k] + (x - p.prev[k]) * a); o.matrix.setPosition(...at); o.matrixWorldNeedsUpdate = true;
+    // a rocket is drawn on its way from the moment it leaves: the tick it is held in (projectiles.js) is the server's and is not seen. So it is a tick ahead of the rules, up to what it will hit
+    let at; if (p.kind === 'rocket') { if (p.aheadOf !== p.pos) { p.aheadOf = p.pos; const to = p.pos.map((x, k) => x + p.vel[k] * T); p.free = L.env.trace(p.pos, to, [0, 0, 0]).fraction; } at = p.pos.map((x, k) => x + p.vel[k] * T * Math.min(a, p.free)); }
+    else at = p.pos.map((x, k) => p.prev[k] + (x - p.prev[k]) * a);
+    o.matrix.setPosition(...at); o.matrixWorldNeedsUpdate = true;
     // its trail: a rocket's from the model's "trail", 9.64 behind its middle and looking back; the others' from the middle
     if (!FX.defs) continue; const back = p.kind === 'rocket', cp = FX.P.lookingAt(back ? at.map((x, k) => x - p.dir[k] * 9.64) : at, back ? p.dir.map((x) => -x) : p.dir); let fx = FX.on.get(p.id);
     if (!fx) FX.on.set(p.id, (fx = fxPlay(back && moveEnv.inWater(p.pos) ? ARMS.A.TRAIL_WET : ARMS.A.TRAILS[p.kind][S.team === 3 ? 1 : 0], cp.pos, cp.f))); else fx.move(cp);

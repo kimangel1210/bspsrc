@@ -54,6 +54,7 @@
   - **배포 순서: 새 `weapons/shots.bin.gz`(11.04MB)를 R2에 먼저 올리고 사이트.** 옛 묶음이면 효과만 빠진다. 만들기: 두 zip을 한 폴더에 풀고, `tfserver.mjs`로 `^particles/(explosion|rockettrail|stickybomb|nailtrails)\.pcf$`, `^materials/(effects|particle|particles|sprites)/.*\.vmt$`, `w_(rocket|syringe_proj|grenade_grenadelauncher|stickybomb)`, 투사체와 `decals/scorch` 재질, `^tf/resource/.*\.ttf$`를 받아 `gunpack.mjs`. zip은 이 컨테이너에만 있다.
   - 남은 것: 총구 화염, 총알 궤적, 탄피, 총알 튀는 가루(쓰는 연산자 몇 개가 더 있다), 맵의 `info_particle_system`, 안개. `Prevent passing through a plane`(물속 로켓 거품)은 안 넣음.
   - 시험은 8개 동시 폭발까지 함(스프라이트 1,984개, 채우기 평균 1.9ms, 그래픽 카드 없는 환경). **사용자가 시험에 토큰을 너무 쓴다고 했다(2026-12-30): 시험은 꼭 필요한 것만 짧게.**
+- **로켓이 나가는 자리(2026-12-31, 배포 전. 사용자가 팀포와 우리 영상을 나란히 보내 줌, 팀포 쪽은 jumpqol fakedelay 0, 둘 다 89도 아래).** 서버는 쏜 틱에 로켓을 안 움직이는데(`hold`) 우리는 그 한 틱을 그대로 그려 로켓이 눈앞에 멈춰 있었다. 불꽃이 눈앞에 뭉치고, 몸이 움직이면 로켓이 위로 밀려 보였다. 이제 로켓은 그림만 한 틱 앞(app.js `moveFlyers`, 부딪칠 곳까지만). 판정과 점프 힘은 그대로. 영상에서 잰 첫 불꽃: 조준점 아래 진짜 100, 우리 180픽셀 → 계산으로 112.
 - **투사체가 늦게 보임:** 주사기는 우리 실수라 바로 보이게 함(보이는 것은 클라이언트의 가짜라 DrawModel의 0.1초가 안 걸린다). 로켓은 원작도 모델을 0.2초 숨기지만 꼬리 연기는 처음부터 나온다: 이제 연기가 있어 풀림. 유탄·점착은 원작대로 0.1초 숨긴다.
 
 **지금 상태.** 사이트는 v1.18.1(팀포 총과 투사체, 연사 끊김 고침). `claude/web`과 같고, 배포 안 한 코드는 없다. APK는 1.17.7(versionCode 37) 그대로, 사용자가 말할 때만. 허락받을 것: 배포, R2 올리기와 지우기, 버전 번호(매번).
