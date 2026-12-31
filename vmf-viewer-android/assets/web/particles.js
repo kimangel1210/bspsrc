@@ -123,7 +123,7 @@ export class System {
 // what changes with age (t: 0 when born, 1 at the end)
 const LOOKS = {
   'Radius Scale': (o, p, t) => { let k = span(t, o.start_time, o.end_time); if (o.end_time > 1) k = clamp((t - o.start_time) / (o.end_time - o.start_time)); if (o.ease_in_and_out) k = spline(k); p.radius *= mix(o.radius_start_scale, o.radius_end_scale, bias(k, o.scale_bias)); },
-  'Alpha Fade and Decay': (o, p, t) => { if (t < o.end_fade_in_time) p.alpha *= mix(o.start_alpha, 1, spline(span(t, o.start_fade_in_time, o.end_fade_in_time))); else if (t > o.start_fade_out_time) p.alpha *= mix(1, o.end_alpha, spline(span(t, o.start_fade_out_time, o.end_fade_out_time))); },
+  'Alpha Fade and Decay': (f, p, t) => { const o = { start_alpha: 1, end_alpha: 0, start_fade_in_time: 0, end_fade_in_time: 0.5, start_fade_out_time: 0.5, end_fade_out_time: 1, ...f }; if (t < o.end_fade_in_time) p.alpha *= mix(o.start_alpha, 1, spline(span(t, o.start_fade_in_time, o.end_fade_in_time))); else if (t > o.start_fade_out_time) p.alpha *= mix(1, o.end_alpha, spline(span(t, o.start_fade_out_time, o.end_fade_out_time))); },
   'Alpha Fade and Decay for Tracers': (o, p, t, dt, s) => LOOKS['Alpha Fade and Decay']({ end_alpha: 0, end_fade_out_time: 1, ...o }, p, t, dt, s),
   'Alpha Fade Out Simple': (o, p, t) => { const k = o['proportional fade out time'] ?? 0.25; if (1 - t < k) p.alpha *= spline((1 - t) / k); },
   'Oscillate Vector': (o, p, t, dt, s) => { // of the place

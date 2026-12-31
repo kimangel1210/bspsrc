@@ -4590,7 +4590,7 @@ const swingHits = (f) => (reach, box) => {
 // what a swing met takes its damage: glass, crates and walls made to break do, buttons made to be hit are pressed
 function strike(hands) {
   const s = hands.struck; hands.struck = null; if (!s) return;
-  if (s.hit.stand) { const c = s.hit.stand, y = c.yaw * DEG, l = Math.hypot(s.hit.dir[0], s.hit.dir[1]) || 1, behind = (s.hit.dir[0] * Math.cos(y) + s.hit.dir[1] * Math.sin(y)) / l > 0.8; hurtStand(c, 'knife', s.hit.group, s.stab ? (behind ? 195 : 65) : s.quick ? 15 : 20, s.hit.at, s.hit.dir, s.stab ? 'stab' : 'slash'); return; }
+  if (s.hit.stand) { const c = s.hit.stand, y = c.yaw * DEG, l = Math.hypot(s.hit.dir[0], s.hit.dir[1]) || 1, K = STAND.kit, behind = (s.hit.dir[0] * Math.cos(y) + s.hit.dir[1] * Math.sin(y)) / l > K.back; hurtStand(c, 'knife', s.hit.group, s.stab ? K.stab[behind ? 1 : 0] : K.slash[behind ? 2 : s.quick ? 1 : 0], s.hit.at, s.hit.dir, s.stab ? 'stab' : 'slash'); return; }
   impact(s.hit, s.type === 'club' ? 'club' : 'slash');
   if (s.hit.body !== undefined) S.ents.hurt(s.hit.body, s.damage, s.type, s.hit.at);
   // Counter-Strike's knife: not public. As the public Half-Life 2: Deathmatch has it (takedamageinfo.cpp CalculateMeleeDamageForce): 75 kg pushed
@@ -5067,7 +5067,9 @@ const CS_DOES = {
         const hit = bulletHit(from, d, range - far); if (streak && from === p) FX.streaks.push([streak, hit ? hit.at : p.map((c, k) => c + d[k] * range)]);
         const st = STAND.list.length && nearStand(from, d, hit ? Math.hypot(...hit.at.map((c, k) => c - from[k])) : range - far, null, met);
         if (st) { // through a body as through any soft thing
-          far += st.near; force *= falloff ** (st.near / 500); met.push(st.c); hurtStand(st.c, ARMS.state.gun.id, st.group, force, from.map((c, k) => c + d[k] * st.near), d); const thick = st.far - st.near, k = ARMS.A.pierce('F', 'F');
+          far += st.near; force *= falloff ** (st.near / 500); met.push(st.c); hurtStand(st.c, ARMS.state.gun.id, st.group, force, from.map((c, k) => c + d[k] * st.near), d); const thick = st.far - st.near;
+          if (ARMS.A.through) { if (walls-- <= 0 || far > 3000) break; force = ARMS.A.through('F', 'F', 0.9, 0.9, thick, force, power); if (!force) break; far += thick; if (range - far < 1) break; from = from.map((c, i) => c + d[i] * (st.far + 0.1)); continue; } // flesh: 0.9 (surfaceproperties)
+          const k = ARMS.A.pierce('F', 'F');
           if (walls-- <= 0 || thick > left * k) break; left -= thick / k; far += thick; force /= 2; if (range - far < 1) break; from = from.map((c, i) => c + d[i] * (st.far + 0.1)); continue;
         }
         if (!hit) break; const way = Math.hypot(...hit.at.map((c, k) => c - from[k])); far += way; force *= falloff ** (way / 500); // weaker the further it goes
@@ -5161,43 +5163,47 @@ function drawFloor() {
 }
 // ---- stand-ins (분신): the player as they stand, set up to be shot at (standin.js). T: one here; T at one: that one goes; T held: all go
 const STANDS_MOST = 10;
-var STAND = { list: [], mod: null, files: null, rigs: {}, job: null, n: 0, key: 0 };
-const standsOn = () => csHands() && !goMap() && !!csSet() && S.mode === 'walk' && !S.picking; // CS:S only for now
-async function loadStands() {
-  if (STAND.files) return true; return (STAND.job = STAND.job || (async () => {
-    const [M, A, V, R] = await Promise.all([import('./standin.js'), import('./anim.js'), import('./viewmodel.js'), import('./ragdoll.js')]); STAND.R = R; await HOSTED.ready; const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === playing().id); if (!g) throw new Error('no host');
-    STAND.files = V.readBundle(await fetchKept(g, M.CS.file)); STAND.defs = (await import('./pcf.js')).parsePcf(STAND.files.get(M.BLOOD.pcf)); STAND.mod = M; STAND.A = A; return true;
-  })().catch((err) => { console.warn('stand-in', err); STAND.job = null; toast(L('분신을 받지 못했어요. 인터넷 연결을 확인해 주세요', 'Could not fetch the stand-in. Check the connection')); return false; }));
+var STAND = { list: [], mod: null, kit: null, game: '', files: null, have: new Set(), rigs: {}, n: 0, key: 0 }; // kit: standin.js CS or GO; what is here is of one game at a time
+const standsOn = () => csHands() && !!csSet() && S.mode === 'walk' && !S.picking && (!goMap() || !!goMod()); // the two Counter-Strikes for now
+const standWho = () => (goMap() ? armsWho() : S.team === 3 ? 3 : 2); // whose model: a side in CS:S, in CS:GO a side and the map's own unit
+async function loadStands(who) {
+  const id = playing().id; if (STAND.game !== id) { clearStands(); Object.assign(STAND, { game: id, kit: null, files: new Map(), have: new Set(), jobs: new Map(), rigs: {}, bodies: {}, grips: {}, bufs: new Map(), defs: null }); } const jobs = STAND.jobs;
+  try {
+    const [M, A, V, R] = await Promise.all([import('./standin.js'), import('./anim.js'), import('./viewmodel.js'), import('./ragdoll.js')]), kit = id === 'csgo' ? M.GO : M.CS; await HOSTED.ready; const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === id); if (!g) throw new Error('no host');
+    const files = STAND.files; await Promise.all(kit.need(who).map((f) => { if (!jobs.has(f)) jobs.set(f, fetchKept(g, f).then((b) => { for (const [p, x] of V.readBundle(b)) files.set(p, x); })); return jobs.get(f).catch((err) => { jobs.delete(f); throw err; }); }));
+    if (STAND.game !== id || STAND.files !== files) return false; if (!STAND.defs) STAND.defs = (await import('./pcf.js')).parsePcf(files.get(kit.pcf)); Object.assign(STAND, { mod: M, kit, A, R }); return true;
+  } catch (err) { console.warn('stand-in', err); toast(L('분신을 받지 못했어요. 인터넷 연결을 확인해 주세요', 'Could not fetch the stand-in. Check the connection')); return false; }
 }
-function standRig(team) { const C = STAND.mod.CS, f = STAND.files; return (STAND.rigs[team] = STAND.rigs[team] || new STAND.mod.Rig(f.get(C.models[team] + '.mdl'), [f.get(C.shared), f.get(C.extra[team])])); }
+function standRig(who) { const K = STAND.kit, f = STAND.files; return (STAND.rigs[who] = STAND.rigs[who] || new STAND.mod.Rig(f.get(K.modelOf(who) + '.mdl'), K.motionsOf(who).map((p) => f.get(p)))); }
+const standGrip = (id, who) => { if (STAND.kit !== STAND.mod.GO || id === 'knife') return null; if (!(id in STAND.grips)) { const b = STAND.files.get(STAND.kit.heldOf(id, who) + '.mdl'); STAND.grips[id] = b ? STAND.mod.gripOf(b) : null; } return STAND.grips[id]; };
 async function placeStand() {
-  const st = ARMS.state, look = lookOf(), gun = st.gun, c = { map: S.map, team: S.team === 3 ? 3 : 2, pos: [S.pos.x, S.pos.y, S.pos.z], yaw: look.yaw, pitch: look.pitch, duck: S.P.ducking, air: S.P.onGround ? null : Math.max(0, (302 - S.vel.z) / 800), gun: gun ? gun.id : 'knife', quiet: !!(gun && gun.quiet), id: ++STAND.n, objs: null }; freshStand(c);
-  if (!await loadStands() || S.map !== c.map) return; c.bones = STAND.mod.csPose(standRig(c.team), c.gun, c); STAND.list.push(c); while (STAND.list.length > STANDS_MOST) dropStand(STAND.list[0]);
+  const st = ARMS.state, look = lookOf(), gun = st.gun, c = { map: S.map, who: standWho(), team: S.team === 3 ? 3 : 2, pos: [S.pos.x, S.pos.y, S.pos.z], yaw: look.yaw, pitch: look.pitch, duck: S.P.ducking, air: S.P.onGround ? null : Math.max(0, (302 - S.vel.z) / 800), gun: gun ? gun.id : 'knife', quiet: !!(gun && gun.quiet), id: ++STAND.n, objs: null }; freshStand(c);
+  if (!await loadStands(c.who) || S.map !== c.map) return; c.bones = STAND.kit.pose(standRig(c.who), c.gun, c, standGrip(c.gun, c.who)); STAND.list.push(c); while (STAND.list.length > STANDS_MOST) dropStand(STAND.list[0]);
 }
 const freshStand = (c) => { c.hp = 100; c.armor = SET.standArmor === false ? 0 : 100; c.helmet = SET.standArmor !== false; c.died = null; };
 /** the nearest that a line meets, but not those of skip -> { c, near, far, group } or null. box: a swing's, which counts against the body as a whole */
 function nearStand(from, dir, reach, box, skip = []) {
   let best = null; for (const c of STAND.list) {
-    if (c.died !== null || skip.includes(c) || standInside(c, from)) continue; let h = STAND.mod.hitStand(standRig(c.team), c, from, dir, best ? best.near : reach);
-    if (!h && box) { const mid = [c.pos[0], c.pos[1], Math.max(c.pos[2] + 10, Math.min(c.pos[2] + (c.duck ? 44 : 62), from[2] + dir[2] * reach))], v = mid.map((x, k) => x - from[k]), l = Math.hypot(...v); if (l - 16 - box[0] <= reach && v.reduce((n, x, k) => n + x * dir[k], 0) > 0) { const q = STAND.mod.hitStand(standRig(c.team), c, from, v.map((x) => x / l)); if (q) h = q; } }
+    if (c.died !== null || skip.includes(c) || standInside(c, from)) continue; let h = STAND.mod.hitStand(standRig(c.who), c, from, dir, best ? best.near : reach);
+    if (!h && box) { const mid = [c.pos[0], c.pos[1], Math.max(c.pos[2] + 10, Math.min(c.pos[2] + (c.duck ? 44 : 62), from[2] + dir[2] * reach))], v = mid.map((x, k) => x - from[k]), l = Math.hypot(...v); if (l - 16 - box[0] <= reach && v.reduce((n, x, k) => n + x * dir[k], 0) > 0) { const q = STAND.mod.hitStand(standRig(c.who), c, from, v.map((x) => x / l)); if (q) h = q; } }
     if (h && (!best || h.near < best.near)) best = { ...h, c };
   }
   return best;
 }
 const standInside = (c, e) => Math.hypot(e[0] - c.pos[0], e[1] - c.pos[1]) < 26 && e[2] > c.pos[2] - 8 && e[2] < c.pos[2] + 80;
-function standSound(name, at) { const [vol, ...l] = STAND.mod.SOUNDS[name]; playMaterial({ wave: l[Math.floor(Math.random() * l.length)], volume: vol, pitch: 100, level: 70, at }, STAND.files, STAND.bufs = STAND.bufs || new Map(), 'Hit', MARKS.log); }
+function standSound(name, at) { const [vol, ...l] = STAND.kit.sounds[name]; playMaterial({ wave: l[Math.floor(Math.random() * l.length)], volume: vol, pitch: 100, level: (STAND.kit.levels || {})[name] || 70, at }, STAND.files, STAND.bufs = STAND.bufs || new Map(), 'Hit', MARKS.log); }
 function hurtStand(c, id, group, damage, at, dir, own = null) {
-  const M = STAND.mod, r = M.csHurt(c, id, group, damage), helmet = group === 1 && r.armored; if (own) standSound(own, at); if (!own || r.dead) standSound(M.cryOf(group, r.armored, r.dead), at);
-  if (FX.defs && FX.I && helmet) FX.list.push(...FX.I.burst('M', at, dir.map((x) => -x), dir, null, fxEnv)); // a helmet throws sparks
-  else if (FX.defs) { for (const [k, v] of STAND.defs) if (!FX.defs.has(k)) FX.defs.set(k, v); fxPlay(M.BLOOD.name, at, dir.map((x) => -x)); }
+  const M = STAND.mod, K = STAND.kit, r = K.hurt(c, id, group, damage), helmet = group === 1 && r.armored; if (own) standSound(own, at); if (!own || r.dead) standSound(M.cryOf(group, r.armored, r.dead), at);
+  if (FX.defs && FX.I && helmet && !goMap()) FX.list.push(...FX.I.burst('M', at, dir.map((x) => -x), dir, null, fxEnv)); // a helmet throws sparks
+  else if (FX.defs) { for (const [k, v] of STAND.defs) if (!FX.defs.has(k)) FX.defs.set(k, v); const name = K.blood(group, r.armored, damage); if (FX.defs.has(name)) fxPlay(name, at, dir.map((x) => -x)); if (STAND.files !== ARMS.set.files) for (const [p, b] of STAND.files) if (!ARMS.set.files.has(p)) ARMS.set.files.set(p, b); }
   bleed(at, dir, damage); STAND.log = { group, lost: r.lost, hp: c.hp, armor: Math.round(c.armor) }; // for tests
   if (r.dead) { c.died = S.ents.time; fall(c, at, dir.map((x) => x * damage * 75 * 4)); } tellHit(c, group, r);
 }
 // it falls where it stood and lets go of its gun; its last body goes. The blow: 75 kg pushed 4 inches a second for each point of damage, as with loose things
 function fall(c, at, push) {
-  dropCorpse(c); const M = STAND.mod, rig = standRig(c.team), y = c.yaw * DEG, cy = Math.cos(y), sy = Math.sin(y), W = Float32Array.from(c.bones);
+  dropCorpse(c); const K = STAND.kit, rig = standRig(c.who), y = c.yaw * DEG, cy = Math.cos(y), sy = Math.sin(y), W = Float32Array.from(c.bones);
   for (let i = 0; i < W.length; i += 12) for (let k = 0; k < 4; k++) { const a = c.bones[i + k], b = c.bones[i + 4 + k]; W[i + k] = a * cy - b * sy + (k === 3 ? c.pos[0] : 0); W[i + 4 + k] = a * sy + b * cy + (k === 3 ? c.pos[1] : 0); W[i + 8 + k] = c.bones[i + 8 + k] + (k === 3 ? c.pos[2] : 0); }
-  const bodies = STAND.bodies = STAND.bodies || {}, body = bodies[c.team] = bodies[c.team] || STAND.R.readBody(STAND.files.get(M.CS.models[c.team] + '.phy')); c.corpse = { rag: new STAND.R.Ragdoll(body, rig.bones, W, flyNear), id: ++STAND.n, obj: null }; c.corpse.rag.hit(at, push);
+  const bodies = STAND.bodies = STAND.bodies || {}, body = bodies[c.who] = bodies[c.who] || STAND.R.readBody(STAND.files.get(K.modelOf(c.who) + '.phy')); c.corpse = { rag: new STAND.R.Ragdoll(body, rig.bones, W, flyNear), id: ++STAND.n, obj: null }; c.corpse.rag.hit(at, push);
   const f = csFloor(); if (f && c.gun in ARMS.A.GUNS && f.bodies[c.gun]) c.fell = f.drop({ ...ARMS.A.newGun(c.gun), quiet: c.quiet }, { eye: [c.pos[0], c.pos[1], c.pos[2] + (c.duck ? 47 : 64)], yaw: c.yaw, pitch: 40, vel: [0, 0, 0] });
 }
 function dropCorpse(c) {
@@ -5206,8 +5212,8 @@ function dropCorpse(c) {
 }
 function drawCorpse(c) {
   const k = c.corpse, kind = 'corpse' + k.id; if (k.obj && k.shown) return;
-  if (!k.obj) { const M = ARMS.A.buildModel(STAND.mod.CS.models[c.team], ARMS.set.files, ARMS.A.texturePath(FLY.set)); k.src = M; FLY.models[kind] = { ...M, meshes: M.meshes.map((me) => ({ ...me, positions: me.positions.slice(), normals: me.normals.slice() })) }; k.obj = flyer({ kind, pos: [c.pos[0], c.pos[1], c.pos[2] + 40] }); k.rig = standRig(c.team); if (!k.obj) return; }
-  const W = k.rag.world(), pose = STAND.A.skinPose(k.src.bones, STAND.A.worldPose(k.src.bones, new Float32Array(k.src.bones.length * 7), (b) => { const i = k.rig.at.get(b.name); return i === undefined ? null : [W, i * 12]; }));
+  if (!k.obj) { const M = ARMS.A.buildModel(STAND.kit.modelOf(c.who), ARMS.set.files, ARMS.A.texturePath(FLY.set)); k.src = M; FLY.models[kind] = { ...M, meshes: M.meshes.map((me) => ({ ...me, positions: me.positions.slice(), normals: me.normals.slice() })) }; k.obj = flyer({ kind, pos: [c.pos[0], c.pos[1], c.pos[2] + 40] }); k.rig = standRig(c.who); if (!k.obj) return; }
+  const W = k.rag.world(), pose = STAND.A.skinPose(k.src.bones, STAND.A.worldPose(k.src.bones, new Float32Array(k.src.bones.length * 7), (b) => { const i = k.rig.at.get(b.name.toLowerCase()); return i === undefined ? null : [W, i * 12]; }));
   k.src.meshes.forEach((me, i) => { const g = FLY.geos.get(FLY.models[kind].meshes[i]).attributes; STAND.A.skinMesh(me, pose, g.position.array, g.normal.array); g.position.needsUpdate = g.normal.needsUpdate = true; }); k.shown = k.rag.done; // lying still: nothing more to do
 }
 // blood on what is behind (CBaseEntity::TraceBleed)
@@ -5221,7 +5227,7 @@ function bleed(at, dir, damage) {
 function tellHit(c, group, r) {
   if (SET.standHits === false) return; const T = STAND.tell = STAND.tell || Object.assign(document.createElement('div'), { id: 'standHit' }), now = S.ents.time; if (!T.isConnected) { T.style.cssText = 'position:absolute;left:50%;top:calc(50% + 34px);transform:translateX(-50%);font:600 15px/1.3 sans-serif;color:#fff;text-shadow:0 0 3px #000,0 1px 2px #000;pointer-events:none;white-space:nowrap'; $('hud').append(T); }
   const L = STAND.last = STAND.last && STAND.last.c === c && STAND.last.at === now ? STAND.last : { c, at: now, sum: 0, groups: new Set() }; L.sum += r.lost; L.groups.add(group); L.dead = L.dead || r.dead;
-  const names = { 0: L_('폭발', 'Blast'), 1: L_('머리', 'Head'), 2: L_('가슴', 'Chest'), 3: L_('배', 'Stomach'), 4: L_('팔', 'Arm'), 5: L_('팔', 'Arm'), 6: L_('다리', 'Leg'), 7: L_('다리', 'Leg') };
+  const names = { 0: L_('폭발', 'Blast'), 1: L_('머리', 'Head'), 2: L_('가슴', 'Chest'), 3: L_('배', 'Stomach'), 4: L_('팔', 'Arm'), 5: L_('팔', 'Arm'), 6: L_('다리', 'Leg'), 7: L_('다리', 'Leg'), 8: L_('목', 'Neck') };
   T.textContent = `${[...new Set([...L.groups].sort().map((g) => names[g]))].join(' · ')} ${L.sum}${L.dead ? ' · ' + L_('처치', 'Kill') : ''}`; T.style.color = L.dead ? '#ff6a4d' : '#fff'; T.style.opacity = 1; clearTimeout(STAND.hush); STAND.hush = setTimeout(() => { T.style.opacity = 0; }, 1500);
 }
 const L_ = L; // tellHit has an L of its own
@@ -5233,10 +5239,10 @@ function undrawStand(c) {
 const clearStands = () => { for (const c of STAND.list.slice()) dropStand(c); };
 /** its body and what it holds, bent once into its pose, as things flyer() can draw */
 function drawnStand(c) {
-  const A = ARMS.A, C = STAND.mod.CS, files = ARMS.set.files, rig = standRig(c.team); for (const [p, b] of STAND.files) if (!files.has(p)) files.set(p, b); flyFiles(files);
+  const A = ARMS.A, K = STAND.kit, files = ARMS.set.files, rig = standRig(c.who); for (const [p, b] of STAND.files) if (!files.has(p)) files.set(p, b); flyFiles(files);
   const bend = (path, bones) => { const M = A.buildModel(path, files, A.texturePath(FLY.set)), pose = STAND.A.skinPose(M.bones, bones(M.bones)); return { ...M, meshes: M.meshes.map((me) => { const o = { ...me, positions: new Float32Array(me.positions.length), normals: new Float32Array(me.normals.length) }; STAND.A.skinMesh(me, pose, o.positions, o.normals); return o; }) }; };
-  const rest = (l) => { const r = new Float32Array(l.length * 7); l.forEach((b, i) => { r.set(b.pos, i * 7); r.set(b.quat, i * 7 + 3); }); return r; }, given = (b) => { const i = rig.at.get(b.name); return i === undefined ? null : [c.bones, i * 12]; };
-  FLY.models[`stand${c.id}`] = bend(C.models[c.team], (l) => STAND.A.worldPose(l, rest(l), given)); const own = C.held[c.gun] || C.held[`${c.gun}:${c.team}`], w = own ? 'models/weapons/' + own : A.FLYERS['cs_' + c.gun + (c.quiet ? '_quiet' : '')];
+  const rest = (l) => { const r = new Float32Array(l.length * 7); l.forEach((b, i) => { r.set(b.pos, i * 7); r.set(b.quat, i * 7 + 3); }); return r; }, given = (b) => { const i = rig.at.get(b.name.toLowerCase()); return i === undefined ? null : [c.bones, i * 12]; };
+  FLY.models[`stand${c.id}`] = bend(K.modelOf(c.who), (l) => STAND.A.worldPose(l, rest(l), given)); const w = K.heldOf(c.gun, c.who) || A.FLYERS['cs_' + c.gun + (c.quiet ? '_quiet' : '')];
   if (w && files.has(w + '.mdl')) FLY.models[`stand${c.id}g`] = bend(w, (l) => STAND.A.worldPose(l, rest(l), given)); // it hangs on the hand's bone of the same name
   const at = [c.pos[0], c.pos[1], c.pos[2] + 40]; return [`stand${c.id}`, `stand${c.id}g`].map((kind) => (FLY.models[kind] ? flyer({ kind, pos: at }) : null));
 }
