@@ -21,3 +21,5 @@
 - **매 틱:** 반동 각도의 크기를 e^(-8dt)배 하고 18dt를 뺀 뒤, 속도의 절반만큼 움직이고, 속도를 e^(-4.5dt)배 하고, 다시 절반 움직인다. 화면 튐은 e^(-18dt)배. 총알은 반동 각도의 `weapon_recoil_scale`(2)배로 나간다.
 - **몇 번째 발인지:** 연사 간격의 1.1배가 지나면 10^(-2t)로 줄어든다.
 - **퍼짐(GetInaccuracy, 0xd3ff60):** `m_fAccuracyPenalty` + 움직임 + 공중. 쏠 때마다 `inaccuracy fire`/1000이 더해지고 서 있는 값으로 10^(-t/회복 시간)로 돌아온다(회복 시간은 `recovery transition` 발 사이에서 final로 바뀜). 움직임: 속도가 최고 속도의 0.34~0.95배일 때 0~1, 걷기(Shift)가 아니면 그 네제곱근, × `inaccuracy move`. 공중: √|위아래 속도|가 √301.99의 0.25배에서 `jump apex`, 1배에서 `jump initial`, 0 이상 2배 이하. 착지: 떨어진 속도 × `inaccuracy land`. 합은 1까지.
+
+`items.py`가 `items_game.txt`에서 총마다의 값을(`weapons.json`), `all.sh`가 34종 전부를 네 서버로 재고, `table.py`가 발마다의 반동 표를 만든다. 결과가 `kicks.json`: 연사총마다 [위아래, 좌우] 한 발씩(도/초). 단발총은 표가 아니라 크기와 각도의 범위로 매번 뽑는다(잰 범위가 파일 값과 같음).
