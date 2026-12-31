@@ -4,6 +4,7 @@ export const CHANGELOG_EN = {
   '1.19.8': [
     "T sets up stand-ins on Global Offensive maps too: the map's own characters, in your pose and with your gun, with that game's damage, blood and falls",
     'A tap of T always sets up one more stand-in. Held for a second, it removes the one you aim at, or all of them if you aim at none',
+    'Holding down a gun, and setting up and killing stand-ins, cost less. Everything looks the same',
     'T (stand-in), B (buy menu), G (drop the gun), Z and X (checkpoint) work while crouching with Ctrl',
     "Source's crosshair has an alpha slider and a black outline (not in the game, off at first); length and thickness moved up front",
   ],

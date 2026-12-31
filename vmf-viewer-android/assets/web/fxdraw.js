@@ -5,14 +5,23 @@ import * as THREE from 'three';
 import { decodeVtf } from './bsp.js';
 import { readMaterial } from './weapons.js';
 import { parseSheet, sheetAt } from './pcf.js';
-const MOST = 6000, SEQ = { frames: [{ time: 1, uv: [0, 0, 1, 1] }], total: 1, clamp: true };
+const MOST = 6000, SLOTS = 14, SEQ = { frames: [{ time: 1, uv: [0, 0, 1, 1] }], total: 1, clamp: true };
 const slash = (p) => String(p).toLowerCase().replace(/\\/g, '/').replace(/\.vtf$/, '');
+const VERTEX = 'attribute vec2 uv2; attribute vec4 tint; attribute vec3 how; attribute vec3 pick; varying vec2 vA; varying vec2 vB; varying vec4 vT; varying vec3 vH; varying float vZ; flat varying vec3 vP; void main() { vA = uv; vB = uv2; vT = vec4(pow(tint.rgb, vec3(2.2)), tint.a); vH = how; vP = pick; vec4 e = viewMatrix * vec4(position, 1.0); vZ = -e.z; gl_Position = projectionMatrix * e; }';
+// feathered where it nears what is behind, but not beyond the 192 units the game keeps depth for. many: how many pictures there are to choose from, 0: one of its own
+const fragment = (many) => `${many ? `uniform sampler2D maps[${many}];` : 'uniform sampler2D map;'} uniform float bend; uniform sampler2D depth; uniform vec2 size; uniform float near; uniform float far; uniform vec3 expo; varying vec2 vA; varying vec2 vB; varying vec4 vT; varying vec3 vH; varying float vZ; flat varying vec3 vP;
+              vec4 pic(vec2 q, vec2 dx, vec2 dy) { ${many ? `int k = int(vP.x + 0.5); ${Array.from({ length: many }, (_, i) => `if (k == ${i}) return textureGrad(maps[${i}], q, dx, dy);`).join(' ')} return vec4(0.0);` : 'return textureGrad(map, q, dx, dy);'} }
+              void main() { vec2 ax = dFdx(vA), ay = dFdy(vA), bx = dFdx(vB), by = dFdy(vB); float d = texelFetch(depth, ivec2(gl_FragCoord.xy), 0).r, z = near * far / (far - d * (far - near)); if (vZ > z) discard;
+                vec2 over = vP.yz; vec4 t = pic(vA, ax, ay); if (vH.x > 0.0) t = mix(t, pic(vB, bx, by), vH.x); vec4 c = t * vT; float a = vT.a; if (vH.z > 0.0) a *= clamp(max(smoothstep(0.75, 1.0, z / 192.0), (z - vZ) / vH.z), 0.0, 1.0); c.a = t.a * a;
+                if (bend != 0.0) { gl_FragColor = vec4((t.xy * 2.0 - 1.0) * vec2(bend, -bend) * c.a, 0.0, 0.0); return; } // Refract: how far off the picture behind is taken
+                if (c.a <= 0.01 && over.y == 0.0) discard; vec3 l = c.rgb * over.x; // $addself: part of it is light on top, however thin it is
+                gl_FragColor = vec4((l * c.a + over.x * over.y * a * l * c.a) * expo.x, vH.y > 0.5 ? 0.0 : c.a); }`;
 export class FxDraw {
   /** files: the bundle's Map; expo: the uniform of app.js (x: how bright all is drawn) */
   constructor(files, expo) {
     this.files = files; this.mats = new Map(); this.expo = expo; this.scene = new THREE.Scene(); this.rt = null;
     const g = this.geo = new THREE.BufferGeometry(), at = (n, s) => { const a = new THREE.BufferAttribute(new Float32Array(MOST * 4 * s), s); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(n, a); return a.array; };
-    this.p = at('position', 3); this.uv = at('uv', 2); this.uv2 = at('uv2', 2); this.tint = at('tint', 4); this.how = at('how', 3); // how: next picture's part, additive, feathered over
+    this.p = at('position', 3); this.uv = at('uv', 2); this.uv2 = at('uv2', 2); this.tint = at('tint', 4); this.how = at('how', 3); this.pick = at('pick', 3); this.many = []; // pick: which of its shader's pictures, how bright, how much on top; many: those draws. how: how: next picture's part, additive, feathered over
     const ix = new Uint16Array(MOST * 6); for (let i = 0; i < MOST; i++) ix.set([0, 1, 2, 0, 2, 3].map((k) => i * 4 + k), i * 6); g.setIndex(new THREE.BufferAttribute(ix, 1));
     this.mesh = new THREE.Mesh(g, []); this.mesh.frustumCulled = false; this.scene.add(this.mesh);
     this.shared = { depth: { value: null }, size: { value: new THREE.Vector2() }, near: { value: 1 }, far: { value: 1 }, expo };
@@ -29,36 +38,35 @@ export class FxDraw {
       const kv = readMaterial(v), bends = !!kv.$refractamount, b = this.files.get(`materials/${slash(bends ? kv.$normalmap : kv.$basetexture)}.vtf`), t = b && decodeVtf(b, 1024), card = /spritecard/i.test(new TextDecoder('latin1').decode(v).slice(0, 40)), num = (k, d) => (kv[k] === undefined ? d : Number(kv[k]));
       if (t) {
         const tex = new THREE.DataTexture(t.data, t.w, t.h, THREE.RGBAFormat); tex.colorSpace = bends ? THREE.NoColorSpace : THREE.SRGBColorSpace; tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true; tex.needsUpdate = true;
-        m = { card, wide: t.w, sheet: card ? parseSheet(b) : null, add: num('$additive', 0) ? 1 : 0, soft: card && num('$depthblend', 1) ? num('$depthblendscale', 50) : 0, max: num('$maxsize', 20), fade: num('$startfadesize', 10), gone: num('$endfadesize', 20), min: num('$minsize', 0), blend: num('$blendframes', 1), bends,
-          mat: new THREE.ShaderMaterial({ transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, uniforms: { map: { value: tex }, over: { value: new THREE.Vector2(num('srgb?$overbrightfactor', num('$overbrightfactor', 1)), num('$addself', 0)) }, bend: { value: bends ? num('$refractamount', 0) : 0 }, ...this.shared },
-            vertexShader: 'attribute vec2 uv2; attribute vec4 tint; attribute vec3 how; varying vec2 vA; varying vec2 vB; varying vec4 vT; varying vec3 vH; varying float vZ; void main() { vA = uv; vB = uv2; vT = vec4(pow(tint.rgb, vec3(2.2)), tint.a); vH = how; vec4 e = viewMatrix * vec4(position, 1.0); vZ = -e.z; gl_Position = projectionMatrix * e; }',
-            // feathered where it nears what is behind, but not beyond the 192 units the game keeps depth for
-            fragmentShader: `uniform sampler2D map; uniform vec2 over; uniform float bend; uniform sampler2D depth; uniform vec2 size; uniform float near; uniform float far; uniform vec3 expo; varying vec2 vA; varying vec2 vB; varying vec4 vT; varying vec3 vH; varying float vZ;
-              void main() { float d = texelFetch(depth, ivec2(gl_FragCoord.xy), 0).r, z = near * far / (far - d * (far - near)); if (vZ > z) discard;
-                vec4 t = mix(texture2D(map, vA), texture2D(map, vB), vH.x), c = t * vT; float a = vT.a; if (vH.z > 0.0) a *= clamp(max(smoothstep(0.75, 1.0, z / 192.0), (z - vZ) / vH.z), 0.0, 1.0); c.a = t.a * a;
-                if (bend != 0.0) { gl_FragColor = vec4((t.xy * 2.0 - 1.0) * vec2(bend, -bend) * c.a, 0.0, 0.0); return; } // Refract: how far off the picture behind is taken
-                if (c.a <= 0.01 && over.y == 0.0) discard; vec3 l = c.rgb * over.x; // $addself: part of it is light on top, however thin it is
-                gl_FragColor = vec4((l * c.a + over.x * over.y * a * l * c.a) * expo.x, vH.y > 0.5 ? 0.0 : c.a); }` }) };
+        m = { card, wide: t.w, sheet: card ? parseSheet(b) : null, add: num('$additive', 0) ? 1 : 0, soft: card && num('$depthblend', 1) ? num('$depthblendscale', 50) : 0, max: num('$maxsize', 20), fade: num('$startfadesize', 10), gone: num('$endfadesize', 20), min: num('$minsize', 0), blend: num('$blendframes', 1), bends, over: [num('srgb?$overbrightfactor', num('$overbrightfactor', 1)), num('$addself', 0)], slot: 0,
+          mat: new THREE.ShaderMaterial({ transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, uniforms: { map: { value: tex }, bend: { value: bends ? num('$refractamount', 0) : 0 }, ...this.shared },
+            vertexShader: VERTEX, fragmentShader: fragment(0) }) };
       }
     }
+    if (m) { m.tex = m.mat.uniforms.map.value; if (!m.bends) m.mat.dispose(), m.mat = null; }
     if (!m) console.warn('particle material', name); this.mats.set(name, m); return m;
+  }
+  // up to 14 pictures to a draw: what is drawn one after another goes in one go, in the same order (each on its own, a gun held down asked for 180 draws a frame). i: which draw
+  _many(i, tex) {
+    return (this.many[i] = this.many[i] || { on: new Map(), mat: new THREE.ShaderMaterial({ transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, uniforms: { maps: { value: Array(SLOTS).fill(tex) }, bend: { value: 0 }, ...this.shared }, vertexShader: VERTEX, fragmentShader: fragment(SLOTS) }) });
   }
   /** how many pictures a sequence of a material's sheet has */
   frames(name, seq) { const m = this._material(name), q = m && m.sheet && (m.sheet[seq] || m.sheet[0]); return q ? q.total : 0; }
   /** made ready ahead of the first shot: the shaders and textures of these materials */
   warm(renderer, camera, names) {
-    const l = names.map((n) => this._material(n)).filter(Boolean); for (const m of l) renderer.initTexture(m.mat.uniforms.map.value);
-    this.mesh.material = l.map((m) => m.mat); renderer.compile(this.scene, camera); renderer.compile(this.over, this.cam);
+    const l = names.map((n) => this._material(n)).filter(Boolean); for (const m of l) renderer.initTexture(m.tex);
+    if (!l.length) return; this.mesh.material = [this._many(0, l[0].tex).mat, ...l.filter((m) => m.bends).map((m) => m.mat)]; renderer.compile(this.scene, camera); renderer.compile(this.over, this.cam);
   }
   /** systems: in the order they are drawn; camera: three's. -> how many sprites there are to draw */
   fill(systems, camera) {
-    const e = camera.matrixWorld.elements, R = [e[0], e[1], e[2]], U = [e[4], e[5], e[6]], F = [-e[8], -e[9], -e[10]], C = [e[12], e[13], e[14]], g = this.geo, mats = this.mesh.material = []; let n = 0; g.clearGroups();
+    const e = camera.matrixWorld.elements, R = [e[0], e[1], e[2]], U = [e[4], e[5], e[6]], F = [-e[8], -e[9], -e[10]], C = [e[12], e[13], e[14]], g = this.geo, mats = this.mesh.material = []; let n = 0, some = -1, now = null; g.clearGroups();
     const put = (corners, uv, uv2, next, color, alpha, m) => {
-      for (let c = 0; c < 4; c++) { const i = n * 4 + c, x = c === 1 || c === 2 ? 2 : 0, y = c > 1 ? 3 : 1; this.p.set(corners[c], i * 3); this.uv[i * 2] = uv[x]; this.uv[i * 2 + 1] = uv[y]; this.uv2[i * 2] = uv2[x]; this.uv2[i * 2 + 1] = uv2[y]; this.tint[i * 4] = color[0]; this.tint[i * 4 + 1] = color[1]; this.tint[i * 4 + 2] = color[2]; this.tint[i * 4 + 3] = alpha; this.how[i * 3] = next; this.how[i * 3 + 1] = m.add; this.how[i * 3 + 2] = m.soft; }
+      for (let c = 0; c < 4; c++) { const i = n * 4 + c, x = c === 1 || c === 2 ? 2 : 0, y = c > 1 ? 3 : 1; this.p.set(corners[c], i * 3); this.uv[i * 2] = uv[x]; this.uv[i * 2 + 1] = uv[y]; this.uv2[i * 2] = uv2[x]; this.uv2[i * 2 + 1] = uv2[y]; this.tint[i * 4] = color[0]; this.tint[i * 4 + 1] = color[1]; this.tint[i * 4 + 2] = color[2]; this.tint[i * 4 + 3] = alpha; this.how[i * 3] = next; this.how[i * 3 + 1] = m.add; this.how[i * 3 + 2] = m.soft; this.pick[i * 3] = m.slot; this.pick[i * 3 + 1] = m.over[0]; this.pick[i * 3 + 2] = m.over[1]; }
       n++;
     };
     for (const s of systems) {
       if (!s.list.length) continue; const m = this._material(s.def.material); if (!m) continue; const from = n;
+      if (!m.bends) { if (!now || (!now.on.has(m.tex) && now.on.size >= SLOTS)) { now = this._many(++some, m.tex); now.on.clear(); } let k = now.on.get(m.tex); if (k === undefined) { now.on.set(m.tex, k = now.on.size); now.mat.uniforms.maps.value[k] = m.tex; } m.slot = k; }
       const far = (p) => (p.pos[0] - C[0]) * F[0] + (p.pos[1] - C[1]) * F[1] + (p.pos[2] - C[2]) * F[2], list = m.add ? s.list : s.list.map((p) => [far(p), p]).sort((a, b) => b[0] - a[0]).map((x) => x[1]);
       for (const r of s.def.renderers) for (const p of list) {
         if (n >= MOST) break; let a = p.alpha, rad = p.radius; if (a <= 0.004 || rad <= 0) continue;
@@ -88,9 +96,9 @@ export class FxDraw {
         const o = p.rot * Math.PI / 180, c = Math.cos(o) * rad, y = Math.sin(o) * rad, X = r.orientation_type === 2 ? [1, 0, 0] : p.flip ? R.map((x) => -x) : R, Y = r.orientation_type === 2 ? [0, 1, 0] : U;
         put([[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([i, j]) => [0, 1, 2].map((z) => p.pos[z] + X[z] * (i * c - j * y) + Y[z] * (i * y + j * c))), A, B, next, p.color, a, m);
       }
-      if (n > from) { g.addGroup(from * 6, (n - from) * 6, mats.length); mats.push(m.mat); }
+      if (n > from) { const mat = m.bends ? m.mat : now.mat; if (mats.length && mats[mats.length - 1] === mat) g.groups[g.groups.length - 1].count += (n - from) * 6; else { g.addGroup(from * 6, (n - from) * 6, mats.length); mats.push(mat); if (m.bends) now = null; } }
     }
-    if (n) for (const k of ['position', 'uv', 'uv2', 'tint', 'how']) { const a = g.attributes[k]; a.clearUpdateRanges(); a.addUpdateRange(0, n * 4 * a.itemSize); a.needsUpdate = true; }
+    if (n) for (const k of ['position', 'uv', 'uv2', 'tint', 'how', 'pick']) { const a = g.attributes[k]; a.clearUpdateRanges(); a.addUpdateRange(0, n * 4 * a.itemSize); a.needsUpdate = true; }
     return n;
   }
   /** what fill() gathered, over the picture in target (whose texture and depth are there to be read) */
@@ -104,5 +112,5 @@ export class FxDraw {
     // the antialiased side of it, as app.js ccBegin takes it
     target.samples = 4; renderer.setRenderTarget(target); target.samples = 0; renderer.setClearColor(back, alpha); q.layer.value = this.rt.texture; q.pic.value = target.texture; renderer.render(this.over, this.cam); renderer.autoClear = auto;
   }
-  dispose() { for (const m of this.mats.values()) if (m) { m.mat.uniforms.map.value.dispose(); m.mat.dispose(); } this.geo.dispose(); this.quad.geometry.dispose(); this.quad.material.dispose(); if (this.rt) this.rt.dispose(); if (this.wrt) this.wrt.dispose(); }
+  dispose() { for (const m of this.mats.values()) if (m) { m.tex.dispose(); if (m.mat) m.mat.dispose(); } for (const q of this.many) q.mat.dispose(); this.geo.dispose(); this.quad.geometry.dispose(); this.quad.material.dispose(); if (this.rt) this.rt.dispose(); if (this.wrt) this.wrt.dispose(); }
 }
