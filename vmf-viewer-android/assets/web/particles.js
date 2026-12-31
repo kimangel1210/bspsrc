@@ -6,12 +6,15 @@ const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x)), mix = (a, b, t) 
 const span = (t, a, b) => (b <= a ? (t >= b ? 1 : 0) : clamp((t - a) / (b - a)));
 const NONE = [0, 0, 0], ONES = [1, 1, 1], unitOf = (v) => { const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
 const PLACES = new Set(['Position Along Path Sequential', 'Position Within Sphere Random', 'Position Within Box Random', 'Position Modify Offset Random', 'move particles between 2 control points']);
+// one that the game would not draw from here: further than its "maximum draw distance", or a film of dust on the glass ("screen space effect", of impacts within some 95 units:
+// how it lies on the screen is not public, so it is left out). CS:GO's impacts have one each, as large as a room; made for every bullet they were most of the work
+const seen = (d, cp, env) => { if (!d || d['screen space effect']) return false; const far = d['maximum draw distance']; if (!(far > 0) || !env.eye) return true; const e = env.eye(); return Math.hypot(cp.pos[0] - e[0], cp.pos[1] - e[1], cp.pos[2] - e[2]) <= far; };
 /** cp: { pos, f, l, u }: where it is and its axes ahead, left, up; end: control point 1, for what flies from one to the other */
 export class System {
   /** defs: Map of pcf.js; env: { ray(a, b) -> { fraction, normal } or null } for those that meet walls */
   constructor(defs, name, cp, env = {}, random = Math.random, delay = 0) {
     const d = this.def = defs.get(name.toLowerCase()); if (!d) throw new Error('no particle system ' + name);
-    Object.assign(this, { env, rnd: random, cp, was: cp.pos.slice(), delay, time: 0, dt: 0, list: [], stopped: false, out: d.emitters.map(() => 0), kids: d.children.map((c) => new System(defs, c.name, cp, env, random, delay + c.delay)) });
+    Object.assign(this, { env, rnd: random, cp, was: cp.pos.slice(), delay, time: 0, dt: 0, list: [], stopped: false, out: d.emitters.map(() => 0), kids: d.children.filter((c) => seen(defs.get(c.name.toLowerCase()), cp, env)).map((c) => new System(defs, c.name, cp, env, random, delay + c.delay)) });
     for (const k of ['operators', 'initializers', 'emitters', 'forces', 'constraints']) for (const o of d[k]) if (!KNOWN.has(o.fn)) { const as = NAMES.get(o.fn.toLowerCase()); if (as) o.fn = as; else UNKNOWN.add(o.fn); } // some are written another way
     this.ahead = d.operators.find((o) => o.fn === 'Set Control Point Positions'); if (this.ahead) this.move(cp);
     this.started = false;
@@ -115,7 +118,7 @@ export class System {
       const v = p.vel, keep = (1 - move.drag) ** (dt * 30); // drag: how much is lost in a thirtieth of a second
       for (let k = 0; k < 3; k++) { let a = move.gravity[k]; for (const f of d.forces) if (f.fn === 'random force') a += this._between(f['min force'][k], f['max force'][k]); else if (f.fn === 'time varying force') a += mix((f['starting force'] || NONE)[k], (f['ending force'] || NONE)[k], span(this.time, f['time to start transition'] || 0, f['time to end transition'] || 10)); v[k] = v[k] * keep + a * dt; }
       const to = p.pos.map((x, k) => x + v[k] * dt), t = wall && Math.hypot(...v) > 1 ? this.env.ray(p.pos, to) : null;
-      if (t && t.fraction < 1 && !t.startSolid) { const n = t.normal, c = v[0] * n[0] + v[1] * n[1] + v[2] * n[2]; for (let k = 0; k < 3; k++) { p.pos[k] += (to[k] - p.pos[k]) * t.fraction + n[k] * 0.05; v[k] = (v[k] - n[k] * c) * wall['amount of slide'] - n[k] * c * wall['amount of bounce']; } }
+      if (t && t.fraction < 1 && !t.startSolid) { const n = t.normal, c = v[0] * n[0] + v[1] * n[1] + v[2] * n[2]; for (let k = 0; k < 3; k++) { p.pos[k] += (to[k] - p.pos[k]) * t.fraction + n[k] * 0.05; v[k] = (v[k] - n[k] * c) * (wall['amount of slide'] ?? 0) - n[k] * c * (wall['amount of bounce'] ?? 0); } }
       else p.pos = to;
     }
   }
@@ -139,7 +142,7 @@ const LOOKS = {
   'Remap Distance to Control Point to Vector': (o, p, t, dt, s) => { // here only of the colour (field 6)
     if (o['output field'] !== 6) return; const v = span(Math.hypot(...p.pos.map((x, k) => x - s.cp.pos[k])), o['distance minimum'], o['distance maximum']); p.color = o['output minimum'].map((x, k) => mix(x, o['output maximum'][k], v)); },
   'Rotation Spin Roll': (o, p, t, dt) => { p.rot += o.spin_rate_degrees * dt; },
-  'Oscillate Scalar': (o, p, t, dt, s) => { // here only of the rotation (field 4), in radians
+  'Oscillate Scalar': (f, p, t, dt, s) => { const o = { 'oscillation field': 7, 'oscillation rate min': 0, 'oscillation rate max': 0, 'oscillation frequency min': 1, 'oscillation frequency max': 1, 'oscillation multiplier': 2, 'oscillation start phase': 0.5, 'proportional 0/1': true, ...f }; // here only of the rotation (field 4), in radians
     if (o['oscillation field'] !== 4) return; if (p.osc === undefined) p.osc = [s._between(o['oscillation rate min'], o['oscillation rate max']), s._between(o['oscillation frequency min'], o['oscillation frequency max'])];
     p.rot += Math.sin(Math.PI * (o['oscillation multiplier'] * p.osc[1] * (o['proportional 0/1'] ? t : p.age) + o['oscillation start phase'])) * p.osc[0] * dt * 180 / Math.PI; },
 };

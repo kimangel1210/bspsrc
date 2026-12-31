@@ -518,6 +518,8 @@ function bspTextures(map) {
 // Untextured opaque surfaces (no texture found, as with official maps from Steam) differ only by their colour:
 // one mesh per area for all of them, the colour per vertex. Same picture, far fewer draw calls.
 const glowOf = (m, T) => ({ glow: { value: m.glow ? (m.glow.mask >= 0 ? 2 : 1) : 0 }, glowTint: { value: new THREE.Vector3(...(m.glow ? m.glow.tint : [1, 1, 1])) }, glowMask: { value: m.glow && m.glow.mask >= 0 ? T.texs[m.glow.mask] : null } });
+// overlays and decals: a level after another (2, 2.1 ... 2.4), in a level as the map lists them (bsp.js decalGroup)
+const decalOrder = (over) => 2 + (over >> 16) * 0.1 + (over & 65535) / 65536 * 0.03;
 const plainGroup = (g) => { const m = g.mat; return m.tex < 0 && !m.unlit && !m.nofog && !m.refract && !m.additive && !m.translucent && !m.alphatest && !g.blends && !g.decal && !(m.detail >= 0) && g.positions.length; };
 function mergePlain(list, T) {
   let n = 0;
@@ -647,7 +649,7 @@ function makeBspMeshes(groups, T, fades = false, map = null) { // fades: an enti
       if (m.tex >= 0) { const am = new THREE.Mesh(geo, m.glare ? glareMaterial(T.texs[m.tex], m, T) : additiveMaterial(T.texs[m.tex])); am.renderOrder = 3; am.userData.area = g.area || 0; meshes.push(am); }
       continue;
     }
-    if (m.mod2x && m.tex >= 0) { const am = new THREE.Mesh(geo, mod2xMaterial(T.texs[m.tex], m.nofog)); am.renderOrder = 2; am.userData.area = g.area || 0; if (g.sigs && CULL) am.userData.pvs = pvsIndex(geo, g.sigs); meshes.push(am); continue; }
+    if (m.mod2x && m.tex >= 0) { const am = new THREE.Mesh(geo, mod2xMaterial(T.texs[m.tex], m.nofog)); am.renderOrder = g.decal ? decalOrder(g.over) + 0.04 : 2; am.userData.area = g.area || 0; if (g.sigs && CULL) am.userData.pvs = pvsIndex(geo, g.sigs); meshes.push(am); continue; }
     const translucent = !!m.translucent, env = g.layers ? (g.mirrors ? {} : null) : envUniforms(m, T);
     // Brush faces have one side, like in the game: drawing the back too made glass flush against a wall
     // flicker through it (its back face lies exactly on the wall). Fences and grates ($alphatest, often $nocull)
@@ -670,7 +672,7 @@ function makeBspMeshes(groups, T, fades = false, map = null) { // fades: an enti
     if (g.decal) { mat.polygonOffset = true; mat.polygonOffsetFactor = -1; mat.polygonOffsetUnits = -4; }
     const mesh = new THREE.Mesh(geo, mat);
     if (g.sigs && CULL) { const P = mesh.userData.pvs = pvsIndex(geo, g.sigs, null, g.areas); if (g.areas) P.area = Uint16Array.from(P.part); }
-    if (translucent || fades) mesh.renderOrder = g.decal ? 2 : 1;
+    if (translucent || fades) mesh.renderOrder = g.decal ? decalOrder(g.over) : 1; mesh.userData.over = g.over;
     if (fades) mesh.userData.alpha = mat.uniforms.alpha.value;
     mesh.userData.area = g.area || 0;
     meshes.push(mesh);
@@ -4389,7 +4391,7 @@ async function loadFx(A, files) {
 const fxEnv = { ray(a, b) {
   const tr = { fraction: 1, normal: [0, 0, 1], startSolid: false, allSolid: false }, none = [0, 0, 0];
   S.world.query([0, 1, 2].map((k) => Math.min(a[k], b[k])), [0, 1, 2].map((k) => Math.max(a[k], b[k])), (br) => { if (br.k !== 'clip') clipBoxToBrush(br, a, b, none, tr); }); return tr;
-}, frames: (m, q) => (FX.draw ? FX.draw.frames(m, q) : 0) };
+}, frames: (m, q) => (FX.draw ? FX.draw.frames(m, q) : 0), eye: () => camera.position.toArray() };
 function fxPlay(name, pos, f) {
   if (!FX.defs) return null; const s = new FX.P.System(FX.defs, name, FX.P.lookingAt(pos, f), fxEnv); FX.list.push(s); return s;
 }
@@ -4499,7 +4501,7 @@ function drawFx() {
   if (!FX.list.length && !FX.vm.length) return;
   // the furthest effect first
   const c = camera.position, far = (s) => (s.cp.pos[0] - c.x) ** 2 + (s.cp.pos[1] - c.y) ** 2 + (s.cp.pos[2] - c.z) ** 2, l = FX.list.concat(FX.vm).sort((a, b) => far(b) - far(a));
-  if ((FX.n = FX.draw.fill(l.flatMap((s) => [...s.all()]), camera))) { settle(true); FX.draw.draw(renderer, camera, CC.rt); }
+  if ((FX.n = FX.draw.fill(l.flatMap((s) => [...s.all()]), camera)) && FX.draw.part) { FX.draw.only(CC.rt); settle(true); FX.draw.draw(renderer, camera, CC.rt); CC.rt.scissorTest = false; CC.rt.scissor.set(0, 0, CC.rt.width, CC.rt.height); CC.rt.samples = 4; renderer.setRenderTarget(CC.rt); CC.rt.samples = 0; } // only where the effects are: the whole of it at 1440p, every frame, was dear
 }
 // their models, out of the guns' bundle, lit as the thing in one's hands is, by the light where they are
 function flyFiles(files) { if (FLY.of === files) return; FLY.of = files; FLY.models = {}; FLY.set = { files, textures: [], texAt: new Map() }; for (const t of FLY.texs || []) t && t.dispose(); FLY.texs = []; for (const g of FLY.geos.values()) g.dispose(); FLY.geos = new Map(); }
@@ -4910,8 +4912,8 @@ const armVertex = `
     vN = normalize(mat3(modelMatrix) * normal); vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
 // a body whose bones come in a picture (three numbers' rows to a bone): the graphics card bends it, so that all of a kind share one model
 const boneVertex = armVertex.replace('void main() {', `attribute vec3 bw; attribute vec3 bi; uniform highp sampler2D bones;
-  void main() { mat3x4 B = mat3x4(0.0); float all = bw.x + bw.y + bw.z; for (int j = 0; j < 3; j++) { float w = all > 0.0 ? bw[j] / all : j == 0 ? 1.0 : 0.0; if (w > 0.0) { int b = int(bi[j] + 0.5); B += w * mat3x4(texelFetch(bones, ivec2(0, b), 0), texelFetch(bones, ivec2(1, b), 0), texelFetch(bones, ivec2(2, b), 0)); } }
-    vec3 sP = vec4(position, 1.0) * B, sN = vec4(normal, 0.0) * B;`).replace(/(vec3 sP[^\n]*\n)([^]*)$/, (_, a, b) => a + b.replace(/\bposition\b/g, 'sP').replace(/\bnormal\b/g, 'sN'));
+  void main() { mat3x4 B = mat3x4(0.0); float all = bw.x + bw.y + bw.z; for (int j = 0; j < 3; j++) { float w = all > 0.0 ? bw[j] / all : 0.0; if (w > 0.0) { int b = int(bi[j] + 0.5); B += w * mat3x4(texelFetch(bones, ivec2(0, b), 0), texelFetch(bones, ivec2(1, b), 0), texelFetch(bones, ivec2(2, b), 0)); } }
+    vec3 sP = all > 0.0 ? vec4(position, 1.0) * B : position, sN = all > 0.0 ? vec4(normal, 0.0) * B : normal;`).replace(/(vec3 sP[^\n]*\n)([^]*)$/, (_, a, b) => a + b.replace(/\bposition\b/g, 'sP').replace(/\bnormal\b/g, 'sN'));
 const armFragment = `
   uniform float gone; // 1: faded away (a spent shell)
   uniform sampler2D map, bumpMap, expMap, warpMap, pwarpMap; uniform bool hasMap, hasBump, hasExp, hasWarp, hasPwarp;
@@ -5019,8 +5021,9 @@ function armObject(model) {
   o = new THREE.Group(); o.matrixAutoUpdate = false; o.userData.skin = [];
   const u = ARMS.u = ARMS.u || { cube: { value: DEFAULT_CUBE.map((c) => new THREE.Vector3(...c)) }, dlDir: { value: [0, 1, 2, 3].map(() => new THREE.Vector3(0, 0, 1)) }, dlCol: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) } };
   for (const me of model.meshes) {
-    const m = model.materials[(model.skins[row] || [])[me.texture] ?? me.texture] || { tex: -1 }, geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(me.positions.slice(), 3)); geo.setAttribute('normal', new THREE.BufferAttribute(me.normals.slice(), 3));
+    const m = model.materials[(model.skins[row] || [])[me.texture] ?? me.texture] || { tex: -1 }, geo = new THREE.BufferGeometry(), card = !(m.tex2 >= 0) && !!me.weights; // bent by the graphics card, as the stand-ins are
+    geo.setAttribute('position', new THREE.BufferAttribute(card ? me.positions : me.positions.slice(), 3)); geo.setAttribute('normal', new THREE.BufferAttribute(card ? me.normals : me.normals.slice(), 3));
+    if (card) { geo.setAttribute('bw', new THREE.BufferAttribute(me.weights, 3)); geo.setAttribute('bi', new THREE.BufferAttribute(me.bones, 3)); o.userData.bones = o.userData.bones || { value: null }; }
     geo.setAttribute('uv', new THREE.BufferAttribute(me.uvs, 2)); geo.setIndex(new THREE.BufferAttribute(me.index, 1));
     if (m.tex2 >= 0) { // the flamethrower's small flame (UnlitTwoTexture, pilotlight.vmt): one picture times another that runs over it
       const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { a: { value: armTexture(m.tex) }, b: { value: armTexture(m.tex2) }, t: { value: 0 }, expo: uniforms.expo },
@@ -5033,9 +5036,9 @@ function armObject(model) {
       albedoTint: !!m.albedoTint, rim: !!m.rim, rimMask: !!m.rimMask, translucent: !!m.translucent, additive: !!m.additive, alphaTest: !!m.alphatest, exponent: m.exponent ?? 5, exponentFactor: m.exponentFactor || 0, boost: m.boost ?? 1, albedoBoost: m.albedoBoost ?? 1, phongTint: new THREE.Vector3(...(m.phongTint || [1, 1, 1])),
       rimExponent: m.rimExponent ?? 4, rimBoost: m.rimBoost ?? 1, fresnel: new THREE.Vector3(...(m.fresnel || [0, 0.5, 1])) };
     const clear = !!(m.translucent || m.additive), E = m.env && T.map ? envUniforms({ env: { ...m.env, near: true, cube: -1, bump: T.bumpMap ? 1 : 0, normal: m.bump, normal2: -1, picture: -1 } }, { texs: ARMS.texs, cubes: [new THREE.CubeTexture()] }, 0) : null;
-    const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ defines: E ? { ENVMAP: '' } : {}, vertexShader: armVertex, fragmentShader: armFragment, side: m.nocull ? THREE.DoubleSide : THREE.FrontSide,
-      transparent: clear, depthWrite: !clear, blending: m.additive ? THREE.AdditiveBlending : THREE.NormalBlending, uniforms: { ...Object.fromEntries(Object.entries(v).map(([k, x]) => [k, { value: x }])), ...E, ...u, expo: uniforms.expo } }));
-    mesh.frustumCulled = false; mesh.userData.part = me.part; o.add(mesh); o.userData.skin.push({ me, geo });
+    const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ defines: E ? { ENVMAP: '' } : {}, vertexShader: card ? boneVertex : armVertex, fragmentShader: armFragment, side: m.nocull ? THREE.DoubleSide : THREE.FrontSide,
+      transparent: clear, depthWrite: !clear, blending: m.additive ? THREE.AdditiveBlending : THREE.NormalBlending, uniforms: { ...Object.fromEntries(Object.entries(v).map(([k, x]) => [k, { value: x }])), ...E, ...u, expo: uniforms.expo, ...(card && { bones: o.userData.bones }) } }));
+    mesh.frustumCulled = false; mesh.userData.part = me.part; o.add(mesh); if (!card) o.userData.skin.push({ me, geo });
   }
   armsScene.add(o); ARMS.objs.set(key, o);
   return o;
@@ -5410,6 +5413,7 @@ function drawArms(dt) {
   if (goMap()) for (const [o] of show) for (const m of o.children) if (m.userData.part === 'silencer') m.visible = st.without !== 'silencer';
   for (const o of armsScene.children) o.visible = false;
   for (const [o, p] of show) {
+    const B = o.userData.bones; if (B) { if (!B.value || B.value.image.data.length !== p.length) { if (B.value) B.value.dispose(); B.value = new THREE.DataTexture(new Float32Array(p.length), 3, p.length / 12, THREE.RGBAFormat, THREE.FloatType); } B.value.image.data.set(p); B.value.needsUpdate = true; }
     for (const { me, geo } of o.userData.skin) {
       skinMesh(me, p, geo.attributes.position.array, geo.attributes.normal.array);
       geo.attributes.position.needsUpdate = geo.attributes.normal.needsUpdate = true;

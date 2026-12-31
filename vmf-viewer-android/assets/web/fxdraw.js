@@ -10,9 +10,9 @@ const slash = (p) => String(p).toLowerCase().replace(/\\/g, '/').replace(/\.vtf$
 const VERTEX = 'attribute vec2 uv2; attribute vec4 tint; attribute vec3 how; attribute vec3 pick; varying vec2 vA; varying vec2 vB; varying vec4 vT; varying vec3 vH; varying float vZ; flat varying vec3 vP; void main() { vA = uv; vB = uv2; vT = vec4(pow(tint.rgb, vec3(2.2)), tint.a); vH = how; vP = pick; vec4 e = viewMatrix * vec4(position, 1.0); vZ = -e.z; gl_Position = projectionMatrix * e; }';
 // feathered where it nears what is behind, but not beyond the 192 units the game keeps depth for. many: how many pictures there are to choose from, 0: one of its own
 const fragment = (many) => `${many ? `uniform sampler2D maps[${many}];` : 'uniform sampler2D map;'} uniform float bend; uniform sampler2D depth; uniform vec2 size; uniform float near; uniform float far; uniform vec3 expo; varying vec2 vA; varying vec2 vB; varying vec4 vT; varying vec3 vH; varying float vZ; flat varying vec3 vP;
-              vec4 pic(vec2 q, vec2 dx, vec2 dy) { ${many ? `int k = int(vP.x + 0.5); ${Array.from({ length: many }, (_, i) => `if (k == ${i}) return textureGrad(maps[${i}], q, dx, dy);`).join(' ')} return vec4(0.0);` : 'return textureGrad(map, q, dx, dy);'} }
-              void main() { vec2 ax = dFdx(vA), ay = dFdy(vA), bx = dFdx(vB), by = dFdy(vB); float d = texelFetch(depth, ivec2(gl_FragCoord.xy), 0).r, z = near * far / (far - d * (far - near)); if (vZ > z) discard;
-                vec2 over = vP.yz; vec4 t = pic(vA, ax, ay); if (vH.x > 0.0) t = mix(t, pic(vB, bx, by), vH.x); vec4 c = t * vT; float a = vT.a; if (vH.z > 0.0) a *= clamp(max(smoothstep(0.75, 1.0, z / 192.0), (z - vZ) / vH.z), 0.0, 1.0); c.a = t.a * a;
+              vec4 pic(vec2 q) { ${many ? `int k = int(vP.x + 0.5); ${Array.from({ length: many }, (_, i) => `if (k == ${i}) return texture2D(maps[${i}], q);`).join(' ')} return vec4(0.0);` : 'return texture2D(map, q);'} }
+              void main() { float d = texelFetch(depth, ivec2(gl_FragCoord.xy), 0).r, z = near * far / (far - d * (far - near)); if (vZ > z) discard;
+                vec2 over = vP.yz; vec4 t = pic(vA); if (vH.x > 0.0) t = mix(t, pic(vB), vH.x); vec4 c = t * vT; float a = vT.a; if (vH.z > 0.0) a *= clamp(max(smoothstep(0.75, 1.0, z / 192.0), (z - vZ) / vH.z), 0.0, 1.0); c.a = t.a * a;
                 if (bend != 0.0) { gl_FragColor = vec4((t.xy * 2.0 - 1.0) * vec2(bend, -bend) * c.a, 0.0, 0.0); return; } // Refract: how far off the picture behind is taken
                 if (c.a <= 0.01 && over.y == 0.0) discard; vec3 l = c.rgb * over.x; // $addself: part of it is light on top, however thin it is
                 gl_FragColor = vec4((l * c.a + over.x * over.y * a * l * c.a) * expo.x, vH.y > 0.5 ? 0.0 : c.a); }`;
@@ -69,7 +69,7 @@ export class FxDraw {
       if (!m.bends) { if (!now || (!now.on.has(m.tex) && now.on.size >= SLOTS)) { now = this._many(++some, m.tex); now.on.clear(); } let k = now.on.get(m.tex); if (k === undefined) { now.on.set(m.tex, k = now.on.size); now.mat.uniforms.maps.value[k] = m.tex; } m.slot = k; }
       const far = (p) => (p.pos[0] - C[0]) * F[0] + (p.pos[1] - C[1]) * F[1] + (p.pos[2] - C[2]) * F[2], list = m.add ? s.list : s.list.map((p) => [far(p), p]).sort((a, b) => b[0] - a[0]).map((x) => x[1]);
       for (const r of s.def.renderers) for (const p of list) {
-        if (n >= MOST) break; let a = p.alpha, rad = p.radius; if (a <= 0.004 || rad <= 0) continue;
+        if (n >= MOST) break; let a = p.alpha, rad = p.radius; if (a <= (m.over[1] ? 0.004 : 0.01) || rad <= 0) continue; // the shader leaves out what is this thin
         const D = [p.pos[0] - C[0], p.pos[1] - C[1], p.pos[2] - C[2]], l = Math.hypot(...D), q = (m.sheet && (m.sheet[p.seq] || m.sheet[0])) || SEQ;
         const secs = r.fn === 'render_animated_sprites' && r.animation_fit_lifetime ? p.age / p.life * q.total : r['use animation rate as FPS'] ? p.age * r['animation rate'] : p.age * r['animation rate'] * q.total, [A, B, k] = sheetAt(q, Math.max(0, secs)), next = m.blend ? k : 0;
         if (r.fn === 'render_sprite_trail') {
@@ -98,13 +98,25 @@ export class FxDraw {
       }
       if (n > from) { const mat = m.bends ? m.mat : now.mat; if (mats.length && mats[mats.length - 1] === mat) g.groups[g.groups.length - 1].count += (n - from) * 6; else { g.addGroup(from * 6, (n - from) * 6, mats.length); mats.push(mat); if (m.bends) now = null; } }
     }
+    this.part = n ? this._part(n, camera, mats.some((m) => m.uniforms.bend.value)) : null;
     if (n) for (const k of ['position', 'uv', 'uv2', 'tint', 'how', 'pick']) { const a = g.attributes[k]; a.clearUpdateRanges(); a.addUpdateRange(0, n * 4 * a.itemSize); a.needsUpdate = true; }
     return n;
+  }
+  // the part of the picture that the sprites are in, from 0 to 1: [left, bottom, right, top]; all of it when something is right at the eye or bends what is behind
+  _part(n, camera, whole) {
+    if (whole) return [0, 0, 1, 1]; const m = (this.pv = this.pv || new THREE.Matrix4()).multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).elements, p = this.p; let x0 = 1, y0 = 1, x1 = -1, y1 = -1;
+    for (let i = 0; i < n * 12; i += 3) { const x = p[i], y = p[i + 1], z = p[i + 2], w = m[3] * x + m[7] * y + m[11] * z + m[15]; if (!(w > 0.5)) { if (w <= 0.5) return [0, 0, 1, 1]; continue; } const a = (m[0] * x + m[4] * y + m[8] * z + m[12]) / w, b = (m[1] * x + m[5] * y + m[9] * z + m[13]) / w; if (a < x0) x0 = a; if (a > x1) x1 = a; if (b < y0) y0 = b; if (b > y1) y1 = b; }
+    const r = [x0, y0, x1, y1].map((v) => Math.min(1, Math.max(0, v / 2 + 0.5))); return r[2] > r[0] && r[3] > r[1] ? r : null;
+  }
+  /** only this part of a target is touched from now on (null: all of it) */
+  only(target) {
+    const r = this.part, w = target.width, h = target.height; if (!r) { target.scissorTest = false; target.scissor.set(0, 0, w, h); return; }
+    const x = Math.floor(r[0] * w) - 1, y = Math.floor(r[1] * h) - 1; target.scissor.set(Math.max(0, x), Math.max(0, y), Math.ceil(r[2] * w) + 1 - Math.max(0, x), Math.ceil(r[3] * h) + 1 - Math.max(0, y)); target.scissorTest = true;
   }
   /** what fill() gathered, over the picture in target (whose texture and depth are there to be read) */
   draw(renderer, camera, target) {
     const w = target.width, h = target.height; if (!this.rt || this.rt.width !== w || this.rt.height !== h) { if (this.rt) this.rt.dispose(); this.rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false }); }
-    const u = this.shared; u.depth.value = target.depthTexture; u.near.value = camera.near; u.far.value = camera.far;
+    this.only(this.rt); if (this.wrt) this.wrt.scissorTest = false; const u = this.shared; u.depth.value = target.depthTexture; u.near.value = camera.near; u.far.value = camera.far;
     const auto = renderer.autoClear, back = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha(); renderer.autoClear = false;
     const q = this.quad.material.uniforms, mats = this.mesh.material, bends = new Set([...this.mats.values()].filter((m) => m && m.bends).map((m) => m.mat)), warps = q.warps.value = mats.some((m) => bends.has(m));
     const pass = (rt, which) => { for (const m of mats) m.visible = bends.has(m) === which; renderer.setRenderTarget(rt); renderer.setClearColor(0, 0); renderer.clear(true, false, false); renderer.render(this.scene, camera); for (const m of mats) m.visible = true; };
