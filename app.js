@@ -2882,13 +2882,13 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyF') toggleMode(); if (e.code === 'KeyY' && !e.repeat && !e.ctrlKey && !e.metaKey) restart(); if (e.code === 'KeyE') useAction();
   if (e.code === 'KeyV' && !e.repeat) toggleColl();
   if (e.code === 'Digit3' && !e.repeat) drawKnifeAgain();
-  if (e.code === 'KeyB' && !e.repeat && !e.ctrlKey && !e.metaKey) openBuy();
-  if (e.code === 'KeyG' && !e.repeat && !e.ctrlKey && !e.metaKey && csHands() && armsReady()) throwGun(ARMS.state.drop(ARMS.t));
+  if (e.code === 'KeyB' && !e.repeat && !e.metaKey) openBuy(); // with Ctrl too, here and below: it is crouch
+  if (e.code === 'KeyG' && !e.repeat && !e.metaKey && csHands() && armsReady()) throwGun(ARMS.state.drop(ARMS.t));
   if (e.code === 'KeyQ' && !e.repeat && csHands() && armsReady()) ARMS.state.draw(ARMS.state.last, ARMS.t); // the one before
   if (/^Digit[1-5]$/.test(e.code) && !e.repeat) pickWeapon(Number(e.code.slice(-1)));
   if (e.code === 'KeyH' && !e.repeat && FINE_POINTER) { KEYS.due = false; showKeys(!KEYS.on); }
   if (e.code === 'KeyM' && !e.repeat) setMarkers(!SET.markers);
-  if (FINE_POINTER && !e.repeat && !e.ctrlKey && !e.metaKey) {
+  if (FINE_POINTER && !e.repeat && !e.metaKey) {
     if (e.code === 'KeyZ') saveCheckpoint();
     if (e.code === 'KeyX') gotoCheckpoint();
     if (e.code === 'KeyT') standKey(true);
@@ -4503,21 +4503,24 @@ function drawFx() {
 }
 // their models, out of the guns' bundle, lit as the thing in one's hands is, by the light where they are
 function flyFiles(files) { if (FLY.of === files) return; FLY.of = files; FLY.models = {}; FLY.set = { files, textures: [], texAt: new Map() }; for (const t of FLY.texs || []) t && t.dispose(); FLY.texs = []; for (const g of FLY.geos.values()) g.dispose(); FLY.geos = new Map(); }
+function flyTex(i, clamp) { const T = FLY.texs = FLY.texs || [];  if (!(i >= 0)) return null; if (!T[i]) { const t = FLY.set.textures[i], x = T[i] = new THREE.DataTexture(t.data, t.w, t.h, THREE.RGBAFormat); x.wrapS = x.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping; x.magFilter = THREE.LinearFilter; x.minFilter = clamp ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter; x.generateMipmaps = !clamp; x.needsUpdate = true; } return T[i]; }
+/** p.bones: a picture of bones (boneTex) that bend it, p.around: { x, y, z, r } it stays within, seen from outside of which it is not drawn */
 function flyer(p) {
   const A = ARMS.A, V = ARMS.V, files = csHands() ? ARMS.set && ARMS.set.files : ARMS.more; if (!A || !files || !A.FLYERS) return null;
   flyFiles(files);
   if (!(p.kind in FLY.models)) { const set = FLY.set; try { FLY.models[p.kind] = files.has(A.FLYERS[p.kind] + '.mdl') ? A.buildModel(A.FLYERS[p.kind], files, A.texturePath(set), false) : null; } catch (err) { console.warn('flyer', p.kind, err); FLY.models[p.kind] = null; } }
   const M = FLY.models[p.kind]; if (!M) return null;
-  const T = FLY.texs = FLY.texs || [], tex = (i, clamp) => { if (!(i >= 0)) return null; if (!T[i]) { const t = FLY.set.textures[i], x = T[i] = new THREE.DataTexture(t.data, t.w, t.h, THREE.RGBAFormat); x.wrapS = x.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping; x.magFilter = THREE.LinearFilter; x.minFilter = clamp ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter; x.generateMipmaps = !clamp; x.needsUpdate = true; } return T[i]; };
+  const tex = flyTex;
   const o = new THREE.Group(), vis = S.map.vis ? S.map.vis.tree : S.map.areas, L = (S.map.kind === 'bsp' && V.eyeLight(S.map, vis, p.pos, lightTrace)) || { cube: DEFAULT_CUBE.flat(), dl: [] }, row = S.team === 3 && M.skins.length > 1 ? 1 : 0; o.matrixAutoUpdate = false;
   for (const me of M.meshes) {
     const m = M.materials[(M.skins[row] || [])[me.texture] ?? me.texture] || { tex: -1 }; let geo = FLY.geos.get(me);
     if (!geo) { geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(me.positions, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(me.normals, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(me.uvs, 2)); geo.setIndex(new THREE.BufferAttribute(me.index, 1)); FLY.geos.set(me, geo); }
+    if (p.bones && !geo.attributes.bw) { geo.setAttribute('bw', new THREE.BufferAttribute(me.weights, 3)); geo.setAttribute('bi', new THREE.BufferAttribute(me.bones, 3)); }
     const v = { map: tex(m.tex), bumpMap: tex(m.bump), expMap: tex(m.exponentTex), warpMap: tex(m.warp, true), pwarpMap: tex(m.phongWarp, true) };
     const q = { ...v, hasMap: !!v.map, hasBump: !!v.bumpMap, hasExp: !!v.expMap, hasWarp: !!v.warpMap, hasPwarp: !!v.pwarpMap, phong: !!m.phong, halfLambert: !!m.halflambert, maskInBase: !!m.maskInBase, invertMask: !!m.invertMask, albedoTint: !!m.albedoTint, rim: !!m.rim, rimMask: !!m.rimMask, translucent: !!m.translucent, additive: !!m.additive, alphaTest: !!m.alphatest,
       exponent: m.exponent ?? 5, exponentFactor: m.exponentFactor || 0, boost: m.boost ?? 1, albedoBoost: m.albedoBoost ?? 1, phongTint: new THREE.Vector3(...(m.phongTint || [1, 1, 1])), rimExponent: m.rimExponent ?? 4, rimBoost: m.rimBoost ?? 1, fresnel: new THREE.Vector3(...(m.fresnel || [0, 0.5, 1])),
       cube: [0, 1, 2, 3, 4, 5].map((f) => new THREE.Vector3(...L.cube.slice(f * 3, f * 3 + 3))), dlDir: [0, 1, 2, 3].map((k) => new THREE.Vector3(...(L.dl[k] ? L.dl[k].dir : [0, 0, 1]))), dlCol: [0, 1, 2, 3].map((k) => new THREE.Vector3(...(L.dl[k] ? L.dl[k].col : [0, 0, 0]))) };
-    const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: armVertex, fragmentShader: armFragment, side: m.nocull ? THREE.DoubleSide : THREE.FrontSide, transparent: !!m.translucent, uniforms: { ...Object.fromEntries(Object.entries(q).map(([k, x]) => [k, { value: x }])), expo: uniforms.expo, gone: { value: 0 } } })); mesh.frustumCulled = false; o.add(mesh);
+    const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: p.bones ? boneVertex : armVertex, fragmentShader: armFragment, side: m.nocull ? THREE.DoubleSide : THREE.FrontSide, transparent: !!m.translucent, uniforms: { ...Object.fromEntries(Object.entries(q).map(([k, x]) => [k, { value: x }])), expo: uniforms.expo, gone: { value: 0 }, ...(p.bones && { bones: { value: p.bones } }) } })); mesh.frustumCulled = !!p.around; mesh.boundingSphere = new THREE.Sphere(p.around ? new THREE.Vector3(p.around.x, p.around.y, p.around.z) : undefined, p.around ? p.around.r : 0); o.add(mesh);
   }
   scene.add(o); return o;
 }
@@ -4905,6 +4908,10 @@ const armVertex = `
   varying vec3 vN; varying vec2 vUv; varying vec3 vP; ${ENV_VERTEX}
   void main() { ${ENV_VERTEX_MAIN}
     vN = normalize(mat3(modelMatrix) * normal); vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+// a body whose bones come in a picture (three numbers' rows to a bone): the graphics card bends it, so that all of a kind share one model
+const boneVertex = armVertex.replace('void main() {', `attribute vec3 bw; attribute vec3 bi; uniform highp sampler2D bones;
+  void main() { mat3x4 B = mat3x4(0.0); float all = bw.x + bw.y + bw.z; for (int j = 0; j < 3; j++) { float w = all > 0.0 ? bw[j] / all : j == 0 ? 1.0 : 0.0; if (w > 0.0) { int b = int(bi[j] + 0.5); B += w * mat3x4(texelFetch(bones, ivec2(0, b), 0), texelFetch(bones, ivec2(1, b), 0), texelFetch(bones, ivec2(2, b), 0)); } }
+    vec3 sP = vec4(position, 1.0) * B, sN = vec4(normal, 0.0) * B;`).replace(/(vec3 sP[^\n]*\n)([^]*)$/, (_, a, b) => a + b.replace(/\bposition\b/g, 'sP').replace(/\bnormal\b/g, 'sN'));
 const armFragment = `
   uniform float gone; // 1: faded away (a spent shell)
   uniform sampler2D map, bumpMap, expMap, warpMap, pwarpMap; uniform bool hasMap, hasBump, hasExp, hasWarp, hasPwarp;
@@ -5167,7 +5174,7 @@ var STAND = { list: [], mod: null, kit: null, game: '', files: null, have: new S
 const standsOn = () => csHands() && !!csSet() && S.mode === 'walk' && !S.picking && (!goMap() || !!goMod()); // the two Counter-Strikes for now
 const standWho = () => (goMap() ? armsWho() : S.team === 3 ? 3 : 2); // whose model: a side in CS:S, in CS:GO a side and the map's own unit
 async function loadStands(who) {
-  const id = playing().id; if (STAND.game !== id) { clearStands(); Object.assign(STAND, { game: id, kit: null, files: new Map(), have: new Set(), jobs: new Map(), rigs: {}, bodies: {}, grips: {}, bufs: new Map(), defs: null }); } const jobs = STAND.jobs;
+  const id = playing().id; if (STAND.game !== id) { clearStands(); Object.assign(STAND, { game: id, kit: null, files: new Map(), have: new Set(), jobs: new Map(), rigs: {}, bodies: {}, grips: {}, into: null, of: 0, bled: false, bufs: new Map(), defs: null }); } const jobs = STAND.jobs;
   try {
     const [M, A, V, R] = await Promise.all([import('./standin.js'), import('./anim.js'), import('./viewmodel.js'), import('./ragdoll.js')]), kit = id === 'csgo' ? M.GO : M.CS; await HOSTED.ready; const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === id); if (!g) throw new Error('no host');
     const files = STAND.files; await Promise.all(kit.need(who).map((f) => { if (!jobs.has(f)) jobs.set(f, fetchKept(g, f).then((b) => { for (const [p, x] of V.readBundle(b)) files.set(p, x); })); return jobs.get(f).catch((err) => { jobs.delete(f); throw err; }); }));
@@ -5178,7 +5185,7 @@ function standRig(who) { const K = STAND.kit, f = STAND.files; return (STAND.rig
 const standGrip = (id, who) => { if (STAND.kit !== STAND.mod.GO || id === 'knife') return null; if (!(id in STAND.grips)) { const b = STAND.files.get(STAND.kit.heldOf(id, who) + '.mdl'); STAND.grips[id] = b ? STAND.mod.gripOf(b) : null; } return STAND.grips[id]; };
 async function placeStand() {
   const st = ARMS.state, look = lookOf(), gun = st.gun, c = { map: S.map, who: standWho(), team: S.team === 3 ? 3 : 2, pos: [S.pos.x, S.pos.y, S.pos.z], yaw: look.yaw, pitch: look.pitch, duck: S.P.ducking, air: S.P.onGround ? null : Math.max(0, (302 - S.vel.z) / 800), gun: gun ? gun.id : 'knife', quiet: !!(gun && gun.quiet), id: ++STAND.n, objs: null }; freshStand(c);
-  if (!await loadStands(c.who) || S.map !== c.map) return; c.bones = STAND.kit.pose(standRig(c.who), c.gun, c, standGrip(c.gun, c.who)); STAND.list.push(c); while (STAND.list.length > STANDS_MOST) dropStand(STAND.list[0]);
+  if (!await loadStands(c.who) || S.map !== c.map) return; await warmStand(c.who, c.gun, c.quiet); if (S.map !== c.map || !csSet()) return; c.bones = STAND.kit.pose(standRig(c.who), c.gun, c, standGrip(c.gun, c.who)); STAND.list.push(c); while (STAND.list.length > STANDS_MOST) dropStand(STAND.list[0]);
 }
 const freshStand = (c) => { c.hp = 100; c.armor = SET.standArmor === false ? 0 : 100; c.helmet = SET.standArmor !== false; c.died = null; };
 /** the nearest that a line meets, but not those of skip -> { c, near, far, group } or null. box: a swing's, which counts against the body as a whole */
@@ -5195,7 +5202,7 @@ function standSound(name, at) { const [vol, ...l] = STAND.kit.sounds[name]; play
 function hurtStand(c, id, group, damage, at, dir, own = null) {
   const M = STAND.mod, K = STAND.kit, r = K.hurt(c, id, group, damage), helmet = group === 1 && r.armored; if (own) standSound(own, at); if (!own || r.dead) standSound(M.cryOf(group, r.armored, r.dead), at);
   if (FX.defs && FX.I && helmet && !goMap()) FX.list.push(...FX.I.burst('M', at, dir.map((x) => -x), dir, null, fxEnv)); // a helmet throws sparks
-  else if (FX.defs) { for (const [k, v] of STAND.defs) if (!FX.defs.has(k)) FX.defs.set(k, v); const name = K.blood(group, r.armored, damage); if (FX.defs.has(name)) fxPlay(name, at, dir.map((x) => -x)); if (STAND.files !== ARMS.set.files) for (const [p, b] of STAND.files) if (!ARMS.set.files.has(p)) ARMS.set.files.set(p, b); }
+  else if (FX.defs) { for (const [k, v] of STAND.defs) if (!FX.defs.has(k)) FX.defs.set(k, v); const name = K.blood(group, r.armored, damage); if (FX.defs.has(name)) fxPlay(name, at, dir.map((x) => -x)); }
   bleed(at, dir, damage); STAND.log = { group, lost: r.lost, hp: c.hp, armor: Math.round(c.armor) }; // for tests
   if (r.dead) { c.died = S.ents.time; fall(c, at, dir.map((x) => x * damage * 75 * 4)); } tellHit(c, group, r);
 }
@@ -5208,13 +5215,13 @@ function fall(c, at, push) {
 }
 function dropCorpse(c) {
   const f = ARMS.floor; if (c.fell && f && f.list.includes(c.fell)) f._out(c.fell); c.fell = null; const k = c.corpse; c.corpse = null; if (!k || !k.obj) return;
-  k.obj.removeFromParent(); for (const m of k.obj.children) m.material.dispose(); const M = FLY.models['corpse' + k.id]; if (M) for (const me of M.meshes) { const g = FLY.geos.get(me); if (g) { g.dispose(); FLY.geos.delete(me); } } delete FLY.models['corpse' + k.id];
+  dropBody(k.obj);
 }
 function drawCorpse(c) {
-  const k = c.corpse, kind = 'corpse' + k.id; if (k.obj && k.shown) return;
-  if (!k.obj) { const M = ARMS.A.buildModel(STAND.kit.modelOf(c.who), ARMS.set.files, ARMS.A.texturePath(FLY.set)); k.src = M; FLY.models[kind] = { ...M, meshes: M.meshes.map((me) => ({ ...me, positions: me.positions.slice(), normals: me.normals.slice() })) }; k.obj = flyer({ kind, pos: [c.pos[0], c.pos[1], c.pos[2] + 40] }); k.rig = standRig(c.who); if (!k.obj) return; }
-  const W = k.rag.world(), pose = STAND.A.skinPose(k.src.bones, STAND.A.worldPose(k.src.bones, new Float32Array(k.src.bones.length * 7), (b) => { const i = k.rig.at.get(b.name.toLowerCase()); return i === undefined ? null : [W, i * 12]; }));
-  k.src.meshes.forEach((me, i) => { const g = FLY.geos.get(FLY.models[kind].meshes[i]).attributes; STAND.A.skinMesh(me, pose, g.position.array, g.normal.array); g.position.needsUpdate = g.normal.needsUpdate = true; }); k.shown = k.rag.done; // lying still: nothing more to do
+  const k = c.corpse; if (k.obj && k.shown) { k.obj.visible = standSeen(k.areas); return; }
+  if (!k.obj) k.obj = bodyOf(STAND.kit.modelOf(c.who), [c.pos[0], c.pos[1], c.pos[2] + 40], { x: 0, y: 0, z: 0, r: 60 }); if (!k.obj) return;
+  const W = k.rag.world(), o = k.obj, mid = k.rag.parts[0].c; bendBody(o, standRig(c.who), W); for (const m of o.children) m.boundingSphere.center.set(...mid); o.visible = true;
+  if ((k.shown = k.rag.done)) k.areas = standAreas(k.rag.parts.map((p) => p.c)); // lying still: nothing more to do
 }
 // blood on what is behind (CBaseEntity::TraceBleed)
 function bleed(at, dir, damage) {
@@ -5232,27 +5239,47 @@ function tellHit(c, group, r) {
 }
 const L_ = L; // tellHit has an L of its own
 function dropStand(c) { STAND.list.splice(STAND.list.indexOf(c), 1); undrawStand(c); dropCorpse(c); }
-function undrawStand(c) {
-  for (const o of c.objs || []) if (o) { o.removeFromParent(); for (const m of o.children) m.material.dispose(); }
-  for (const k of [`stand${c.id}`, `stand${c.id}g`]) { const M = FLY.models[k]; if (M) for (const me of M.meshes) { const g = FLY.geos.get(me); if (g) { g.dispose(); FLY.geos.delete(me); } } delete FLY.models[k]; } c.objs = null;
+function undrawStand(c) { for (const o of c.objs || []) if (o) dropBody(o); c.objs = null; }
+function dropBody(o) { o.removeFromParent(); for (const m of o.children) m.material.dispose(); o.userData.bones.dispose(); }
+/** a model of the stand-ins', shared by all who look like it, with bones of its own (bendBody) */
+function bodyOf(path, at, around) {
+  const A = ARMS.A, files = ARMS.set.files; if (!files.has(path + '.mdl')) return null; flyFiles(files); const M = FLY.models[path] = FLY.models[path] || A.buildModel(path, files, A.texturePath(FLY.set)), n = M.bones.length;
+  const bones = new THREE.DataTexture(new Float32Array(n * 12), 3, n, THREE.RGBAFormat, THREE.FloatType), o = flyer({ kind: path, pos: at, bones, around }); Object.assign(o.userData, { bones, M }); return o;
 }
+/** W: the matrices of rig's bones; the model's others hang on them as it was made */
+function bendBody(o, rig, W) {
+  const { M, bones } = o.userData; if (!M.rest) { M.rest = new Float32Array(M.bones.length * 7); M.bones.forEach((b, i) => { M.rest.set(b.pos, i * 7); M.rest.set(b.quat, i * 7 + 3); }); }
+  STAND.A.skinPose(M.bones, STAND.A.worldPose(M.bones, M.rest, (b) => { const i = rig.at.get(b.name.toLowerCase()); return i === undefined ? null : [W, i * 12]; }), bones.image.data); bones.needsUpdate = true;
+}
+// which parts of the map (PVS clusters) points are in, and whether any of them can be seen from where the eye is
+function standAreas(points) { const V = S.map && S.map.vis; if (!V) return null; const l = new Set(); for (const p of points) { const f = pointLeaf(V.tree, p), k = f >= 0 ? V.leafCluster[f] : -1; if (k >= 0) l.add(k); } return l.size ? [...l] : null; }
+const standSeen = (l) => !l || !S.pvsRow || l.some((x) => S.pvsRow[x >> 3] & (1 << (x & 7)));
 const clearStands = () => { for (const c of STAND.list.slice()) dropStand(c); };
-/** its body and what it holds, bent once into its pose, as things flyer() can draw */
+/** its body and what it holds, bent into its pose */
 function drawnStand(c) {
-  const A = ARMS.A, K = STAND.kit, files = ARMS.set.files, rig = standRig(c.who); for (const [p, b] of STAND.files) if (!files.has(p)) files.set(p, b); flyFiles(files);
-  const bend = (path, bones) => { const M = A.buildModel(path, files, A.texturePath(FLY.set)), pose = STAND.A.skinPose(M.bones, bones(M.bones)); return { ...M, meshes: M.meshes.map((me) => { const o = { ...me, positions: new Float32Array(me.positions.length), normals: new Float32Array(me.normals.length) }; STAND.A.skinMesh(me, pose, o.positions, o.normals); return o; }) }; };
-  const rest = (l) => { const r = new Float32Array(l.length * 7); l.forEach((b, i) => { r.set(b.pos, i * 7); r.set(b.quat, i * 7 + 3); }); return r; }, given = (b) => { const i = rig.at.get(b.name.toLowerCase()); return i === undefined ? null : [c.bones, i * 12]; };
-  FLY.models[`stand${c.id}`] = bend(K.modelOf(c.who), (l) => STAND.A.worldPose(l, rest(l), given)); const w = K.heldOf(c.gun, c.who) || A.FLYERS['cs_' + c.gun + (c.quiet ? '_quiet' : '')];
-  if (w && files.has(w + '.mdl')) FLY.models[`stand${c.id}g`] = bend(w, (l) => STAND.A.worldPose(l, rest(l), given)); // it hangs on the hand's bone of the same name
-  const at = [c.pos[0], c.pos[1], c.pos[2] + 40]; return [`stand${c.id}`, `stand${c.id}g`].map((kind) => (FLY.models[kind] ? flyer({ kind, pos: at }) : null));
+  const K = STAND.kit, rig = standRig(c.who), at = [c.pos[0], c.pos[1], c.pos[2] + 40], w = K.heldOf(c.gun, c.who) || ARMS.A.FLYERS['cs_' + c.gun + (c.quiet ? '_quiet' : '')]; standFiles();
+  c.areas = standAreas([4, 36, 64].flatMap((z) => [[0, 0], [20, 20], [-20, 20], [20, -20], [-20, -20]].map(([x, y]) => [c.pos[0] + x, c.pos[1] + y, c.pos[2] + (c.duck ? z * 0.7 : z)])));
+  return [K.modelOf(c.who), w].map((path) => { const o = path && bodyOf(path, at, { x: 0, y: 0, z: 36, r: 60 }); if (o) bendBody(o, rig, c.bones); return o; }); // the gun hangs on the hand's bone of the same name
+}
+const standFiles = () => { const to = ARMS.set.files; if (STAND.into === to && STAND.of === STAND.files.size) return; for (const [p, b] of STAND.files) if (!to.has(p)) to.set(p, b); STAND.into = to; STAND.of = STAND.files.size; };
+/** made ready a little at a time before the first one stands: its pictures unpacked and sent to the graphics card, the blood's too. Else all of it at once held the game up for a tenth of a second */
+async function warmStand(who, gun, quiet) {
+  const [{ modelMaterials }, { readMaterial, texturesOf }] = await Promise.all([import('./mdl.js'), import('./weapons.js')]), A = ARMS.A, K = STAND.kit, breath = () => new Promise((q) => setTimeout(q, 0)); if (!csSet()) return; standFiles(); const files = ARMS.set.files; flyFiles(files); const set = FLY.set, tex = A.texturePath(set);
+  for (const path of [K.modelOf(who), K.heldOf(gun, who) || A.FLYERS['cs_' + gun + (quiet ? '_quiet' : '')]]) {
+    if (!path || !files.has(path + '.mdl') || FLY.models[path]) continue;
+    for (const n of modelMaterials(files.get(path + '.mdl'))) { const v = files.get(`materials/${n}.vmt`); if (v) for (const p of texturesOf(readMaterial(v))) if (!set.texAt.has(p)) { await breath(); if (FLY.set !== set) return; const i = tex(p); if (i >= 0) renderer.initTexture(flyTex(i, /warp/.test(p))); } }
+    await breath(); if (FLY.set !== set) return; FLY.models[path] = A.buildModel(path, files, tex);
+  }
+  if (FX.draw && !STAND.bled) { STAND.bled = true; await breath(); for (const [k, v] of STAND.defs) if (!FX.defs.has(k)) FX.defs.set(k, v); const l = new Set(), add = (n) => { const d = FX.defs.get(n); if (!d) return; if (d.renderers.length) l.add(d.material); d.children.forEach((q) => add(q.name)); }; for (const n of K.bloods || [K.blood()]) add(n); if (goMap()) add('impact_helmet_headshot'); for (const n of l) { FX.draw.warm(renderer, camera, [n]); await breath(); } }
+  await breath(); if (csHands()) standRig(who);
 }
 function drawStands() {
-  if (!STAND.list.length || !csSet()) return; const files = ARMS.set.files; if (FLY.of && FLY.of !== files) for (const c of STAND.list) { undrawStand(c); if (c.corpse) { c.corpse.obj = null; c.corpse.shown = false; } }
+  if (!STAND.list.length || !csSet()) return; const files = ARMS.set.files; if (FLY.of && FLY.of !== files) for (const c of STAND.list) { undrawStand(c); if (c.corpse) { if (c.corpse.obj) dropBody(c.corpse.obj); c.corpse.obj = null; c.corpse.shown = false; } }
   for (const c of STAND.list) {
     if (!c.objs) { c.objs = drawnStand(c); for (const o of c.objs) if (o) { o.matrix.makeRotationZ(c.yaw * DEG).setPosition(...c.pos); o.matrixWorldNeedsUpdate = true; } }
     if (c.died !== null && (S.ents.time - c.died >= 3 || S.ents.time < c.died)) freshStand(c); // up again after 3 s (the user's wish: in the game, next round)
     if (c.corpse) drawCorpse(c);
-    const gone = c.died !== null || standInside(c, camera.position.toArray()); for (const o of c.objs) if (o) o.visible = !gone; // still standing in it
+    const gone = c.died !== null || standInside(c, camera.position.toArray()) || !standSeen(c.areas); for (const o of c.objs) if (o) o.visible = !gone; // still standing in it
   }
 }
 /** the one looked at, or null */
