@@ -22,13 +22,13 @@ const rgb = (when) => [bar('r', '빨강', 'Red', 0, 255, 1, { when }), bar('g', 
 const plain = (o) => o.style > 1, split = (o) => o.style === 2;
 export const FIELDS = {
   tf: [pick('shape', '모양', 'Shape', ['', 'default', ...[1, 2, 3, 4, 5, 6, 7].map((n) => 'crosshair' + n)], { pics: true }), bar('scale', '크기', 'Size', 16, 48, 1), ...rgb()],
-  css: [pick('color', '색', 'Color', [[0, '초록', 'Green'], [1, '빨강', 'Red'], [2, '파랑', 'Blue'], [3, '노랑', 'Yellow'], [4, '하늘', 'Cyan'], [5, '직접', 'Custom']]), ...rgb((o) => o.color === 5), box('blend', '반투명', 'Translucent'), box('dynamic', '움직이고 쏠 때 벌어지기', 'Opens up when moving and shooting', { gun: true }), box('dot', '가운데 점', 'Center dot'),
-    bar('size', '길이', 'Length', 0, 20, 0.5, { more: true }), bar('thick', '두께', 'Thickness', 0.5, 6, 0.5, { more: true }), bar('gap', '간격', 'Gap', -5, 15, 1, { more: true })],
+  css: [pick('color', '색', 'Color', [[0, '초록', 'Green'], [1, '빨강', 'Red'], [2, '파랑', 'Blue'], [3, '노랑', 'Yellow'], [4, '하늘', 'Cyan'], [5, '직접', 'Custom']]), ...rgb((o) => o.color === 5), bar('size', '길이', 'Length', 0, 20, 0.5), bar('thick', '두께', 'Thickness', 0.5, 6, 0.5), box('blend', '반투명', 'Translucent'), bar('alpha', '투명도', 'Alpha', 0, 255, 1, { when: (o) => o.blend }), box('dynamic', '움직이고 쏠 때 벌어지기', 'Opens up when moving and shooting', { gun: true }), box('dot', '가운데 점', 'Center dot'),
+    box('outline', '검은 외곽선 (원작에 없음)', 'Black outline (not in the game)'), bar('gap', '간격', 'Gap', -5, 15, 1, { more: true })],
   csgo: [pick('style', '스타일', 'Style', [[0, '기본', 'Default'], [1, '기본 고정', 'Default static'], [2, '클래식', 'Classic'], [3, '클래식 동적', 'Classic dynamic'], [4, '클래식 고정', 'Classic static']]), box('dot', '가운데 점', 'Center dot', { when: plain }), bar('size', '길이', 'Length', 0, 10, 0.1, { when: plain }), bar('thick', '두께', 'Thickness', 0.1, 6, 0.1, { when: plain }), bar('gap', '간격', 'Gap', -5, 5, 0.1, { when: plain }),
     box('outline', '테두리', 'Outline', { when: plain }), bar('line', '테두리 두께', 'Outline thickness', 0, 3, 0.5, { when: (o) => plain(o) && o.outline }), ...rgb(plain), box('useAlpha', '투명도 쓰기', 'Use alpha', { when: plain }), bar('alpha', '투명도', 'Alpha', 0, 255, 1, { when: (o) => plain(o) && o.useAlpha }), box('t', 'T자 모양 (위쪽 선 없음)', 'T style (no line at the top)', { when: plain }),
     bar('fixed', '고정 간격', 'Fixed gap', -10, 10, 0.1, { when: (o) => o.style === 1 }), box('byGun', '무기별 간격', 'Gap by weapon', { gun: true }), bar('splitDist', '갈라지는 거리', 'Split distance', 0, 16, 1, { when: split, gun: true }), bar('splitIn', '안쪽 투명도', 'Inner split alpha', 0, 1, 0.1, { when: split, gun: true }), bar('splitOut', '바깥쪽 투명도', 'Outer split alpha', 0.3, 1, 0.1, { when: split, gun: true }), bar('splitRatio', '갈라지는 비율', 'Split size ratio', 0, 1, 0.1, { when: split, gun: true })],
 };
-export const USUAL = { tf: { shape: '', scale: 32, r: 200, g: 200, b: 200 }, css: { color: 0, r: 50, g: 250, b: 50, blend: true, dynamic: true, dot: false, size: 5, thick: 1, gap: 0 },
+export const USUAL = { tf: { shape: '', scale: 32, r: 200, g: 200, b: 200 }, css: { color: 0, r: 50, g: 250, b: 50, blend: true, alpha: 200, dynamic: true, dot: false, outline: false, size: 5, thick: 1, gap: 0 },
   csgo: { style: 2, dot: true, size: 5, thick: 0.5, gap: 1, outline: true, line: 1, color: 5, r: 50, g: 250, b: 50, useAlpha: true, alpha: 200, t: false, fixed: 3, byGun: false, splitDist: 7, splitIn: 1, splitOut: 0.5, splitRatio: 0.3 } };
 export const usual = (game, own) => ({ ...USUAL[game], ...own });
 const CSS_COLORS = [[50, 250, 50], [250, 50, 50], [50, 50, 250], [250, 250, 50], [50, 250, 250]], GO_COLORS = [[250, 50, 50], [50, 250, 50], [250, 250, 50], [50, 50, 250], [50, 250, 250]];
@@ -48,7 +48,7 @@ export function fromCode(text) {
 // ---------------------------------------------------------------- the lines of Counter-Strike's: [x, y, width, height, how solid] from the middle, in the screen's own pixels
 /** CS:S. Its code is closed: at 5, 1 and 0 as measured before (5 of 640 across, 1 of 480 down, the knife's 7 on a screen 1200 high) */
 export function cssLines(o, w, h, wide = 0) {
-  const t = Math.max(1, Math.floor(h / 480 * o.thick)), m = Math.floor(t / 2), len = Math.round(o.size * Math.min(w, h * 16 / 9) / 640), gap = Math.max(0, (wide || Math.max(1, Math.ceil(7 * h / 1200))) + Math.round(o.gap)), a = o.blend ? 200 / 255 : 1;
+  const t = Math.max(1, Math.floor(h / 480 * o.thick)), m = Math.floor(t / 2), len = Math.round(o.size * Math.min(w, h * 16 / 9) / 640), gap = Math.max(0, (wide || Math.max(1, Math.ceil(7 * h / 1200))) + Math.round(o.gap)), a = o.blend ? o.alpha / 255 : 1;
   const l = o.size > 0 ? [[-gap - len, -m, len, t, a], [gap + t - 2 * m, -m, len, t, a], [-m, -gap - len, t, len, a], [-m, gap + t - 2 * m, t, len, a]] : []; if (o.dot) l.push([-m, -m, t, t, a]); return l;
 }
 /** CS:GO. The sizes were read off a picture of the game 1440 high; the names of its settings say the rest. spread: how far off the shots stray now, in pixels; own: the weapon's own gap */
@@ -64,7 +64,7 @@ export function goLines(o, h, spread = 0, own = 4) {
 }
 /** both, on a canvas just large enough. what: { w, h: the page's; dpr; wide: CS:S's gap now, spread, own: as above } */
 export function drawCs(canvas, game, o, { w, h, dpr = 1, wide = 0, spread = 0, own = 4 }) {
-  const go = game === 'csgo', u = go ? 1 / dpr : 1, l = (go ? goLines(o, Math.round(h * dpr), spread, own) : cssLines(o, w, h, wide)).map((r) => [...r.slice(0, 4).map((x) => x * u), r[4]]), line = go && o.style > 1 && o.outline ? o.line * u : 0, half = Math.ceil(Math.max(1, ...l.map((r) => Math.max(-r[0], -r[1], r[0] + r[2], r[1] + r[3]))) + line) + 1, g = canvas.getContext('2d');
+  const go = game === 'csgo', u = go ? 1 / dpr : 1, l = (go ? goLines(o, Math.round(h * dpr), spread, own) : cssLines(o, w, h, wide)).map((r) => [...r.slice(0, 4).map((x) => x * u), r[4]]), line = !o.outline ? 0 : !go ? 1 : o.style > 1 ? o.line * u : 0, half = Math.ceil(Math.max(1, ...l.map((r) => Math.max(-r[0], -r[1], r[0] + r[2], r[1] + r[3]))) + line) + 1, g = canvas.getContext('2d');
   canvas.width = canvas.height = Math.round(half * 2 * dpr); canvas.style.width = canvas.style.height = half * 2 + 'px'; g.scale(dpr, dpr); const c = go ? o.style < 2 ? [130, 177, 22] : GO_COLORS[o.color] || [o.r, o.g, o.b] : CSS_COLORS[o.color] || [o.r, o.g, o.b];
   if (line) for (const [x, y, a, b, al] of l) { g.fillStyle = `rgba(0,0,0,${al})`; g.fillRect(half + x - line, half + y - line, a + 2 * line, line); g.fillRect(half + x - line, half + y + b, a + 2 * line, line); g.fillRect(half + x - line, half + y, line, b); g.fillRect(half + x + a, half + y, line, b); }
   for (const [x, y, a, b, al] of l) { g.fillStyle = `rgba(${c.join()},${al})`; g.fillRect(half + x, half + y, a, b); }

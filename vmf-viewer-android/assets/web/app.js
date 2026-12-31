@@ -4133,7 +4133,7 @@ function showCrossTab() {
   if (box.dataset.key !== key) { // other rows than before
     const more = box.querySelector('details'), open = more && more.open; box.dataset.key = key; box.innerHTML = ''; let to = box;
     for (const f of up) {
-      if (f.more && to === box) { to = document.createElement('details'); to.open = !!open; to.innerHTML = `<summary class="vg-note">${L('고급 (크기)', 'Advanced (size)')}</summary>`; box.append(to); }
+      if (f.more && to === box) { to = document.createElement('details'); to.open = !!open; to.innerHTML = `<summary class="vg-note">${L('고급 (간격)', 'Advanced (gap)')}</summary>`; box.append(to); }
       const row = document.createElement('div'), name = L(f.ko, f.en); row.className = 'vg-row'; row.dataset.k = f.k; to.append(row);
       if (f.kind === 'check') { row.innerHTML = `<label class="vg-check"><input type="checkbox"><b></b><span>${name}</span></label>`; row.querySelector('input').onchange = (e) => setCrossOf({ [f.k]: e.target.checked }); }
       else if (f.kind === 'range') { row.innerHTML = `<label>${name}</label><div class="vg-slide"><input type="range" aria-label="${name}"><i class="ticks"></i></div><input type="number" aria-label="${name}">`; for (const i of row.querySelectorAll('input')) { i.min = f.min; i.max = f.max; i.step = f.step; i[i.type === 'range' ? 'oninput' : 'onchange'] = () => { const n = Number(i.value); if (Number.isFinite(n) && i.value !== '') setCrossOf({ [f.k]: Number(Math.min(f.max, Math.max(f.min, Math.round(n / f.step) * f.step)).toFixed(2)) }); else showCrossTab(); }; } }

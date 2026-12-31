@@ -4,6 +4,7 @@ export const CHANGELOG_EN = {
   '1.19.7': [
     "The settings have a crosshair tab. TF2's, Source's and Global Offensive's crosshairs are set apart from each other, with the sizes and colors of the games' own menus",
     "TF2 offers the game's own presets, Global Offensive takes crosshair share codes that start with CSGO-",
+    "Source's crosshair has an alpha slider and a black outline (not in the game, off at first); length and thickness moved up front",
     "Global Offensive's crosshair opens up when moving and shooting, as in the game",
     'Stand-ins on Counter-Strike: Source maps fall when they die and drop the gun they held',
   ],

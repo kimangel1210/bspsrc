@@ -29,6 +29,7 @@
 **조준선 게임별 설정(grilling으로 정함, 2026-12-31, v1.19.7):** `crosshair.js` `FIELDS`(항목과 범위)·`USUAL`(기본값)·`toCode`/`fromCode`(글옵 공유 코드, `tools/csgo/crosstest.mjs`가 npm csgo-sharecode와 대조), app.js `showCrossTab`·`drawCross`, 저장은 `SET.crossOf[게임]`. 끄기는 모든 게임 공통 `SET.cross`(사용자). 시험 `tools/pagetest/crosstab.cjs`.
 - 팀포 프리셋 묶음: R2 `cross/presets.bin.gz`(`tools/tf/crosspack.mjs`).
 - **확인 못 한 추정:** 소스 `cl_crosshair*`의 기본값(지금까지의 모습을 길이 5, 두께 1, 간격 0으로 부름), 팀포 크기 범위 16~48, 글옵 클래식이 갈라지는 방식과 세부 기본값(설정 이름대로 만듦), 글옵 기본 스타일의 간격(호 모양은 안 그림). 글옵 조준선은 이제 실제 탄퍼짐만큼 벌어짐. CS2의 새 코드는 형식이 달라 안 받음.
+- **원작과 다름:** 소스 조준선의 "검은 외곽선"(기본 꺼짐). 원작 메뉴에는 없지만 밝은 맵에서 잘 안 보여서 사용자가 넣기로 함(2026-12-31). 소스 메뉴에 길이·두께·투명도 슬라이더는 있음, 간격은 없어 "고급"에 둠.
 - 폰에서는 총에만 걸리는 항목을 숨김.
 - 게임마다 원작 메뉴에 있는 프리셋과 항목만, 기본값도 원작. 글옵은 `CSGO-` 공유 코드 붙여 넣기와 복사.
 - 팀포 프리셋: `materials/vgui/crosshairs/`의 default, crosshair1~7. 사용자가 `tools/tf/crosspresets.html`로 뽑아 줌(tf2_crosshairs.zip). `cl_crosshair_red/green/blue` 200, `cl_crosshair_scale` 32(공개 SDK).
