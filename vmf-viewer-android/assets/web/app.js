@@ -4999,9 +4999,11 @@ function csNades() {
       if (g.kind === 'smokegrenade') { flySound('basesmokeeffect.sound', g.pos, 85); if (FX.defs) FX.list.push(new N.Smoke(g.pos, lit)); return; }
       if (g.kind === 'flashbang') { flySound('flashbang.explode', g.pos, 85); return; }
       const from = g.pos.map((x, k) => x + (k === 2 ? 8 : 0)), to = [from[0], from[1], from[2] - 40], t = line(from, to), hit = t.fraction < 1 ? from.map((x, k) => x + (to[k] - x) * t.fraction) : null, at = hit ? hit.map((x, k) => x + t.normal[k] * 0.6) : g.pos;
-      flySound('basegrenade.explode', at, 100); flySound('cs.explosiondebris', at, 85);
+      const wet = moveEnv.inWater(at); let top = at, deep = 0; if (wet) { deep = 512; for (let h = 0; h <= 512; h += 2) if (!moveEnv.inWater([at[0], at[1], at[2] + h])) { deep = h; top = [at[0], at[1], at[2] + h]; break; } }
+      flySound('basegrenade.explode', at, 100); if (deep <= 128) flySound('cs.explosiondebris', at, 85);
       if (hit && !(t.brush && t.brush.sky)) impact({ body: t.body, item: t.item, dir: [0, 0, -1], at: hit, surf: surfaceOf(t), mark: t.brush ? { at: hit, n: t.normal, surf: surfaceOf(t), model: !!t.item || t.brush.k === 'prop' } : null }, 'scorch');
-      if (FX.defs) FX.list.push(...N.explosion(at, lit(at), { ...fxEnv, has: (m) => FX.files.has('materials/' + m) && FX.files.has(`materials/${CSF.pic(m)}.vtf`), eye: () => camera.position.toArray() }));
+      const env = { ...fxEnv, has: (m) => FX.files.has('materials/' + m) && FX.files.has(`materials/${CSF.pic(m)}.vtf`), eye: () => camera.position.toArray() };
+      if (FX.defs) FX.list.push(...(wet ? N.waterBlast(at, top, deep, lit([top[0], top[1], top[2] + 8]), env) : N.explosion(at, lit(at), env)));
       S.ents.blast(at, N.DAMAGE, N.RADIUS, (a, b) => { const q = line(a, b); return q.fraction < 1 ? { body: q.body, at: a.map((c, k) => c + (b[k] - c) * q.fraction) } : null; }, N.falls);
       for (const it of S.phys ? S.phys.items : []) { if (it.dead || !it.c) continue; const d = it.c.map((x, k) => x - at[k]), l = Math.hypot(...d) || 1, f = N.falls(l) * 75 * 4; if (!f) continue; const q = line(at, it.c); if (q.fraction < 1 && q.item !== it) continue; S.phys.hit(it, it.c, d.map((x) => x / l * f)); } // CalculateExplosiveDamageForce
     } }));

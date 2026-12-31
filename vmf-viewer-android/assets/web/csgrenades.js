@@ -19,7 +19,7 @@ export const NADE_SOUNDS = {
   'basesmokeeffect.sound': s(['smokegrenade/sg_explode']), 'cs.explosiondebris': s(['debris1', 'debris2'], { pitch: [80, 110] }), // BaseExplosionEffect.Sound
 };
 const FIRE = 'effects/fire_cloud2.vmt', EMBERS = ['effects/fire_embers1.vmt', 'effects/fire_embers2.vmt'], GLARE = 'sprites/light_glow02_add_noz.vmt', DUST = 'particle/particle_smokegrenade.vmt', FLECKS = ['effects/fleck_cement1.vmt', 'effects/fleck_cement2.vmt'];
-export const SMOKE = 'particle/particle_smokegrenade1.vmt', NADE_PICS = [FIRE, ...EMBERS, GLARE, SMOKE];
+export const SMOKE = 'particle/particle_smokegrenade1.vmt', SPLASH = ['effects/splash1.vmt', 'effects/splash2.vmt', 'effects/splash3.vmt', 'effects/splashwake1.vmt'], NADE_PICS = [FIRE, ...EMBERS, GLARE, SMOKE, ...SPLASH];
 
 export const DAMAGE = 99, RADIUS = 350, FUSE = 106, REST = 100, AGAIN = 0.2; // ticks: the fuse is 1.5 s, looked at every 0.2 s
 /** what an explosion does so far away (measured at six distances, to the eyes) */
@@ -65,7 +65,7 @@ export class Grenades {
 }
 
 // ---------------------------------------------------------------- the explosion (C_BaseExplosionEffect::Create)
-const bias = (x, a) => x ** (Math.log(a) / Math.log(0.5));
+const luma = (c) => c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11, bias = (x, a) => x ** (Math.log(a) / Math.log(0.5));
 class Fire extends Burst { // CExplosionParticle: slows as dust does, thins out and darkens by a curve of its own; the smoke of it starts late
   _look(p) { const t = Math.min(1, p.age / p.life), k = bias(1 - t, 0.25); p.rot = (p.roll || 0) * 180 / Math.PI; p.radius = p.from + (p.to - p.from) * t; p.alpha = k; p.tone = p.tone || p.color; p.color = p.tone.map((c) => c * k); }
 }
@@ -79,7 +79,7 @@ export function explosion(at, light, env, rnd = Math.random) {
   const F = (a, b) => a + rnd() * (b - a), I = (a, b) => Math.floor(F(a, b + 1)), any = (k) => [F(-k, k), F(-k, k), F(-k, k)], out = [], roll = () => I(0, 360), lot = (T, m, how, l) => { if (l.length && env.has(m)) out.push(new T(m, how, l, env, rnd)); };
   // which way is free: away from what is near (GetForceDirection)
   let way = [0, 0, 0]; for (const d of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) { const k = 1 - env.ray(at, add(at, d, DAMAGE)).fraction; way = add(way, d, -k); } way = Math.hypot(...way) < 1e-6 ? [0, 0, 1] : unit(way);
-  const force = 2, spread = 1 - 0.15 * force, dev = (v, k = spread) => k * Math.abs(dot(v, way)), dir = (k, lo, hi) => unit(add(any(k), way, F(lo, hi))), lum = Math.max(...light), dim = () => { const n = F(lum * 0.5, lum); return light.map((c) => Math.min(1, c * n)); };
+  const force = 2, spread = 1 - 0.15 * force, dev = (v, k = spread) => k * Math.abs(dot(v, way)), dir = (k, lo, hi) => unit(add(any(k), way, F(lo, hi))), lum = luma(light), dim = () => { const n = F(lum * 0.5, lum); return light.map((c) => Math.min(1, c * n)); };
   const smoke = [], fire = [], embers = [[], []], sparks = [], flecks = [[], []];
   for (let i = 0; i < 4; i++) { const v = dir(spread, 1, 6); smoke.push({ pos: at.slice(), vel: v.map((x) => x * F(1, 750) * force * dev(v)), from: 72, to: 144, a: 1, roll: roll(), turn: F(-2, 2), life: F(2, 3), color: dim() }); }
   for (let i = 0; i < 8; i++) { const v = dir(spread, 1, 6), z = I(32, 64), f = F(1, 2000) * force * dev(v); smoke.push({ pos: add(at, any(16)), vel: v.map((x) => x * f), from: z, to: z * 2, a: F(128, 255) / 255, roll: roll(), turn: F(-8, 8), life: F(0.5, 1), color: dim() }); }
@@ -91,6 +91,33 @@ export function explosion(at, light, env, rnd = Math.random) {
   lot(Fire, DUST, { fn: 'sprite', near: true, dust: true }, smoke); embers.forEach((l, i) => lot(Fire, EMBERS[i], { fn: 'sprite', dust: true }, l)); lot(Fire, FIRE, { fn: 'sprite', dust: true }, fire);
   lot(Burst, FIRE, { fn: 'streak', gravity: 200, damp: 8 }, sparks); flecks.forEach((l, i) => lot(Burst, FLECKS[i], { fn: 'sprite', gravity: 800, bounce: 0.5 }, l)); if (env.has(GLARE)) out.push(new Glare(at, env.eye));
   return out;
+}
+
+// in water (C_WaterExplosionEffect): a ring, a column and drops where the surface is, bubbles when it is deep
+class Ring extends Burst { _look(p) { const t = Math.min(1, p.age / p.life); p.rot = (p.roll || 0) * 180 / Math.PI; p.radius = p.from + (p.to - p.from) * bias(t, 0.85); p.alpha = p.a0 * (1 - bias(t, 0.25)); } }
+class Column extends Burst { // FX_AddLine: from the surface up, its top rising
+  _look(p) { const t = Math.min(1, p.age / p.life); p.rot = 0; p.trail = 1; p.vel = [0, 0, p.high + p.up * p.age]; p.radius = 2 * (p.from + (p.to - p.from) * t); p.alpha = p.a0 * (1 - t); }
+  step(dt) { this.list = this.list.filter((p) => (p.age += dt) < p.life); for (const p of this.list) this._look(p); }
+}
+class Spray extends Burst { // CSplashParticle: slows, falls, and is gone once under the surface
+  _look(p) { const t = Math.min(1, p.age / p.life); p.rot = (p.roll || 0) * 180 / Math.PI; p.radius = p.from + (p.to - p.from) * t; p.alpha = p.a0 * Math.max(0, Math.min(1, 1 - (this.how.floor - p.pos[2]) / (p.radius / 2))); }
+  step(dt) {
+    const k = Math.exp(Math.log(0.0001) * dt / 3); this.list = this.list.filter((p) => (p.age += dt) < p.life);
+    for (const p of this.list) { p.vel = p.vel.map((x) => x * k); p.vel[2] -= 800 * dt; p.pos = add(p.pos, p.vel, dt); p.roll += p.turn * dt; p.turn -= p.turn * dt * 4; if (Math.abs(p.turn) < 0.5) p.turn = p.turn > 0 ? 0.5 : -0.5; this._look(p); }
+    this.list = this.list.filter((p) => p.pos[2] + p.radius >= this.how.floor);
+  }
+}
+/** top: the surface above (or below) at; depth: how far under it, 512 at the most */
+export function waterBlast(at, top, depth, light, env, rnd = Math.random) {
+  const F = (a, b) => a + rnd() * (b - a), I = (a, b) => Math.floor(F(a, b + 1)), any = (k) => [F(-k, k), F(-k, k), F(-k, k)], out = [], lot = (T, m, how, l) => { if (l.length && env.has(m)) out.push(new T(m, how, l, env, rnd)); };
+  const most = Math.max(...light), color = light.map((c) => (most ? c / most : 0) * 0.25 + 0.75), lum = Math.max(0.25, Math.min(1, luma(light) * 4)), shade = (a, b) => { const k = F(a, b); return color.map((c) => Math.min(1, c * k)); }, life = F(0.8, 1) / 2, R = 50;
+  lot(Ring, SPLASH[3], { fn: 'quad' }, [{ pos: add(top, [0, 0, 2]), n: [0, 0, 1], from: 32, to: 128, a0: lum, roll: F(0, Math.PI * 2), life: 2, color }]);
+  lot(Column, SPLASH[2], { fn: 'streak' }, [{ pos: top.slice(), high: F(R, R * 1.5), up: F(650, 750), from: R / 2, to: R * 2, a0: lum, life, color: [1, 1, 1] }, { pos: top.slice(), high: F(32, 64), up: F(64, 128), from: R, to: R * 2, a0: lum, life, color: [1, 1, 1] }]);
+  if (depth > 128) { const b = [[], []]; for (let i = 0; i < 16; i++) { const v = unit(add(any(0.7), [0, 0, 1], F(1, 6))), z = I(32, 64); b[I(0, 1)].push({ pos: add(at, any(32)), vel: v.map((x) => x * 3000 * 0.7 * Math.abs(v[2])), from: z, to: z * 2, roll: I(0, 360), turn: F(-8, 8), life: F(2, 3), color }); } b.forEach((l, i) => lot(Burst, SPLASH[i], { fn: 'sprite', near: true, dust: true }, l)); }
+  const drops = []; for (let i = 0; i < 36; i++) { const few = i >= 32, v = add([0, 0, 1], any(few ? 0.2 : 1)), f = few ? F(300, 600) : F(200, 400); drops.push({ pos: add(top, [F(-32, 32), F(-32, 32), 0]), vel: [v[0] * f, v[1] * f, v[2] * f + F(64, 256)], width: Math.min(4, F(few ? 2 : 1, 3) * 2), length: F(0.025, 0.1), life: F(0.5, 1), color: shade(1.5, 2) }); }
+  lot(Burst, SPLASH[1], { fn: 'streak', gravity: 800, damp: 2 }, drops);
+  const spray = []; for (let i = 0; i < 16; i++) { const v = unit(add(any(0.2), [0, 0, F(4, 6)])), k = Math.min(1, Math.max(0, (7 - i) / 7)), z = 48 * (1 - k / 2); spray.push({ pos: top.slice(), vel: v.map((x) => x * 100 * (8 - i)), from: z, to: z * 2, a0: (1 - k * (1 - 32 / 255)) * lum, roll: I(0, 360), turn: F(-4, 4), life: 2, color: shade(0.75, 1.25) }); }
+  lot(Spray, SPLASH[1], { fn: 'sprite', floor: top[2] }, spray); return out;
 }
 
 // ---------------------------------------------------------------- the smoke (C_ParticleSmokeGrenade)
