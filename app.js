@@ -72,10 +72,10 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, zoomTf: 1, zoomCs: 1, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, ambient: 0.5, mixSteps: 1, mixShots: 1, mixDraw: 1, mixHit: 1, mixThings: 1, mixZone: 1, mixMap: 1, mixMusic: 1, showFps: false, showPos: false, markers: false, patterns: true, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 70, cross: 'game', keys: true, autoFull: true, cc: true, flySpeed: 900, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, zoomTf: 1, zoomCs: 1, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, ambient: 0.5, mixSteps: 1, mixShots: 1, mixDraw: 1, mixHit: 1, mixThings: 1, mixRegen: 1, mixZone: 1, mixMap: 1, mixMusic: 1, showFps: false, showPos: false, markers: false, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 70, cross: 'game', keys: true, autoFull: true, cc: true, flySpeed: 900, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
 // The sound settings are kept for each game: TF2's under their plain names, the others' with the game in front ("css.volume").
 // A new one (games.js) starts with what is set for TF2.
-const MIX_KEYS = ['mixSteps', 'mixShots', 'mixDraw', 'mixHit', 'mixThings', 'mixZone', 'mixMap', 'mixMusic'], SOUND_KEYS = ['volume', 'ambient', ...MIX_KEYS];
+const MIX_KEYS = ['mixSteps', 'mixShots', 'mixDraw', 'mixHit', 'mixThings', 'mixRegen', 'mixZone', 'mixMap', 'mixMusic'], SOUND_KEYS = ['volume', 'ambient', ...MIX_KEYS];
 const soundKey = (k, game) => (game === DEFAULT_GAME ? k : `${game}.${k}`);
 for (const { id } of GAME_LIST) for (const k of SOUND_KEYS) SETTINGS_DEFAULT[soundKey(k, id)] = SETTINGS_DEFAULT[k];
 const SET = (() => {
@@ -83,6 +83,7 @@ const SET = (() => {
   try { v = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch {}
   // markers used to be on by default and every save stored that: turn them off once for everyone
   if (v.markers && !v.markersV2) v.markers = false;
+  if (v.markers && !matchMedia('(pointer: fine)').matches) v.markers = false; // only the M key turns them on and off now
   // the weapon size's default was the game's 54 until 1.16.8, and every save stored it: 70 for everyone who had not picked another
   if (v.vmFov === 54 && !v.vmFovV2) v.vmFov = 70;
   for (const { id } of GAME_LIST) for (const k of SOUND_KEYS) v[soundKey(k, id)] ??= v[k] ?? SETTINGS_DEFAULT[k];
@@ -340,8 +341,8 @@ const bspVertex = `
     gl_Position = projectionMatrix * mv;
   }`;
 // Surfaces and models without a texture (official maps from Steam, no TF2 linked) get a drawn pattern and, for models,
-// a colour by what they are made of (setting "텍스처 없는 곳에 무늬", read when a map opens; ?nopattern for test pictures)
-const patternOn = () => SET.patterns !== false && !/[?&]nopattern\b/.test(location.search);
+// a colour by what they are made of (?nopattern for test pictures)
+const patternOn = () => !/[?&]nopattern\b/.test(location.search);
 // drawn patterns for untextured surfaces: brightness and colour by material kind (bsp.js surfaceKind)
 const PATTERN_GLSL = `
   float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -3941,7 +3942,6 @@ settingShows.push(airShow);
 showAir();
 $('setSpeedo').onchange = (e) => setSpeedo(e.target.checked, false);
 $('setFps').onchange = (e) => { SET.showFps = e.target.checked; };
-$('setPattern').onchange = (e) => { SET.patterns = e.target.checked; };
 $('setPos').onchange = (e) => { SET.showPos = e.target.checked; };
 $('setAutoFull').onchange = (e) => { SET.autoFull = e.target.checked; };
 if (!(FINE_POINTER && navigator.keyboard && navigator.keyboard.lock)) for (const id of ['setAutoFullRow', 'setAutoFullNote']) $(id).remove();
@@ -3968,7 +3968,7 @@ $('setCc').onchange = (e) => { SET.cc = e.target.checked; };
 settingShows.push(() => { $('setCc').checked = SET.cc !== false; });
 $('setTitleMotion').onchange = (e) => { SET.titleMotion = e.target.checked; applyTitleMotion(); };
 settingShows.push(() => { $('setTitleMotion').checked = titleMotionOn(); });
-settingShows.push(() => { $('setPattern').checked = SET.patterns !== false; $('setFps').checked = SET.showFps; $('setPos').checked = SET.showPos; });
+settingShows.push(() => { $('setFps').checked = SET.showFps; $('setPos').checked = SET.showPos; });
 $('setReset').onclick = () => { Object.assign(SET, SETTINGS_DEFAULT); S.autoHop = hopAuto(); applyRules(); applySettingEffects(); applyTitleMotion(); };
 $('setApply').onclick = () => { saveSettings(); setSaved = { ...SET }; hopSaved = S.autoHop; };
 $('setOk').onclick = () => closeSettings(true, true);
@@ -3980,7 +3980,7 @@ $('mixBtn').onclick = () => mixOpen(true);
 $('setSndGame').innerHTML = GAME_LIST.map((g) => `<button data-g="${g.id}">${esc(g.label)}</button>`).join('');
 function showSoundGame() {
   for (const b of document.querySelectorAll('#setSndGame [data-g]')) b.classList.toggle('on', b.dataset.g === soundEdit);
-  $('mixGame').textContent = GAMES[soundEdit].label;
+  $('mixGame').textContent = GAMES[soundEdit].label; $('rowRegen').style.display = soundEdit === 'tf' ? '' : 'none'; // only TF2 has resupply lockers
 }
 for (const b of document.querySelectorAll('#setSndGame [data-g]')) b.onclick = () => { soundEdit = b.dataset.g; settingShows.forEach((f) => f()); };
 settingShows.push(showSoundGame);
@@ -5205,7 +5205,7 @@ function armSound(name, loop = false) {
     if (!buf || (s.channel && turn !== ARMS.turn) || (loop && ARMS.loop !== name)) return;
     if (s.channel && ARMS.src) try { ARMS.src.stop(); } catch {}
     const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), p = s.pitch || [100, 100], vol = (Array.isArray(s.vol) ? s.vol[0] + Math.random() * (s.vol[1] - s.vol[0]) : s.vol) * (goMap() ? 1 / 0.72 : 1); // CS:GO: weapons at 1 in its table (ambient.js goMix)
-    src.buffer = buf; src.playbackRate.value = (p[0] + Math.random() * (p[1] - p[0])) / 100; gain.gain.value = fxVolume(/[.](miss|hitworld)$|^(slash|wall)$/.test(name) ? 'Hit' : /[.](single|fire|spin|wind(up|down)|chargeup|modeswitch|explode)$|^weapon_minigun.clipempty$/.test(name) ? 'Shots' : 'Draw') * vol;
+    src.buffer = buf; src.playbackRate.value = (p[0] + Math.random() * (p[1] - p[0])) / 100; gain.gain.value = fxVolume(name === 'regenerate.touch' ? 'Regen' : /[.](miss|hitworld)$|^(slash|wall)$/.test(name) ? 'Hit' : /[.](single|fire|spin|wind(up|down)|chargeup|modeswitch|explode)$|^weapon_minigun.clipempty$/.test(name) ? 'Shots' : 'Draw') * vol;
     if (AMB.mixer && vol >= 0.15) AMB.mixer.duck(50, buf.duration / src.playbackRate.value);
     src.connect(gain).connect(audioCtx.bus); src.start(); if (s.channel) ARMS.src = src;
     if (loop) { src.loop = !/wind(up|down)$/.test(name); ARMS.loopSrc = src; }
@@ -5354,7 +5354,6 @@ function updatePauseUi() {
   $('pModeTl').textContent = `${L('벽 통과, 중력 없이 날기', 'Fly through walls, no gravity')}${FINE_POINTER ? ' · F' : ''}`;
   $('qNoclip').classList.toggle('on', S.mode !== 'walk');
   $('pColl').textContent = ONOFF(S.collView);
-  $('pMarkers').textContent = ONOFF(SET.markers);
   $('pGyro').textContent = ONOFF(S.gyro);
   if ($('pFull')) $('pFull').textContent = ONOFF(isFullscreen()); // no full screen item in the app
   // PC: whether Ctrl+W is safe right now
@@ -5385,10 +5384,10 @@ function selectPause(i) {
   const items = pauseItems();
   items.forEach((el, k) => el.classList.toggle('sel', k === Math.max(0, Math.min(items.length - 1, i))));
 }
-const CONTROLS_PC = EN ? [['W A S D', 'Move'], ['Space', 'Jump'], ['C or Ctrl', 'Crouch'], ['Shift', 'Faster in noclip · walk quietly (Counter-Strike)'], ['E', 'Use (the button or door you aim at)'], ['Mouse', 'Look around (click the screen to lock the mouse)'], ['Left / right click', 'Shoot, swing the melee weapon · Counter-Strike: slash / stab'], ['1–5, wheel', 'Switch weapons (TF2) · 3 draws the knife again (Counter-Strike)'],
-  ['F', 'Noclip on/off'], ['[ / ]', 'Noclip speed down / up by 100'], ['R', 'Reload (TF2)'], ['Y', 'Restart from your team\'s first spawn'], ['Z', 'Save a checkpoint (on the ground)'], ['X', 'Back to the checkpoint'], [',', 'Change class'], ['V', 'Collision view'], ['M', 'Markers (spawn points, boxes for props with missing models)'], ['Tab', 'Map info (while held)'], ['P', 'Speedometer'], ['H', 'Show or hide the key list'], ['Esc', 'Menu'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Hold Esc', 'Leave full screen']] : [])]
-  : [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게 · 조용히 걷기 (카운터 스트라이크)'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'], ['왼쪽 · 오른쪽 클릭', '쏘기, 근접 무기 휘두르기 · 카운터 스트라이크는 베기 · 찌르기'], ['1~5 · 휠', '무기 바꾸기 (팀포 2) · 3은 칼 다시 꺼내기 (카운터 스트라이크)'],
-  ['F', '노클립 켜기·끄기'], ['[ / ]', '노클립 속도 100씩 줄이기 / 늘리기'], ['R', '재장전 (팀포 2)'], ['Y', '다시 시작 (팀의 첫 스폰으로)'], ['Z', '체크포인트 저장 (땅에서만)'], ['X', '체크포인트로 가기'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['H', '키 안내 켜기·끄기'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
+const CONTROLS_PC = EN ? [['W A S D', 'Move'], ['Space', 'Jump'], ['C or Ctrl', 'Crouch'], ['Shift', 'Faster in noclip · walk quietly (Counter-Strike)'], ['E', 'Use (the button or door you aim at)'], ['Mouse', 'Look around (click the screen to lock the mouse)'], ['Left / right click', 'Shoot, swing the melee weapon · Counter-Strike: slash / stab'], ['1–5, wheel', 'Switch weapons'],
+  ['F', 'Noclip on/off'], ['[ / ]', 'Noclip speed down / up by 100'], ['R', 'Reload'], ['Y', 'Restart from your team\'s first spawn'], ['Z', 'Save a checkpoint (on the ground)'], ['X', 'Back to the checkpoint'], [',', 'Change class'], ['V', 'Collision view'], ['M', 'Markers (spawn points, boxes for props with missing models)'], ['Tab', 'Map info (while held)'], ['P', 'Speedometer'], ['H', 'Show or hide the key list'], ['Esc', 'Menu'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Hold Esc', 'Leave full screen']] : [])]
+  : [['W A S D', '이동'], ['Space', '점프'], ['C 또는 Ctrl', '앉기'], ['Shift', '노클립 중 빠르게 · 조용히 걷기 (카운터 스트라이크)'], ['E', '사용 (조준점의 버튼·문)'], ['마우스', '둘러보기 (화면을 클릭하면 마우스 고정)'], ['왼쪽 · 오른쪽 클릭', '쏘기, 근접 무기 휘두르기 · 카운터 스트라이크는 베기 · 찌르기'], ['1~5 · 휠', '무기 바꾸기'],
+  ['F', '노클립 켜기·끄기'], ['[ / ]', '노클립 속도 100씩 줄이기 / 늘리기'], ['R', '재장전'], ['Y', '다시 시작 (팀의 첫 스폰으로)'], ['Z', '체크포인트 저장 (땅에서만)'], ['X', '체크포인트로 가기'], [',', '병과 변경'], ['V', '충돌 보기'], ['M', '마커 (스폰 위치·모델 없는 프롭 상자)'], ['Tab', '맵 정보 (누르는 동안)'], ['P', '속도계'], ['H', '키 안내 켜기·끄기'], ['Esc', '메뉴'], ...(navigator.keyboard && navigator.keyboard.lock ? [['Esc 길게', '전체 화면 나가기']] : [])];
 const CONTROLS_TOUCH = EN ? [['Left half', 'Where you press is the joystick center: drag to move'], ['Right half', 'Drag to look around'], ['Jump / Crouch', 'Up / down in noclip'], ['Noclip · Spawn · Settings', 'Top left, next to the menu button'],
   ['Use', 'Use the button or door you aim at'], ['Attack', 'Swing the melee weapon in hand'], ['☰', 'Menu'], ['Gyro', 'Turn it on in the menu to look around by tilting the phone']]
   : [['왼쪽 절반', '누른 자리가 조이스틱 중심: 끌어서 이동'], ['오른쪽 절반', '끌어서 둘러보기'], ['점프 / 앉기', '노클립 중에는 위로 / 아래로'], ['노클립 · 스폰 · 설정', '왼쪽 위, 메뉴 버튼 옆'],
@@ -5416,7 +5415,6 @@ const PAUSE_ACTIONS = {
   game: () => switchGame(),
   mode: () => toggleMode(),
   coll: () => toggleColl(),
-  markers: () => setMarkers(!SET.markers),
   gyro: () => toggleGyro().then(updatePauseUi),
   info: () => { closePause(false); showScore(true, true); },
   controls: () => {

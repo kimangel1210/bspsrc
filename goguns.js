@@ -124,7 +124,6 @@ export class Hands {
     if (this.fitting && now >= this.fitting) { w.quiet = !w.quiet; this.fitting = 0; }
     if (this.shots3 && now >= this.burstAt) { this.shots3--; this.burstAt = now + g.burst.gap; if (w.clip > 0) this._shot(now, B, g); else this.shots3 = 0; }
     if (this.reloading && now >= this.reloading) { const n = Math.min(g.clip - w.clip, w.left); w.clip += n; if (!this.own.endless()) w.left -= n; this.reloading = 0; }
-    if (this.unzoomAt && now >= this.unzoomAt) { this.unzoomAt = 0; this._zoom(0); }
     if (this.rezoom && now >= this.next) { this._zoom(this.rezoom); this.rezoom = 0; }
     if (!a) this.dried = false;
     if (b && !this.held2 && now >= this.next2 && !this.reloading) {
@@ -135,13 +134,13 @@ export class Hands {
     if (now < this.next - 1e-6) return;
     if (a && (g.auto || !this.held)) {
       if (w.clip > 0) {
-        if (g.unzooms && this.zoomed) this.rezoom = this.zoomed; this._shot(now, B, g); if (this.rezoom) this.unzoomAt = now + 0.2 * seqDuration(this.anims, this.seq); // AE_WPN_UNZOOM
+        if (g.unzooms) this.rezoom = this.zoomed || 0; this._shot(now, B, g); if (g.unzooms && this.zoomed) this._zoom(0); // at once, with the shot
         if (w.burst) { this.shots3 = 2; this.burstAt = now + g.burst.gap; this.next = this.next2 = now + g.burst.next; } else { this.next = (g.auto && now - this.next < TICK ? this.next : now) + g.every; this.next2 = Math.max(this.next2, this.next); } return;
       }
       if (!this.dried) { this.dried = true; this.events.push(g.slot === 1 ? 'default.clipempty_rifle' : 'default.clipempty_pistol'); this.next = now + 0.2; } return;
     }
     if (((r && w.clip < g.clip) || (w.clip === 0 && !a)) && w.left > 0 && !this.reloading && !this.shots3 && !this.fitting) {
-      this._zoom(0, 0.001); this.rezoom = this.unzoomAt = 0; const len = this.play('reload'); this.next = this.next2 = now + len; this.reloading = now + len * g.filled; return; }
+      this._zoom(0, 0.001); this.rezoom = 0; const len = this.play('reload'); this.next = this.next2 = now + len; this.reloading = now + len * g.filled; return; }
     if (now >= this.idleAt && !this.reloading) this.play('idle');
   }
   _shot(now, B, g) {

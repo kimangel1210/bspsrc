@@ -11,7 +11,7 @@ export class CsHud {
   }
   remove() { this.count.remove(); this.glass.remove(); }
   draw(g, scoped, w, h, dpr) {
-    const now = g ? `${g.id} ${g.clip} ${g.left} ${h} ${dpr}` : 'off'; if (now !== this.now && (this.ready || !g)) { this.now = now; this._count(g, h, dpr); }
+    const now = g ? `${g.id} ${g.clip} ${g.left} ${g.burst ? 1 : 0} ${h} ${dpr}` : 'off'; if (now !== this.now && (this.ready || !g)) { this.now = now; this._count(g, h, dpr); }
     const seen = scoped ? `${w} ${h} ${dpr}` : 'off'; if (seen !== this.seen) { this.seen = seen; if (scoped) this._scope(w, h, dpr); this.glass.style.display = scoped ? 'block' : 'none'; }
   }
   _count(g, h, dpr) {
