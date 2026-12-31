@@ -16,7 +16,7 @@ const STYLE = `
 #goAmmo { position: fixed; right: 0; bottom: 0; width: ${px(220)}; height: ${px(54)}; pointer-events: none; display: none; background: linear-gradient(to left, transparent, #000000BB 10%, #000000CC 40%, #000000CC 70%, transparent); }
 #goAmmo > div { position: absolute; } #goAmmo svg { filter: drop-shadow(0 0 ${px(2)} #000000DD); }
 #goAmmo .clip { right: ${px(144)}; top: 50%; transform: translateY(-50%); } #goAmmo .left { right: ${px(100)}; top: calc(50% + ${px(6)}); transform: translateY(-50%); }
-#goAmmo .burst { left: ${px(78)}; top: ${px(8)}; display: flex; gap: ${px(2)}; } #goAmmo .row { left: ${px(125)}; top: 0; width: ${px(95)}; height: 100%; } #goAmmo .row > i { position: absolute; }
+#goAmmo .burst { left: ${px(78)}; top: ${px(3)}; display: flex; gap: ${px(2)}; } #goAmmo .row { left: ${px(125)}; top: 0; width: ${px(95)}; height: 100%; } #goAmmo .row > i { position: absolute; }
 #goWheel { position: absolute; left: 50%; top: 50%; width: ${px(612)}; height: ${px(612)}; margin: ${px(-306)} 0 0 ${px(-306)}; border-radius: 50%; background: rgba(66,66,66,.35); color: #fff; }
 #goWheel .w { position: absolute; left: 50%; top: ${px(6)}; width: ${px(260.16)}; height: ${px(300)}; transform-origin: 0.1% 99.9%; } #goWheel .w i { opacity: .75; }
 #goWheel .c { position: absolute; width: ${px(300)}; height: ${px(300)}; pointer-events: none; } #goWheel .c > * { position: absolute; left: 50%; top: 50%; }
