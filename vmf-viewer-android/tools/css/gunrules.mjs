@@ -27,4 +27,5 @@ process.exitCode=bad?1:0;
  const E=mk('elite',{});pre(E);const h=[];for(let i=0;i<40;i++){const n=E.shotsLog.length;E.tick(i%10===0);if(E.shotsLog.length>n)h.push(E.left)}ok('left, right',String(h)==='true,false,true,false',h);
  const Z=mk('sg552',{});pre(Z);Z.tick(0,1);ok('zoom 55 in 0.2',Z.z[1]===55&&Z.z[2]===.2,Z.z);const c0=Z.shotsLog.length;for(let i=0;i<91;i++)Z.tick(1);ok('slower zoomed: 11',Math.abs(Z.shotsLog.length-c0-11)<=1&&Z.zoomed===1,Z.shotsLog.length-c0);
  const Q=mk('famas',{});pre(Q);Q.tick(0,1);Q.tick();Q.tick(1);for(let i=0;i<30;i++)Q.tick(1);ok('famas burst',Q.shotsLog.length===3&&Q.own[1].clip===22);
+ let still=0;for(const id in C.GUNS){const A=mk(id,{},Math.random);pre(A);for(let k=0;k<30;k++){A.own[C.GUNS[id].slot].clip=5;A.next=0;const at=A.at;A.tick();A.tick(1);if(A.at===at)still++;A.shots3=0}}ok('every shot moves the gun',!still,still);
  console.log('more done');}

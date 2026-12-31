@@ -4995,7 +4995,7 @@ function drawFloor() {
   const f = ARMS.floor; if (!f || f.map !== S.map) return; const a = Math.min(1, S.acc / TICK);
   for (const g of f.list) {
     let o = CSF.objs.get(g.id); const { at, A } = f.place(g, a); if (o === undefined) CSF.objs.set(g.id, (o = flyer({ kind: 'cs_' + g.gun.id + (g.gun.quiet ? '_quiet' : ''), pos: g.body.c }))); if (!o) continue;
-    o.matrix.makeBasis(new THREE.Vector3(...A[0]), new THREE.Vector3(...A[1]), new THREE.Vector3(...A[2])).setPosition(...at); o.matrixWorldNeedsUpdate = true;
+    o.matrix.makeBasis(new THREE.Vector3(...A[1]), new THREE.Vector3(...A[0]).negate(), new THREE.Vector3(...A[2])).setPosition(...at); // the pictures are made a quarter turn off their bodies (the root bone turns them) o.matrixWorldNeedsUpdate = true;
   }
 }
 // the buy menu (B): anywhere and for nothing (the user's wish), otherwise laid out as the game's (resource/ui/buymenu_*.res)
