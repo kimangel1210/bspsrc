@@ -13,4 +13,11 @@
 
 `probe.c`(빌드 방법은 첫 줄)를 `LD_PRELOAD`로 끼우면 봇 하나의 버튼을 틱마다 정하고 반동(`aimPunch`), 화면 튐(`viewPunch`), 퍼짐(`m_fAccuracyPenalty`), `m_flRecoilIndex`, 탄창, 다음 발사 시각을 적는다. `SRV=<srv> run.sh <이름> <포트> "weapon_ak47:stand,weapon_ak47:duck"`, `probe.cfg`는 `csgo/cfg/`에. 네 개를 같이 돌리면 136가지가 약 2분.
 - 확인: AK-47 30발 반동 무늬, 갈릴·파마스·M4A4·M4A1-S·AUG·SG553 연사가 끝까지 나옴(선 채·앉아·걸으며·공중).
-- **아직 안 됨:** 경우가 바뀔 때 앞의 총이 남아 있어 AWP·기관단총·산탄총·기관총이 안 잡힘(총을 먼저 빼앗을 것), 권총은 누르고 있어서 한 발만 나감(`tap`으로).
+- 34종 전부 됨. 단발총은 틱마다 눌렀다 뗀다. 앞의 총은 `RemovePlayerItem`(298)으로 빼앗는다.
+
+## 알아낸 공식 (1/64초 한 틱, 소수점 다섯 자리까지 같음)
+
+- **쏠 때:** 반동 속도(`aimPunchAngleVel`)에 총마다 정해진 값이 더해지고, 화면 튐(`viewPunchAngle`)에 그 0.055배가 더해진다. 연사총은 몇 번째 발인지(`m_flRecoilIndex`)로 정해진 표(씨앗값으로 만든 것, 잰 값을 쓰면 됨), 단발총은 매번 다름: 크기 `recoil magnitude` ± variance, 각도 `recoil angle` ± variance(위가 0).
+- **매 틱:** 반동 각도의 크기를 e^(-8dt)배 하고 18dt를 뺀 뒤, 속도의 절반만큼 움직이고, 속도를 e^(-4.5dt)배 하고, 다시 절반 움직인다. 화면 튐은 e^(-18dt)배. 총알은 반동 각도의 `weapon_recoil_scale`(2)배로 나간다.
+- **몇 번째 발인지:** 연사 간격의 1.1배가 지나면 10^(-2t)로 줄어든다.
+- **퍼짐(GetInaccuracy, 0xd3ff60):** `m_fAccuracyPenalty` + 움직임 + 공중. 쏠 때마다 `inaccuracy fire`/1000이 더해지고 서 있는 값으로 10^(-t/회복 시간)로 돌아온다(회복 시간은 `recovery transition` 발 사이에서 final로 바뀜). 움직임: 속도가 최고 속도의 0.34~0.95배일 때 0~1, 걷기(Shift)가 아니면 그 네제곱근, × `inaccuracy move`. 공중: √|위아래 속도|가 √301.99의 0.25배에서 `jump apex`, 1배에서 `jump initial`, 0 이상 2배 이하. 착지: 떨어진 속도 × `inaccuracy land`. 합은 1까지.
