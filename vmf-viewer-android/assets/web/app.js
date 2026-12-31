@@ -714,7 +714,7 @@ const waterFragment = `
       float t = time * 15.0;   // every second frame of the 30 fps animation, blended
       float f0 = mod(floor(t), nCount), f1 = mod(f0 + 1.0, nCount);
       vec3 a = texture(nFrames, vec3(uv, f0)).xyz, b = texture(nFrames, vec3(uv, f1)).xyz;
-      return mix(a, b, fract(t)) * 2.0 - 1.0;
+      return mix(a, b, fract(t)) * 2.0 - 1.0; // a cheap copy keeps no strength of its own (alpha): it is 1 in the game's
     }
     vec2 p = vWorld.xy;        // no texture: a few moving waves instead
     float x = sin(p.x * 0.09 + time * 1.3) * 0.07 + sin((p.x + p.y) * 0.062 - time * 0.9) * 0.06 + sin(p.y * 0.22 + p.x * 0.14 + time * 2.1) * 0.04;
@@ -730,7 +730,7 @@ const waterFragment = `
     vec3 N = below ? vec3(n.xy, -n.z) : n;
     vec3 toEye = cameraPosition - vWorld;
     vec3 V = normalize(toEye);
-    float F = 0.02 + 0.98 * pow(1.0 - clamp(dot(V, N), 0.0, 1.0), 5.0);
+    float F = pow(1.0 - clamp(dot(V, N), 0.0, 1.0), 5.0);
     vec3 R = reflect(-V, N), rp = max(R, 0.0), rn = max(-R, 0.0);
     vec3 envC = env[0] * rp.x * rp.x + env[1] * rn.x * rn.x + env[2] * rp.y * rp.y + env[3] * rn.y * rn.y + env[4] * rp.z * rp.z + env[5] * rn.z * rn.z;
     vec3 fogC = below ? uFog : wFog;
@@ -738,11 +738,15 @@ const waterFragment = `
     vec3 c; float alpha = 1.0;
     if (refractOn) {
       vec2 suv = gl_FragCoord.xy / screenSize;
-      vec2 uv2 = suv + n.xy * refractAmt;   // as the game: the screen position moved by normal.xy × $refractamount
+      // as the game (water_ps2x_helper.h): the screen position moved by normal.xy × $refractamount × how deep the water is there, against $fogend
+      float reach = max(range.y - range.x, 1.0), slant = length(toEye) / max(vDepth, 1.0);
+      float deep = below ? 1.0 : clamp(max(linDepth(texture(sceneDepth, suv).r) - vDepth, 0.0) * slant / reach, 0.0, 1.0);
+      vec2 uv2 = suv + n.xy * refractAmt * deep;
       float sd = linDepth(texture(sceneDepth, uv2).r);
       if (sd < vDepth) { uv2 = suv; sd = linDepth(texture(sceneDepth, suv).r); } // that spot is in front of the water
       float thick = max(sd - vDepth, 0.0) * length(toEye) / max(vDepth, 1.0);       // water looked through
-      float murk = clamp((thick - range.x) / max(range.y - range.x, 1.0), 0.0, 1.0);
+      float murk = below ? clamp((thick - range.x) / reach, 0.0, 1.0) : clamp(clamp(thick / reach, 0.0, 1.0) - 0.05, 0.0, 1.0);
+      if (!below) F *= clamp((clamp(thick / reach, 0.0, 1.0) - 0.05) * 20.0, 0.0, 1.0); // no mirror at the very edge
       vec3 refr = mix(texture(sceneTex, uv2).rgb * (below ? uTint : refrTint), fogC, murk);
       c = below ? refr : mix(refr, envC * reflTint, F);
     } else {
@@ -759,7 +763,7 @@ function makeWaterMesh(geo, g, T) {
   const env = cube ? cube.env : [0, 1, 2, 3, 4, 5].map((i) => i === 4 ? new THREE.Vector3(SKY.r, SKY.g, SKY.b) : i === 5 ? v3(w.fogColor) : new THREE.Vector3(SKY.r, SKY.g, SKY.b).lerp(v3(w.fogColor), 0.5));
   const u = w.under || w;
   const mat = new THREE.ShaderMaterial({
-    vertexShader: waterVertex, fragmentShader: waterFragment, side: THREE.FrontSide, // the top is seen from above, the $bottommaterial face below it from under water transparent: true, depthWrite: false,
+    vertexShader: waterVertex, fragmentShader: waterFragment, side: THREE.FrontSide, transparent: true, depthWrite: false, // the top is seen from above, the $bottommaterial face below it from under water
     uniforms: {
       ...waterShared, nFrames: { value: nt ? nt.tex : WATER.noFrames || (WATER.noFrames = new THREE.DataArrayTexture(new Uint8Array(4), 1, 1, 1)) },
       nCount: { value: nt ? nt.n : 1 }, hasN: { value: !!nt },
