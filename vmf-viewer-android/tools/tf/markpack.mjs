@@ -1,5 +1,5 @@
 // The marks melee weapons leave (assets/web/marks.js) as one bundle for the bucket: marks.json, the pictures cut out of the game's sheets, and for
-// TF2 the sound of each material when struck (as MP3).
+// TF2 and CS:S the sound of each material when struck (as MP3).
 // usage: node markpack.mjs <tf|css|csgo> <scripts and materials of tfserver.mjs> <tf2_marks.zip of marks.html, unpacked> <node_modules/wasm-media-encoders> <out>
 // Then: node r2upload.mjs <out> <account> <bucket> [--prefix css/]
 import fs from 'fs'; import path from 'path'; import vm from 'vm'; import { gzipSync } from 'zlib';
@@ -20,14 +20,14 @@ function mark(name) { // decals/x_subrect -> { world, model }
   return r;
 }
 const list = parseKeyValues(text(css ? hl2 + 'scripts/decals_subrect.txt' : 'scripts/decals_subrect.txt')).children, letters = Object.fromEntries(Object.entries(list.find((n) => n.name.toLowerCase() === 'translationdata').kv).filter(([, v]) => v).map(([k, v]) => [k.toUpperCase(), v]));
-const use = css ? ['ManhackCut'] : ['Impact.Concrete', 'Impact.Metal', 'Impact.Wood', 'Impact.Glass', 'Impact.Dirt', 'Impact.Sand', 'BulletProof'], marks = {};
+const shoots = game !== 'csgo', use = !shoots ? ['ManhackCut'] : [...(css ? ['ManhackCut'] : []), 'Impact.Concrete', 'Impact.Metal', 'Impact.Wood', 'Impact.Glass', 'Impact.Dirt', 'Impact.Sand', 'BulletProof'].filter((n) => list.some((x) => x.name.toLowerCase() === n.toLowerCase())), marks = {};
 for (const n of use) marks[n] = Object.keys(list.find((x) => x.name.toLowerCase() === n.toLowerCase()).kv).map(mark).filter(Boolean);
 // later files add to and override earlier ones, key by key; "base" gives what is not said
 const raw = {}; for (const f of css ? [hl2 + 'scripts/surfaceproperties.txt', hl2 + 'scripts/surfaceproperties_hl2.txt', 'scripts/surfaceproperties_cs.txt'] : ['scripts/surfaceproperties.txt', 'scripts/surfaceproperties_hl2.txt', 'scripts/surfaceproperties_tf.txt']) for (const n of parseKeyValues(text(f)).children) Object.assign(raw[n.name.toLowerCase()] ??= {}, n.kv);
 const get = (n, k, d = 0) => { const x = raw[(n || '').toLowerCase()]; return !x || d > 9 ? undefined : x[k] !== undefined ? x[k] : x.base ? get(x.base, k, d + 1) : n === 'default' ? undefined : get('default', k, d + 1); };
-const surf = Object.fromEntries(Object.keys(raw).map((n) => [n, [String(get(n, 'gamematerial') || 'C').toUpperCase(), css ? '' : get(n, 'bulletimpact') || '']])), snd = {}, waves = [], miss = [], none = new Set();
-if (!css) {
-  const all = Object.fromEntries(Object.entries(parseSounds(text('scripts/game_sounds_physics.txt').replace(/"CompatibilityAttenuation"/gi, '"attenuation"'))).map(([k, v]) => [k.toLowerCase(), v]));
+const surf = Object.fromEntries(Object.keys(raw).map((n) => [n, [String(get(n, 'gamematerial') || 'C').toUpperCase(), shoots ? get(n, 'bulletimpact') || '' : '']])), snd = {}, waves = [], miss = [], none = new Set();
+if (shoots) {
+  const all = Object.fromEntries(Object.entries(parseSounds((text(hl2 + 'scripts/game_sounds_physics.txt') + (css ? '\n' + text('scripts/game_sounds_physics.txt') : '')).replace(/"CompatibilityAttenuation"/gi, '"attenuation"'))).map(([k, v]) => [k.toLowerCase(), v]));
   for (const [, n] of Object.values(surf)) if (n) { const d = all[n.toLowerCase()]; if (d) snd[n.toLowerCase()] = d; else none.add(n); }
   const Enc = (() => { const m = { exports: {} }; vm.runInThisContext('(function (module, exports) {' + fs.readFileSync(path.join(pkg, 'dist/umd/WasmMediaEncoder.min.js'), 'utf8') + '\n})')(m, m.exports); return m.exports; })();
   const page = fs.readFileSync(new URL('ambsounds.src.html', import.meta.url), 'utf8'), code = page.slice(page.indexOf('// WAV (PCM'), page.indexOf('const T = Array.from(')), convert = new Function('WasmMediaEncoder', 'WASM', code + '\nreturn convert;')(Enc, fs.readFileSync(path.join(pkg, 'wasm/mp3.wasm')).toString('base64'));
