@@ -63,6 +63,7 @@ export const SOUNDS = {
   'weapon_stickybomblauncher.boltback': s(0.45, 'stickybomblauncher_boltback'), 'weapon_stickybomblauncher.boltforward': s(0.45, 'stickybomblauncher_boltforward'), 'player.usedeny': { vol: 0.32, waves: ['sound/common/wpn_denyselect.wav'] },
   'weapon_grenade_pipebomb.explode': s(1, 'pipe_bomb1', 'pipe_bomb2', 'pipe_bomb3'), 'grenade.impacthard': s(1, 'grenade_impact', 'grenade_impact2', 'grenade_impact3'),
   'weapon_syringegun.single': on(s(1, 'syringegun_shoot')), 'weapon_syringegun.clipempty': s(0.7, 'pistol/pistol_empty'), 'weapon_syringegun.reload1': on(s(0.75, 'syringegun_reload_air1')), 'weapon_syringegun.reload2': s(0.5, 'syringegun_reload_glass2'), 'weapon_syringegun.reload3': s(0.75, 'syringegun_reload_air2'),
+  'weapon_flamethrower.fire': s(1, 'flame_thrower_start'), 'weapon_flamethrower.fireloop': s(1, 'flame_thrower_loop'), 'weapon_flamethrower.winddown': s(1, 'flame_thrower_end'), 'weapon_flamethrower.pilotloop': s(0.25, 'flame_thrower_pilot'), 'weapon_flamethrower.airburstattack': { ...s(1, 'flame_thrower_airblast'), pitch: [95, 105] },
   'regenerate.touch': { vol: 1, waves: ['sound/items/regenerate.wav'] },
   'tfplayer.recharged': { vol: 1, waves: ['sound/player/recharged.wav'] },
   'weapon_bonesaw.miss': swing, 'weapon_bonesaw.hitworld': metal,
@@ -87,6 +88,8 @@ export const SHOTS_FILE = 'weapons/shots.bin.gz'; // the sounds of shooting and 
 const wm = (n) => `models/weapons/w_models/w_${n}`;
 export const FLYERS = { rocket: wm('rocket'), grenade: wm('grenade_grenadelauncher'), sticky: wm('stickybomb'), syringe: wm('syringe_proj'), ...Object.fromEntries(['shotgun', 'sniperrifle'].map((n) => ['shell_' + n, `models/weapons/shells/shell_${n}`])) }; // and spent shells
 // the particle systems (particles.js) of what flies and goes off, by team where they differ: tf_fx_explosions.cpp, GetTrailParticleName of each
+// the flamethrower's own bundle: its particles, their pictures, its sounds. Until it is in the bucket the flamethrower is only held
+export const FLAME_FILE = 'weapons/flame.bin.gz', FLAME_PCF = 'particles/flamethrower.pcf', FLAME_FX = { fire: 'new_flame', wet: 'flamethrower_underwater', blast: 'pyro_blast' };
 export const FX_MORE = 'particles/water.pcf', SPLASH = ['water_bulletsplash01', 'water_bulletsplash01_minigun']; // where bullets go into water; not in older bundles
 export const FX_FILES = ['explosion', 'rockettrail', 'stickybomb', 'nailtrails', 'muzzle_flash', 'bullet_tracers', 'shellejection'].map((n) => `particles/${n}.pcf`);
 const team = (n) => [`${n}_red`, `${n}_blue`];
@@ -97,9 +100,9 @@ export const TRAIL_WET = 'rockettrail_underwater', BOOMS = { wall: 'ExplosionCor
 // (FX_FireBullets: 2, the minigun the usual 4). brass: the shell that comes out when the motion says so (event 6002; pistols have none), for the minigun a stream of them.
 // A rocket launcher shows nothing in the first person, a sniper's bullet leaves nothing
 const flash = (muzzle, tracer = null, every = 2) => ({ muzzle, tracer: tracer && team(tracer), every }), SG = { ...flash('muzzle_shotgun', 'bullet_shotgun_tracer01'), brass: 'shell_shotgun' }, PS = flash('muzzle_pistol', 'bullet_pistol_tracer01');
-export const FLASH = { scout: { 1: { ...flash('muzzle_scattergun', 'bullet_scattergun_tracer01'), brass: 'shell_shotgun' }, 2: PS }, soldier: { 2: SG }, pyro: { 2: SG }, demoman: { 1: flash('muzzle_grenadelauncher'), 2: flash('muzzle_pipelauncher') },
+export const FLASH = { scout: { 1: { ...flash('muzzle_scattergun', 'bullet_scattergun_tracer01'), brass: 'shell_shotgun' }, 2: PS }, soldier: { 2: SG }, pyro: { 1: { flame: true }, 2: SG }, demoman: { 1: flash('muzzle_grenadelauncher'), 2: flash('muzzle_pipelauncher') },
   heavy: { 1: { ...flash('muzzle_minigun_constant', 'bullet_tracer01', 4), constant: true, stream: 'eject_minigunbrass' }, 2: SG }, engineer: { 1: SG, 2: PS }, medic: { 1: flash('muzzle_syringe') }, sniper: { 1: { ...flash('muzzle_sniperrifle'), brass: 'shell_sniperrifle' }, 2: flash('muzzle_smg', 'bullet_pistol_tracer01') }, spy: { 1: flash('muzzle_revolver', 'bullet_pistol_tracer01') } };
-export const FX_USED = [...Object.values(FLASH).flatMap((c) => Object.values(c).flatMap((x) => [x.muzzle, ...(x.tracer || []), ...(x.stream ? [x.stream] : [])])), ...Object.values(TRAILS).flat(), ...READY, TRAIL_WET, ...Object.values(BOOMS)];
+export const FX_USED = [...Object.values(FLASH).flatMap((c) => Object.values(c).filter((x) => x.muzzle).flatMap((x) => [x.muzzle, ...(x.tracer || []), ...(x.stream ? [x.stream] : [])])), ...Object.values(TRAILS).flat(), ...READY, TRAIL_WET, ...Object.values(BOOMS)];
 export const DOT_FILES = ['red', 'blue'].map((c) => `materials/effects/sniperdot_${c}.vtf`); // a sniper's dot, by team
 // Two bundles per class in the bucket: 'melee' (arms, motions, the melee weapon: all a phone needs) and 'guns'.
 export const bundleFile = (cls, part) => `weapons/${cls}-${part}.bin.gz`;
@@ -107,7 +110,7 @@ const slotsOf = (cls, part) => part === 'original' ? [HANDS[cls].original] : HAN
 const mdlSet = (m) => [m + '.mdl', m + '.vvd', m + '.dx90.vtx'];
 const armsOf = (cls) => `${C}c_${HANDS[cls].arms}_arms`, animsOf = (cls) => `${C}c_${HANDS[cls].arms}_animations.mdl`;
 const used = (cls) => { // the motions a class needs out of the hundred in its file
-  const ok = new Set([...HANDS[cls].slots, ...(HANDS[cls].original ? [HANDS[cls].original] : [])].filter((w) => !w.whole).flatMap((w) => ['draw', 'idle', 'idle_tap', ...((GUNS[cls] || {})[w.key] ? ['fire', 'reload', 'reload_start', 'reload_loop', 'reload_end', 'spool_up', 'spool_idle', 'spool_down', 'autofire', 'reload_finish'] : []), ...(w.melee ? ['swing_a', 'swing_b', 'stab_a', 'stab_b', 'stab_c', 'swing_left', 'swing_right'] : [])].map((n) => w.pre + n)));
+  const ok = new Set([...HANDS[cls].slots, ...(HANDS[cls].original ? [HANDS[cls].original] : [])].filter((w) => !w.whole).flatMap((w) => ['draw', 'idle', 'idle_tap', ...((GUNS[cls] || {})[w.key] ? ['fire', 'alt_fire', 'reload', 'reload_start', 'reload_loop', 'reload_end', 'spool_up', 'spool_idle', 'spool_down', 'autofire', 'reload_finish'] : []), ...(w.melee ? ['swing_a', 'swing_b', 'stab_a', 'stab_b', 'stab_c', 'swing_left', 'swing_right'] : [])].map((n) => w.pre + n)));
   return (n) => ok.has(n);
 };
 const slash = (p) => String(p).toLowerCase().replace(/\\/g, '/').replace(/\.vtf$/, '');
@@ -199,7 +202,7 @@ export class Hands {
   constructor(set, key, own = null, does = null) {
     this.set = set; this.guns = {}; this.gun = null; this.ticks = 0;
     const play = (n) => { const i = this.find(n === 'idle' ? [this.weapon.pre + 'idle', this.weapon.pre + 'idle_tap'] : [this.weapon.pre + n, ...(MOTION[n] ? [this.weapon.pre + MOTION[n]] : [])]); if (i < 0) return 0; this.play(i, this.t); return seqDuration(this.anims, i); };
-    if (own && does) for (const [k, spec] of Object.entries(GUNS[set.cls] || {})) if (!spec.launch || does.has(spec.launch)) this.guns[k] = new Gun(set.original && k === '1' ? ORIGINAL : spec, k, own, { ...does, play, sound: (n) => this.events.push(n), loop: (n) => this.events.push({ loop: n }) });
+    if (own && does) for (const [k, spec] of Object.entries(GUNS[set.cls] || {})) if ((!spec.launch && spec.kind !== 'flame') || does.has(spec.launch || 'flame')) this.guns[k] = new Gun(set.original && k === '1' ? ORIGINAL : spec, k, own, { ...does, play, sound: (n) => this.events.push(n), loop: (n) => this.events.push({ loop: n }) });
     this.events = []; this.fades = []; this.next = 0; this.t = 0; this.draw(key, 0); }
   get anims() { return this.weapon.whole ? this.weapon.model.anim : this.set.anims; }
   find(names) { const q = this.anims.seqs.map((x, i) => [x, i]).filter(([x]) => names.includes(x.name)); return q.length ? q[Math.floor(Math.random() * q.length)][1] : -1; }

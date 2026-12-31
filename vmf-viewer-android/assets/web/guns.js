@@ -7,7 +7,7 @@ const pistol = { damage: 15, pellets: 1, spread: 0.04, delay: 0.15, clip: 12, po
 // class -> weapon key -> its script. No clip: it fires from what is carried
 export const GUNS = {
   scout: { 1: shot({ pool: 'primary', punch: 3, fire: 'weapon_scatter_gun.single', dry: 'weapon_scatter_gun.empty' }), 2: pistol },
-  soldier: { 1: { launch: 'rocket', damage: 90, delay: 0.8, clip: 4, pool: 'primary', singly: true, fire: 'weapon_rpg.single' }, 2: shot() }, pyro: { 2: shot() },
+  soldier: { 1: { launch: 'rocket', damage: 90, delay: 0.8, clip: 4, pool: 'primary', singly: true, fire: 'weapon_rpg.single' }, 2: shot() }, pyro: { 1: { kind: 'flame', delay: 0.02, clip: -1, pool: 'primary', perSecond: 14, blast: 20 }, 2: shot() },
   demoman: { 1: { launch: 'grenade', damage: 100, delay: 0.6, clip: 4, pool: 'primary', singly: true, shell: 0.6, punch: 3, fire: 'weapon_grenadelauncher.single' },
     2: { kind: 'sticky', launch: 'sticky', damage: 120, delay: 0.6, clip: 8, pool: 'secondary', singly: true, punch: 3, fire: 'weapon_stickybomblauncher.single' } },
   medic: { 1: { launch: 'syringe', damage: 10, delay: 0.1, clip: 40, pool: 'primary', fire: 'weapon_syringegun.single', dry: 'weapon_syringegun.clipempty' } },
@@ -35,6 +35,7 @@ export class Ammo {
 
 /**
  * One gun in hand. host: { play(motion) -> its length, sound(name), loop(name or null), shoot({ dirs: [[x, y]...] to the right and up, damage, range }),
+ * flame(what: 'fire', 'pilot' or null), burn(): one more flame, blast(), blocked(), under(): for the flamethrower;
  * launch(what, damage, speed), detonate(), punch(degrees), zoom(on), jumping() }. Motions: fire, pull, reload, reload_start, reload_loop, reload_end, idle, spool_up, spool_idle, spool_down.
  */
 export class Gun {
@@ -52,11 +53,11 @@ export class Gun {
   get stuck() { return this.spec.kind === 'minigun' && (this.state !== 'idle' || this.now < this.slowing); }
   /** drawn: ready at `ready` */
   draw(now, ready, len) { this.next = Math.max(this.next, ready); this.next2 = Math.max(this.next2, ready); this.idle = now + len; this.mode = 'start'; this.reloading = false; this.dried = false; this.held = 0; }
-  holster() { this.held = 0; this.mode = 'start'; this.reloading = false; this.state = 'idle'; this.spun = this.firing = -1; this.zoomOut(); this.host.loop(null); }
+  holster() { this.held = 0; this.mode = 'start'; this.reloading = false; this.state = 'idle'; this.spun = this.firing = -1; this.zoomOut(); this.host.loop(null); if (this.spec.kind === 'flame') { this.min = 0; this.light(null); } }
   /** b: { attack, attack2, reload } held */
   tick(now, b) {
     this.now = now;
-    if (this.spec.kind === 'rifle') this.rifle(now, b); else if (this.spec.kind === 'minigun') this.minigun(now, b); else this.plain(now, b);
+    if (this.spec.kind === 'rifle') this.rifle(now, b); else if (this.spec.kind === 'flame') this.flames(now, b); else if (this.spec.kind === 'minigun') this.minigun(now, b); else this.plain(now, b);
   }
   // ---------------------------------------------------------------- guns with clips (CTFWeaponBase::ItemPostFrame, ItemBusyFrame)
   plain(now, b) {
@@ -120,6 +121,32 @@ export class Gun {
     // less sure and weaker in its first second of spinning
     const t = Math.max(now - this.spun - 0.75, now - this.firing), g = this.spec;
     this.shoot(now, t < 1 ? g.damage * remap(t, 0.2, 1, 0.5, 1) : g.damage, t < 1 ? g.spread * remap(t, 0, 1, 1.5, 1) : g.spread); this.idle = now + 0.2;
+  }
+  // ---------------------------------------------------------------- the flamethrower (CTFFlameThrower::ItemPostFrame, PrimaryAttack, SecondaryAttack, FireAirBlast)
+  light(what) { if (what !== (this.lit || null)) { this.lit = what; this.host.flame(what); } }
+  flames(now, b) {
+    const g = this.spec; let attack = b.attack, blown = false;
+    if (this.state === 'blast' && now >= this.calm) this.state = 'idle'; // the server's word, 0.05 s after
+    if (b.attack2 && now >= this.next2 - 1e-6 && !this.host.under() && this.left >= g.blast) { // compressed air
+      blown = true; this.light(null); this.state = 'blast'; this.min = 0; this.idle = now + this.host.play('alt_fire'); this.next2 = now + 0.75; this.next = now + 1; this.calm = now + 0.05;
+      this.ammo.use(g.pool, g.blast); this.host.blast(); this.host.sound('weapon_flamethrower.airburstattack');
+    }
+    if (this.both && attack && !b.attack2) attack = false; this.both = b.attack && b.attack2; // no air again and again while the trigger is held
+    const forced = this.min > 0 && now < this.min; // a tap burns for a fifth of a second
+    if (!blown) {
+      if ((attack || forced) && this.left > 0) this.burn(now); else if (this.state === 'start' || this.state === 'fire') this.douse(now);
+    }
+    if (this.state === 'idle') this.light(this.left > 0 ? 'pilot' : null);
+    if (!attack && !b.attack2 && !forced && now >= this.idle) this.idle = now + this.host.play('idle');
+  }
+  douse(now) { this.state = 'idle'; this.min = 0; this.idle = now; }
+  burn(now) {
+    const g = this.spec; if (now < this.next - 1e-6) return;
+    if (this.host.blocked()) { if (this.state !== 'idle') this.douse(now); return; } // the muzzle is in a wall
+    if (this.state === 'idle') { this.host.play('fire'); this.state = 'start'; this.calm = now + 0.16; if (!this.min) this.min = now + 0.2; } else if (this.state === 'start' && now > this.calm) this.state = 'fire';
+    this.light('fire'); if (!this.host.under()) this.host.burn();
+    this.rest = (this.rest || 0) + g.perSecond * g.delay; const n = Math.floor(this.rest); if (n > 0) { this.ammo.use(g.pool, n); this.rest = Math.floor((this.rest - n) * 100 + 1e-6) / 100; }
+    this.next = now + g.delay; this.idle = now + g.delay;
   }
   // ---------------------------------------------------------------- the sniper rifle
   zoomIn() { if (this.left <= 0) return; this.zoomed = true; this.host.zoom(true); }
