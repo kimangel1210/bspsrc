@@ -67,8 +67,8 @@ export class Hands {
     if (now >= this.next && (a || b)) {
       const s = a ? SLASH : STAB, met = hit(s.reach, null) || hit(s.reach, BOX), kind = met ? 'hit' : 'miss';
       if (a) { this.side ^= 1; this.play(`light_${kind}${2 - this.side}`, now); } else this.play(`heavy_${kind}1`, now);
-      this.next = now + (met ? s.hit : s.miss); this.events.push(met ? 'wall' : 'slash');
-      if (met) this.struck = { hit: met, damage: s.damage, type: 'bullet' };
+      const quick = now < this.next + 0.4; this.next = now + (met ? s.hit : s.miss); if (!met || !met.stand) this.events.push(met ? 'wall' : 'slash'); // a body has its own sound
+      if (met) this.struck = { hit: met, damage: s.damage, type: 'bullet', stab: !a, quick };
     }
     if (now > this.idleAt) this.play(Math.random() < 0.75 ? 'idle1' : 'idle2', now); // the weights in the file: 3 to 1
     this.fades = this.fades.filter((f) => now - f.since < FADE);

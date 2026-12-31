@@ -3,6 +3,11 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.19.8', date: '2026-12-31', items: [
+    ['글로벌 오펜시브 맵에서도 T를 누르면 분신이 섭니다. 맵마다 나오는 캐릭터가 지금 자세와 총 그대로 서고, 피해와 피, 쓰러지는 모습도 그 게임을 따릅니다', 'pc'],
+    ['T를 톡 누르면 항상 분신이 하나 더 섭니다. 1초 동안 누르면 조준한 분신을, 조준한 것이 없으면 모두 지웁니다', 'pc'],
+    '소스 조준선에 투명도와 검은 외곽선(원작에 없음, 처음에는 꺼짐)을 넣고, 길이와 두께를 앞으로 꺼냈습니다',
+  ] },
   { v: '1.19.7', date: '2026-12-31', items: [
     '설정에 조준선 탭이 생겼습니다. 팀포, 소스, 글옵의 조준선을 게임마다 따로 고르고, 크기와 색을 원작 메뉴처럼 바꿀 수 있습니다',
     '팀포는 원작 프리셋을, 글옵은 CSGO-로 시작하는 조준선 공유 코드를 쓸 수 있습니다',

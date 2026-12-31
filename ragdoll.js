@@ -28,7 +28,7 @@ function far(points, mid) { const out = new Set(); for (let i = 0; i < 14; i++) 
 export class Ragdoll {
   /** body: readBody(); bones: the model's (parents, poseToBone); world: each bone's matrix in the map; near(mn, mx) -> trace(a, b) -> { fraction, normal, startSolid } or null */
   constructor(body, bones, world, near) {
-    Object.assign(this, { bones, near, age: 0, still: 0, done: false }); const at = new Map(bones.map((b, i) => [b.name, i]));
+    Object.assign(this, { bones, near, age: 0, still: 0, done: false }); const at = new Map(bones.map((b, i) => [b.name.toLowerCase(), i]));
     this.parts = body.parts.map((s) => { const b = at.get(s.bone), P = placeOf(world, b * 12); return { ...s, b, q: P.q, c: add(P.at, turn(P.q, s.mid)), v: [0, 0, 0], w: [0, 0, 0], im: 1 / s.mass, ii: s.inertia.map((x) => 1 / x) }; }); this.of = new Map(this.parts.map((p) => [p.b, p]));
     const rest = (i) => { const M = bones[i].poseToBone, P = placeOf(M), q = inv(P.q); return { q, at: turn(q, P.at.map((x) => -x)) }; }; // where bones are as the model was made: the joints are straight there
     this.joints = body.joints.map((j) => { const a = this.parts[j.parent], b = this.parts[j.child], A = rest(a.b), B = rest(b.b), o = sub(b.c, turn(b.q, b.mid)); return { ...j, a, b, ra: turn(inv(a.q), sub(o, a.c)), rb: b.mid.map((x) => -x), to: norm(mul(inv(A.q), B.q)) }; });
