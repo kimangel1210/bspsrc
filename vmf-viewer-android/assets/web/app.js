@@ -72,7 +72,7 @@ const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------- settings (saved in this browser)
 const SETTINGS_KEY = 'vmfviewer.settings';
-const SETTINGS_DEFAULT = { sens: 5, zoomTf: 1, zoomCs: 1, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, ambient: 0.5, mixSteps: 1, mixShots: 1, mixDraw: 1, mixHit: 1, mixThings: 1, mixRegen: 1, mixZone: 1, mixMap: 1, mixMusic: 1, showFps: false, showPos: false, markers: false, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 70, cross: 'game', keys: true, autoFull: true, cc: true, flySpeed: 900, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
+const SETTINGS_DEFAULT = { sens: 5, zoomTf: 1, zoomCs: 1, touch: 1, fov: 90, speedo: false, volume: 0.5, music: 0.6, ambient: 0.5, mixSteps: 1, mixShots: 1, mixDraw: 1, mixHit: 1, mixThings: 1, mixRegen: 1, mixZone: 1, mixMap: 1, mixMusic: 1, showFps: false, showPos: false, markers: false, quality: '', airAuto: true, airAccel: 10, knife: true, vmFov: 70, cross: 'game', crossOf: {}, keys: true, autoFull: true, cc: true, flySpeed: 900, titleMotion: true, fill: true, askDl: true }; // quality '': the device's default
 // The sound settings are kept for each game: TF2's under their plain names, the others' with the game in front ("css.volume").
 // A new one (games.js) starts with what is set for TF2.
 const MIX_KEYS = ['mixSteps', 'mixShots', 'mixDraw', 'mixHit', 'mixThings', 'mixRegen', 'mixZone', 'mixMap', 'mixMusic'], SOUND_KEYS = ['volume', 'ambient', ...MIX_KEYS];
@@ -3958,8 +3958,9 @@ settingShows.push(() => { $('setFill').checked = SET.fill !== false; });
 $('setHop').onchange = (e) => { S.autoHop = e.target.checked; applyRules(); };
 settingShows.push(() => { if ($('setHop')) { $('setHop').checked = S.autoHop; $('setHop').disabled = !S.map; } }); // the row is gone on phones
 if (!FINE_POINTER) for (const el of document.querySelectorAll('.hopOnly')) el.remove();
-for (const b of document.querySelectorAll('#setCross [data-x]')) b.onclick = () => { SET.cross = b.dataset.x; showCross(); };
-function showCross() { for (const b of document.querySelectorAll('#setCross [data-x]')) b.classList.toggle('on', b.dataset.x === (SET.cross === 'off' ? 'off' : 'game')); }
+for (const b of document.querySelectorAll('#setCross [data-x]')) b.onclick = () => { SET.cross = b.dataset.x; CROSS.now = ''; showCross(); };
+var crossEdit = null, CROSSED = {}; // CROSSED: the game's own pictures of TF2's crosshairs
+function showCross() { showCrossTab(); for (const b of document.querySelectorAll('#setCross [data-x]')) b.classList.toggle('on', b.dataset.x === (SET.cross === 'off' ? 'off' : 'game')); }
 settingShows.push(showCross);
 $('setEndless').onchange = (e) => { SET.endless = e.target.checked; };
 $('setStandHits').onchange = (e) => { SET.standHits = e.target.checked; }; $('setStandArmor').onchange = (e) => { SET.standArmor = e.target.checked; for (const c of STAND.list) freshStand(c); };
@@ -3980,6 +3981,8 @@ $('setX').onclick = () => closeSettings(true, true);
 // the sound details, a small window over the settings: its changes are kept or dropped with theirs
 const mixOpen = (on) => { mixTip(false); $('mixPop').classList.toggle('on', on); (on ? $('mixOk') : $('mixBtn')).focus(); };
 $('mixBtn').onclick = () => mixOpen(true);
+$('setCrossGame').innerHTML = GAME_LIST.map((g) => `<button data-g="${g.id}">${esc(g.label)}</button>`).join(''); for (const b of document.querySelectorAll('#setCrossGame [data-g]')) b.onclick = () => { crossEdit = b.dataset.g; $('crossNote').textContent = ''; showCrossTab(); };
+$('crossReset').onclick = () => { SET.crossOf = { ...SET.crossOf, [crossEdit]: undefined }; CROSS.now = ''; $('crossNote').textContent = ''; showCrossTab(); };
 $('setSndGame').innerHTML = GAME_LIST.map((g) => `<button data-g="${g.id}">${esc(g.label)}</button>`).join('');
 function showSoundGame() {
   for (const b of document.querySelectorAll('#setSndGame [data-g]')) b.classList.toggle('on', b.dataset.g === soundEdit);
@@ -4014,6 +4017,7 @@ function showTab(t) {
   setTab = t;
   for (const b of document.querySelectorAll('#settings [data-tab]')) b.classList.toggle('on', b.dataset.tab === t);
   for (const pg of document.querySelectorAll('#settings [data-page]')) pg.classList.toggle('on', pg.dataset.page === t);
+  if (t === 'cross') showCross();
 }
 for (const b of document.querySelectorAll('#settings [data-tab]')) b.onclick = () => showTab(b.dataset.tab);
 function openSettings() {
@@ -4021,7 +4025,8 @@ function openSettings() {
   if (document.pointerLockElement) document.exitPointerLock();
   S.keys.clear(); S.settingsOpen = true;
   setSaved = { ...SET }; hopSaved = S.autoHop;
-  if (S.map) soundEdit = playing().id; // the game being played comes first
+  if (S.map) soundEdit = crossEdit = playing().id; // the game being played comes first
+  $('crossNote').textContent = '';
   applySettingEffects();
   $('rawNote').style.display = FINE_POINTER && rawMouse === false ? '' : 'none';
   $('tabMouse').style.display = FINE_POINTER ? '' : 'none';
@@ -4042,7 +4047,7 @@ function openSettings() {
 function closeSettings(relock = false, keep = true) {
   if (!S.settingsOpen) return;
   S.settingsOpen = false; $('mixPop').classList.remove('on'); mixTip(false);
-  if (!keep) { Object.assign(SET, setSaved); S.autoHop = hopSaved; applyRules(); }
+  if (!keep) { Object.assign(SET, setSaved); CROSS.now = ''; S.autoHop = hopSaved; applyRules(); }
   saveSettings();
   applySettingEffects();
   $('settings').style.display = 'none';
@@ -4104,18 +4109,54 @@ const knifeOn = () => !!S.map && playing().hands === 'knife';
 // The crosshair of the game the map is played as (crosshair.js): TF2's follows the weapon in hand, and stays that of the last one in noclip.
 // Without the picture (offline, not there): the plain cross
 var CROSS = { mod: null, pic: undefined, now: '' };
+const crossOwn = (g = playing().id) => CROSS.mod.usual(g, (SET.crossOf || {})[g]);
+const crossMod = () => (CROSS.job = CROSS.job || import('./crosshair.js').then((m) => { CROSS.mod = m; }).catch((err) => { CROSS.job = null; console.warn('crosshair', err); }));
+/** TF2's crosshairs to pick from (materials/vgui/crosshairs), once */
+function crossPresets() {
+  return (CROSS.presets = CROSS.presets || (async () => {
+    await HOSTED.ready; const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === 'tf'); if (!g) return; const [V, { decodeVtf }] = await Promise.all([import('./viewmodel.js'), import('./bsp.js')]);
+    for (const [p, b] of V.readBundle(await fetchKept(g, 'cross/presets.bin.gz'))) CROSSED[p.split('/').pop().replace('.vtf', '')] = decodeVtf(b, 256); CROSS.now = ''; showCrossTab();
+  })().catch((err) => { CROSS.presets = null; console.warn('crosshairs', err); }));
+}
+/** one crosshair on a canvas, as it is now or (still) at rest. -> false: its picture is not there yet */
+function drawCross(c, g, o, env) {
+  const M = CROSS.mod; if (g !== 'tf') { M.drawCs(c, g, o, env); return true; }
+  if (o.shape) { const p = CROSSED[o.shape]; if (!p) { crossPresets(); return false; } M.drawPicture(c, p, [0, 0, p.w], 64 * o.scale / 32, [o.r, o.g, o.b], env.dpr); return true; } // 32 pixels to each side at 32 (CHudTFCrosshair::Paint)
+  if (!CROSS.pic) { if (CROSS.pic === undefined) { CROSS.pic = null; loadCross().then(() => { CROSS.now = ''; showCrossTab(); }).catch((err) => console.warn('crosshair', err)); } return false; } M.drawTf(c, CROSS.pic, M.crossOf(env.cls, env.key), o, env.dpr); return true;
+}
+// the crosshair tab: rows made from crosshair.js FIELDS for the game picked
+function setCrossOf(more) { const g = crossEdit; SET.crossOf = { ...SET.crossOf, [g]: { ...crossOwn(g), ...more } }; CROSS.now = ''; showCrossTab(); }
+function showCrossTab() {
+  if (!S.settingsOpen || setTab !== 'cross') return; if (!CROSS.mod) { crossMod().then(() => CROSS.mod && showCrossTab()); return; }
+  crossEdit = crossEdit || playing().id; const g = crossEdit, M = CROSS.mod, o = crossOwn(g), box = $('crossRows'), dpr = window.devicePixelRatio || 1; for (const b of document.querySelectorAll('#setCrossGame [data-g]')) b.classList.toggle('on', b.dataset.g === g);
+  const list = M.FIELDS[g].filter((f) => (FINE_POINTER || !f.gun)), up = list.filter((f) => !f.when || f.when(o)), key = g + up.map((f) => f.k).join() + Object.keys(CROSSED).length;
+  if (box.dataset.key !== key) { // other rows than before
+    const more = box.querySelector('details'), open = more && more.open; box.dataset.key = key; box.innerHTML = ''; let to = box;
+    for (const f of up) {
+      if (f.more && to === box) { to = document.createElement('details'); to.open = !!open; to.innerHTML = `<summary class="vg-note">${L('고급 (크기)', 'Advanced (size)')}</summary>`; box.append(to); }
+      const row = document.createElement('div'), name = L(f.ko, f.en); row.className = 'vg-row'; row.dataset.k = f.k; to.append(row);
+      if (f.kind === 'check') { row.innerHTML = `<label class="vg-check"><input type="checkbox"><b></b><span>${name}</span></label>`; row.querySelector('input').onchange = (e) => setCrossOf({ [f.k]: e.target.checked }); }
+      else if (f.kind === 'range') { row.innerHTML = `<label>${name}</label><div class="vg-slide"><input type="range" aria-label="${name}"><i class="ticks"></i></div><input type="number" aria-label="${name}">`; for (const i of row.querySelectorAll('input')) { i.min = f.min; i.max = f.max; i.step = f.step; i[i.type === 'range' ? 'oninput' : 'onchange'] = () => { const n = Number(i.value); if (Number.isFinite(n) && i.value !== '') setCrossOf({ [f.k]: Number(Math.min(f.max, Math.max(f.min, Math.round(n / f.step) * f.step)).toFixed(2)) }); else showCrossTab(); }; } }
+      else if (f.pics) { row.innerHTML = `<label>${name}</label><div class="cross-pics"></div>`; for (const v of f.of) { const b = document.createElement('button'); b.dataset.v = v; b.title = v || L('무기마다 다른 원작 모양', 'The game\'s own, by weapon'); if (v && CROSSED[v]) { const c = document.createElement('canvas'), p = CROSSED[v]; M.drawPicture(c, p, [0, 0, p.w], 40, [230, 230, 230], dpr); b.append(c); } else b.textContent = v ? v.replace('crosshair', '') : L('무기별', 'By weapon'); b.onclick = () => setCrossOf({ [f.k]: v }); row.lastElementChild.append(b); } if (!Object.keys(CROSSED).length) crossPresets(); }
+      else { row.innerHTML = `<label>${name}</label><div class="vg-seg">${f.of.map(([v, ko, en]) => `<button data-v="${v}">${L(ko, en)}</button>`).join('')}</div>`; for (const b of row.querySelectorAll('button')) b.onclick = () => setCrossOf({ [f.k]: Number(b.dataset.v) }); }
+    }
+    if (g === 'csgo') { const row = document.createElement('div'); row.className = 'vg-row'; row.innerHTML = `<label>${L('공유 코드', 'Share code')}</label><div class="cross-code"><input type="text" id="crossCode" placeholder="CSGO-xxxxx-xxxxx-xxxxx-xxxxx-xxxxx" autocomplete="off" spellcheck="false"><button id="crossUse">${L('적용', 'Apply')}</button><button id="crossCopy">${L('복사', 'Copy')}</button></div>`; box.append(row);
+      $('crossUse').onclick = () => { const got = M.fromCode($('crossCode').value); if (got) { setCrossOf(got); $('crossNote').textContent = L('코드의 조준선을 적용했습니다.', 'Applied.'); } else $('crossNote').textContent = L('글옵의 조준선 코드가 아닙니다. 요즘 CS2에서 만든 코드는 형식이 달라 쓸 수 없습니다.', 'Not a CS:GO crosshair code. Codes made in today\'s CS2 are of another kind.'); };
+      $('crossCopy').onclick = async () => { const c = M.toCode(crossOwn('csgo')); $('crossCode').value = c; try { await navigator.clipboard.writeText(c); $('crossNote').textContent = L('코드를 복사했습니다.', 'Copied.'); } catch { $('crossCode').select(); } }; }
+  }
+  for (const row of box.querySelectorAll('[data-k]')) { const v = o[row.dataset.k]; for (const i of row.querySelectorAll('input')) if (i.type === 'checkbox') i.checked = !!v; else i.value = v; for (const b of row.querySelectorAll('[data-v]')) b.classList.toggle('on', b.dataset.v === String(v)); }
+  const env = { w: innerWidth, h: innerHeight, dpr, cls: (S.P && S.P.cls.id) || 'scout', key: 1 }; for (const c of document.querySelectorAll('#crossShow canvas')) c.style.visibility = SET.cross !== 'off' && drawCross(c, g, o, env) ? '' : 'hidden'; // at its real size
+}
 function updateCross() {
   const el = $('cross'), gun = csGunUp(), off = SET.cross === 'off' || (ZOOM.on && (!!ARMS.hud || csHands())) || (!!gun && !ARMS.state.spec.cross), /* the scope has its own lines */ cs = playing().cross !== 'weapon', key = ARMS.state ? ARMS.state.key : ARMS.key || (FINE_POINTER ? 1 : 3), dpr = window.devicePixelRatio || 1;
-  const gap = gun && !off ? Math.max(1, Math.round(Math.max(ARMS.state.spec.cross * innerHeight / 1200, ARMS.state.stray * innerHeight / 2 / Math.tan(camera.fov * DEG / 2)))) : 0; // as far as the shots stray
-  const want = off ? 'off' : cs ? `${gap} ${playing().cross} ${innerWidth} ${innerHeight} ${dpr}` : `tf ${S.P.cls.id} ${key} ${dpr} ${CROSS.pic ? 1 : 0}`;
+  const id = playing().id, o = CROSS.mod && crossOwn(id), strays = gun && !off ? ARMS.state.stray * innerHeight / 2 / Math.tan(camera.fov * DEG / 2) : 0; // as far as the shots stray
+  const gap = gun && !off ? Math.max(1, Math.round(Math.max(ARMS.state.spec.cross * innerHeight / 1200, o && o.dynamic === false ? 0 : strays))) : 0, spread = Math.round(strays * dpr);
+  const want = off ? 'off' : cs ? `${gap} ${spread} ${id} ${innerWidth} ${innerHeight} ${dpr}` : `tf ${S.P.cls.id} ${key} ${dpr} ${CROSS.pic ? 1 : 0}`;
   if (want === CROSS.now) return;
-  if (!CROSS.mod) { if (!CROSS.job) CROSS.job = import('./crosshair.js').then((m) => { CROSS.mod = m; }).catch((err) => console.warn('crosshair', err)); return; }
+  if (!CROSS.mod) { crossMod(); return; }
   CROSS.now = want; el.style.display = off ? 'none' : '';
   if (off) return;
-  if (!cs && CROSS.pic === undefined) { CROSS.pic = null; loadCross().catch((err) => console.warn('crosshair', err)); }
-  el.classList.toggle('plain', !cs && !CROSS.pic);
-  const c = el.firstElementChild;
-  if (cs) CROSS.mod.drawCs(c, innerWidth, innerHeight, dpr, playing().cross === 'go', gap); else if (CROSS.pic) CROSS.mod.drawTf(c, CROSS.pic, CROSS.mod.crossOf(S.P.cls.id, key), dpr);
+  el.classList.toggle('plain', !drawCross(el.firstElementChild, id, o || crossOwn(id), { w: innerWidth, h: innerHeight, dpr, wide: gap, spread, own: (gun && ARMS.state.spec.cross) || 4, cls: S.P.cls.id, key }));
 }
 async function loadCross() {
   const file = CROSS.mod.CROSS_FILE; let u = null;

@@ -1,0 +1,12 @@
+// CS:GO's crosshair codes (assets/web/crosshair.js) against csgo-sharecode (npm, MIT). usage: node crosstest.mjs <node_modules/csgo-sharecode>
+import path from 'path'; import { pathToFileURL } from 'url'; import * as C from '../../assets/web/crosshair.js'; const L = await import(pathToFileURL(path.resolve(process.argv[2], 'dist/index.js')));
+let bad = 0; const ok = (n, c, v = '') => { console.log(c ? 'ok  ' : 'FAIL', n, v); if (!c) bad++; }, r = (a, b, s = 1) => Math.round((a + Math.random() * (b - a)) / s) * s, x = (n) => +n.toFixed(1), b = () => Math.random() < 0.5; let same = 0, back = 0;
+for (let i = 0; i < 300; i++) {
+  const o = { ...C.USUAL.csgo, style: r(0, 4), size: x(r(0, 10, 0.1)), thick: x(r(0.1, 6, 0.1)), gap: x(r(-5, 5, 0.1)), line: r(0, 3, 0.5), r: r(0, 255), g: r(0, 255), b: r(0, 255), alpha: r(0, 255), dot: b(), outline: b(), t: b(), useAlpha: b(), byGun: b(), splitDist: r(0, 7), splitIn: x(r(0, 1, 0.1)), splitOut: x(r(0.3, 1, 0.1)), splitRatio: x(r(0, 1, 0.1)), fixed: x(r(-10, 10, 0.1)) }, code = C.toCode(o), d = L.decodeCrosshairShareCode(code), f = C.fromCode(code);
+  if (d.length === o.size && d.thickness === o.thick && d.gap === o.gap && d.outline === o.line && d.red === o.r && d.green === o.g && d.blue === o.b && d.alpha === o.alpha && d.centerDotEnabled === o.dot && d.outlineEnabled === o.outline && d.tStyleEnabled === o.t && d.alphaEnabled === o.useAlpha && d.deployedWeaponGapEnabled === o.byGun && d.style === o.style && d.splitDistance === o.splitDist && d.innerSplitAlpha === o.splitIn && d.outerSplitAlpha === o.splitOut && d.splitSizeRatio === o.splitRatio && d.fixedCrosshairGap === o.fixed) same++;
+  if (Object.keys(o).every((k) => o[k] === f[k])) back++;
+}
+ok('the other reader reads 300 codes the same', same === 300, same); ok('and they come back the same', back === 300, back);
+ok('not a code', C.fromCode('hello') === null && C.fromCode('CSGO-GADqf-jjyJ8-cSP2r-smZRo-TO2xK') === null); ok('named colors', C.fromCode(C.toCode({ ...C.USUAL.csgo, color: 0 })).r === 250);
+{ const l = C.goLines(C.USUAL.csgo, 1440); ok('as measured on a picture 1440 high', JSON.stringify(l.slice(0, 1)[0].slice(0, 4)) === JSON.stringify([-21, -1, 15, 2]), l[0]); ok('style 4 stays', JSON.stringify(C.goLines({ ...C.USUAL.csgo, style: 4 }, 1080, 90)) === JSON.stringify(C.goLines({ ...C.USUAL.csgo, style: 4 }, 1080, 0))); ok('style 2 splits', C.goLines(C.USUAL.csgo, 1080, 60).length === 9); ok('T style', C.goLines({ ...C.USUAL.csgo, t: true }, 1080).length === 4); }
+process.exit(bad ? 1 : 0);

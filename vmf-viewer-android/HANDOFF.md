@@ -20,14 +20,16 @@
 - T: 세우기. 분신을 조준하고 T: 그것만 지움. T 길게: 모두 지움. 최대 10, 넘으면 오래된 것부터.
 - **1단계 한 것:** `standin.js`(`Rig`: 공개 bone_setup.cpp대로 동작 겹치기, 조준 9방향 섞기, 발 고정, 손을 총에 붙이기. `boxes`: 맞는 상자, 2단계에서 씀. `csPose`), app.js `STAND`·`placeStand`·`drawnStand`(한 번 구부려 flyer()로 그림)·`standKey`. 묶음 `css/standins.bin.gz` 6.70MB(`tools/css/standpack.mjs`, R2에 올림). 재질의 반사(env_cubemap)와 바닥 그림자는 아직 없음. 소스 캐릭터는 피닉스와 ct_urban 고정(사용자).
 - **2단계 한 것:** `standin.js` `hitStand`(맞는 상자), `csHurt`(부위 배수 4/1/1.25/1/0.75, 방탄 = 피해×0.5×WeaponArmorRatio, 다리는 맨몸), 소리 이름, app.js `nearStand`·`hurtStand`·`bleed`·`tellHit`. 몸을 뚫은 총알은 피해 절반(다른 무른 재질과 같음). 칼: 베기 20(이어서 15), 찌르기 65, 등 195. 수류탄은 눈까지 보일 때. 시험 `tools/css/standtest.mjs <묶음>`. **소스 코드는 비공개라 널리 알려진 규칙이고**, 확인 못 한 추정: 수류탄에 1.475 비율이 걸리는지, 피 효과가 `blood_impact_red_01`인지(공개 코드의 피). 피 그림은 소스 서버 파일에 없어 글옵 디포 731의 같은 이름 그림을 씀.
-- **3단계 래그돌(소스, 됨, 배포 전):** `ragdoll.js`(`.phy`의 부위 무게, 관절 각도 한계. 물리 엔진은 비공개라 자리를 직접 맞추는 방식으로 새로 만듦: 한 틱 0.6~1ms, 최대 12초), app.js `fall`·`drawCorpse`·`dropCorpse`. 죽으면 총을 떨어뜨림(주울 수 있음). 시체와 떨어뜨린 총은 분신마다 하나: 다시 죽으면 앞의 것이 사라짐(**원작과 다름**: 원작은 라운드 끝까지 남음, 다시 서는 분신이라 쌓이지 않게 임의로 정함, 사용자에게 알림). 맞은 힘은 피해 × 75 × 4(추정). 시체끼리, 시체와 몸은 안 부딪힘. 시험 `tools/css/ragtest.mjs <묶음>`.
+- **3단계 래그돌(소스, v1.19.7):** `ragdoll.js`(`.phy`의 부위 무게, 관절 각도 한계. 물리 엔진은 비공개라 자리를 직접 맞추는 방식으로 새로 만듦: 한 틱 0.6~1ms, 최대 12초), app.js `fall`·`drawCorpse`·`dropCorpse`. 죽으면 총을 떨어뜨림(주울 수 있음). 시체와 떨어뜨린 총은 분신마다 하나: 다시 죽으면 앞의 것이 사라짐(**원작과 다름**: 원작은 라운드 끝까지 남음, 다시 서는 분신이라 쌓이지 않게 임의로 정함, 사용자에게 알림). 맞은 힘은 피해 × 75 × 4(추정). 시체끼리, 시체와 몸은 안 부딪힘. 시험 `tools/css/ragtest.mjs <묶음>`.
 - **다음(4단계):** 글옵, 그다음 팀포.
 - 알아낸 것: 소스는 전용 서버(앱 232330 cstrike/cstrike_pak)에 모델, 재질, 동작(`cs_player_shared.mdl`), `.phy`가 다 있다. 맞는 상자는 `.mdl`의 hitboxset(19개, 부위 번호 1 머리 2 가슴 3 배 4·5 팔 6·7 다리). `mdl.js`는 아직 맞는 상자와 동작 섞기(blend 0만 읽음)를 모른다: 위아래 조준에 필요.
 
 **풀데이 까마귀가 33초 뒤 멈추던 것(사용자 제보, v1.19.6으로 고침):** 반복 표시 없는 기본 동작은 원작이 끝날 때마다 다시 튼다(CDynamicProp::AnimThink). `entities.js _replays`. 갈매기와 다른 맵의 같은 물체도 해당.
 
-**조준선 게임별 설정: grilling 중(2026-12-31, 2차 질문함).** 지금은 화면 탭에 "게임대로 / 끄기" 하나(`SET.cross`)뿐이고 모든 게임 공통. 정한 것:
-- 설정에 "조준선" 탭, **화면 탭 바로 오른쪽**. 위에서 팀포, 소스, 글옵을 고름(소리 탭처럼). 미리보기는 어두운 배경과 밝은 배경.
+**조준선 게임별 설정(grilling으로 정함, 2026-12-31, v1.19.7):** `crosshair.js` `FIELDS`(항목과 범위)·`USUAL`(기본값)·`toCode`/`fromCode`(글옵 공유 코드, `tools/csgo/crosstest.mjs`가 npm csgo-sharecode와 대조), app.js `showCrossTab`·`drawCross`, 저장은 `SET.crossOf[게임]`. 끄기는 모든 게임 공통 `SET.cross`(사용자). 시험 `tools/pagetest/crosstab.cjs`.
+- 팀포 프리셋 묶음: R2 `cross/presets.bin.gz`(`tools/tf/crosspack.mjs`).
+- **확인 못 한 추정:** 소스 `cl_crosshair*`의 기본값(지금까지의 모습을 길이 5, 두께 1, 간격 0으로 부름), 팀포 크기 범위 16~48, 글옵 클래식이 갈라지는 방식과 세부 기본값(설정 이름대로 만듦), 글옵 기본 스타일의 간격(호 모양은 안 그림). 글옵 조준선은 이제 실제 탄퍼짐만큼 벌어짐. CS2의 새 코드는 형식이 달라 안 받음.
+- 폰에서는 총에만 걸리는 항목을 숨김.
 - 게임마다 원작 메뉴에 있는 프리셋과 항목만, 기본값도 원작. 글옵은 `CSGO-` 공유 코드 붙여 넣기와 복사.
 - 팀포 프리셋: `materials/vgui/crosshairs/`의 default, crosshair1~7. 사용자가 `tools/tf/crosspresets.html`로 뽑아 줌(tf2_crosshairs.zip). `cl_crosshair_red/green/blue` 200, `cl_crosshair_scale` 32(공개 SDK).
 - 소스 메뉴(optionssubmultiplayer.res): 색 고르기와 직접(빨강, 초록, 파랑), 반투명, 벌어지기, 가운데 점. 크기는 메뉴에 없음.
