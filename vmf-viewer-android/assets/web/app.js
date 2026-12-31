@@ -3962,8 +3962,10 @@ for (const b of document.querySelectorAll('#setCross [data-x]')) b.onclick = () 
 function showCross() { for (const b of document.querySelectorAll('#setCross [data-x]')) b.classList.toggle('on', b.dataset.x === (SET.cross === 'off' ? 'off' : 'game')); }
 settingShows.push(showCross);
 $('setEndless').onchange = (e) => { SET.endless = e.target.checked; };
+$('setStandHits').onchange = (e) => { SET.standHits = e.target.checked; }; $('setStandArmor').onchange = (e) => { SET.standArmor = e.target.checked; for (const c of STAND.list) freshStand(c); };
+settingShows.push(() => { $('setStandHits').checked = SET.standHits !== false; $('setStandArmor').checked = SET.standArmor !== false; });
 settingShows.push(() => { $('setEndless').checked = !!SET.endless; });
-if (!FINE_POINTER) $('rowLauncher').remove(); // no guns on phones
+if (!FINE_POINTER) { $('rowLauncher').remove(); for (const k of ['setStandHits', 'setStandArmor']) $(k).closest('.vg-row').style.display = 'none'; } // no guns on phones
 else { const show = () => { for (const b of document.querySelectorAll('#setLauncher [data-x]')) b.classList.toggle('on', (b.dataset.x === 'original') === (SET.launcher === 'original')); }; for (const b of document.querySelectorAll('#setLauncher [data-x]')) b.onclick = () => { SET.launcher = b.dataset.x; show(); if (S.map) loadArms(); }; settingShows.push(show); }
 $('setCc').onchange = (e) => { SET.cc = e.target.checked; };
 settingShows.push(() => { $('setCc').checked = SET.cc !== false; });
@@ -4527,7 +4529,7 @@ function wantsItem(p) { const own = p.item === 'ammopack' && FINE_POINTER ? ownA
 const swingHits = (f) => (reach, box) => {
   // from the eye itself: the camera may still be gliding up a stair
   const p = [S.pos.x, S.pos.y, S.pos.z + S.P.eye], d = [f.x, f.y, f.z], on = (l) => p.map((x, i) => x + d[i] * l), none = [0, 0, 0], end = (tr, to) => p.map((x, i) => x + (to[i] - x) * tr.fraction);
-  let tr = swingTrace(p, on(reach), box || none); if (tr.fraction >= 1) return null;
+  let tr = swingTrace(p, on(reach), box || none); const st = STAND.list.length && nearStand(p, d, reach * tr.fraction, box); if (st) return { stand: st.c, group: st.group, at: on(st.near), dir: d }; if (tr.fraction >= 1) return null;
   let at = on(reach * tr.fraction), met = box ? null : tr;
   if (box && !tr.item && !(tr.brush && tr.brush.k === 'prop')) {
     // only the box touched the map: the nearest point of it, sought straight on and towards the corners of a crouching player's box
@@ -4547,6 +4549,7 @@ const swingHits = (f) => (reach, box) => {
 // what a swing met takes its damage: glass, crates and walls made to break do, buttons made to be hit are pressed
 function strike(hands) {
   const s = hands.struck; hands.struck = null; if (!s) return;
+  if (s.hit.stand) { const c = s.hit.stand, y = c.yaw * DEG, l = Math.hypot(s.hit.dir[0], s.hit.dir[1]) || 1, behind = (s.hit.dir[0] * Math.cos(y) + s.hit.dir[1] * Math.sin(y)) / l > 0.8; hurtStand(c, 'knife', s.hit.group, s.stab ? (behind ? 195 : 65) : s.quick ? 15 : 20, s.hit.at, s.hit.dir, s.stab ? 'stab' : 'slash'); return; }
   impact(s.hit, s.type === 'club' ? 'club' : 'slash');
   if (s.hit.body !== undefined) S.ents.hurt(s.hit.body, s.damage, s.type, s.hit.at);
   // Counter-Strike's knife: not public. As the public Half-Life 2: Deathmatch has it (takedamageinfo.cpp CalculateMeleeDamageForce): 75 kg pushed
@@ -4608,7 +4611,7 @@ function farFrom(o, p, r) {
   if (b.none) return false; const c = markV.copy(b.center).applyMatrix4(M); return Math.hypot(c.x - p[0], c.y - p[1], c.z - p[2]) > b.radius * M.getMaxScaleOnAxis() + r;
 }
 function addMark(m, type, see, hit, D) {
-  const M = MARKS.mod, R = type === 'scorch' ? 84 : 13; // the largest picture's reach
+  const M = MARKS.mod, R = type === 'scorch' ? 84 : type === 'blood' ? 23 : 13; // the largest picture's reach
   if (type === 'scorch' && !D.table.t.marks.Scorch && scorchFiles()) { const F = scorchFiles(); D.table.t.marks.Scorch = JSON.parse(new TextDecoder().decode(F.get('scorch.json'))); for (const [k, b] of F) if (k.startsWith('scorch/')) D.files.set(k, b); }
   // what is drawn there: the closest surface facing the same way
   const own = hit.item ? [S.propObjs[hit.item.prop]] : S.group.children; let best = null, of = m.model ? 16 : 1.5; // a model's collision is only roughly its shape: the mark goes on what is drawn behind it
@@ -5017,9 +5020,15 @@ const CS_DOES = {
     const c = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), pitch = (-Math.asin(Math.max(-1, Math.min(1, c.z))) / DEG + aim[0]) * DEG, yaw = Math.atan2(c.y, c.x) + aim[1] * DEG, sp = Math.sin(pitch), cp = Math.cos(pitch), sy = Math.sin(yaw), cy = Math.cos(yaw);
     const f = [cp * cy, cp * sy, -sp], r = [sy, -cy, 0], u = [sp * cy, sp * sy, cp], p = [S.pos.x, S.pos.y, S.pos.z + S.P.eye];
     for (const [x, y] of dirs) {
-      const v = f.map((c, k) => c + r[k] * x + u[k] * y), l = Math.hypot(...v), d = v.map((c) => c / l); let from = p, far = 0, left = power, walls = pen, force = damage;
+      const v = f.map((c, k) => c + r[k] * x + u[k] * y), l = Math.hypot(...v), d = v.map((c) => c / l); let from = p, far = 0, left = power, walls = pen, force = damage; const met = [];
       for (;;) { // through walls (measured: tools/css/pierce.nut)
-        const hit = bulletHit(from, d, range - far); if (streak && from === p) FX.streaks.push([streak, hit ? hit.at : p.map((c, k) => c + d[k] * range)]); if (!hit) break; const way = Math.hypot(...hit.at.map((c, k) => c - from[k])); far += way; force *= falloff ** (way / 500); // weaker the further it goes
+        const hit = bulletHit(from, d, range - far); if (streak && from === p) FX.streaks.push([streak, hit ? hit.at : p.map((c, k) => c + d[k] * range)]);
+        const st = STAND.list.length && nearStand(from, d, hit ? Math.hypot(...hit.at.map((c, k) => c - from[k])) : range - far, null, met);
+        if (st) { // through a body as through any soft thing
+          far += st.near; force *= falloff ** (st.near / 500); met.push(st.c); hurtStand(st.c, ARMS.state.gun.id, st.group, force, from.map((c, k) => c + d[k] * st.near), d); const thick = st.far - st.near, k = ARMS.A.pierce('F', 'F');
+          if (walls-- <= 0 || thick > left * k) break; left -= thick / k; far += thick; force /= 2; if (range - far < 1) break; from = from.map((c, i) => c + d[i] * (st.far + 0.1)); continue;
+        }
+        if (!hit) break; const way = Math.hypot(...hit.at.map((c, k) => c - from[k])); far += way; force *= falloff ** (way / 500); // weaker the further it goes
         impact(hit, 'bullet'); if (hit.body !== undefined) S.ents.hurt(hit.body, force, 'bullet', hit.at); if (hit.item && S.phys) S.phys.hit(hit.item, hit.at, d.map((c) => c * force * 75 * 4));
         const D = MARKS.data[playing().id]; if (walls-- <= 0 || !D || (ARMS.A.through && far > 3000)) break; const out = ARMS.A.through ? farSide(hit.at, d, 4, 92) : farSide(hit.at, d); if (!out) break;
         if (ARMS.A.through) {
@@ -5069,6 +5078,7 @@ function csNades() {
       const env = { ...fxEnv, has: (m) => FX.files.has('materials/' + m) && FX.files.has(`materials/${CSF.pic(m)}.vtf`), eye: () => camera.position.toArray() };
       if (FX.defs) FX.list.push(...(wet ? N.waterBlast(at, top, deep, lit([top[0], top[1], top[2] + 8]), env) : N.explosion(at, lit(at), env)));
       S.ents.blast(at, N.DAMAGE, N.RADIUS, (a, b) => { const q = line(a, b); return q.fraction < 1 ? { body: q.body, at: a.map((c, k) => c + (b[k] - c) * q.fraction) } : null; }, N.falls);
+      for (const c of STAND.list) if (c.died === null) { const eye = [c.pos[0], c.pos[1], c.pos[2] + (c.duck ? 47 : 64)], v = eye.map((x, k) => x - at[k]), l = Math.hypot(...v), hurt = N.falls(l); if (hurt >= 1 && line(at, eye).fraction >= 1) hurtStand(c, 'hegrenade', 0, hurt, eye.map((x, k) => (k === 2 ? x - 16 : x)), v.map((x) => x / (l || 1))); }
       for (const it of S.phys ? S.phys.items : []) { if (it.dead || !it.c) continue; const d = it.c.map((x, k) => x - at[k]), l = Math.hypot(...d) || 1, f = N.falls(l) * 75 * 4; if (!f) continue; const q = line(at, it.c); if (q.fraction < 1 && q.item !== it) continue; S.phys.hit(it, it.c, d.map((x) => x / l * f)); } // CalculateExplosiveDamageForce
     } }));
 }
@@ -5114,14 +5124,48 @@ const standsOn = () => csHands() && !goMap() && !!csSet() && S.mode === 'walk' &
 async function loadStands() {
   if (STAND.files) return true; return (STAND.job = STAND.job || (async () => {
     const [M, A, V] = await Promise.all([import('./standin.js'), import('./anim.js'), import('./viewmodel.js')]); await HOSTED.ready; const g = SET.fill !== false && HOSTED.mod && HOSTED.games.find((x) => x.id === playing().id); if (!g) throw new Error('no host');
-    STAND.files = V.readBundle(await fetchKept(g, M.CS.file)); STAND.mod = M; STAND.A = A; return true;
+    STAND.files = V.readBundle(await fetchKept(g, M.CS.file)); STAND.defs = (await import('./pcf.js')).parsePcf(STAND.files.get(M.BLOOD.pcf)); STAND.mod = M; STAND.A = A; return true;
   })().catch((err) => { console.warn('stand-in', err); STAND.job = null; toast(L('분신을 받지 못했어요. 인터넷 연결을 확인해 주세요', 'Could not fetch the stand-in. Check the connection')); return false; }));
 }
 function standRig(team) { const C = STAND.mod.CS, f = STAND.files; return (STAND.rigs[team] = STAND.rigs[team] || new STAND.mod.Rig(f.get(C.models[team] + '.mdl'), [f.get(C.shared), f.get(C.extra[team])])); }
 async function placeStand() {
-  const st = ARMS.state, look = lookOf(), gun = st.gun, c = { map: S.map, team: S.team === 3 ? 3 : 2, pos: [S.pos.x, S.pos.y, S.pos.z], yaw: look.yaw, pitch: look.pitch, duck: S.P.ducking, air: S.P.onGround ? null : Math.max(0, (302 - S.vel.z) / 800), gun: gun ? gun.id : 'knife', quiet: !!(gun && gun.quiet), id: ++STAND.n, objs: null };
+  const st = ARMS.state, look = lookOf(), gun = st.gun, c = { map: S.map, team: S.team === 3 ? 3 : 2, pos: [S.pos.x, S.pos.y, S.pos.z], yaw: look.yaw, pitch: look.pitch, duck: S.P.ducking, air: S.P.onGround ? null : Math.max(0, (302 - S.vel.z) / 800), gun: gun ? gun.id : 'knife', quiet: !!(gun && gun.quiet), id: ++STAND.n, objs: null }; freshStand(c);
   if (!await loadStands() || S.map !== c.map) return; c.bones = STAND.mod.csPose(standRig(c.team), c.gun, c); STAND.list.push(c); while (STAND.list.length > STANDS_MOST) dropStand(STAND.list[0]);
 }
+const freshStand = (c) => { c.hp = 100; c.armor = SET.standArmor === false ? 0 : 100; c.helmet = SET.standArmor !== false; c.died = null; };
+/** the nearest that a line meets, but not those of skip -> { c, near, far, group } or null. box: a swing's, which counts against the body as a whole */
+function nearStand(from, dir, reach, box, skip = []) {
+  let best = null; for (const c of STAND.list) {
+    if (c.died !== null || skip.includes(c) || standInside(c, from)) continue; let h = STAND.mod.hitStand(standRig(c.team), c, from, dir, best ? best.near : reach);
+    if (!h && box) { const mid = [c.pos[0], c.pos[1], Math.max(c.pos[2] + 10, Math.min(c.pos[2] + (c.duck ? 44 : 62), from[2] + dir[2] * reach))], v = mid.map((x, k) => x - from[k]), l = Math.hypot(...v); if (l - 16 - box[0] <= reach && v.reduce((n, x, k) => n + x * dir[k], 0) > 0) { const q = STAND.mod.hitStand(standRig(c.team), c, from, v.map((x) => x / l)); if (q) h = q; } }
+    if (h && (!best || h.near < best.near)) best = { ...h, c };
+  }
+  return best;
+}
+const standInside = (c, e) => Math.hypot(e[0] - c.pos[0], e[1] - c.pos[1]) < 26 && e[2] > c.pos[2] - 8 && e[2] < c.pos[2] + 80;
+function standSound(name, at) { const [vol, ...l] = STAND.mod.SOUNDS[name]; playMaterial({ wave: l[Math.floor(Math.random() * l.length)], volume: vol, pitch: 100, level: 70, at }, STAND.files, STAND.bufs = STAND.bufs || new Map(), 'Hit', MARKS.log); }
+function hurtStand(c, id, group, damage, at, dir, own = null) {
+  const M = STAND.mod, r = M.csHurt(c, id, group, damage), helmet = group === 1 && r.armored; if (own) standSound(own, at); if (!own || r.dead) standSound(M.cryOf(group, r.armored, r.dead), at);
+  if (FX.defs && FX.I && helmet) FX.list.push(...FX.I.burst('M', at, dir.map((x) => -x), dir, null, fxEnv)); // a helmet throws sparks
+  else if (FX.defs) { for (const [k, v] of STAND.defs) if (!FX.defs.has(k)) FX.defs.set(k, v); fxPlay(M.BLOOD.name, at, dir.map((x) => -x)); }
+  bleed(at, dir, damage); STAND.log = { group, lost: r.lost, hp: c.hp, armor: Math.round(c.armor) }; // for tests
+  if (r.dead) c.died = S.ents.time; tellHit(c, group, r);
+}
+// blood on what is behind (CBaseEntity::TraceBleed)
+function bleed(at, dir, damage) {
+  const D = MARKS.data[playing().id]; if (!D || !MARKS.mod) return; if (!D.table.t.marks.Blood) { D.table.t.marks.Blood = JSON.parse(new TextDecoder().decode(STAND.files.get('blood.json'))); for (const [k, b] of STAND.files) if (k.startsWith('blood/')) D.files.set(k, b); }
+  const [wide, times] = damage < 10 ? [0.1, 1] : damage < 25 ? [0.2, 2] : [0.3, 4]; for (let i = 0; i < times; i++) {
+    const v = dir.map((x) => x + (Math.random() * 2 - 1) * wide), t = bulletHit(at, v, 172); if (t && t.mark) addMark(t.mark, 'blood', t.body !== undefined ? Number(S.map.entities[S.map.bodies[t.body].ent].kv.rendermode) || 0 : 0, t, D);
+  }
+}
+// the part hit and what it took, for a moment under the crosshair. All of one shot together (the pellets of a shotgun)
+function tellHit(c, group, r) {
+  if (SET.standHits === false) return; const T = STAND.tell = STAND.tell || Object.assign(document.createElement('div'), { id: 'standHit' }), now = S.ents.time; if (!T.isConnected) { T.style.cssText = 'position:absolute;left:50%;top:calc(50% + 34px);transform:translateX(-50%);font:600 15px/1.3 sans-serif;color:#fff;text-shadow:0 0 3px #000,0 1px 2px #000;pointer-events:none;white-space:nowrap'; $('hud').append(T); }
+  const L = STAND.last = STAND.last && STAND.last.c === c && STAND.last.at === now ? STAND.last : { c, at: now, sum: 0, groups: new Set() }; L.sum += r.lost; L.groups.add(group); L.dead = L.dead || r.dead;
+  const names = { 0: L_('폭발', 'Blast'), 1: L_('머리', 'Head'), 2: L_('가슴', 'Chest'), 3: L_('배', 'Stomach'), 4: L_('팔', 'Arm'), 5: L_('팔', 'Arm'), 6: L_('다리', 'Leg'), 7: L_('다리', 'Leg') };
+  T.textContent = `${[...new Set([...L.groups].sort().map((g) => names[g]))].join(' · ')} ${L.sum}${L.dead ? ' · ' + L_('처치', 'Kill') : ''}`; T.style.color = L.dead ? '#ff6a4d' : '#fff'; T.style.opacity = 1; clearTimeout(STAND.hush); STAND.hush = setTimeout(() => { T.style.opacity = 0; }, 1500);
+}
+const L_ = L; // tellHit has an L of its own
 function dropStand(c) { STAND.list.splice(STAND.list.indexOf(c), 1); undrawStand(c); }
 function undrawStand(c) {
   for (const o of c.objs || []) if (o) { o.removeFromParent(); for (const m of o.children) m.material.dispose(); }
@@ -5141,7 +5185,8 @@ function drawStands() {
   if (!STAND.list.length || !csSet()) return; const files = ARMS.set.files; if (FLY.of && FLY.of !== files) for (const c of STAND.list) undrawStand(c);
   for (const c of STAND.list) {
     if (!c.objs) { c.objs = drawnStand(c); for (const o of c.objs) if (o) { o.matrix.makeRotationZ(c.yaw * DEG).setPosition(...c.pos); o.matrixWorldNeedsUpdate = true; } }
-    const e = camera.position, inside = Math.hypot(e.x - c.pos[0], e.y - c.pos[1]) < 26 && e.z > c.pos[2] - 8 && e.z < c.pos[2] + 80; for (const o of c.objs) if (o) o.visible = !inside; // still standing in it
+    if (c.died !== null && (S.ents.time - c.died >= 3 || S.ents.time < c.died)) freshStand(c); // up again after 3 s (the user's wish: in the game, next round)
+    const gone = c.died !== null || standInside(c, camera.position.toArray()); for (const o of c.objs) if (o) o.visible = !gone; // still standing in it
   }
 }
 /** the one looked at, or null */

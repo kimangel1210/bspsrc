@@ -99,3 +99,28 @@ export function csPose(rig, id, { duck, air, pitch }) {
   const h = holdOf(rig, id), S = rig.seqs.get('jump'), n = S && S.F.i32(S.anims[0] + 16), fps = S && S.F.m.getFloat32(S.anims[0] + 8, true), up = air !== null && air !== undefined && !duck;
   return rig.pose(duck ? 'crouch_idle_lower' : up ? 'jump' : 'idle_lower', (duck ? 'crouch_idle_upper_' : 'idle_upper_') + h, { body_pitch: Math.max(-90, Math.min(90, pitch)), body_yaw: 0 }, up ? Math.min(1, air * fps / Math.max(1, n - 1)) : 0);
 }
+/** ray (from, dir: a unit) against its boxes -> { near, far (out of the last box in a row), group, box } or null. c: { bones, pos, yaw } */
+export function hitStand(rig, c, from, dir, reach = Infinity) {
+  const y = -c.yaw * Math.PI / 180, cy = Math.cos(y), sy = Math.sin(y), spin = (v) => [v[0] * cy - v[1] * sy, v[0] * sy + v[1] * cy, v[2]], o = spin(sub(from, c.pos)), d = spin(dir); let best = null, far = 0;
+  if (len(sub(o, [0, 0, 36])) - 60 > reach) return null;
+  for (const b of rig.boxes) {
+    const W = c.bones, k = b.bone * 12, t = sub(o, [W[k + 3], W[k + 7], W[k + 11]]), p = [0, 1, 2].map((j) => t[0] * W[k + j] + t[1] * W[k + 4 + j] + t[2] * W[k + 8 + j]), v = [0, 1, 2].map((j) => d[0] * W[k + j] + d[1] * W[k + 4 + j] + d[2] * W[k + 8 + j]); let a = 0, e = Infinity;
+    for (let j = 0; j < 3; j++) { if (Math.abs(v[j]) < 1e-9) { if (p[j] < b.min[j] || p[j] > b.max[j]) { a = 1; e = 0; } continue; } const q = (b.min[j] - p[j]) / v[j], r = (b.max[j] - p[j]) / v[j]; a = Math.max(a, Math.min(q, r)); e = Math.min(e, Math.max(q, r)); }
+    if (a > e || a > reach) continue; far = Math.max(far, e); if (!best || a < best.near) best = { near: a, group: b.group };
+  }
+  return best && { ...best, far };
+}
+// What a hit takes. Counter-Strike: Source's code is not public: these are its long known rules, with the numbers of the game's own scripts (WeaponArmorRatio)
+const TIMES = { 1: 4, 2: 1, 3: 1.25, 4: 1, 5: 1, 6: 0.75, 7: 0.75 };
+const RATIO = { ak47: 1.55, m4a1: 1.4, awp: 1.95, deagle: 1.5, glock: 1.05, usp: 1, aug: 1.4, elite: 1.05, famas: 1.4, fiveseven: 1.5, g3sg1: 1.65, galil: 1.55, m249: 1.6, m3: 1, mac10: 0.95, mp5navy: 1, p228: 1.25, p90: 1.5, scout: 1.7, sg550: 1.45, sg552: 1.4, tmp: 1, ump45: 1, xm1014: 1, knife: 1.7, hegrenade: 1.475 };
+/** c: { hp, armor, helmet } changes. -> { lost, armored (the vest or the helmet took some), dead } */
+export function csHurt(c, id, group, damage) {
+  let d = damage * (TIMES[group] || 1); const armored = c.armor > 0 && (group === 1 ? c.helmet : !(group >= 6)); // the vest covers all but head and legs
+  if (armored) { let left = d * 0.5 * (RATIO[id] || 1), worn = (d - left) * 0.5; if (worn > c.armor) { left = d - c.armor * 2; c.armor = 0; } else c.armor -= Math.max(0, worn); d = left; }
+  const lost = Math.trunc(d); c.hp -= lost; return { lost, armored, dead: c.hp <= 0 };
+}
+const w = (n) => 'sound/' + n + '.wav', n = (p, k) => Array.from({ length: k }, (_, i) => w(p + (i + 1)));
+export const SOUNDS = { helmet: [1, w('player/bhit_helmet-1')], head: [1, ...n('player/headshot', 2)], vest: [1, ...n('player/kevlar', 5)], body: [0.7, ...n('physics/flesh/flesh_impact_bullet', 5)], death: [1, ...n('player/death', 6)], slash: [1, ...n('weapons/knife/knife_hit', 4)], stab: [1, w('weapons/knife/knife_stab')] };
+/** what is heard when it is hit (CCSPlayer::Pain, DeathSound) */
+export const cryOf = (group, armored, dead) => (dead ? (group === 1 ? 'head' : 'death') : group === 1 ? (armored ? 'helmet' : 'head') : armored ? 'vest' : 'body');
+export const BLOOD = { pcf: 'particles/blood_impact.pcf', name: 'blood_impact_red_01', marks: [1, 2, 3, 4, 5] };
