@@ -844,7 +844,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       }
     }
     const done = { name: g.name, mat: g.mat, positions: new Float32Array(g.pos), normals: new Float32Array(g.nrm),
-      uvs: new Float32Array(g.uv), uv2s: new Float32Array(g.uv2), blends: g.mat.tex2 !== undefined ? new Float32Array(g.bl) : null, decal: !!g.decal, area: g.area || 0,
+      uvs: new Float32Array(g.uv), uv2s: new Float32Array(g.uv2), blends: g.mat.tex2 !== undefined ? new Float32Array(g.bl) : null, decal: !!g.decal, over: g.over || 0, area: g.area || 0,
       sigs: g.sig && g.sig.length === g.pos.length / 9 && g.sig.some((x) => x >= 0) ? Int32Array.from(g.sig) : null }; // per triangle
     (g.body >= 0 ? out.bodies[g.body].groups : out.groups).push(done);
   }
@@ -1237,10 +1237,11 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
     };
     for (let k = 1; k + 1 < poly.length; k++) { vert(poly[0]); vert(poly[k]); vert(poly[k + 1]); }
   }
-  function decalGroup(name, mat, area = 0) {
-    const key = 'decal|' + area + '|' + name;
+  // level: 0 to 3, an overlay's own (its "render order"), 4 for decals, which come after them; nth: which of the map's it is. What lies over what is fixed by them, not by where one looks from
+  function decalGroup(name, mat, area, level, nth) {
+    const key = 'decal|' + area + '|' + level + '|' + name;
     let g = groups.get(key);
-    if (!g) { g = { name, body: -1, area, mat: { ...mat, translucent: true, tex2: undefined }, pos: [], uv: [], uv2: [], nrm: [], decal: true }; groups.set(key, g); }
+    if (!g) { g = { name, body: -1, area, mat: { ...mat, translucent: true, tex2: undefined }, pos: [], uv: [], uv2: [], nrm: [], decal: true, over: level * 65536 + Math.min(65535, nth) }; groups.set(key, g); }
     return g;
   }
   function pushQuad(g, P, UV, n, faceItem) {
@@ -1277,13 +1278,13 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       const UV = [[U[0], V[0]], [U[0], V[1]], [U[1], V[1]], [U[1], V[0]]];
       const td = texdata(texinfo(tiIdx).td);
       const mat = await materialFor(td.name, td.refl);
-      pushOverlay(decalGroup(td.name, mat, faceItem >= 0 ? items[faceItem].area : areaAt(org, n)), P, UV, n, faceItems);
+      pushOverlay(decalGroup(td.name, mat, faceItem >= 0 ? items[faceItem].area : areaAt(org, n), dv.getUint16(o + 6, true) >> 14, i), P, UV, n, faceItems);
       out.stats.overlays++;
     }
     // infodecal: stamped by the engine at load on the surfaces around it. The surface it sits on (displacements too)
     // gives the orientation: the decal is laid along that surface's texture axes, like the texture under it. It is
     // $decalscale times its texture's size, and cut to every surface it covers that faces the same way.
-    for (const e of out.entities) {
+    let stamped = 0; for (const e of out.entities) {
       if (e.cls !== 'infodecal' || !e.kv.texture) continue;
       const name = e.kv.texture.toLowerCase().replace(/\\/g, '/');
       const o = e.origin;
@@ -1342,7 +1343,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       const sv = proj(tv[1].slice(0, 3)) || proj(Math.abs(n0[2]) > 0.7 ? [0, -1, 0] : [0, 0, -1]), su = cross3(n0, sv);
       const d0 = dot3(n0, sub3(o, best[1]));
       const c = o.map((x, k) => x - n0[k] * d0);
-      const g = decalGroup(name, mat, it0.area || areaAt(o, n0));
+      const g = decalGroup(name, mat, it0.area || areaAt(o, n0), 4, stamped++);
       let pieces = 0;
       for (const t of tris) {
         if (dot3(t[4], n0) < 0.3) continue; // only surfaces facing the same way (no back faces, no sharp corners)
