@@ -1,6 +1,10 @@
 // English patch notes: the same releases as changelog.js, item for item in the same order (who tags come from there).
 // Add the English of every new entry here too.
 export const CHANGELOG_EN = {
+  '1.19.5': [
+    "The pyro's flamethrower breathes fire, and right-click blasts air. How far the flames reach, how they slide along walls and how fast ammo goes are as in the game",
+    'The small blue pilot light burns by its muzzle, and is heard while not firing',
+  ],
   '1.19.4': [
     'TF2 rockets fly from the moment they are fired. They used to hang in front of the eyes for an instant, so the flame filled the screen and the rocket seemed to come out too high',
     'Global Offensive guns: bullets go through walls, each material throws its own sparks and dust, and tracers are drawn. A detached silencer leaves the gun, and thrown guns fly as in the game',

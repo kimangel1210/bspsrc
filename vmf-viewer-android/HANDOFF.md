@@ -16,14 +16,15 @@
 - recoil_master 버튼과 VScript: 만들기 전에 사이트의 맵 중 몇 개가 스크립트를 쓰고 무엇을 부르는지 세어 보자고 제안해 둠(답은 아직). 팀포와 글옵이 같은 언어(Squirrel).
 - 글옵 수류탄.
 
-**화염방사기(다음 버전 1.19.5, 사용자가 번호를 정함. 2026-12-31 시작, 코드는 됨, 게임 그림과 소리를 기다리는 중):**
-- **기다리는 것:** 사용자가 `tools/tf/flamefiles.html`로 뽑은 `tf2_flame.zip`(그림 5, 소리 7). 받으면: 새 폴더에 풀고 → `tfserver.mjs`로 `particles/flamethrower.pcf`와 재질 vmt → `flamepack.mjs <zip> <디포> <R2의 shots.bin.gz> <출력>` → `r2upload.mjs` → `tf.cjs`에 `FLAME=<묶음>`으로 사진을 찍어 원작과 비교 → 번호 1.19.5, 패치 내역, 배포(먼저 묻기). **묶음을 R2에 먼저 올릴 것.** 묶음이 없으면 전처럼 들기만 한다.
+**화염방사기(다음 버전 1.19.5, 사용자가 번호를 정함. 2026-12-31 시작, 다 만듦, 배포 전):**
+- **받음(2026-12-31):** `tf2_flame.zip`과 기본 화염방사기 1인칭 스크린샷(arena granary, 탄약 182, 각도 8.03). 묶음은 `flamepack.mjs <zip> <디포> <R2의 shots.bin.gz> <출력>`(3.31MB)으로 만들었고 **R2에는 아직 안 올림(사용자에게 배포를 물어봄).** 순서: `r2upload.mjs`로 `weapons/flame.bin.gz` 먼저, 그다음 사이트. 묶음이 없으면 전처럼 들기만 한다.
+- **모습은 그 스크린샷에 맞춤:** `tools/pagetest/flamelook.cjs`(불꽃만 같은 화각과 총구 자리로 그림, 1초). `Remap Distance to Control Point to Scalar`의 "initial range"는 태어날 때 크기에서 다시 계산한다(앞의 Radius Scale을 덮음): 이렇게 해야 불덩이 크기가 원작과 같다(아니면 약 30% 작음). 보라색이 옅은 것은 바닥 가까이에서 옅어지는 재질($DEPTHBLENDSCALE 100) 때문.
 - `guns.js` kind 'flame'(누르기, 0.2초 최소, 압축 공기 0.75초마다 탄약 20, 다시 불은 1초 뒤), `flame.js`(불꽃 점: 공개 코드 tf_point_manager.cpp, tf_flame.cpp. 값은 items_game.txt weapon_newflame: 속도 2450, 저항 8.5, 위로 50, 퍼짐 2.8도, 수명 0.6±0.1), app.js `FIRE`·`flameLight`(소리: 시작이 3.5초 동안 줄고 반복이 커짐)·`flameFx`. 시험 `tools/tf/flametest.mjs`.
 - 탄약은 공개 코드대로 0.02초 몫(0.28)을 두 틱에 한 번 씀: 초당 약 9.3.
 - **추정:** 파티클이 점을 따라가는 방식(`Movement Follow CP`는 비공개, 이름대로 만듦). 원작은 같은 효과를 총에도 하나 더 붙이는 것으로 읽히는데 하나만 그림.
 - 압축 공기는 적과 적의 투사체만 민다(prop_physics는 FL_GRENADE가 없어 안 걸림). 혼자라 효과와 소리, 탄약뿐.
 - 공개 코드를 그대로 읽으면 불꽃은 벽에서 비켜 가서 `func_breakable`을 거의 못 부순다. 그래서 부수기는 안 넣음. 사용자에게 원작이 어떤지 들을 것. 태우는 소리(fire_hit)도 그때.
-- 총구의 작은 점화 불꽃 모델(`c_flamethrower_pilotlight`)은 아직 안 그림(그림은 zip에 같이 받음).
+- 총구 옆 점화 불꽃(`PILOT` 모델, app.js armObject의 tex2: 두 그림을 곱해 더함).
 - `fxdraw.js`에 새로: `$overbrightfactor`·`$addself`(불꽃 그림), Refract(공기 폭발의 일렁임).
 
 **자잘한 수정 1차(2026-12-31, v1.19.4-1로 배포함, 화면 번호는 1.19.4 그대로):**

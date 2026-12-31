@@ -89,7 +89,7 @@ const wm = (n) => `models/weapons/w_models/w_${n}`;
 export const FLYERS = { rocket: wm('rocket'), grenade: wm('grenade_grenadelauncher'), sticky: wm('stickybomb'), syringe: wm('syringe_proj'), ...Object.fromEntries(['shotgun', 'sniperrifle'].map((n) => ['shell_' + n, `models/weapons/shells/shell_${n}`])) }; // and spent shells
 // the particle systems (particles.js) of what flies and goes off, by team where they differ: tf_fx_explosions.cpp, GetTrailParticleName of each
 // the flamethrower's own bundle: its particles, their pictures, its sounds. Until it is in the bucket the flamethrower is only held
-export const FLAME_FILE = 'weapons/flame.bin.gz', FLAME_PCF = 'particles/flamethrower.pcf', FLAME_FX = { fire: 'new_flame', wet: 'flamethrower_underwater', blast: 'pyro_blast' };
+export const FLAME_FILE = 'weapons/flame.bin.gz', FLAME_PCF = 'particles/flamethrower.pcf', PILOT = C + 'c_flamethrower/c_flamethrower_pilotlight', FLAME_FX = { fire: 'new_flame', wet: 'flamethrower_underwater', blast: 'pyro_blast' };
 export const FX_MORE = 'particles/water.pcf', SPLASH = ['water_bulletsplash01', 'water_bulletsplash01_minigun']; // where bullets go into water; not in older bundles
 export const FX_FILES = ['explosion', 'rockettrail', 'stickybomb', 'nailtrails', 'muzzle_flash', 'bullet_tracers', 'shellejection'].map((n) => `particles/${n}.pcf`);
 const team = (n) => [`${n}_red`, `${n}_blue`];
@@ -163,7 +163,7 @@ export function buildModel(path, files, tex, held = true) { // held: its bones f
     if (!kv) return { tex: -1, name: t };
     const at = (k) => (kv[k] && /[\\/]/.test(kv[k]) ? tex(`materials/${slash(kv[k])}.vtf`) : -1);
     const flag = (k) => num(kv[k], 0) !== 0;
-    return { name: t, env: kv.env && kv.env.cube === 'env_cubemap' ? kv.env : null, tex: at('$basetexture'), bump: at('$bumpmap'), exponentTex: at('$phongexponenttexture'), warp: at('$lightwarptexture'), phongWarp: at('$phongwarptexture'),
+    return { name: t, env: kv.env && kv.env.cube === 'env_cubemap' ? kv.env : null, tex: at('$basetexture'), tex2: at('$texture2'), bump: at('$bumpmap'), exponentTex: at('$phongexponenttexture'), warp: at('$lightwarptexture'), phongWarp: at('$phongwarptexture'),
       translucent: flag('$translucent'), alphatest: flag('$alphatest'), additive: flag('$additive'), nocull: flag('$nocull'),
       phong: flag('$phong'), halflambert: flag('$halflambert') || (flag('$phong') && !flag('$phongdisablehalflambert')), albedoBoost: num(kv.$phongalbedoboost, 0), phongTint: vec(kv.$phongtint, [1, 1, 1]), exponent: num(kv.$phongexponent, kv.$phongexponenttexture ? -1 : 5), exponentFactor: num(kv.$phongexponentfactor, 0), boost: num(kv.$phongboost, 1),
       fresnel: vec(kv.$phongfresnelranges, [0, 0.5, 1]), maskInBase: flag('$basemapalphaphongmask'), invertMask: flag('$invertphongmask'), albedoTint: flag('$phongalbedotint'),

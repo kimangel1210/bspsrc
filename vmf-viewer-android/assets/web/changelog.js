@@ -3,6 +3,10 @@
 // An item is a string (everyone) or [text, ...who]: who is 'pc' (PC browser), 'mobile' (phone/tablet browser), 'app'
 // (Android app). The list shows what concerns this device, with a tag on items that are not for everyone.
 export const CHANGELOG = [
+  { v: '1.19.5', date: '2026-12-31', items: [
+    ['파이로의 화염방사기가 불을 뿜습니다. 우클릭은 압축 공기입니다. 불꽃이 뻗는 거리와 벽을 타고 흐르는 모습, 탄약을 쓰는 속도를 원작에 맞췄습니다', 'pc'],
+    ['화염방사기 총구 옆에 파란 점화 불이 보이고, 안 쏠 때도 작은 불 소리가 납니다', 'pc'],
+  ] },
   { v: '1.19.4', date: '2026-12-31', items: [
     ['팀포 로켓이 쏘는 순간부터 날아갑니다. 전에는 잠깐 눈앞에 멈춰 있다가 출발해, 불꽃이 화면을 덮고 로켓이 위쪽에서 나오는 것처럼 보였습니다', 'pc'],
     ['글로벌 오펜시브 총: 벽 관통, 재질마다 다른 불꽃과 먼지, 총알 줄기를 넣었습니다. 소음기를 떼면 총에서도 사라지고, 버린 총이 실제 게임처럼 날아갑니다', 'pc'],

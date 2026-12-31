@@ -4937,7 +4937,7 @@ function loadArms(cls = armsWho()) {
       ARMS.guns = await import('./guns.js'); FLY.mod = await import('./projectiles.js');
       if (g && !ARMS.more) ARMS.more = await fetchKept(g, A.SHOTS_FILE).then((u8) => V.readBundle(u8)).catch((err) => { console.warn('gun sounds', err); return null; });
       if (ARMS.more && !ARMS.hud) { ARMS.hud = new GunHud(ARMS.more); $('hud').appendChild(ARMS.hud.canvas); }
-      await loadFx(A, ARMS.more); if (cls === 'pyro') { ARMS.V0 = V; await loadFlame(A, g).catch((err) => console.warn('flamethrower', err)); }
+      await loadFx(A, ARMS.more); if (cls === 'pyro') { ARMS.V0 = V; await loadFlame(A, g).catch((err) => console.warn('flamethrower', err)); if (ARMS.more && ARMS.more.has(A.PILOT + '.mdl')) set.pilot = A.buildModel(A.PILOT, ARMS.more, A.texturePath({ files: ARMS.more, textures: set.textures, texAt: set.texAt })); }
       if (ARMS.job !== job) return;
     }
     if (csHands()) { await loadFx(A, set.files); if (ARMS.job !== job) return; }
@@ -4969,6 +4969,12 @@ function armObject(model) {
     const m = model.materials[(model.skins[row] || [])[me.texture] ?? me.texture] || { tex: -1 }, geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(me.positions.slice(), 3)); geo.setAttribute('normal', new THREE.BufferAttribute(me.normals.slice(), 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(me.uvs, 2)); geo.setIndex(new THREE.BufferAttribute(me.index, 1));
+    if (m.tex2 >= 0) { // the flamethrower's small flame (UnlitTwoTexture, pilotlight.vmt): one picture times another that runs over it
+      const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { a: { value: armTexture(m.tex) }, b: { value: armTexture(m.tex2) }, t: { value: 0 }, expo: uniforms.expo },
+        vertexShader: 'uniform float t; varying vec2 A; varying vec2 B; void main() { A = uv + vec2(-0.005 * sin(t * 0.8976), 0.02 * sin(t * 62.83)); B = uv + fract(3.0 * t * vec2(0.05234, 0.99863)); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: 'uniform sampler2D a; uniform sampler2D b; uniform vec3 expo; varying vec2 A; varying vec2 B; void main() { vec3 c = pow(texture2D(a, A).rgb * texture2D(b, B).rgb, vec3(2.2)) * expo.x; gl_FragColor = vec4(pow(c, vec3(1.0 / 2.2)), 1.0); }' }));
+      mesh.onBeforeRender = () => { mesh.material.uniforms.t.value = ARMS.t % 700; }; mesh.frustumCulled = false; o.add(mesh); o.userData.skin.push({ me, geo }); continue;
+    }
     const T = { map: armTexture(m.tex), bumpMap: armTexture(m.bump), expMap: armTexture(m.exponentTex), warpMap: armTexture(m.warp, true), pwarpMap: armTexture(m.phongWarp, true) };
     const v = { ...T, hasMap: !!T.map, hasBump: !!T.bumpMap, hasExp: !!T.expMap, hasWarp: !!T.warpMap, hasPwarp: !!T.pwarpMap, phong: !!m.phong, halfLambert: !!m.halflambert, maskInBase: !!m.maskInBase, invertMask: !!m.invertMask,
       albedoTint: !!m.albedoTint, rim: !!m.rim, rimMask: !!m.rimMask, translucent: !!m.translucent, additive: !!m.additive, alphaTest: !!m.alphatest, exponent: m.exponent ?? 5, exponentFactor: m.exponentFactor || 0, boost: m.boost ?? 1, albedoBoost: m.albedoBoost ?? 1, phongTint: new THREE.Vector3(...(m.phongTint || [1, 1, 1])),
@@ -5207,7 +5213,7 @@ function drawArms(dt) {
     sendTracers(FX.muzzleAt = at);
   }
   if (hidden) { gunFx(null); return; }
-  const pose = st.pose(), show = (pose.parts || [[ARMS.set.arms, pose.arms], [st.weapon.model, pose.weapon]]).filter(([x, p]) => x && p).map(([x, p]) => [armObject(x), p]);
+  const pose = st.pose(), show = (pose.parts || [[ARMS.set.arms, pose.arms], [st.weapon.model, pose.weapon]]).concat(ARMS.set.pilot && st.gun && st.gun.spec.kind === 'flame' ? [[ARMS.set.pilot, pose.weapon]] : []).filter(([x, p]) => x && p).map(([x, p]) => [armObject(x), p]);
   if (goMap()) for (const [o] of show) for (const m of o.children) if (m.userData.part === 'silencer') m.visible = st.without !== 'silencer';
   for (const o of armsScene.children) o.visible = false;
   for (const [o, p] of show) {

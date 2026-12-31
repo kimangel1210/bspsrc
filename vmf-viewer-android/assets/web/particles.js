@@ -135,7 +135,7 @@ const LOOKS = {
   'Alpha Fade Out Random': (o, p, t, dt, s) => { p.wane ??= s._between(o['fade out time min'], o['fade out time max']); const k = o['proportional 0/1'] ? 1 - t : p.life - p.age; if (k < p.wane) p.alpha *= spline(clamp(k / p.wane)); },
   'Remap Scalar': (o, p) => { if (o['input field'] === 3 && o['output field'] === 10) p.trail = mix(o['output minimum'], o['output maximum'], span(p.radius, o['input minimum'], o['input maximum'])); },
   'Remap Distance to Control Point to Scalar': (o, p, t, dt, s) => { // here only of the size (field 3)
-    if (o['output field'] !== 3) return; const v = mix(o['output minimum'], o['output maximum'], span(Math.hypot(...p.pos.map((x, k) => x - s.cp.pos[k])), o['distance minimum'], o['distance maximum'])); p.radius = o['output is scalar of initial random range'] ? p.radius * v : v; },
+    if (o['output field'] !== 3) return; const v = mix(o['output minimum'], o['output maximum'], span(Math.hypot(...p.pos.map((x, k) => x - s.cp.pos[k])), o['distance minimum'], o['distance maximum'])); p.radius = p.r0 * v; },
   'Remap Distance to Control Point to Vector': (o, p, t, dt, s) => { // here only of the colour (field 6)
     if (o['output field'] !== 6) return; const v = span(Math.hypot(...p.pos.map((x, k) => x - s.cp.pos[k])), o['distance minimum'], o['distance maximum']); p.color = o['output minimum'].map((x, k) => mix(x, o['output maximum'][k], v)); },
   'Rotation Spin Roll': (o, p, t, dt) => { p.rot += o.spin_rate_degrees * dt; },
