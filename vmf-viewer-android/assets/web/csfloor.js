@@ -18,13 +18,24 @@ export class Floor {
   /** bodies: id -> bodyOf(); env: tumble.js's; gone(gun): its picture goes */
   constructor(bodies, env, gone) { Object.assign(this, { bodies, env, gone, list: [], time: 0, n: 0 }); }
   /** from: { eye, yaw, pitch (degrees, down positive), vel } */
-  drop(gun, { eye, yaw, pitch, vel }) {
+  drop(gun, { eye, yaw, pitch, vel, toss = null }) {
+    if (toss) return this._toss(gun, eye, yaw * D, vel, toss);
     // it leaves the right hand pointing the way one looks, with these speeds for its centre of mass (level, and 40 degrees up and down)
     const B = this.bodies[gun.id], y = yaw * D, e = pitch * D, f = [Math.cos(y), Math.sin(y), 0], r = [f[1], -f[0], 0], q = pitch / 40, ahead = 131 - (q > 0 ? 43 * q : 0), up = 150 + (q > 0 ? 7 * q : -40 * q) + 6;
     const F = [Math.cos(e) * f[0], Math.cos(e) * f[1], -Math.sin(e)], L = [-r[0], -r[1], 0], U = [F[1] * L[2] - F[2] * L[1], F[2] * L[0] - F[0] * L[2], F[0] * L[1] - F[1] * L[0]];
     const pos = eye.map((x, k) => x + r[k] * 8 + f[k] * 11 - (k === 2 ? 18 : 0) + F[k] * B.mid[0] + L[k] * B.mid[1] + U[k] * B.mid[2]);
     const w = this.env.trace(eye, pos, [0, 0, 0]); if (w.fraction < 1) for (let k = 0; k < 3; k++) pos[k] = eye[k] + (pos[k] - eye[k]) * Math.max(0, w.fraction - 0.1); // not into the wall one stands at
     const body = new Tumble(B.shape, pos, f.map((x, k) => x * ahead + r[k] * 26 + vel[k] + (k === 2 ? up : 0)), turnOf(F, L, U), [200, 200, 200]);
+    return this._add(gun, B, body);
+  }
+  /** CS:GO's, as its server throws them: out of the hand of the body, however far up or down one looks. at: ahead, to the right, up from the eye; turn: pitch, yaw, roll */
+  _toss(gun, eye, yaw, vel, { at, turn, ahead, stray, up, own, spin }) {
+    const B = this.bodies[gun.id], f = [Math.cos(yaw), Math.sin(yaw), 0], r = [f[1], -f[0], 0], p = turn[0] * D, y = yaw + turn[1] * D, o = turn[2] * D, sp = Math.sin(p), cp = Math.cos(p), sy = Math.sin(y), cy = Math.cos(y), so = Math.sin(o), co = Math.cos(o), any = () => (Math.random() * 2 - 1) * stray, x = ahead + any(), z = any();
+    const F = [cp * cy, cp * sy, -sp], L = [so * sp * cy - co * sy, so * sp * sy + co * cy, so * cp], U = [co * sp * cy + so * sy, co * sp * sy - so * cy, co * cp], pos = eye.map((c, k) => c + f[k] * at[0] + r[k] * at[1] + (k === 2 ? at[2] : 0));
+    const w = this.env.trace(eye, pos, [0, 0, 0]); if (w.fraction < 1) for (let k = 0; k < 3; k++) pos[k] = eye[k] + (pos[k] - eye[k]) * Math.max(0, w.fraction * 0.9);
+    return this._add(gun, B, new Tumble(B.shape, pos, f.map((c, k) => c * x + r[k] * z + vel[k] * own + (k === 2 ? up : 0)), turnOf(F, L, U), [spin, spin, spin]));
+  }
+  _add(gun, B, body) {
     const g = { gun, B, body, born: this.time, rest: 0, id: ++this.n, was: body.c.slice(), wasQ: body.q }; this.list.push(g); while (this.list.length > MOST) this._out(this.list[0]); return g;
   }
   _out(g) { this.list.splice(this.list.indexOf(g), 1); this.gone(g); }

@@ -11,7 +11,16 @@ import * as Knife from './goweapons.js';
 export const TICK = 0.015, GUNS = DATA, NADES = {};
 { const n = {}; for (const g of Object.values(GUNS)) { g.key = {}; for (const t of [2, 3]) if (!g.team || g.team === t) g.key[t] = n[g.menu + t] = (n[g.menu + t] || 0) + 1; } } // their numbers in the buy menu, in the order of the list
 export { buildModel, texturePath, Carried };
-export { pierce } from './csguns.js';
+/** a bullet through a wall, as the server does it (CCSPlayer::HandleBulletPenetration with sv_penetration_type 1). a, b: the letters of what it goes in and out of,
+ *  ka, kb: how easily each is gone through (penetrationmodifier), thick: units, force: the damage it has there, pen: the gun's. What the damage is after it, or 0 */
+export function through(a, b, ka, kb, thick, force, pen) {
+  const open = a === 'Y' || a === 'G'; let k = 1 / (open ? 3 : (ka + kb) / 2); if (a === b) { if (a === 'W' || a === 'U') k = 1 / 3; else if (a === 'L') k = 1 / 2; }
+  const left = force - (force * (open ? 0.05 : 0.16) + Math.max(0, 3 / pen * 1.25) * k * 3 + k * thick * thick / 24); return left >= 1 ? left : 0;
+}
+// what flies off what is hit, by the letter of its material (the table of the game's client, client_client.so)
+const FLIES = { C: 'concrete', D: 'dirt', G: 'metal', J: 'grass', K: 'snow', L: 'plastic', M: 'metal', N: 'sand', O: 'leaves', P: 'computer', Q: 'asphalt', R: 'brick', S: 'wet', T: 'tile', U: 'cardboard', V: 'metal', W: 'wood', Y: 'glass',
+  1: 'clay', 2: 'plaster', 3: 'rock', 4: 'rubber', 5: 'sheetrock', 6: 'cloth', 7: 'carpet', 8: 'paper', 9: 'upholstery', 10: 'puddle', 11: 'mud', 12: 'sandbarrel' };
+export const impactOf = (letter) => (FLIES[letter] ? 'impact_' + FLIES[letter] : null);
 export const whoOf = Knife.whoOf, HANDS = Knife.HANDS, PARTS = ['knife', 'arms', 'guns'], EXTRA = 'grenades';
 /** one starts with the side's own pistol */
 export const firstPistol = (team) => (team === 3 ? 'usp_silencer' : 'glock');
@@ -21,7 +30,7 @@ const V = 'models/weapons/', LENS = 'materials/overlays/scope_lens.vtf', ARC = '
 export const casingOf = (g) => CASINGS[(g.casing || '').replace('weapon_shell_casing_', '')] || 'shell_9mm';
 export const SCOPE = [LENS, ARC], FONT = null, PICS = () => '';
 export const FLYERS = { ...Object.fromEntries(Object.values(CASINGS).map((n) => ['cs_' + n.replace('shell_', ''), 'models/shells/' + n])), ...Object.fromEntries(Object.entries(GUNS).map(([id, g]) => ['cs_' + id, V + g.world])), ...Object.fromEntries(Object.entries(GUNS).filter(([, g]) => g.silencer).map(([id, g]) => ['cs_' + id + '_quiet', V + g.world])) };
-export const PCF = 'particles/weapons/cs_weapon_fx.pcf', FX_FILES = [PCF], FX_USED = [...new Set(Object.values(GUNS).flatMap((g) => g.flash))], SPLASH = [];
+export const PCF = 'particles/weapons/cs_weapon_fx.pcf', IMPACTS = 'particles/impact_fx.pcf', FX_FILES = [PCF, IMPACTS], HITS = [...new Set(Object.values(FLIES))].map((n) => 'impact_' + n), FX_USED = [...new Set([...Object.values(GUNS).flatMap((g) => [...g.flash, ...(g.tracers ? [g.tracer] : [])]), ...HITS])], SPLASH = [];
 
 /** every file of a bundle, through read(path) -> bytes | null. more(materials of particles): what the flashes need, by pcf.js */
 export async function collect(who, part, read, more = null) {
@@ -35,7 +44,7 @@ export async function collect(who, part, read, more = null) {
   }
   if (part !== 'guns') return files;
   for (const n of ['default.clipempty_rifle', 'default.clipempty_pistol', 'weapon_awp.zoom']) for (const w of SOUNDS[n].waves) await must(w);
-  for (const n of new Set(Object.values(CASINGS))) await model('models/shells/' + n); for (const p of SCOPE) await must(p); await must(PCF); if (more) for (const m of await more(files.get(PCF), FX_USED)) { const v = await get('materials/' + m); if (v) for (const t of texturesOf(readMaterial(v))) await must(t); else console.warn('no material', m); }
+  for (const n of new Set(Object.values(CASINGS))) await model('models/shells/' + n); for (const p of SCOPE) await must(p); await must(PCF); await must(IMPACTS); if (more) for (const m of await more([files.get(PCF), files.get(IMPACTS)], FX_USED)) { const v = await get('materials/' + m); if (v) for (const t of texturesOf(readMaterial(v))) await must(t); else console.warn('no material', m); }
   return files;
 }
 export function addGun(set, id, files) {
@@ -47,6 +56,9 @@ export function build(who, part, files, set) {
   if (part !== 'guns') { set = Knife.build(who, part, files, set); set.go = set.cs = true; set.models = set.models || {}; set.bodies = set.bodies || {}; set.scope = SCOPE; return set; }
   for (const [p, b] of files) set.files.set(p, b); for (const id of FIRST) addGun(set, id, set.files); return set;
 }
+// thrown away: measured in the game's server (tools/csgo/server, the cases "drop" and "run"). Where it leaves the hand differs by how the gun is held
+const LEAVES = { ak47: [19.4, 4.6, -5, -9.9, 4.4, 1.2], awp: [23, 4.7, -3.1, -7.2, 7.7, 3.7], deagle: [24.5, 3.3, -6.2, -13.5, 3.8, -2.5], glock: [21.9, 2.8, -7.4, -11.3, 8.2, -6], m4a1: [7.5, 8.2, -11.4, -6, -15.2, -0.2], usp_silencer: [21.8, 3.9, -8.1, -9.1, 4.6, -5.4], m4a1_silencer: [9.2, 8, -13.6, -7.6, -12.1, -0.3] };
+export const tossOf = (id) => { const l = LEAVES[id] || LEAVES.ak47; return { at: l.slice(0, 3), turn: l.slice(3), ahead: 190, stray: 6, up: 283, own: 0.5, spin: 100 }; };
 /** a silencer is on when one gets the gun */
 export const newGun = (id) => ({ id, clip: GUNS[id].clip, left: GUNS[id].carry, quiet: !!GUNS[id].silencer, burst: false });
 
@@ -54,7 +66,7 @@ const FADE = 0.2, D = Math.PI / 180, TOP = Math.sqrt(301.993377), spline = (x) =
 export class Hands {
   /** does: { shoot({ dirs, aim, damage, range, falloff, pen, power }), zoom(fov or 0, seconds, glass), flash(), body() -> { ground, duck, speed, fall, rise, jumped, walk } } */
   constructor(set, key, own, does, random = Math.random) {
-    Object.assign(this, { set, own, does, random }); this.events = []; this.fades = []; this.ticks = 0; this.t = 0; this.next = this.next2 = 0; this.key = 0; this.gun = null; this.punch = [0, 0]; this.speedOf = [0, 0]; this.view = [0, 0]; this.pen = 0; this.index = 0; this.fired = -9; this.last = 0;
+    Object.assign(this, { set, own, does, random }); this.events = []; this.traced = 0; this.fades = []; this.ticks = 0; this.t = 0; this.next = this.next2 = 0; this.key = 0; this.gun = null; this.punch = [0, 0]; this.speedOf = [0, 0]; this.view = [0, 0]; this.pen = 0; this.index = 0; this.fired = -9; this.last = 0;
     this.knife = new Knife.Hands(set); this.knife.events = []; this.draw(own[key] ? key : own[2] ? 2 : own[1] ? 1 : 3, 0);
   }
   get spec() { return this.gun && GUNS[this.gun.id]; }
@@ -62,6 +74,8 @@ export class Hands {
   get mode() { return this.spec.acc[this.alt]; }
   /** what one sees of the kick: up, aside in degrees */
   get aim() { return this.view.map((x, k) => x + this.punch[k] * SCALE * SEEN); }
+  /** the part of the model that is not there now */
+  get without() { if (!this.gun || !this.spec.silencer) return null; const s = this.swap; return (s && this.t < this.next ? this.t >= s[0] && this.t < s[1] : this.gun.quiet) ? null : 'silencer'; }
   get stray() { return this.gun ? this.wide + this.mode.spread : 0; }
   get speed() { return this.gun ? (this.zoomed ? this.spec.slow : this.spec.speed) : 250; }
   get spots() { const m = this.weapon.model; return this.gun.quiet && m.far ? { muzzle: m.far, brass: m.spots[0].brass } : m.spots[0]; }
@@ -74,7 +88,7 @@ export class Hands {
   }
   draw(key, now = this.t, again = false) {
     if (key > 3 || (key !== 3 && !this.own[key])) return; if (key === this.key && !again && this.gun === (this.own[key] || null)) return;
-    if (this.key && key !== this.key) this.last = this.key; this._zoom(0); this.reloading = this.fitting = this.shots3 = this.rezoom = this.brass = 0; this.dried = false;
+    if (this.key && key !== this.key) this.last = this.key; this._zoom(0); this.swap = null; this.reloading = this.fitting = this.shots3 = this.rezoom = this.brass = 0; this.dried = false;
     this.key = key; this.gun = this.own[key] || null; this.index = 0; if (!this.gun) { this.weapon = this.knife.weapon; this.wide = 0; this.knife.draw(3, now); return; }
     this.weapon = { key, model: this.set.models[this.gun.id] }; this.pen = this.wide = this.mode.stand; this.next = this.next2 = now + this.play('draw', now);
   }
@@ -112,7 +126,7 @@ export class Hands {
     if (!a) this.dried = false;
     if (b && !this.held2 && now >= this.next2 && !this.reloading) {
       if (g.zoom) { this._zoom(this.zoomed === g.zoom.length ? 0 : (this.zoomed || 0) + 1); this.events.push('weapon_awp.zoom'); this.next2 = now + 0.3; }
-      else if (g.silencer) { const off = w.quiet, len = this.play(off ? 'off' : 'on'); this.next = this.next2 = now + len; this.fitting = now + len * g.fitted[off ? 1 : 0]; }
+      else if (g.silencer) { const off = w.quiet, len = this.play(off ? 'off' : 'on'); this.next = this.next2 = now + len; this.fitting = now + len * g.fitted[off ? 1 : 0]; this.swap = off ? [now, now + len * g.hides] : [now + len * g.shows, 1e9]; }
       else if (g.burst) { w.burst = !w.burst; this.next2 = now + 0.3; this.said = { burst: w.burst }; }
     }
     if (now < this.next - 1e-6) return;
@@ -130,7 +144,7 @@ export class Hands {
   _shot(now, B, g) {
     const w = this.gun, m = this.mode, F = (x) => (this.random() * 2 - 1) * x, ring = (r) => { const a = this.random() * Math.PI * 2, d = this.random() * r; return [Math.cos(a) * d, Math.sin(a) * d]; }; w.clip--;
     const p = ring(this.wide), dirs = Array.from({ length: g.pellets || 1 }, () => { const q = ring(m.spread); return [p[0] + q[0], p[1] + q[1]]; });
-    this.does.shoot({ dirs, aim: this.punch.map((x) => x * SCALE), damage: g.damage, range: g.range, falloff: g.falloff, pen: 0, power: 0 });
+    this.does.shoot({ dirs, aim: this.punch.map((x) => x * SCALE), damage: g.damage, range: g.range, falloff: g.falloff, pen: 4, power: g.pen, tracer: g.tracers && this.traced++ % g.tracers === 0 ? g.tracer : null });
     this.events.push(w.quiet && g.quiet ? g.quiet : g.fire); this.play(w.clip === 0 && g.seq.last ? 'last' : 'shoot', now); this.does.flash(); if (g.brass) this.brass = g.brass; else this.events.push('#brass');
     // automatic ones kick by their list, the number of the shot rounded down; the others differ each time
     const K = g.kick; let kick; if (Array.isArray(K[0])) kick = K[Math.min(K.length - 1, Math.floor(this.index + 1e-6))]; else { const q = K[Math.min(K.length - 1, this.alt)], l = q.mag + F(q.more), n = (q.way + F(q.wide)) * D; kick = [-Math.cos(n) * l, -Math.sin(n) * l]; }

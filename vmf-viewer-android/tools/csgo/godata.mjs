@@ -24,7 +24,7 @@ for (const id of (only || 'ak47,m4a1,m4a1_silencer,awp,deagle,glock,usp_silencer
     zoom: n('zoom levels') ? [n('zoom fov 1'), n('zoom fov 2')].slice(0, n('zoom levels')) : undefined, zoomTime: n('zoom levels') ? [n('zoom time 1'), n('zoom time 0')] : undefined, unzooms: !!n('unzoom after shot') || undefined, glass: !!n('hide view model zoomed') || undefined,
     flash: [v.muzzle_flash_effect_1st_person, v.muzzle_flash_effect_1st_person_alt].filter(Boolean), tracer: v.tracer_effect, tracers: n('tracer frequency'), brass: ev('ACT_VM_PRIMARYATTACK', 'AE_CLIENT_EJECT_BRASS') ?? 0, casing: v.eject_brass_effect, filled: ev('ACT_VM_RELOAD', 'AE_WPN_COMPLETE_RELOAD') ?? 1,
     seq: { idle: by('ACT_VM_IDLE'), shoot: by('ACT_VM_PRIMARYATTACK'), last: by('ACT_VM_DRYFIRE'), draw: by('ACT_VM_DRAW'), drawQuiet: by('ACT_VM_DRAW_SILENCED'), reload: by('ACT_VM_RELOAD'), on: by('ACT_VM_ATTACH_SILENCER'), off: by('ACT_VM_DETACH_SILENCER') } };
-  const o = out[id]; for (const k in o.seq) if (!o.seq[k].length) delete o.seq[k]; if (o.silencer) o.fitted = [ev('ACT_VM_ATTACH_SILENCER', 'AE_CL_ATTACH_SILENCER_COMPLETE'), ev('ACT_VM_DETACH_SILENCER', 'AE_CL_DETACH_SILENCER_COMPLETE')];
+  const o = out[id]; for (const k in o.seq) if (!o.seq[k].length) delete o.seq[k]; if (o.silencer) o.fitted = [ev('ACT_VM_ATTACH_SILENCER', 'AE_CL_ATTACH_SILENCER_COMPLETE'), ev('ACT_VM_DETACH_SILENCER', 'AE_CL_DETACH_SILENCER_COMPLETE')], o.shows = ev('ACT_VM_ATTACH_SILENCER', 'AE_CL_SHOW_SILENCER'), o.hides = ev('ACT_VM_DETACH_SILENCER', 'AE_CL_HIDE_SILENCER');
   const x = o.seq.reload && info(m).a; if (!x) console.log('no reload', id);
 }
 for (const x of ['Default.ClipEmpty_Rifle', 'Default.ClipEmpty_Pistol', 'Default.nearlyempty', 'Weapon_AWP.Zoom', 'Player.PickupWeapon']) sound(x);

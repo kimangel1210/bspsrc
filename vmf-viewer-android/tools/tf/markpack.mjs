@@ -26,7 +26,7 @@ for (const n of use) marks[n] = Object.keys(list.find((x) => x.name.toLowerCase(
 // later files add to and override earlier ones, key by key; "base" gives what is not said
 const raw = {}; for (const f of css ? [hl2 + 'scripts/surfaceproperties.txt', hl2 + 'scripts/surfaceproperties_hl2.txt', 'scripts/surfaceproperties_cs.txt'] : ['scripts/surfaceproperties.txt', 'scripts/surfaceproperties_hl2.txt', 'scripts/surfaceproperties_tf.txt']) for (const n of parseKeyValues(text(f)).children) Object.assign(raw[n.name.toLowerCase()] ??= {}, n.kv);
 const get = (n, k, d = 0) => { const x = raw[(n || '').toLowerCase()]; return !x || d > 9 ? undefined : x[k] !== undefined ? x[k] : x.base ? get(x.base, k, d + 1) : n === 'default' ? undefined : get('default', k, d + 1); };
-const surf = Object.fromEntries(Object.keys(raw).map((n) => [n, [String(get(n, 'gamematerial') || 'C').toUpperCase(), shoots ? get(n, 'bulletimpact') || '' : '']])), snd = {}, waves = [], miss = [], none = new Set();
+const surf = Object.fromEntries(Object.keys(raw).map((n) => [n, [String(get(n, 'gamematerial') || 'C').toUpperCase(), shoots ? get(n, 'bulletimpact') || '' : '', ...(game === 'csgo' ? [Number(get(n, 'penetrationmodifier') ?? 1)] : [])]])), snd = {}, waves = [], miss = [], none = new Set();
 if (shoots) {
   const all = Object.fromEntries(Object.entries(parseSounds((text(hl2 + 'scripts/game_sounds_physics.txt') + (css ? '\n' + text('scripts/game_sounds_physics.txt') : '')).replace(/"CompatibilityAttenuation"/gi, '"attenuation"'))).map(([k, v]) => [k.toLowerCase(), v]));
   for (const [, n] of Object.values(surf)) if (n) { const d = all[n.toLowerCase()]; if (d) snd[n.toLowerCase()] = d; else none.add(n); }

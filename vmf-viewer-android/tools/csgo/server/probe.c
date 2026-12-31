@@ -13,10 +13,10 @@
 #include <unistd.h>
 #include <math.h>
 typedef uint32_t u32; typedef unsigned char u8;
-static u32 lo, hi, rwlo, rwhi; static FILE *out;
+static u32 lo, hi, rwlo, rwhi, lo_at; static FILE *out;
 static int found(struct dl_phdr_info *i, size_t n, void *d) {
   if (!i->dlpi_name || !strstr(i->dlpi_name, "/csgo/bin/server.so")) return 0;
-  for (int k = 0; k < i->dlpi_phnum; k++) if (i->dlpi_phdr[k].p_type == PT_LOAD) { u32 a = i->dlpi_addr + i->dlpi_phdr[k].p_vaddr, b = a + i->dlpi_phdr[k].p_memsz; if (i->dlpi_phdr[k].p_flags & PF_W) { rwlo = a; rwhi = b; } else { lo = a; hi = b; } }
+  lo_at = i->dlpi_addr; for (int k = 0; k < i->dlpi_phnum; k++) if (i->dlpi_phdr[k].p_type == PT_LOAD) { u32 a = i->dlpi_addr + i->dlpi_phdr[k].p_vaddr, b = a + i->dlpi_phdr[k].p_memsz; if (i->dlpi_phdr[k].p_flags & PF_W) { rwlo = a; rwhi = b; } else { lo = a; hi = b; } }
   return 1;
 }
 static u32 str(const char *s) { size_t n = strlen(s) + 1; for (u32 a = lo; a + n < hi; a++) if (!memcmp((void *)a, s, n)) return a; return 0; }
@@ -28,7 +28,7 @@ static int prop(u32 table, const char *name, int depth) {
   return -1;
 }
 static u32 table(const char *name) { u32 s = str(name); if (!s) return 0; for (u32 a = rwlo; (a = word(s, a)); a += 4) { u32 p = *(u32 *)(a - 8); int n = *(int *)(a - 4); if (p > lo && p < rwhi && n > 0 && n < 4000) return a - 8; } return 0; }
-static struct { int weapon, ground, flags, punch, punchvel, view, shots, clip, penalty, index, mode, next, vel, origin, eye, zoom, tick, idle, mine; } O;
+static struct { int weapon, ground, flags, punch, punchvel, view, shots, clip, penalty, index, mode, next, vel, origin, eye, zoom, tick, idle, mine, at, ang; } O;
 static u32 ents, me; static void *(*run)(void *, void *, void *);
 // an entry: { 0, name, entity, serial, before, after }
 static u32 entity(u32 h) { if (h == 0xffffffff || !ents) return 0; u32 e = ents + (h & 0xffff) * 24; return e + 24 <= rwhi && *(u32 *)(e + 12) == h >> 16 ? *(u32 *)(e + 8) : 0; }
@@ -50,6 +50,11 @@ static void *hook(void *self, void *cmd, void *help) {
   if (t == 20) { given = (u32)((void *(*)(void *, const char *, int, void *, int, void *))(*(u32 **)self)[459])(self, gun, 0, 0, 0, 0); }
   if (t > 21 && t < 200 && given && ents && entity(I(p, O.weapon)) != given) for (int i = 1; i < 2048; i++) if (*(u32 *)(ents + i * 24 + 8) == given) { I(c, 0x38) = i; break; }
   if (duck) b |= 4; if (move) { F(c, 0x28) = (t / 64) & 1 ? 450 : -450; b |= (t / 64) & 1 ? 1024 : 512; } if (air && t > 300 && t % 100 == 0) b |= 2;
+  if (!strcmp(how, "drop") || !strcmp(how, "run")) { // thrown away as G does it (CCSPlayer::HandleDropWeapon's own call); alt: how far down one looks
+    static u32 thrown; if (t < 3) thrown = 0; F(c, 0x0c) = alt; static float was[3]; if (how[0] == 'r' && t > 370 && t < 421) { F(c, 0x28) = -450; b |= 512; } if (t == 419) memcpy(was, (void *)(p + O.at), 12); I(c, 0x30) = b; void *r = run(self, cmd, help);
+    if (t == 420 && given) { thrown = given; fprintf(out, "EYE %s %s %d at %.3f %.3f %.3f yaw %.2f moved %.3f %.3f %.3f\n", gun, how, alt, F(p, O.at), F(p, O.at + 4), F(p, O.at + 8), yaw, F(p, O.at) - was[0], F(p, O.at + 4) - was[1], F(p, O.at + 8) - was[2]); ((void (*)(void *, void *, int, int))(lo_at + 0xc328d0))(self, (void *)given, 1, 0); }
+    if (thrown && t < 500) fprintf(out, "D %d %.3f %.3f %.3f ang %.2f %.2f %.2f\n", t - 420, F(thrown, O.at), F(thrown, O.at + 4), F(thrown, O.at + 8), F(thrown, O.ang), F(thrown, O.ang + 4), F(thrown, O.ang + 8));
+    if (t > 505) { fflush(out); if (!nextcase()) { fprintf(out, "DONE\n"); fflush(out); _exit(0); } } return r; }
   if (alt && t == 200) b |= 2048; int semi = !strstr(" ak47 m4a1 m4a1_silencer galilar famas aug sg556 mac10 mp9 mp7 mp5sd ump45 p90 bizon xm1014 m249 negev cz75a revolver ", name()); int fire = t > 420 && t < 420 + (semi ? 1400 : 700); if (fire && (!semi || t & 1) && (strcmp(how, "tap") || (t - 420) % 52 < 22)) b |= 1; if (!strcmp(how, "reload") && t > 420) b = t < 440 ? b & 1 : t < 445 ? 8192 : 0;
   I(c, 0x30) = b; w = entity(I(p, O.weapon)); int clip0 = w ? I(w, O.clip) : -1; void *r = run(self, cmd, help); w = entity(I(p, O.weapon));
   if (w && t > 400 && (t < 425 || I(w, O.clip) != clip0 || t % 4 == 0)) fprintf(out, "T %d %s %s%d t %d clip %d shot %d punch %.5f %.5f pv %.4f %.4f view %.5f %.5f pen %.6f idx %.4f sf %d vel %.1f %.1f %.1f fl %d next %.4f tick %d\n", n, gun, how, alt, t, I(w, O.clip), I(w, O.clip) < clip0, F(p, O.punch), F(p, O.punch + 4), F(p, O.punchvel), F(p, O.punchvel + 4), F(p, O.view), F(p, O.view + 4), F(w, O.penalty), F(w, O.index), I(p, O.shots), F(p, O.vel), F(p, O.vel + 4), F(p, O.vel + 8), I(p, O.flags), F(w, O.next), I(p, O.tick));
@@ -59,7 +64,7 @@ static void *hook(void *self, void *cmd, void *help) {
 static void *start(void *x) {
   while (!hi) { dl_iterate_phdr(found, 0); usleep(20000); } sleep(1);
   cases = getenv("PROBE"); if (cases) cases = strdup(cases); u32 T = 0; for (int i = 0; i < 100 && !T; i++) { T = table("DT_CSPlayer"); if (!T) usleep(100000); }
-  u32 W = table("DT_WeaponCSBase"); O.weapon = prop(T, "m_hActiveWeapon", 0); O.flags = prop(T, "m_fFlags", 0); O.punch = prop(T, "m_aimPunchAngle", 0); O.punchvel = prop(T, "m_aimPunchAngleVel", 0); O.view = prop(T, "m_viewPunchAngle", 0); O.shots = prop(T, "m_iShotsFired", 0); O.vel = prop(T, "m_vecVelocity[0]", 0); O.clip = prop(W, "m_iClip1", 0); O.penalty = prop(W, "m_fAccuracyPenalty", 0); O.index = prop(W, "m_flRecoilIndex", 0); O.next = prop(W, "m_flNextPrimaryAttack", 0); O.tick = prop(T, "m_nTickBase", 0); O.mine = prop(T, "m_hMyWeapons", 0);
+  u32 W = table("DT_WeaponCSBase"); O.weapon = prop(T, "m_hActiveWeapon", 0); O.flags = prop(T, "m_fFlags", 0); O.punch = prop(T, "m_aimPunchAngle", 0); O.punchvel = prop(T, "m_aimPunchAngleVel", 0); O.view = prop(T, "m_viewPunchAngle", 0); O.shots = prop(T, "m_iShotsFired", 0); O.vel = prop(T, "m_vecVelocity[0]", 0); O.clip = prop(W, "m_iClip1", 0); O.penalty = prop(W, "m_fAccuracyPenalty", 0); O.index = prop(W, "m_flRecoilIndex", 0); O.next = prop(W, "m_flNextPrimaryAttack", 0); O.tick = prop(T, "m_nTickBase", 0); O.mine = prop(T, "m_hMyWeapons", 0); { u32 B = table("DT_BaseEntity"); O.at = prop(B, "m_vecOrigin", 0); O.ang = prop(B, "m_angRotation", 0); }
   fprintf(out, "OFF table %x %x weapon %x flags %x punch %x vel %x view %x shots %x speed %x | clip %x pen %x idx %x next %x\n", T, W, O.weapon, O.flags, O.punch, O.punchvel, O.view, O.shots, O.vel, O.clip, O.penalty, O.index, O.next); fflush(out);
   u32 s = str("6CCSBot"), ti = 0, vt = 0; if (s) for (u32 a = rwlo; (a = word(s, a)); a += 4) { ti = a - 4; break; }
   if (!ti) for (u32 a = lo & ~3u; a < hi; a += 4) if (*(u32 *)a == s) { ti = a - 4; break; }

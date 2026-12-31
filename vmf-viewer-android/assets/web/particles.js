@@ -4,6 +4,7 @@
 export const UNKNOWN = new Set();
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x)), mix = (a, b, t) => a + (b - a) * t, spline = (t) => t * t * (3 - 2 * t), bias = (t, b) => (b === 0.5 ? t : b >= 1 ? 1 : t / ((1 / b - 2) * (1 - t) + 1));
 const span = (t, a, b) => (b <= a ? (t >= b ? 1 : 0) : clamp((t - a) / (b - a)));
+const NONE = [0, 0, 0], ONES = [1, 1, 1], unitOf = (v) => { const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
 const PLACES = new Set(['Position Along Path Sequential', 'Position Within Sphere Random', 'Position Within Box Random', 'Position Modify Offset Random', 'move particles between 2 control points']);
 /** cp: { pos, f, l, u }: where it is and its axes ahead, left, up; end: control point 1, for what flies from one to the other */
 export class System {
@@ -58,7 +59,7 @@ export class System {
     for (const i of d.initializers) switch (i.fn) {
       case 'Position Within Sphere Random': {
         const o = i.control_point_number === 1 && c.end ? c.end : from;
-        let v; do v = [0, 1, 2].map(() => this.rnd() * 2 - 1); while (Math.hypot(...v) > 1 || Math.hypot(...v) < 1e-3); const l = Math.hypot(...v), g = i.distance_bias || [1, 1, 1], r = v.map((x, k) => x / l * g[k]), dist = this._between(i.distance_min, i.distance_max), s = this._between(i.speed_min, i.speed_max, i.speed_random_exponent), own = turn(any(i.speed_in_local_coordinate_system_min, i.speed_in_local_coordinate_system_max));
+        let v; do v = [0, 1, 2].map(() => this.rnd() * 2 - 1); while (Math.hypot(...v) > 1 || Math.hypot(...v) < 1e-3); const l = Math.hypot(...v), g = i.distance_bias || [1, 1, 1], r0 = v.map((x, k) => x / l * g[k]), r = i['bias in local system'] ? turn(r0) : r0, dist = this._between(i.distance_min, i.distance_max), s = this._between(i.speed_min, i.speed_max, i.speed_random_exponent), own = turn(any(i.speed_in_local_coordinate_system_min, i.speed_in_local_coordinate_system_max));
         p.pos = o.map((x, k) => x + r[k] * dist); p.vel = r.map((x, k) => x * s + own[k]); break; }
       case 'Position Within Box Random': { const v = any(i.min, i.max); p.pos = o.map((x, k) => x + v[k]); break; }
       case 'Position Modify Offset Random': { let v = any(i['offset min'], i['offset max']); if (i['offset proportional to radius 0/1']) v = v.map((x) => x * p.r0); if (i['offset in local space 0/1']) v = turn(v); p.pos = p.pos.map((x, k) => x + v[k]); break; }
@@ -81,10 +82,13 @@ export class System {
       case 'Remap Noise to Scalar': { const v = this._between(i['output minimum'], i['output maximum']); if (i['output field'] === 3) p.r0 = v; else if (i['output field'] === 4) p.rot = v * 180 / Math.PI; else if (i['output field'] === 7) p.a0 = v; break; } // the noise itself is not told: any value between
       case 'Position Modify Warp Random': { const w = any(i['warp min'], i['warp max']), v = p.pos.map((x, k) => x - o[k]), a = [c.f, c.l, c.u].map((x, k) => (x[0] * v[0] + x[1] * v[1] + x[2] * v[2]) * w[k]); p.pos = turn(a).map((x, k) => x + o[k]); break; }
       case 'Velocity Noise': { const v = any(i['output minimum'], i['output maximum']); p.vel = (i['Apply Velocity in Local Space (0/1)'] ? turn(v) : v).map((x, k) => x + p.vel[k]); break; }
+      case 'Velocity Random': { const s = this._between(i.speed_min || 0, i.speed_max || 0), v = turn(any(i.speed_in_local_coordinate_system_min || [0, 0, 0], i.speed_in_local_coordinate_system_max || [0, 0, 0])), w = unitOf(any([-1, -1, -1], [1, 1, 1])); p.vel = p.vel.map((x, k) => x + v[k] + w[k] * s); break; }
+      case 'Lifetime Pre-Age Noise': p.age0 = this._between(i['start age minimum'] || 0, i['start age maximum'] ?? 1); break;
       case 'Rotation Yaw Flip Random': p.flip = this.rnd() < i['Flip Percentage']; break;
       case 'Trail Length Random': p.trail = this._between(i.length_min, i.length_max, i.length_random_exponent); break;
     }
     if (p.fromSeq && this.env.frames) p.life = this.env.frames(d.material, p.seq) / p.fromSeq || p.life;
+    if (p.age0) p.age += p.age0 * p.life;
     if (ago > 0) p.pos = p.pos.map((x, k) => x + p.vel[k] * ago);
     this.list.push(p);
   }
@@ -98,9 +102,11 @@ export class System {
         const t = p.age / p.life, h = t < p.hold[0] ? 1 : 1 - span(t, p.hold[0], p.hold[1]); for (let k = 0; k < 3; k++) p.pos[k] += moved[k] * h;
         if (swung) { const turn = (v) => { const a = [old.f, old.l, old.u].map((x) => x[0] * v[0] + x[1] * v[1] + x[2] * v[2]); return [0, 1, 2].map((k) => c.f[k] * a[0] + c.l[k] * a[1] + c.u[k] * a[2]); }, r = turn(p.pos.map((x, k) => x - c.pos[k])); p.pos = r.map((x, k) => x + c.pos[k]); p.vel = turn(p.vel); }
       }
+      const near = d.constraints.find((o) => o.fn === 'Constrain distance to control point'), slow = d.operators.find((o) => o.fn === 'Lifespan Minimum Velocity Decay'); if (slow && Math.hypot(...p.vel) < (slow['minimum velocity'] ?? 1)) p.age = p.life;
+      if (near) { const m = c.pos, v = p.pos.map((x, k) => x - m[k]), l = Math.hypot(...v), to = Math.max(near['minimum distance'] || 0, Math.min(near['maximum distance'] ?? 100, l)); if (l > 1e-3 && to !== l) p.pos = v.map((x, k) => m[k] + x / l * to); }
       if (!move) continue;
       const v = p.vel, keep = (1 - move.drag) ** (dt * 30); // drag: how much is lost in a thirtieth of a second
-      for (let k = 0; k < 3; k++) { let a = move.gravity[k]; for (const f of d.forces) if (f.fn === 'random force') a += this._between(f['min force'][k], f['max force'][k]); v[k] = v[k] * keep + a * dt; }
+      for (let k = 0; k < 3; k++) { let a = move.gravity[k]; for (const f of d.forces) if (f.fn === 'random force') a += this._between(f['min force'][k], f['max force'][k]); else if (f.fn === 'time varying force') a += mix((f['starting force'] || NONE)[k], (f['ending force'] || NONE)[k], span(this.time, f['time to start transition'] || 0, f['time to end transition'] || 10)); v[k] = v[k] * keep + a * dt; }
       const to = p.pos.map((x, k) => x + v[k] * dt), t = wall && Math.hypot(...v) > 1 ? this.env.ray(p.pos, to) : null;
       if (t && t.fraction < 1 && !t.startSolid) { const n = t.normal, c = v[0] * n[0] + v[1] * n[1] + v[2] * n[2]; for (let k = 0; k < 3; k++) { p.pos[k] += (to[k] - p.pos[k]) * t.fraction + n[k] * 0.05; v[k] = (v[k] - n[k] * c) * wall['amount of slide'] - n[k] * c * wall['amount of bounce']; } }
       else p.pos = to;
@@ -111,6 +117,12 @@ export class System {
 const LOOKS = {
   'Radius Scale': (o, p, t) => { let k = span(t, o.start_time, o.end_time); if (o.end_time > 1) k = clamp((t - o.start_time) / (o.end_time - o.start_time)); if (o.ease_in_and_out) k = spline(k); p.radius *= mix(o.radius_start_scale, o.radius_end_scale, bias(k, o.scale_bias)); },
   'Alpha Fade and Decay': (o, p, t) => { if (t < o.end_fade_in_time) p.alpha *= mix(o.start_alpha, 1, spline(span(t, o.start_fade_in_time, o.end_fade_in_time))); else if (t > o.start_fade_out_time) p.alpha *= mix(1, o.end_alpha, spline(span(t, o.start_fade_out_time, o.end_fade_out_time))); },
+  'Alpha Fade and Decay for Tracers': (o, p, t, dt, s) => LOOKS['Alpha Fade and Decay']({ end_alpha: 0, end_fade_out_time: 1, ...o }, p, t, dt, s),
+  'Alpha Fade Out Simple': (o, p, t) => { const k = o['proportional fade out time'] ?? 0.25; if (1 - t < k) p.alpha *= spline((1 - t) / k); },
+  'Oscillate Vector': (o, p, t, dt, s) => { // of the place
+    p.sway ??= [0, 1, 2].map((k) => [s._between((o['oscillation rate min'] || NONE)[k], (o['oscillation rate max'] || NONE)[k]), s._between((o['oscillation frequency min'] || ONES)[k], (o['oscillation frequency max'] || ONES)[k])]);
+    p.pos = p.pos.map((x, k) => x + Math.sin(Math.PI * ((o['oscillation multiplier'] ?? 2) * p.sway[k][1] * ((o['proportional 0/1'] ?? true) ? t : p.age) + (o['oscillation start phase'] ?? 0.5))) * p.sway[k][0] * dt);
+  },
   'Color Fade': (o, p, t) => { let k = span(t, o.fade_start_time, o.fade_end_time); if (o.ease_in_and_out) k = spline(k); p.color = p.color.map((x, j) => mix(x, o.color_fade[j] / 255, k)); },
   'Alpha Fade In Random': (o, p, t, dt, s) => { p.grow ??= s._between(o['fade in time min'], o['fade in time max']); p.alpha *= spline(span(o['proportional 0/1'] ? t : p.age, 0, p.grow)); },
   'Alpha Fade Out Random': (o, p, t, dt, s) => { p.wane ??= s._between(o['fade out time min'], o['fade out time max']); const k = o['proportional 0/1'] ? 1 - t : p.life - p.age; if (k < p.wane) p.alpha *= spline(clamp(k / p.wane)); },
@@ -120,7 +132,7 @@ const LOOKS = {
     if (o['oscillation field'] !== 4) return; if (p.osc === undefined) p.osc = [s._between(o['oscillation rate min'], o['oscillation rate max']), s._between(o['oscillation frequency min'], o['oscillation frequency max'])];
     p.rot += Math.sin(Math.PI * (o['oscillation multiplier'] * p.osc[1] * (o['proportional 0/1'] ? t : p.age) + o['oscillation start phase'])) * p.osc[0] * dt * 180 / Math.PI; },
 };
-const KNOWN = new Set([...Object.keys(LOOKS), ...PLACES, 'Set Control Point Positions', 'Remap Initial Distance to Control Point to Scalar', 'Remap Noise to Scalar', 'Position Modify Warp Random', 'Velocity Noise', 'Sequence Two Random', "Set Control Point To Particles' Center", 'lifetime from sequence', 'Rotation Yaw Flip Random', 'remap initial scalar', 'remap scalar to vector', 'Lifespan Decay', 'Movement Basic', 'Movement Lock to Control Point', 'Rotation Basic', 'Rotation Random', 'Rotation Speed Random', 'Lifetime Random', 'Radius Random', 'Alpha Random', 'Color Random', 'Sequence Random', 'Trail Length Random', 'emit_instantaneously', 'emit_continuously', 'random force', 'Collision via traces']);
+const KNOWN = new Set([...Object.keys(LOOKS), ...PLACES, 'Set Control Point Positions', 'Remap Initial Distance to Control Point to Scalar', 'Remap Noise to Scalar', 'Position Modify Warp Random', 'Velocity Noise', 'Velocity Random', 'Lifetime Pre-Age Noise', 'Lifespan Minimum Velocity Decay', 'Constrain distance to control point', 'time varying force', 'Rotation Yaw Random', 'Sequence Two Random', "Set Control Point To Particles' Center", 'lifetime from sequence', 'Rotation Yaw Flip Random', 'remap initial scalar', 'remap scalar to vector', 'Lifespan Decay', 'Movement Basic', 'Movement Lock to Control Point', 'Rotation Basic', 'Rotation Random', 'Rotation Speed Random', 'Lifetime Random', 'Radius Random', 'Alpha Random', 'Color Random', 'Sequence Random', 'Trail Length Random', 'emit_instantaneously', 'emit_continuously', 'random force', 'Collision via traces']);
 const NAMES = new Map([...KNOWN].map((n) => [n.toLowerCase(), n]));
 /** a control point that looks along f (VectorAngles, AngleVectors) */
 export function lookingAt(pos, f) { const h = Math.hypot(f[0], f[1]), l = h < 1e-4 ? [0, 1, 0] : [-f[1] / h, f[0] / h, 0]; return { pos, f, l, u: [f[1] * l[2] - f[2] * l[1], f[2] * l[0] - f[0] * l[2], f[0] * l[1] - f[1] * l[0]] }; }

@@ -4291,7 +4291,7 @@ function flySound(name, at, level, volume = 1, one = false) {
 }
 function clearFlyers(kind) { if (FLY.list) FLY.list.clear(kind); if (!kind) { if (ARMS.nades) ARMS.nades.clear(); ARMS.nades = null; if (CSF.blind || CSF.ring) unblind(); FLY.list = null; FLY.n = 0; FX.list = []; FX.wait = []; FX.shots = []; FX.on.clear(); FX.vm = []; FX.steady = FX.stream = null; for (const s of FX.shells) dropShell(s); FX.shells = []; } }
 // particle systems (particles.js moves them, fxdraw.js draws them): the trails of what flies, explosions. list: those alive; on: the trail of each thing
-var FX = { I: null, wait: [], shots: [], fired: false, brass: false, shells: [], count: 0, vm: [], muzzle: null, steady: null, stream: null, dt: 0, P: null, defs: null, draw: null, list: [], on: new Map(), n: 0, of: null };
+var FX = { I: null, wait: [], shots: [], streaks: [], fired: false, brass: false, shells: [], count: 0, vm: [], muzzle: null, steady: null, stream: null, dt: 0, P: null, defs: null, draw: null, list: [], on: new Map(), n: 0, of: null };
 async function loadFx(A, files) {
   if (!files || (FX.defs && FX.files === files) || !(A.FX_FILES || []).every((f) => files.has(f))) return;
   try {
@@ -4362,7 +4362,7 @@ function gunFx(spots) {
   const play = (n, spot) => { const cp = spotAt(spot); if (!cp) return null; const s = new FX.P.System(FX.defs, n, cp, fxEnv); s.spot = spot; FX.vm.push(s); return s; };
   for (const [key, name, spot] of [['steady', g.constant && g.muzzle, 'muzzle'], ['stream', g.stream, 'brass']]) if (on && name && !FX[key]) FX[key] = play(name, spot); else if (!on && FX[key]) { FX[key].stop(); FX[key] = null; }
   if (cs) {
-    if (goMap()) { const st = ARMS.state; if (fired && FX.defs) play(cs.flash[st.gun.quiet && cs.flash[1] ? 1 : 0], 'muzzle'); if (brass) { const at = spotAt('brass'); if (at) throwShell('cs_' + ARMS.A.casingOf(cs).replace('shell_', ''), at, 100); } return; }
+    if (goMap()) { const st = ARMS.state, from = FX.defs && (spotAt('muzzle') || { pos: [S.pos.x, S.pos.y, S.pos.z + S.P.eye] }); for (const [n, to] of FX.streaks.splice(0)) if (from) { const d = to.map((x, i) => x - from.pos[i]), l = Math.hypot(...d) || 1; FX.list.push(new FX.P.System(FX.defs, n, { ...FX.P.lookingAt(from.pos, d.map((x) => x / l)), end: to }, fxEnv)); } if (fired && FX.defs) play(cs.flash[st.gun.quiet && cs.flash[1] ? 1 : 0], 'muzzle'); if (brass) { const at = spotAt('brass'); if (at) throwShell('cs_' + ARMS.A.casingOf(cs).replace('shell_', ''), at, 100); } return; }
     if (fired && FX.defs && spotAt('muzzle')) for (const b of ARMS.A.flash(cs, fxEnv, () => new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).toArray())) { b.move(spotAt('muzzle')); b.spot = 'muzzle'; FX.vm.push(b); }
     if (brass) { const at = spotAt('brass'); if (at) throwShell('cs_' + cs.shell[0], at, cs.shell[1]); } return;
   }
@@ -4532,7 +4532,8 @@ function impact(hit, type) {
     if (s && !far) playMaterial({ ...s, volume: s.volume * (type === 'bullet' ? 0.67 / 0.72 : 1), at: hit.at }, D.files, MARKS.bufs, 'Hit', MARKS.log);
     if (type === 'bullet' && !far && hit.mark && D.table.surf(hit.surf)[0] !== '-' && Math.random() < 0.3) flySound('bounce.shrapnel', hit.at, 75); // a ricochet now and then (ImpactCallback)
   }
-  if (type !== 'scorch' && type !== 'slash' && hit.mark && FX.I && (playing().hands === 'weapons' || csHands())) fly(hit, D.table.surf(hit.surf)[0]);
+  if (type !== 'scorch' && type !== 'slash' && hit.mark && FX.I && (playing().hands === 'weapons' || (csHands() && !goMap()))) fly(hit, D.table.surf(hit.surf)[0]);
+  if (type === 'bullet' && goMap() && FX.defs && hit.mark && ARMS.A.impactOf) { const n = ARMS.A.impactOf(D.table.surf(hit.surf)[0]); if (n && FX.defs.has(n)) { const q = FX.P.lookingAt(hit.at, hit.mark.n); FX.list.push(new FX.P.System(FX.defs, n, { pos: q.pos, f: q.u.map((x) => -x), l: q.l, u: q.f }, fxEnv)); } } // these are made with their up away from the wall
   MARKS.last = { surf: hit.surf, mark: hit.mark && hit.mark.surf, body: hit.body, item: hit.item && hit.item.prop }; // for tests
   const t = performance.now(); if (hit.mark) addMark(hit.mark, type, e ? Number(e.kv.rendermode) || 0 : 0, hit, D); MARKS.ms = +(performance.now() - t).toFixed(1);
 }
@@ -4935,7 +4936,7 @@ function armObject(model) {
     const clear = !!(m.translucent || m.additive), E = m.env && T.map ? envUniforms({ env: { ...m.env, near: true, cube: -1, bump: T.bumpMap ? 1 : 0, normal: m.bump, normal2: -1, picture: -1 } }, { texs: ARMS.texs, cubes: [new THREE.CubeTexture()] }, 0) : null;
     const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ defines: E ? { ENVMAP: '' } : {}, vertexShader: armVertex, fragmentShader: armFragment, side: m.nocull ? THREE.DoubleSide : THREE.FrontSide,
       transparent: clear, depthWrite: !clear, blending: m.additive ? THREE.AdditiveBlending : THREE.NormalBlending, uniforms: { ...Object.fromEntries(Object.entries(v).map(([k, x]) => [k, { value: x }])), ...E, ...u, expo: uniforms.expo } }));
-    mesh.frustumCulled = false; o.add(mesh); o.userData.skin.push({ me, geo });
+    mesh.frustumCulled = false; mesh.userData.part = me.part; o.add(mesh); o.userData.skin.push({ me, geo });
   }
   armsScene.add(o); ARMS.objs.set(key, o);
   return o;
@@ -4963,15 +4964,19 @@ const CS_DOES = {
   zoom(fov, time, glass) { ZOOM.on = glass; ZOOM.want = fov > 0; ZOOM.from = ZOOM.at || SET.fov; ZOOM.to = fov || SET.fov; ZOOM.time = time; ZOOM.t = 0; },
   flash() { FX.fired = true; },
   toss(id) { const N = csNades(); if (N) N.throw(id, lookOf()); },
-  shoot({ dirs, aim, damage, range, falloff, pen, power }) {
+  shoot({ dirs, aim, damage, range, falloff, pen, power, tracer: streak }) {
     const c = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), pitch = (-Math.asin(Math.max(-1, Math.min(1, c.z))) / DEG + aim[0]) * DEG, yaw = Math.atan2(c.y, c.x) + aim[1] * DEG, sp = Math.sin(pitch), cp = Math.cos(pitch), sy = Math.sin(yaw), cy = Math.cos(yaw);
     const f = [cp * cy, cp * sy, -sp], r = [sy, -cy, 0], u = [sp * cy, sp * sy, cp], p = [S.pos.x, S.pos.y, S.pos.z + S.P.eye];
     for (const [x, y] of dirs) {
       const v = f.map((c, k) => c + r[k] * x + u[k] * y), l = Math.hypot(...v), d = v.map((c) => c / l); let from = p, far = 0, left = power, walls = pen, force = damage;
       for (;;) { // through walls (measured: tools/css/pierce.nut)
-        const hit = bulletHit(from, d, range - far); if (!hit) break; const way = Math.hypot(...hit.at.map((c, k) => c - from[k])); far += way; force *= falloff ** (way / 500); // weaker the further it goes
+        const hit = bulletHit(from, d, range - far); if (streak && from === p) FX.streaks.push([streak, hit ? hit.at : p.map((c, k) => c + d[k] * range)]); if (!hit) break; const way = Math.hypot(...hit.at.map((c, k) => c - from[k])); far += way; force *= falloff ** (way / 500); // weaker the further it goes
         impact(hit, 'bullet'); if (hit.body !== undefined) S.ents.hurt(hit.body, force, 'bullet', hit.at); if (hit.item && S.phys) S.phys.hit(hit.item, hit.at, d.map((c) => c * force * 75 * 4));
-        const D = MARKS.data[playing().id]; if (walls-- <= 0 || !D) break; const out = farSide(hit.at, d); if (!out) break;
+        const D = MARKS.data[playing().id]; if (walls-- <= 0 || !D || (ARMS.A.through && far > 3000)) break; const out = ARMS.A.through ? farSide(hit.at, d, 4, 92) : farSide(hit.at, d); if (!out) break;
+        if (ARMS.A.through) {
+          const a = D.table.surf(hit.surf), b = D.table.surf(out.surf), wide = Math.hypot(...out.at.map((c, i) => c - hit.at[i])); force = ARMS.A.through(a[0], b[0], a[2] ?? 1, b[2] ?? 1, wide, force, power); if (!force) break;
+          far += wide; if (range - far < 1) break; impact(out, 'bullet'); from = out.at.map((c, i) => c + d[i] * 0.1); ARMS.through = (ARMS.through || 0) + 1; continue;
+        }
         const k = ARMS.A.pierce(D.table.surf(hit.surf)[0], D.table.surf(out.surf)[0]), thick = Math.hypot(...out.at.map((c, i) => c - hit.at[i])); if (thick > left * k) break;
         left -= thick / k; far += thick; force /= 2; if (range - far < 1) break; impact(out, 'bullet'); from = out.at.map((c, i) => c + d[i] * 0.1); ARMS.through = (ARMS.through || 0) + 1;
       }
@@ -4979,10 +4984,10 @@ const CS_DOES = {
     ARMS.shots = (ARMS.shots || 0) + 1;
   },
 };
-// the other side of a wall a bullet went into: the first free spot 24, 48 ... 120 units on, and back from there
-function farSide(at, d) {
+// the other side of a wall a bullet went into: the first free spot 24, 48 ... 120 units on (CS:GO: every 4, up to 92), and back from there
+function farSide(at, d, by = 24, most = 120) {
   const none = [0, 0, 0], on = (n) => at.map((c, k) => c + d[k] * n);
-  for (let n = 24; n <= 120; n += 24) {
+  for (let n = by; n <= most; n += by) {
     const q = on(n), t = swingTrace(q, on(n + 0.1), none); if (t.startSolid || t.fraction < 1) continue; const b = swingTrace(q, at, none); if (b.startSolid || b.fraction >= 1 || (b.brush && b.brush.sky)) return null;
     const o = q.map((c, k) => c + (at[k] - c) * b.fraction); return { body: b.body, item: b.item, dir: d.map((c) => -c), at: o, surf: surfaceOf(b), mark: b.brush ? { at: o, n: b.normal, surf: surfaceOf(b), model: !!b.item || b.brush.k === 'prop' } : null };
   }
@@ -4995,7 +5000,7 @@ function csFloor() {
 }
 var CSF = { mod: null, nade: null, objs: new Map(), nades: new Map(), grey: null, pic(m) { const t = new TextDecoder('latin1').decode(FX.files.get('materials/' + m)).match(/\$basetexture"?\s+"?([^"\s]+)/i); return t ? t[1].toLowerCase().replace(/\\/g, '/').replace(/\.vtf$/, '') : m; } };
 const lookOf = () => { const c = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion); return { eye: [S.pos.x, S.pos.y, S.pos.z + S.P.eye], yaw: Math.atan2(c.y, c.x) / DEG, pitch: -Math.asin(Math.max(-1, Math.min(1, c.z))) / DEG, vel: S.vel.toArray() }; };
-function throwGun(gun) { const f = gun && csFloor(); if (f) f.drop(gun, lookOf()); }
+function throwGun(gun) { const f = gun && csFloor(); if (f) f.drop(gun, goMap() ? { ...lookOf(), toss: ARMS.A.tossOf(gun.id) } : lookOf()); }
 // the grenades on their way (csgrenades.js)
 function csNades() {
   if (ARMS.nades || !CSF.nade) return ARMS.nades; const N = CSF.nade, line = (a, b) => swingTrace(a, b, [0, 0, 0]);
@@ -5150,6 +5155,7 @@ function drawArms(dt) {
   }
   if (hidden) { gunFx(null); return; }
   const pose = st.pose(), show = (pose.parts || [[ARMS.set.arms, pose.arms], [st.weapon.model, pose.weapon]]).filter(([x, p]) => x && p).map(([x, p]) => [armObject(x), p]);
+  if (goMap()) for (const [o] of show) for (const m of o.children) if (m.userData.part === 'silencer') m.visible = st.without !== 'silencer';
   for (const o of armsScene.children) o.visible = false;
   for (const [o, p] of show) {
     for (const { me, geo } of o.userData.skin) {
