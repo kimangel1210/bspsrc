@@ -125,7 +125,7 @@ export class Hands {
   /** where its muzzle is and where shells come out, of the pair the one that fired last */
   get spots() { return this.weapon.model.spots[this.left ? 1 : 0]; }
   get anims() { return this.weapon.model.anim; }
-  _seq(kind) { const g = this.spec, bare = g.silencer && !this.gun.quiet && kind !== 'on' && kind !== 'off' ? '_unsil' : '', l = (g.seq[kind] || g.seq.shoot).map((n) => n + bare); return this.anims.seqs.findIndex((q) => q.name === l[Math.floor(this.random() * l.length)]); }
+  _seq(kind) { const g = this.spec, bare = g.silencer && !this.gun.quiet && kind !== 'on' && kind !== 'off' ? '_unsil' : '', l = (g.seq[kind] || g.seq.shoot).map((n) => n + bare), one = l[Math.floor(this.random() * l.length)]; return this.anims.seqs.findIndex((q) => q.name === one); }
   play(kind, now = this.t) {
     const i = this._seq(kind), q = this.anims.seqs[i]; if (!q) return 0;
     if (q.snap || this.seq === undefined || this.from !== this.anims) this.fades = []; else this.fades.push({ seq: this.seq, at: this.at, since: now, len: Math.min(this.anims.seqs[this.seq].fadeOut ?? FADE, q.fadeIn ?? FADE) || 0.001 });

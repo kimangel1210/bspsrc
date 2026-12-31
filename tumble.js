@@ -63,7 +63,7 @@ export class Tumble {
       if (!most || -vn > most.speed) most = { speed: Math.max(0, -vn), n, trace: t };
     }
     if (!hits.length) return null;
-    for (const h of hits) { [h.e, h.f] = matter(surf ? surf(h.t) : ''); }
+    for (const h of hits) { [h.e, h.f] = matter(surf ? surf(h.t) : ''); if (this.s.slick) h.f *= this.s.slick; if (this.s.spring) h.e *= this.s.spring; }
     const push = (h, j) => { for (let k = 0; k < 3; k++) this.v[k] += j[k]; const a = into(A, cross(h.r, j)).map((x, k) => x / I[k]), w = out(A, a); for (let k = 0; k < 3; k++) this.w[k] += w[k]; };
     // one corner at a time, the one that comes in hardest first, as the engine does: together they would take too much of its speed
     const at = (h) => { const u = cross(this.w, h.r); return this.v.map((x, k) => x + u[k]); };
