@@ -187,7 +187,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   async function warmModels(names) {
     if (!ext || !ext.prefetch) return;
     const bases = names.map(modelBase);
-    await ext.prefetch(bases.flatMap((b) => ['.mdl', '.vvd', '.dx90.vtx', '.vtx', '.phy'].map((x) => b + x)).filter((p) => !pak.has(p)));
+    await ext.prefetch(bases.flatMap((b) => ['.mdl', '.vvd', '.dx90.vtx', '.vtx', '.phy', '.ani'].map((x) => b + x)).filter((p) => !pak.has(p)));
     const mats = [];
     await Promise.all(bases.map(async (b) => {
       try { const e = get(b + '.mdl'); if (e) mats.push(...modelMaterials(await e.read())); } catch { /* told when it is loaded */ }
@@ -959,7 +959,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
   const ahead = new Map();
   const modelFiles = (name) => {
     const base = modelBase(name);
-    const es = [get(base + '.mdl'), get(base + '.vvd'), get(base + '.dx90.vtx') || get(base + '.vtx') || get(base + '.dx80.vtx'), get(base + '.phy')];
+    const es = [get(base + '.mdl'), get(base + '.vvd'), get(base + '.dx90.vtx') || get(base + '.vtx') || get(base + '.dx80.vtx'), get(base + '.phy'), get(base + '.ani')];
     if (!es[0] || !es[1] || !es[2]) return Promise.resolve(null);
     return Promise.all(es.map((e) => (e ? (e.view ? e.view() : e.read()).catch(() => null) : null)));
   };
@@ -975,7 +975,7 @@ export async function loadBsp(buffer, onProgress = () => {}, opts = {}) {
       const files = await readModel(p.model);
       if (files && files[0] && files[1] && files[2]) {
         try {
-          const m = parseModel(files[0], files[1], files[2]);
+          const m = parseModel(files[0], files[1], files[2], 0, null, files[4] || null);
           const materials = [];
           for (const t of m.textures) {
             let mat = null;
