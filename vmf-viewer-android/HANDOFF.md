@@ -968,7 +968,7 @@
 - 앱 저장 기능과 함께 v1.12.0 덮어 배포할 때 나간다. 패치 내역 줄은 아직 안 씀.
 
 ## 검색 노출 (v1.12.2, 2026-12-17, grilling으로 합의, 사이트만)
-- 탭 제목 `Spawnpoint · TF2 맵 뷰어`, 설명 "설치 없이 PC · 모바일에서 TF2 공식 맵 243개와 BSP 맵 파일을 열어 직접 걸어 다니는 비공식 맵 뷰어." (index.html·about.html 머리말에 description, canonical, og:*, twitter:card). 미리보기 그림 `og-image.jpg`(1200×630, 사용자가 찍은 badwater + 로고 + "TF2 맵 뷰어"; 만든 HTML은 scratchpad에만, 다시 만들 땐 JetBrains Mono + Noto Sans CJK KR로 렌더).
+- 탭 제목 `Spawnpoint · TF2 맵 뷰어`, 설명 "설치 없이 PC · 모바일에서 TF2 공식 맵 243개와 BSP 맵 파일을 열어 직접 걸어 다니는 비공식 맵 뷰어." (index.html·about.html 머리말에 description, canonical, og:*, twitter:card). 미리보기 그림 `og-image.jpg`(1200×630, 사용자가 찍은 badwater + 로고 + "TF2 맵 뷰어"; 만든 HTML은 scratchpad에만, 다시 만들 땐 JetBrains Mono + Noto Sans CJK KR로 렌더). **2027-01-01부터 `og-source.jpg`**("소스 맵 탐험"): 디스코드가 그림을 주소로 기억해 두므로, 그림을 바꿀 땐 파일 이름도 바꿀 것. 옛 파일은 이미 나간 링크 때문에 남김. 글꼴은 npm `@fontsource/noto-sans-kr`.
 - 소개글은 숨긴 글 대신 진짜 페이지 `about.html`(할 수 있는 것, 스크린샷 badwater·cs_office(둘 다 사용자 사진), 지원 환경, 사용법, 비공식 고지, 영어 요약). 링크: 타이틀 "패치 내역" 옆 `#aboutBtn`, 설정 → 정보. 둘 다 web-only. sw.js FILES에 about.html. `sitemap.xml`(두 주소).
 - 언어: 한국어 위주 + 소개 페이지 끝 영어 한 문단. 한글 이름 "스폰포인트(Spawnpoint)"를 설명 문구 맨 앞과 소개 페이지 첫 문장에 넣음(한글 검색용, 잠수함). 탭 제목은 그대로. robots.txt는 도메인 맨 위에만 둘 수 있어 못 둠.
 - Search Console 확인 태그(`google-site-verification`)를 index.html 머리말에 넣음(2026-12-17, 잠수함). 지우면 소유 확인이 풀리니 APK용 index.html 정리 때도 사이트에서는 남겨 둘 것.
