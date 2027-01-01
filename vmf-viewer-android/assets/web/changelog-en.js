@@ -6,6 +6,7 @@ export const CHANGELOG_EN = {
     'A tap of T always sets up one more stand-in. Held for a second, it removes the one you aim at, or all of them if you aim at none',
     'Crouch-walking in Global Offensive no longer comes almost to a stop, and crouching in both Counter-Strikes now follows what their own servers do',
     'aim_botz is among the Global Offensive community maps. Its bots and gun buttons do not work yet',
+    'Stand-ins no longer drop their gun when they die (unlike the game)',
     "Vertigo's news helicopter no longer keeps flipping over. Pigeons and the rescue helicopter have the motions they lacked",
     "Pictures that lie over each other on a wall, like Vertigo's A, B and arrows, no longer fade in and out with the way you look",
     'Holding down a gun, walking about, and setting up and killing stand-ins cost less',
