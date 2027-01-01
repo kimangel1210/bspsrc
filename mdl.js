@@ -12,7 +12,7 @@ const cstr = (u8, o) => { let e = o; while (e < u8.length && u8[e]) e++; return 
  * @returns {{ meshes: {positions: Float32Array, normals: Float32Array, uvs: Float32Array, index: Uint32Array, texture: number}[],
  *             textures: string[], cdtextures: string[], skins: number[][], surfaceprop: string, hullMin: number[], hullMax: number[] }}
  */
-export function parseModel(mdl, vvd, vtx, bodygroup = 0, only = null) {
+export function parseModel(mdl, vvd, vtx, bodygroup = 0, only = null, ani = null) {
   const m = new DataView(mdl.buffer, mdl.byteOffset, mdl.byteLength);
   if (m.getUint32(0, true) !== 0x54534449) throw new Error('not an MDL'); // IDST
   const version = m.getInt32(4, true);
@@ -118,12 +118,12 @@ export function parseModel(mdl, vvd, vtx, bodygroup = 0, only = null) {
   }
   const valid = (a) => a.every(Number.isFinite) && (a[0] || a[1] || a[2]);
   let anim = null;
-  if (skinned) { try { anim = parseSkeleton(mdl, m, only); } catch (err) { anim = null; } }
+  if (skinned) { try { anim = parseSkeleton(mdl, m, only, ani); } catch (err) { anim = null; } }
   // one bone: the engine still draws every vertex through it. Usually it is identity, but some models (Badwater's
   // pit lid) are built standing and laid flat by their bone
   if (numBones === 1 && !skinned) {
     try {
-      const sk = parseSkeleton(mdl, m);
+      const sk = parseSkeleton(mdl, m, null, ani);
       if (boneMoves(sk)) {
         anim = sk;
         for (const me of meshes) { const n = me.positions.length; me.weights = new Float32Array(n); for (let i = 0; i < n; i += 3) me.weights[i] = 1; me.bones = new Uint8Array(n); }
@@ -157,7 +157,7 @@ function bakeBone(meshes, M) {
 // ---------------------------------------------------------------- skeleton and sequences
 // Bones: parent, rest position/rotation (quaternion and the euler angles animations are relative to), the scales
 // of compressed animation values and the bind-pose-to-bone matrix. Sequences: blend 0 only, every frame decoded
-// to a local position + quaternion per bone. Animations kept in external .ani blocks are skipped (rest pose).
+// to a local position + quaternion per bone. A long animation may have only its start in the model and the rest in the .ani beside it: without that file the last frame there is stays.
 const ANIM_RAWPOS = 0x01, ANIM_RAWROT = 0x02, ANIM_ANIMPOS = 0x04, ANIM_ANIMROT = 0x08, ANIM_DELTA = 0x10, ANIM_RAWROT2 = 0x20;
 const MAX_ANIM_FLOATS = 4 << 20; // per model; past this the remaining sequences stay in the rest pose
 
@@ -189,7 +189,7 @@ function parseSkeleton(u8, m, only = null, ani = null) {
   let budget = MAX_ANIM_FLOATS;
   const animDesc = (ai) => {
     if (decoded.has(ai)) return decoded.get(ai);
-    let r = null;
+    let r = null; const stay = (data, fr) => { if (fr) data.copyWithin(fr * nb * 7, (fr - 1) * nb * 7, fr * nb * 7); else bones.forEach((b, i) => { data.set(b.pos, i * 7); data.set(b.quat, i * 7 + 3); }); };
     if (ai >= 0 && ai < numAnim) {
       const o = animIdx + ai * 100;
       const fps = f32(o + 8), flags = i32(o + 12), frames = Math.max(1, i32(o + 16));
@@ -200,22 +200,22 @@ function parseSkeleton(u8, m, only = null, ani = null) {
         for (let fr = 0; fr < frames; fr++) {
           let blk = block, at = index, local = fr;
           if (sectionFrames > 0 && sectionIdx) { const sec = Math.floor(fr / sectionFrames), so = o + sectionIdx + sec * 8; blk = i32(so); at = i32(so + 4); local = fr - sec * sectionFrames; }
-          if (blk && !ani) continue;
+          if (blk && !ani) { stay(data, fr); continue; }
           if (blk) frameAnim(am, i32(i32(356) + blk * 8) + at, local, bones, data, fr * nb * 7); else frameAnim(m, o + at, local, bones, data, fr * nb * 7);
         }
         r = { fps: fps > 0 ? fps : 30, frames, data, delta: (flags & 0x4) !== 0 };
-      } else if (block === 0 && frames * nb * 7 <= budget) {
+      } else if ((ani || block === 0) && frames * nb * 7 <= budget) {
         budget -= frames * nb * 7;
-        const data = new Float32Array(frames * nb * 7);
+        const data = new Float32Array(frames * nb * 7), am = ani && new DataView(ani.buffer, ani.byteOffset, ani.byteLength);
         for (let fr = 0; fr < frames; fr++) {
           // long animations are cut into sections, each with its own bone list starting at its first frame
-          let base = o + index, local = fr;
+          let blk = block, at = index, local = fr;
           if (sectionFrames > 0 && sectionIdx) {
             const sec = Math.floor(fr / sectionFrames), so = o + sectionIdx + sec * 8;
-            if (i32(so) !== 0) continue; // in an external block
-            base = o + i32(so + 4); local = fr - sec * sectionFrames;
+            blk = i32(so); at = i32(so + 4); local = fr - sec * sectionFrames;
           }
-          decodeFrame(m, u8, base, local, bones, data, fr * nb * 7);
+          if (blk && !ani) { stay(data, fr); continue; }
+          if (blk) decodeFrame(am, ani, i32(i32(356) + blk * 8) + at, local, bones, data, fr * nb * 7); else decodeFrame(m, u8, o + at, local, bones, data, fr * nb * 7);
         }
         r = { fps: fps > 0 ? fps : 30, frames, data, delta: (flags & 0x4) !== 0 };
       }

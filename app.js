@@ -5261,15 +5261,15 @@ function hurtStand(c, id, group, damage, at, dir, own = null) {
   bleed(at, dir, damage); STAND.log = { group, lost: r.lost, hp: c.hp, armor: Math.round(c.armor) }; // for tests
   if (r.dead) { c.died = S.ents.time; fall(c, at, dir.map((x) => x * damage * 75 * 4)); } tellHit(c, group, r);
 }
-// it falls where it stood and lets go of its gun; its last body goes. The blow: 75 kg pushed 4 inches a second for each point of damage, as with loose things
+// it falls where it stood; its last body goes. The blow: 75 kg pushed 4 inches a second for each point of damage, as with loose things
 function fall(c, at, push) {
   dropCorpse(c); const K = STAND.kit, rig = standRig(c.who), y = c.yaw * DEG, cy = Math.cos(y), sy = Math.sin(y), W = Float32Array.from(c.bones);
   for (let i = 0; i < W.length; i += 12) for (let k = 0; k < 4; k++) { const a = c.bones[i + k], b = c.bones[i + 4 + k]; W[i + k] = a * cy - b * sy + (k === 3 ? c.pos[0] : 0); W[i + 4 + k] = a * sy + b * cy + (k === 3 ? c.pos[1] : 0); W[i + 8 + k] = c.bones[i + 8 + k] + (k === 3 ? c.pos[2] : 0); }
   const bodies = STAND.bodies = STAND.bodies || {}, body = bodies[c.who] = bodies[c.who] || STAND.R.readBody(STAND.files.get(K.modelOf(c.who) + '.phy')); c.corpse = { rag: new STAND.R.Ragdoll(body, rig.bones, W, flyNear), id: ++STAND.n, obj: null }; c.corpse.rag.hit(at, push);
-  const f = csFloor(); if (f && c.gun in ARMS.A.GUNS && f.bodies[c.gun]) c.fell = f.drop({ ...ARMS.A.newGun(c.gun), quiet: c.quiet }, { eye: [c.pos[0], c.pos[1], c.pos[2] + (c.duck ? 47 : 64)], yaw: c.yaw, pitch: 40, vel: [0, 0, 0] });
+  // the gun goes with them: in the game it falls and may be picked up, the user wants none lying about (everything is free in the buy menu)
 }
 function dropCorpse(c) {
-  const f = ARMS.floor; if (c.fell && f && f.list.includes(c.fell)) f._out(c.fell); c.fell = null; const k = c.corpse; c.corpse = null; if (!k || !k.obj) return;
+  const k = c.corpse; c.corpse = null; if (!k || !k.obj) return;
   dropBody(k.obj);
 }
 function drawCorpse(c) {
