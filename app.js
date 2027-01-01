@@ -3,13 +3,13 @@ import { CsHud } from './cshud.js';
 import { GoHud, drawWheel } from './goui.js';
 import { GunHud, SCOPE_GLSL } from './gunhud.js';
 import { FastDraw, FAST_LAYER, FAST_SKY } from './fastdraw.js';
-import { SunShadow, shadowReach, sunUniforms, SUN_VERTEX, SUN_VERTEX_MAIN, SUN_FRAGMENT } from './sunshadow.js';
+import { SunShadow, shadowReach, sunUniforms, SUN_VERTEX, SUN_VERTEX_MAIN, SUN_FRAGMENT, BENT_MAIN } from './sunshadow.js';
 import { CollisionWorld, fadeOf, brushPolys } from './vmf.js';
 import { allBrushes } from './terrain.js';
 import { EntitySystem } from './entities.js';
 import { loosePath, openVpks, VPK_NAME, vpkGame, isMiscVpk } from './vpk.js';
 import { GAMES, GAME_LIST, DEFAULT_GAME } from './games.js';
-import { poseAt, skinMesh, seqDuration } from './anim.js';
+import { poseAt, skinMesh, seqDuration, boneBalls, ballsBox } from './anim.js';
 import { pointArea, pointLeaf, pvsRow } from './bsp.js';
 import { loadStepTable } from './footsteps.js';
 import { ccPaths } from './colorcorrect.js';
@@ -1104,6 +1104,9 @@ function showTriggers() {
 
 // props: studio models lit by the map's ambient cube at the prop
 const propVertex = `
+  #ifdef BENT
+  attribute vec3 bw; attribute vec3 bi; uniform highp sampler2D bones;
+  #endif
   attribute vec3 vlight;
   uniform vec2 fadeR; uniform float fadeScale;  // fade start and end distance (end 0: never fades)
   varying vec3 vN; varying vec2 vUv; varying vec3 vView; varying vec3 vL; varying float vFade; ${ENV_VERTEX}
@@ -1117,6 +1120,9 @@ const propVertex = `
   attribute vec2 uvb; varying vec2 vOver;
   #endif
   void main() {
+    #ifdef BENT
+    ${BENT_MAIN}
+    #endif
     #ifdef OVER
     vOver = uvb;
     #endif
@@ -1422,6 +1428,16 @@ function moverMatrix({ rot: r, pivot: pv, offset: off }) {
 const meshMaterial = (model, skinRow, me) => model.materials[skinRow[me.texture] ?? me.texture] || model.materials[me.texture] || { color: [0.35, 0.35, 0.35], tex: -1 };
 // render colour times $color2, as the shaders take it: gamma to linear, except where it brightens
 const modelTint = (p, mat) => [0, 1, 2].map((k) => { const x = (p.color && !mat.notint ? p.color[k] / 255 : 1) * (mat.color2 ? mat.color2[k] : 1); return x > 1 ? x : Math.max(0, x) ** 2.2; });
+// a moving prop of many dots is bent by the graphics card: Vertigo's helicopter alone has eight thousand, worked out and sent anew every frame before, in sight or not
+const BEND_FROM = 500;
+function bendProp(o, pose) {
+  const B = o.userData.bones; if (!B.value) B.value = new THREE.DataTexture(new Float32Array(pose.length), 3, pose.length / 12, THREE.RGBAFormat, THREE.FloatType);
+  B.value.image.data.set(pose); B.value.needsUpdate = true; o.userData.pose = pose;
+}
+// where its dots are now, for marks: worked out only when something hits it
+function bentDots(o) {
+  const b = o.userData.bent, key = b.obj.userData.animKey; if (b.pos && b.key === key) return b.pos; b.key = key; b.pos = b.pos || new Float32Array(b.me.positions.length); b.nrm = b.nrm || new Float32Array(b.pos.length); skinMesh(b.me, b.obj.userData.pose, b.pos, b.nrm); return b.pos;
+}
 function makeProp(map, p, T, geoCache) {
   const obj = new THREE.Group();
   const m4 = angleMatrix4(p.angles);
@@ -1444,8 +1460,8 @@ function makeProp(map, p, T, geoCache) {
   if (p.dlights) for (let k = 0; k * 6 < p.dlights.length && k < 4; k++) {
     dlDir[k].fromArray(p.dlights, k * 6); dlCol[k].fromArray(p.dlights, k * 6 + 3);
   }
-  const skinRow = model.skins[Math.min(p.skin || 0, model.skins.length - 1)] || [];
-  model.meshes.forEach((me, i) => {
+  const skinRow = model.skins[Math.min(p.skin || 0, model.skins.length - 1)] || [], card = model.anim && !p.item && model.meshes.reduce((n, me) => n + me.positions.length / 3, 0) > BEND_FROM; if (card) obj.userData.bones = { value: null };
+  model.meshes.forEach((me, i) => { const bent = card && !!me.weights && !meshMaterial(model, skinRow, me).additive;
     let geo = model.anim && !p.item ? null : geoCache.get(me); // boxes of a kind turn together: one copy for all
     if (geo && model.anim) (obj.userData.skin = obj.userData.skin || []).push({ me, geo });
     else if (model.anim) {
@@ -1456,7 +1472,8 @@ function makeProp(map, p, T, geoCache) {
       geo.setAttribute('uv', new THREE.BufferAttribute(me.uvs, 2)); if (me.uv2s) geo.setAttribute('uvb', new THREE.BufferAttribute(me.uv2s, 2));
       geo.setIndex(new THREE.BufferAttribute(me.index, 1));
       if (p.item) geoCache.set(me, geo);
-      (obj.userData.skin = obj.userData.skin || []).push({ me, geo });
+      if (bent) { geo.setAttribute('bw', new THREE.BufferAttribute(me.weights, 3)); geo.setAttribute('bi', new THREE.BufferAttribute(me.bones, 3)); geo.computeBoundingSphere(); }
+      (obj.userData.skin = obj.userData.skin || []).push({ me, geo, bent });
     } else if (!geo) {
       geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(me.positions, 3));
@@ -1471,7 +1488,7 @@ function makeProp(map, p, T, geoCache) {
       // this prop's own baked light on the shared vertices
       const shared = geo;
       geo = new THREE.BufferGeometry();
-      for (const k of ['position', 'normal', 'uv', 'uvb']) if (shared.attributes[k]) geo.setAttribute(k, shared.attributes[k]);
+      for (const k of ['position', 'normal', 'uv', 'uvb', 'bw', 'bi']) if (shared.attributes[k]) geo.setAttribute(k, shared.attributes[k]);
       geo.setIndex(shared.index);
       geo.setAttribute('vlight', new THREE.BufferAttribute(vl, 3, true));
       if (p.vsun) geo.setAttribute('vsun', new THREE.BufferAttribute(p.vsun[i], 1, true));
@@ -1486,18 +1503,19 @@ function makeProp(map, p, T, geoCache) {
     }
     const kind = tex ? 0 : modelKind(model, mat), env = tex ? envUniforms(mat, T, p.cube ?? -1) : null;
     const sm = new THREE.ShaderMaterial({
-      defines: { ...(tex && hasOver(mat, me, T) ? { OVER: '' } : {}), ...(vl && p.vsun && map.sunCol ? { SUN: '' } : {}), ...(env ? { ENVMAP: '' } : {}), ...(tex && hasDetail(mat, T) ? { DETAIL: '' } : {}) },
+      defines: { ...(bent ? { BENT: '' } : {}), ...(tex && hasOver(mat, me, T) ? { OVER: '' } : {}), ...(vl && p.vsun && map.sunCol ? { SUN: '' } : {}), ...(env ? { ENVMAP: '' } : {}), ...(tex && hasDetail(mat, T) ? { DETAIL: '' } : {}) },
       // the game draws a model's back faces only for $nocull materials: two-sided sheets (awnings, flags) are two layers
       // back to back, and drawing both sides of both lets them fight
       vertexShader: propVertex, fragmentShader: propFragment, side: mat.nocull ? THREE.DoubleSide : THREE.FrontSide,
-      uniforms: { ...env, opaque: { value: !!mat.opaque }, map: { value: tex }, hasMap: { value: !!tex }, kind: { value: kind }, color: { value: new THREE.Vector3(...(kind ? KIND_COLOR[kind] : mat.color || [0.4, 0.4, 0.4])) },
+      uniforms: { ...env, ...(bent && { bones: obj.userData.bones }), opaque: { value: !!mat.opaque }, map: { value: tex }, hasMap: { value: !!tex }, kind: { value: kind }, color: { value: new THREE.Vector3(...(kind ? KIND_COLOR[kind] : mat.color || [0.4, 0.4, 0.4])) },
         ...(tex && hasOver(mat, me, T) ? overUniforms(mat, T) : {}), ...(vl && p.vsun && map.sunCol ? sunUniforms : {}), ...(tex && hasDetail(mat, T) ? detailUniforms(mat, T) : {}), tint: { value: new THREE.Vector3(...modelTint(p, mat)) }, tintMask: { value: mat.tintMask ?? -1 }, unlit: { value: !!mat.unlit }, ...glowOf(tex ? mat : {}, T), alphaTest: { value: !!mat.alphatest },
         cube: { value: cube }, baked: { value: !!vl }, dlDir: { value: dlDir }, dlCol: { value: dlCol }, fogColor: uniforms.fogColor, expo: uniforms.expo, fogRange: mat.nofog ? NO_FOG : uniforms.fogRange, translucent: { value: !!(mat.translucent && tex) },
         fadeR: { value: new THREE.Vector2(...(p.fade || [0, 0])) }, fadeScale: uniforms.fadeScale, useDl: uniforms.useDl },
       transparent: !!(mat.translucent && tex), depthWrite: !(mat.translucent && tex),
     });
-    obj.add(new THREE.Mesh(geo, sm));
+    const mesh = new THREE.Mesh(geo, sm); if (bent) mesh.userData.bent = { me, obj, key: null, pos: null, nrm: null }; obj.add(mesh);
   });
+  if (card) bendProp(obj, Float32Array.from({ length: model.anim.bones.length * 12 }, (_, k) => (k % 12 % 5 ? 0 : 1))); // as it was made, until it moves
   return obj;
 }
 
@@ -4089,8 +4107,9 @@ function updateAnims() {
     o.userData.animKey = key;
     for (const m of (S.marks || []).filter((x) => x.parent && x.parent.parent === o && x.parent !== S.group)) dropMark(m); // marks do not bend with a model that starts to move
     const pose = poseAt(a, p.seq.index, t, o.userData.pose);
-    o.userData.pose = pose;
-    for (const { me, geo } of o.userData.skin) {
+    o.userData.pose = pose; if (o.userData.bones) bendProp(o, pose);
+    for (const { me, geo, bent } of o.userData.skin) {
+      if (bent) { const q = ballsBox(me.balls = me.balls || boneBalls(me), pose), s = geo.boundingSphere; s.center.set((q[0] + q[3]) / 2, (q[1] + q[4]) / 2, (q[2] + q[5]) / 2); s.radius = Math.hypot(q[3] - q[0], q[4] - q[1], q[5] - q[2]) / 2; continue; }
       if (geo.userData.posed === key) continue; // shared with another box, done
       geo.userData.posed = key;
       const pos = geo.attributes.position, nrm = geo.attributes.normal;
@@ -4374,7 +4393,7 @@ function flySound(name, at, level, volume = 1, one = false) {
   const s = ARMS.A && ARMS.A.SOUNDS[name]; if (!s || (!ARMS.more && !csHands())) return; const p = s.pitch || [100, 100], from = ARMS.more && s.waves.some((x) => ARMS.more.has(x)) ? ARMS.more : ARMS.set && ARMS.set.files, w = from ? s.waves.filter((x) => from.has(x)) : []; if (!w.length) return;
   playMaterial({ wave: w[Math.floor(Math.random() * w.length)], volume: s.vol * volume, pitch: p[0] + Math.random() * (p[1] - p[0]), level, at }, from, ARMS.moreBufs || (ARMS.moreBufs = new Map()), 'Shots', FLY.log, one ? FLY.channel || (FLY.channel = { turn: 0, src: null }) : null);
 }
-function clearFlyers(kind) { if (FLY.list) FLY.list.clear(kind); if (!kind) { if (ARMS.nades) ARMS.nades.clear(); ARMS.nades = null; if (CSF.blind || CSF.ring) unblind(); FLY.list = null; FLY.n = 0; FX.list = []; FX.wait = []; FX.shots = []; FX.on.clear(); FX.vm = []; if (FIRE.list) FIRE.list.clear(); FIRE.on = null; FIRE.all = []; FX.steady = FX.stream = null; for (const s of FX.shells) dropShell(s); FX.shells = []; } }
+function clearFlyers(kind) { if (FLY.list) FLY.list.clear(kind); if (!kind) { if (ARMS.nades) ARMS.nades.clear(); ARMS.nades = null; if (CSF.blind || CSF.ring) unblind(); FLY.list = null; FLY.n = 0; FX.list = []; FX.wait = []; FX.shots = []; FX.on.clear(); FX.vm = []; if (FIRE.list) FIRE.list.clear(); FIRE.on = null; FIRE.all = []; FX.steady = FX.stream = null; clearShells(); } }
 // particle systems (particles.js moves them, fxdraw.js draws them): the trails of what flies, explosions. list: those alive; on: the trail of each thing
 var FX = { I: null, wait: [], shots: [], streaks: [], fired: false, brass: false, shells: [], count: 0, vm: [], muzzle: null, steady: null, stream: null, dt: 0, P: null, defs: null, draw: null, list: [], on: new Map(), n: 0, of: null };
 async function loadFx(A, files) {
@@ -4460,16 +4479,49 @@ function spotAt(n) { const m = FX.spots && FX.spots[n]; if (!m) return null; con
 // a spent shell (TF_EjectBrassCallback, C_LocalTempEntity::Frame): thrown out, falls, loses half its speed at every knock, lies for ten seconds, fades in two
 function throwShell(kind, at, cs = 0) { // cs: how fast Counter-Strike's is thrown (CTempEnts::CSEjectBrass)
   const r = (a, b) => a + Math.random() * (b - a), v = [r(130, 180), r(-30, 30), r(-30, 30)], d = at.u.map((x) => -x);
-  const s = { kind, pos: at.pos, vel: [0, 1, 2].map((k) => at.f[k] * v[0] + at.l[k] * v[1] + at.u[k] * v[2]), ang: [-Math.asin(Math.max(-1, Math.min(1, d[2]))) / DEG, Math.atan2(d[1], d[0]) / DEG, 0], turn: [r(-512, 511), r(-255, 255), r(-255, 255)], age: 0, still: false, obj: null };
+  const s = { kind, pos: at.pos, vel: [0, 1, 2].map((k) => at.f[k] * v[0] + at.l[k] * v[1] + at.u[k] * v[2]), ang: [-Math.asin(Math.max(-1, Math.min(1, d[2]))) / DEG, Math.atan2(d[1], d[0]) / DEG, 0], turn: [r(-512, 511), r(-255, 255), r(-255, 255)], age: 0, still: false };
   if (cs) { const q = cs * r(1.2, 2.8), up = r(-10, 10), side = r(-20, 20), f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion); s.vel = [0, 1, 2].map((k) => at.f[k] * q + at.u[k] * up + at.l[k] * side + S.vel.getComponent(k)); s.ang = [-Math.asin(Math.max(-1, Math.min(1, f.z))) / DEG, Math.atan2(f.y, f.x) / DEG, 0]; s.turn = [r(-256, 256), r(-256, 256), 0]; s.light = 0.4; s.sound = 'bounce.shell'; }
-  s.obj = flyer(s); if (s.obj) FX.shells.push(s);
+  const K = s.of = crowdOf(FX.kinds = FX.kinds || new Map(), s, 256); if (!K) return;
+  s.row = K.next++ % K.rows; s.m = new THREE.Matrix4(); s.gone = 0; lightRow(K, s.row, s.pos); FX.shells.push(s);
 }
-function dropShell(s) { s.obj.removeFromParent(); for (const m of s.obj.children) m.material.dispose(); }
+// Things of one kind (spent shells, stand-ins and their guns) are drawn in one go: each on its own, a gun held down had over a hundred draws lying about, ten stand-ins seventy.
+// Where each is and how faded comes with it (own: its row, how far gone); the light it stands in and its bones are rows of two pictures
+const rowed = (v) => v.replace('void main() {', 'attribute vec2 own; flat varying int vRow; varying float vGone; void main() { vRow = int(own.x + 0.5); vGone = own.y; mat4 at = modelMatrix * instanceMatrix;').replace(/mat3\(modelMatrix\) \* /g, 'mat3(at) * ').replace(/(?<!at = )modelMatrix \* (?!instanceMatrix)/g, 'at * ').replace(/ivec2\((\d), b\)/g, 'ivec2(b * 3 + $1, vRow)');
+const rowedFragment = () => armFragment.replace(/uniform float gone;[^\n]*/, 'flat varying int vRow; varying float vGone; uniform highp sampler2D lit; float gone;').replace('uniform vec3 cube[6]; uniform vec3 dlDir[4]; uniform vec3 dlCol[4];', 'vec3 cube[6]; vec3 dlDir[4]; vec3 dlCol[4];').replace('void main() {', 'void main() { gone = vGone; for (int i = 0; i < 6; i++) cube[i] = texelFetch(lit, ivec2(i, vRow), 0).xyz; for (int i = 0; i < 4; i++) { dlDir[i] = texelFetch(lit, ivec2(6 + i, vRow), 0).xyz; dlCol[i] = texelFetch(lit, ivec2(10 + i, vRow), 0).xyz; }');
+const rowPicture = (w, h) => new THREE.DataTexture(new Float32Array(w * h * 4), w, h, THREE.RGBAFormat, THREE.FloatType);
+/** all: a Map of these; s: { kind, pos }, as for flyer; rows: how many at once; bones: how many bones the model has */
+function crowdOf(all, s, rows, bones = 0) {
+  const key = s.kind + S.team; if (all.has(key)) return all.get(key);
+  const K = { rows, next: 0, lit: rowPicture(14, rows), bones: bones ? rowPicture(bones * 3, rows) : null, sets: [] }, o = flyer({ kind: s.kind, pos: s.pos, bones: K.bones }); if (!o) return null; o.removeFromParent();
+  for (const fading of bones ? [false] : [false, true]) for (const m of o.children) { // those that lie there, and those that fade away
+    const g = new THREE.BufferGeometry(), G = m.geometry; for (const k of ['position', 'normal', 'uv', ...(bones ? ['bw', 'bi'] : [])]) g.setAttribute(k, new THREE.BufferAttribute(G.attributes[k].array, G.attributes[k].itemSize)); g.setIndex(new THREE.BufferAttribute(G.index.array, 1));
+    const own = new THREE.InstancedBufferAttribute(new Float32Array(rows * 2).fill(-1), 2); own.setUsage(THREE.DynamicDrawUsage); g.setAttribute('own', own);
+    const u = { ...m.material.uniforms, lit: { value: K.lit } }; for (const k of ['gone', 'cube', 'dlDir', 'dlCol']) delete u[k];
+    const mesh = new THREE.InstancedMesh(g, new THREE.ShaderMaterial({ vertexShader: rowed(bones ? boneVertex : armVertex), fragmentShader: rowedFragment(), side: m.material.side, transparent: fading || m.material.transparent, uniforms: u }), rows);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.frustumCulled = false; mesh.count = 0; mesh.visible = false; mesh.boundingSphere = new THREE.Sphere(); scene.add(mesh); K.sets.push({ mesh, own, fading });
+  }
+  for (const m of o.children) m.material.dispose(); all.set(key, K); return K;
+}
+function lightRow(K, row, pos) {
+  const V = ARMS.V, L = (S.map.kind === 'bsp' && V.eyeLight(S.map, S.map.vis ? S.map.vis.tree : S.map.areas, pos, lightTrace)) || { cube: DEFAULT_CUBE.flat(), dl: [] }, put = (i, v) => K.lit.image.data.set(v, (row * 14 + i) * 4);
+  for (let f = 0; f < 6; f++) put(f, L.cube.slice(f * 3, f * 3 + 3)); for (let k = 0; k < 4; k++) { put(6 + k, L.dl[k] ? L.dl[k].dir : [0, 0, 1]); put(10 + k, L.dl[k] ? L.dl[k].col : [0, 0, 0]); } K.lit.needsUpdate = true;
+}
+// where they are now, for the card: only what moved, fades or took another's place. list: each { of, row, m, gone, shown: nothing of it has changed since }
+function showCrowds(all, list) {
+  for (const K of all ? all.values() : []) for (const { mesh, own, fading } of K.sets) {
+    let n = 0, moved = false; const A = mesh.instanceMatrix.array, B = own.array;
+    for (const s of list) { if (s.of !== K || s.gone > 0 !== fading || n >= K.rows) continue; if (!s.shown || fading || B[n * 2] !== s.row) { moved = true; A.set(s.m.elements, n * 16); B[n * 2] = s.row; B[n * 2 + 1] = s.gone; } n++; }
+    mesh.count = n; mesh.visible = n > 0; if (!moved) continue;
+    for (const [a, k] of [[mesh.instanceMatrix, 16], [own, 2]]) { a.clearUpdateRanges(); a.addUpdateRange(0, n * k); a.needsUpdate = true; }
+  }
+}
+function dropCrowds(all) { for (const K of all ? all.values() : []) { K.lit.dispose(); if (K.bones) K.bones.dispose(); for (const { mesh } of K.sets) { mesh.removeFromParent(); mesh.geometry.dispose(); mesh.material.dispose(); mesh.dispose(); } } if (all) all.clear(); }
+function clearShells() { FX.shells = []; dropCrowds(FX.kinds); }
 function moveShells(dt) {
   if (!FX.shells.length) return;
   for (const s of FX.shells) {
     const g = -dt * 800 * (s.light || 1);
-    s.age += dt; const o = s.obj;
+    s.age += dt;
     if (!s.still) {
       const to = s.pos.map((x, k) => x + s.vel[k] * dt), t = fxEnv.ray(s.pos, to); s.ang = s.ang.map((x, k) => x + s.turn[k] * dt);
       if (t.fraction < 1) {
@@ -4477,11 +4529,11 @@ function moveShells(dt) {
         const n = t.normal, c = s.vel[0] * n[0] + s.vel[1] * n[1] + s.vel[2] * n[2]; s.pos = s.pos.map((x, k) => x + (to[k] - x) * t.fraction + n[k] * 0.03);
         if (n[2] > 0.9 && s.vel[2] <= 0 && s.vel[2] >= g * 3) { s.still = true; s.ang = [0, s.ang[1] * 0.9, 0]; } else { s.vel = s.vel.map((x, k) => (x - 2 * c * n[k]) * 0.5); s.ang = [s.ang[0] * 0.9, -s.ang[1] * 0.9, s.ang[2] * 0.9]; }
       } else { s.pos = to; s.vel[2] += g; }
-      o.matrix.copy(angleMatrix4(s.ang)); o.matrix.setPosition(...s.pos); o.matrixWorldNeedsUpdate = true;
+      s.m.copy(angleMatrix4(s.ang)); s.m.setPosition(...s.pos);
     }
-    if (s.age > 10) for (const m of o.children) { m.material.transparent = true; m.material.uniforms.gone.value = Math.min(1, (s.age - 10) * 0.5); }
+    if (s.age > 10) s.gone = Math.min(1, (s.age - 10) * 0.5);
   }
-  FX.shells = FX.shells.filter((s) => { if (s.age < 12) return true; dropShell(s); return false; });
+  FX.shells = FX.shells.filter((s) => s.age < 12); showCrowds(FX.kinds, FX.shells); for (const s of FX.shells) s.shown = s.still;
 }
 // one's own explosion throws one (projectiles.js blastPush). Nobody has any health here, so it does not hurt
 function selfBlast(x) {
@@ -4504,9 +4556,9 @@ function drawFx() {
   if ((FX.n = FX.draw.fill(l.flatMap((s) => [...s.all()]), camera)) && FX.draw.part) { FX.draw.only(CC.rt); settle(true); FX.draw.draw(renderer, camera, CC.rt); CC.rt.scissorTest = false; CC.rt.scissor.set(0, 0, CC.rt.width, CC.rt.height); CC.rt.samples = 4; renderer.setRenderTarget(CC.rt); CC.rt.samples = 0; } // only where the effects are: the whole of it at 1440p, every frame, was dear
 }
 // their models, out of the guns' bundle, lit as the thing in one's hands is, by the light where they are
-function flyFiles(files) { if (FLY.of === files) return; FLY.of = files; FLY.models = {}; FLY.set = { files, textures: [], texAt: new Map() }; for (const t of FLY.texs || []) t && t.dispose(); FLY.texs = []; for (const g of FLY.geos.values()) g.dispose(); FLY.geos = new Map(); }
+function flyFiles(files) { if (FLY.of === files) return; clearShells(); dropCrowds(STAND.crowds); FLY.of = files; FLY.models = {}; FLY.set = { files, textures: [], texAt: new Map() }; for (const t of FLY.texs || []) t && t.dispose(); FLY.texs = []; for (const g of FLY.geos.values()) g.dispose(); FLY.geos = new Map(); }
 function flyTex(i, clamp) { const T = FLY.texs = FLY.texs || [];  if (!(i >= 0)) return null; if (!T[i]) { const t = FLY.set.textures[i], x = T[i] = new THREE.DataTexture(t.data, t.w, t.h, THREE.RGBAFormat); x.wrapS = x.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping; x.magFilter = THREE.LinearFilter; x.minFilter = clamp ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter; x.generateMipmaps = !clamp; x.needsUpdate = true; } return T[i]; }
-/** p.bones: a picture of bones (boneTex) that bend it, p.around: { x, y, z, r } it stays within, seen from outside of which it is not drawn */
+/** p.bones: a picture of bones that bend it (crowdOf) */
 function flyer(p) {
   const A = ARMS.A, V = ARMS.V, files = csHands() ? ARMS.set && ARMS.set.files : ARMS.more; if (!A || !files || !A.FLYERS) return null;
   flyFiles(files);
@@ -4522,7 +4574,7 @@ function flyer(p) {
     const q = { ...v, hasMap: !!v.map, hasBump: !!v.bumpMap, hasExp: !!v.expMap, hasWarp: !!v.warpMap, hasPwarp: !!v.pwarpMap, phong: !!m.phong, halfLambert: !!m.halflambert, maskInBase: !!m.maskInBase, invertMask: !!m.invertMask, albedoTint: !!m.albedoTint, rim: !!m.rim, rimMask: !!m.rimMask, translucent: !!m.translucent, additive: !!m.additive, alphaTest: !!m.alphatest,
       exponent: m.exponent ?? 5, exponentFactor: m.exponentFactor || 0, boost: m.boost ?? 1, albedoBoost: m.albedoBoost ?? 1, phongTint: new THREE.Vector3(...(m.phongTint || [1, 1, 1])), rimExponent: m.rimExponent ?? 4, rimBoost: m.rimBoost ?? 1, fresnel: new THREE.Vector3(...(m.fresnel || [0, 0.5, 1])),
       cube: [0, 1, 2, 3, 4, 5].map((f) => new THREE.Vector3(...L.cube.slice(f * 3, f * 3 + 3))), dlDir: [0, 1, 2, 3].map((k) => new THREE.Vector3(...(L.dl[k] ? L.dl[k].dir : [0, 0, 1]))), dlCol: [0, 1, 2, 3].map((k) => new THREE.Vector3(...(L.dl[k] ? L.dl[k].col : [0, 0, 0]))) };
-    const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: p.bones ? boneVertex : armVertex, fragmentShader: armFragment, side: m.nocull ? THREE.DoubleSide : THREE.FrontSide, transparent: !!m.translucent, uniforms: { ...Object.fromEntries(Object.entries(q).map(([k, x]) => [k, { value: x }])), expo: uniforms.expo, gone: { value: 0 }, ...(p.bones && { bones: { value: p.bones } }) } })); mesh.frustumCulled = !!p.around; mesh.boundingSphere = new THREE.Sphere(p.around ? new THREE.Vector3(p.around.x, p.around.y, p.around.z) : undefined, p.around ? p.around.r : 0); o.add(mesh);
+    const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: p.bones ? boneVertex : armVertex, fragmentShader: armFragment, side: m.nocull ? THREE.DoubleSide : THREE.FrontSide, transparent: !!m.translucent, uniforms: { ...Object.fromEntries(Object.entries(q).map(([k, x]) => [k, { value: x }])), expo: uniforms.expo, gone: { value: 0 }, ...(p.bones && { bones: { value: p.bones } }) } })); mesh.frustumCulled = false; mesh.boundingSphere = new THREE.Sphere(); o.add(mesh);
   }
   scene.add(o); return o;
 }
@@ -4648,7 +4700,7 @@ const markFragment = `
 const markM = new THREE.Matrix4(), markV = new THREE.Vector3();
 // is a thing of the map (a prop, a door) further from p than r? its ball is measured once, and moves with it
 function farFrom(o, p, r) {
-  let b = o.userData.ball; const M = o.matrixWorld;
+  let b = o.userData.ball; const M = o.matrixWorld; if (o.userData.bones) return false; // its own balls tell, as they are now
   if (!b) {
     const box = new THREE.Box3(), inv = new THREE.Matrix4().copy(M).invert(); let any = false;
     o.traverse((c) => { const g = c.geometry; if (!g || !g.attributes.position) return; if (c.isInstancedMesh || c.isBatchedMesh) { any = null; return; } if (!g.boundingBox) g.computeBoundingBox(); box.union(new THREE.Box3().copy(g.boundingBox).applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, c.matrixWorld))); if (any === false) any = true; });
@@ -4672,7 +4724,7 @@ function addMark(m, type, see, hit, D) {
       markM.copy(o.matrixWorld).invert(); const p = markV.set(...m.at).applyMatrix4(markM).toArray(), n = markV.set(...m.n).transformDirection(markM).toArray(), b = G.boundingSphere;
       if (b && Math.hypot(p[0] - b.center.x, p[1] - b.center.y, p[2] - b.center.z) > b.radius + R) return;
       const part = { top: top.isMesh ? kind : top, holder: top.isMesh ? S.group : o, o, kind, p, n, tris: [] };
-      M.near(G.attributes.position.array, o.userData.pvs ? o.userData.pvs.all : G.index && G.index.array, p, R, (ix, tn, at) => {
+      M.near(o.userData.bent ? bentDots(o) : G.attributes.position.array, o.userData.pvs ? o.userData.pvs.all : G.index && G.index.array, p, R, (ix, tn, at) => {
         const face = tn[0] * n[0] + tn[1] * n[1] + tn[2] * n[2]; if (face < 0.3) return;
         part.tris.push([ix, tn, at]); const off = m.model ? M.through(p, n, tn, at) : face > 0.7 ? M.offBy(p, tn, at) : Infinity; if (off < of) { of = off; best = { part, n: tn, p: m.model ? p.map((x, k) => x - n[k] * off) : p }; }
       }, !!o.userData.pvs);
@@ -5222,8 +5274,8 @@ function dropCorpse(c) {
 }
 function drawCorpse(c) {
   const k = c.corpse; if (k.obj && k.shown) { k.obj.visible = standSeen(k.areas); return; }
-  if (!k.obj) k.obj = bodyOf(STAND.kit.modelOf(c.who), [c.pos[0], c.pos[1], c.pos[2] + 40], { x: 0, y: 0, z: 0, r: 60 }); if (!k.obj) return;
-  const W = k.rag.world(), o = k.obj, mid = k.rag.parts[0].c; bendBody(o, standRig(c.who), W); for (const m of o.children) m.boundingSphere.center.set(...mid); o.visible = true;
+  if (!k.obj) k.obj = bodyOf(STAND.kit.modelOf(c.who), [c.pos[0], c.pos[1], c.pos[2] + 40]); if (!k.obj) return;
+  const W = k.rag.world(), o = k.obj; bendBody(o, standRig(c.who), W); o.visible = true;
   if ((k.shown = k.rag.done)) k.areas = standAreas(k.rag.parts.map((p) => p.c)); // lying still: nothing more to do
 }
 // blood on what is behind (CBaseEntity::TraceBleed)
@@ -5243,26 +5295,27 @@ function tellHit(c, group, r) {
 const L_ = L; // tellHit has an L of its own
 function dropStand(c) { STAND.list.splice(STAND.list.indexOf(c), 1); undrawStand(c); dropCorpse(c); }
 function undrawStand(c) { for (const o of c.objs || []) if (o) dropBody(o); c.objs = null; }
-function dropBody(o) { o.removeFromParent(); for (const m of o.children) m.material.dispose(); o.userData.bones.dispose(); }
+function dropBody(o) { o.of.free.push(o.row); }
 /** a model of the stand-ins', shared by all who look like it, with bones of its own (bendBody) */
-function bodyOf(path, at, around) {
-  const A = ARMS.A, files = ARMS.set.files; if (!files.has(path + '.mdl')) return null; flyFiles(files); const M = FLY.models[path] = FLY.models[path] || A.buildModel(path, files, A.texturePath(FLY.set)), n = M.bones.length;
-  const bones = new THREE.DataTexture(new Float32Array(n * 12), 3, n, THREE.RGBAFormat, THREE.FloatType), o = flyer({ kind: path, pos: at, bones, around }); Object.assign(o.userData, { bones, M }); return o;
+function bodyOf(path, at) {
+  const A = ARMS.A, files = ARMS.set.files; if (!files.has(path + '.mdl')) return null; flyFiles(files); const M = FLY.models[path] = FLY.models[path] || A.buildModel(path, files, A.texturePath(FLY.set)), rows = STANDS_MOST * 2 + 4; // each may stand and lie
+  const K = crowdOf(STAND.crowds = STAND.crowds || new Map(), { kind: path, pos: at }, rows, M.bones.length); if (!K) return null; K.free = K.free || Array.from({ length: rows }, (_, i) => i); if (!K.free.length) return null;
+  const row = K.free.shift(); lightRow(K, row, at); return { of: K, row, M, m: new THREE.Matrix4(), gone: 0, shown: false, visible: true };
 }
 /** W: the matrices of rig's bones; the model's others hang on them as it was made */
 function bendBody(o, rig, W) {
-  const { M, bones } = o.userData; if (!M.rest) { M.rest = new Float32Array(M.bones.length * 7); M.bones.forEach((b, i) => { M.rest.set(b.pos, i * 7); M.rest.set(b.quat, i * 7 + 3); }); }
-  STAND.A.skinPose(M.bones, STAND.A.worldPose(M.bones, M.rest, (b) => { const i = rig.at.get(b.name.toLowerCase()); return i === undefined ? null : [W, i * 12]; }), bones.image.data); bones.needsUpdate = true;
+  const { M, of: K } = o, n = M.bones.length * 12; if (!M.rest) { M.rest = new Float32Array(M.bones.length * 7); M.bones.forEach((b, i) => { M.rest.set(b.pos, i * 7); M.rest.set(b.quat, i * 7 + 3); }); }
+  STAND.A.skinPose(M.bones, STAND.A.worldPose(M.bones, M.rest, (b) => { const i = rig.at.get(b.name.toLowerCase()); return i === undefined ? null : [W, i * 12]; }), K.bones.image.data.subarray(o.row * n, (o.row + 1) * n)); K.bones.needsUpdate = true;
 }
 // which parts of the map (PVS clusters) points are in, and whether any of them can be seen from where the eye is
 function standAreas(points) { const V = S.map && S.map.vis; if (!V) return null; const l = new Set(); for (const p of points) { const f = pointLeaf(V.tree, p), k = f >= 0 ? V.leafCluster[f] : -1; if (k >= 0) l.add(k); } return l.size ? [...l] : null; }
 const standSeen = (l) => !l || !S.pvsRow || l.some((x) => S.pvsRow[x >> 3] & (1 << (x & 7)));
-const clearStands = () => { for (const c of STAND.list.slice()) dropStand(c); };
+const clearStands = () => { for (const c of STAND.list.slice()) dropStand(c); showCrowds(STAND.crowds, []); };
 /** its body and what it holds, bent into its pose */
 function drawnStand(c) {
   const K = STAND.kit, rig = standRig(c.who), at = [c.pos[0], c.pos[1], c.pos[2] + 40], w = K.heldOf(c.gun, c.who) || ARMS.A.FLYERS['cs_' + c.gun + (c.quiet ? '_quiet' : '')]; standFiles();
   c.areas = standAreas([4, 36, 64].flatMap((z) => [[0, 0], [20, 20], [-20, 20], [20, -20], [-20, -20]].map(([x, y]) => [c.pos[0] + x, c.pos[1] + y, c.pos[2] + (c.duck ? z * 0.7 : z)])));
-  return [K.modelOf(c.who), w].map((path) => { const o = path && bodyOf(path, at, { x: 0, y: 0, z: 36, r: 60 }); if (o) bendBody(o, rig, c.bones); return o; }); // the gun hangs on the hand's bone of the same name
+  return [K.modelOf(c.who), w].map((path) => { const o = path && bodyOf(path, at); if (o) bendBody(o, rig, c.bones); return o; }); // the gun hangs on the hand's bone of the same name
 }
 const standFiles = () => { const to = ARMS.set.files; if (STAND.into === to && STAND.of === STAND.files.size) return; for (const [p, b] of STAND.files) if (!to.has(p)) to.set(p, b); STAND.into = to; STAND.of = STAND.files.size; };
 /** made ready a little at a time before the first one stands: its pictures unpacked and sent to the graphics card, the blood's too. Else all of it at once held the game up for a tenth of a second */
@@ -5277,13 +5330,14 @@ async function warmStand(who, gun, quiet) {
   await breath(); if (csHands()) standRig(who);
 }
 function drawStands() {
-  if (!STAND.list.length || !csSet()) return; const files = ARMS.set.files; if (FLY.of && FLY.of !== files) for (const c of STAND.list) { undrawStand(c); if (c.corpse) { if (c.corpse.obj) dropBody(c.corpse.obj); c.corpse.obj = null; c.corpse.shown = false; } }
+  if (!STAND.list.length || !csSet()) { showCrowds(STAND.crowds, []); return; } const files = ARMS.set.files; if (FLY.of && FLY.of !== files) for (const c of STAND.list) { undrawStand(c); if (c.corpse) { if (c.corpse.obj) dropBody(c.corpse.obj); c.corpse.obj = null; c.corpse.shown = false; } }
   for (const c of STAND.list) {
-    if (!c.objs) { c.objs = drawnStand(c); for (const o of c.objs) if (o) { o.matrix.makeRotationZ(c.yaw * DEG).setPosition(...c.pos); o.matrixWorldNeedsUpdate = true; } }
+    if (!c.objs) { c.objs = drawnStand(c); for (const o of c.objs) if (o) o.m.makeRotationZ(c.yaw * DEG).setPosition(...c.pos); }
     if (c.died !== null && (S.ents.time - c.died >= 3 || S.ents.time < c.died)) freshStand(c); // up again after 3 s (the user's wish: in the game, next round)
     if (c.corpse) drawCorpse(c);
     const gone = c.died !== null || standInside(c, camera.position.toArray()) || !standSeen(c.areas); for (const o of c.objs) if (o) o.visible = !gone; // still standing in it
   }
+  const seen = STAND.list.flatMap((c) => [...c.objs, c.corpse && c.corpse.obj]).filter((o) => o && o.visible); showCrowds(STAND.crowds, seen); for (const o of seen) o.shown = true;
 }
 /** the one looked at, or null */
 function aimedStand() {
